@@ -1,0 +1,14 @@
+# The phone's host name on mDNS (NAME.local), which avahi-daemon does not
+# publish itself: see /usr/local/sbin/android-mdns.
+[Unit]
+Description=Publish the host name on mDNS
+Requires=avahi-daemon.service
+After=avahi-daemon.service
+
+[Service]
+ExecStart=/usr/local/sbin/android-mdns
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

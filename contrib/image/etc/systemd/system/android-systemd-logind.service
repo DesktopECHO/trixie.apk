@@ -1,0 +1,21 @@
+[Unit]
+Description=User Login Management
+# systemd's login manager, so that each login (the desktop session, su -l)
+# is a session: XDG_SESSION_ID, loginctl. It takes the place of the
+# distribution's systemd-logind.service, which the image masks and whose
+# sandboxing initd does not do. What it asks of systemd, android-systemd-dbus
+# answers; its settings for a container on a phone are in
+# /etc/systemd/logind.conf.d/trixie.conf.
+Requires=dbus.service android-systemd-dbus.service
+
+[Service]
+Type=notify
+ExecStart=/usr/lib/systemd/systemd-logind
+Restart=always
+RestartSec=1
+RuntimeDirectory=systemd/sessions systemd/seats systemd/users systemd/inhibit systemd/shutdown
+RuntimeDirectoryPreserve=yes
+StateDirectory=systemd/linger
+
+[Install]
+WantedBy=multi-user.target

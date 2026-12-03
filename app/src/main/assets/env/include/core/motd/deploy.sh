@@ -5,8 +5,21 @@
 do_configure()
 {
     msg ":: Configuring ${COMPONENT} ... "
-    # Build the Debian string from the chroot
-    linux_version="Debian GNU/Linux $(cat "${CHROOT_DIR}/etc/debian_version")"
+    # Build the Debian string from the chroot: the release number, or on
+    # testing, whose debian_version is "forky/sid", the release's name.
+    local version codename
+    version=$(cat "${CHROOT_DIR}/etc/debian_version" 2>/dev/null)
+    case "${version}" in
+    *[0-9]*) ;;
+    *)
+        codename=$(sed -n 's/^VERSION_CODENAME=["'\'']*\([^"'\'']*\).*/\1/p' \
+            "${CHROOT_DIR}/usr/lib/os-release" "${CHROOT_DIR}/etc/os-release" 2>/dev/null | head -n 1)
+        # "forky" is shown as "Forky".
+        [ -n "${codename}" ] &&
+            version="$(printf '%s' "${codename}" | cut -c1 | tr '[:lower:]' '[:upper:]')$(printf '%s' "${codename}" | cut -c2-)"
+        ;;
+    esac
+    linux_version="Debian GNU/Linux ${version}"
 
     android_version="$(getprop ro.build.version.release 2>/dev/null)"
     [ -z "$android_version" ] && android_version="$(getprop ro.build.version.release_or_codename 2>/dev/null)"

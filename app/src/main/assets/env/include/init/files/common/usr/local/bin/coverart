@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+pkill ristretto
+sleep 7
+exec 9> /tmp/coverart.lock && flock -n 9 || { echo "CoverArt already running"; exit 1; }
+
+set -euo pipefail
+
+COVER_DIR="/tmp/shairport-sync/.cache/coverart"
+LOGFILE="/tmp/shairport-sync.log"
+POLL_INTERVAL="1" # seconds between iterations
+RISTRETTO_CMD="${RISTRETTO_CMD:-ristretto}"
+WMCTRL_CMD="${WMCTRL_CMD:-wmctrl}"
+XPROP_CMD="${XPROP_CMD:-xprop}"
+
+# Ensure the cover dir exists to avoid noisy 'find: No such file or directory'.
+# /etc/trixie/boot makes it at every start, for shairport-sync to write to
+# and this user to delete from.
+mkdir -p "$COVER_DIR" 2>/dev/null || true
+
+has_cover_jpg() {
+  if [ ! -d "$COVER_DIR" ]; then
+    return 1
+  fi
+  if find "$COVER_DIR" -maxdepth 1 -type f -iname '*.jpg' -print -quit 2>/dev/null | grep -q .; then
+    return 0
+  else
+    return 1
+  fi
+}
+
+launch_ristretto_if_needed() {
+  if ! pgrep -x "ristretto" >/dev/null 2>&1; then
+    "$RISTRETTO_CMD" "-f" "$COVER_DIR"/ >/dev/null 2>&1 &
+  fi
+}
+
+minimize_ristretto_if_not_maximized() {
+  # If wmctrl/xprop aren't available or no Ristretto is running, do nothing.
+  command -v "$WMCTRL_CMD" >/dev/null 2>&1 || return 0
+  command -v "$XPROP_CMD"  >/dev/null 2>&1 || return 0
+  pgrep -x "ristretto" >/dev/null 2>&1 || return 0
+
+  # List window IDs whose WM_CLASS matches ristretto (usually "ristretto.Ristretto")
+  # wmctrl -lx output: <winid> <desk> <host> <wm_class> <title...>
+  while IFS= read -r wid; do
+    # Skip empty lines
+    [ -n "$wid" ] || continue
+
+    # Query window state
+    state="$("$XPROP_CMD" -id "$wid" _NET_WM_STATE 2>/dev/null || true)"
+
+    # Consider "maximized" if fullscreen OR both horiz & vert maximized
+    if echo "$state" | grep -q "_NET_WM_STATE_FULLSCREEN"; then
+      continue
+    fi
+    if echo "$state" | grep -q "_NET_WM_STATE_MAXIMIZED_VERT" && \
+       echo "$state" | grep -q "_NET_WM_STATE_MAXIMIZED_HORZ"; then
+      continue
+    fi
+
+    # If not maximized then iconify
+    "$WMCTRL_CMD" -ir "$wid" -b add,hidden >/dev/null 2>&1 || true
+  done < <("$WMCTRL_CMD" -lx 2>/dev/null | awk '/ristretto\.Ristretto/ {print $1}')
+}
+# ----------------------------------------------------------------
+
+# shairport-sync writes "am_inactive" to its log when the music stops. The
+# log is shairport-sync's own (it runs as a service, with its own user), so
+# it is read from where the last look ended, not emptied.
+LOG_READ=0
+[ -f "$LOGFILE" ] && LOG_READ="$(stat -c %s "$LOGFILE" 2>/dev/null || echo 0)"
+
+handle_inactive_if_present() {
+  local size
+  [ -f "$LOGFILE" ] || return 0
+  size="$(stat -c %s "$LOGFILE" 2>/dev/null || echo 0)"
+  # A shorter log is a new one.
+  [ "$size" -ge "$LOG_READ" ] || LOG_READ=0
+  [ "$size" -gt "$LOG_READ" ] || return 0
+  if tail -c "+$((LOG_READ + 1))" "$LOGFILE" 2>/dev/null | grep -q "am_inactive"; then
+    pkill -x "ristretto" >/dev/null 2>&1 || true
+    if [ -d "$COVER_DIR" ]; then
+      find "$COVER_DIR" -maxdepth 1 -type f -iname '*.jpg' -exec rm -f {} + 2>/dev/null || true
+    fi
+    sleep 2
+  fi
+  LOG_READ="$size"
+}
+
+main_loop() {
+  while true; do
+    if has_cover_jpg; then
+      launch_ristretto_if_needed
+      # NEW: if Ristretto is open but not maximized/fullscreen, minimize it
+      minimize_ristretto_if_not_maximized
+    fi
+    handle_inactive_if_present
+    sleep "$POLL_INTERVAL"
+  done
+}
+
+main_loop

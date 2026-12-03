@@ -1,0 +1,37 @@
+#!/bin/bash
+set -euo pipefail
+
+echo "Bringing all CPUs online..."
+max_cpus=$(getconf _NPROCESSORS_CONF)
+for i in $(seq 0 $((max_cpus-1))); do
+    f="/sys/devices/system/cpu/cpu$i/online"
+    if [ -f "$f" ]; then
+        [ "$(cat "$f")" -eq 1 ] || echo 1 | tee "$f" >/dev/null
+    fi
+done
+
+echo
+echo "Current governors:"
+find /sys/devices/system/cpu/ -type f -name scaling_governor | while read f; do
+    cpu=$(basename "$(dirname "$f")")    # cpuN or policyN
+    echo "  $cpu: $(<"$f")"
+done
+
+echo
+echo "Setting all governors to performance (if available)..."
+find /sys/devices/system/cpu/ -type f -name scaling_governor | while read f; do
+    avail="$(dirname "$f")/scaling_available_governors"
+    if [ -r "$avail" ] && ! grep -qw performance "$avail"; then
+        echo "  Skipping $(dirname "$f"): performance not in $(<"$avail")"
+        continue
+    fi
+    echo performance | tee "$f" >/dev/null
+done
+
+echo
+echo "Governors after change:"
+find /sys/devices/system/cpu/ -type f -name scaling_governor | while read f; do
+    cpu=$(basename "$(dirname "$f")")
+    echo "  $cpu: $(<"$f")"
+done
+

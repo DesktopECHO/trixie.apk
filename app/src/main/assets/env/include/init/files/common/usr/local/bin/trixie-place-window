@@ -1,0 +1,76 @@
+#!/bin/sh
+# Places a window as it opens. Run by a devilspie2 rule, in the background:
+# a program can change its size after its window appears, so this waits for
+# the window to settle and places it again until it stays.
+#
+#   trixie-place-window WINDOW-ID
+#       The smallest size the window allows, centred across the screen, with
+#       its top at the top of the screen as a maximized window's is
+#       (xfce4_about.lua).
+#   trixie-place-window --raised WINDOW-ID
+#       The window's own size, centred across the screen and high up: the
+#       room above it is 15% of the height the window leaves free (centred
+#       would be 50%), so a dialog sits clear of Android's keyboard
+#       (fit_dialogs.lua).
+raised=
+if [ "$1" = --raised ]; then
+	raised=1
+	shift
+fi
+win="$1"
+[ -n "${win}" ] || exit 1
+
+# left right top bottom of the window manager's frame
+frame() {
+	xprop -id "${win}" _NET_FRAME_EXTENTS | sed -n 's/^.*= //p' | sed 's/,/ /g'
+}
+
+# x y width height: the frame's top left, the window's own size
+target() {
+	set -- $(xprop -root _NET_WORKAREA | sed 's/^.*= //; s/,/ /g')
+	area_x=$1 area_y=$2 area_w=$3 area_h=$4
+	if [ -n "${raised}" ]; then
+		set -- $(geometry)
+		w=$3 h=$4
+	else
+		set -- $(xprop -id "${win}" WM_NORMAL_HINTS |
+			sed -n 's/.*minimum size: \([0-9]*\) by \([0-9]*\).*/\1 \2/p')
+		[ $# -eq 2 ] || return 1
+		w=$1 h=$2
+	fi
+	set -- $(frame)
+	left=${1:-0} right=${2:-0} top=${3:-0} bottom=${4:-0}
+	x=$(( area_x + (area_w - w - left - right) / 2 ))
+	if [ -n "${raised}" ]; then
+		y=$(( area_y + (area_h - h - top - bottom) * 15 / 100 ))
+	else
+		y=0
+	fi
+	echo "${x}" "${y}" "${w}" "${h}"
+}
+
+# the same, as the window is now
+geometry() {
+	own=$(xwininfo -id "${win}")
+	set -- $(frame)
+	echo $(( $(echo "${own}" | awk '/Absolute upper-left X:/ { print $NF }') - ${1:-0} )) \
+		$(( $(echo "${own}" | awk '/Absolute upper-left Y:/ { print $NF }') - ${3:-0} )) \
+		"$(echo "${own}" | awk '/^ *Width:/ { print $2 }')" \
+		"$(echo "${own}" | awk '/^ *Height:/ { print $2 }')"
+}
+
+sleep 0.5
+steady=0
+for _ in $(seq 20); do
+	want=$(target) || exit 0
+	if [ "$(geometry)" = "${want}" ]; then
+		steady=$(( steady + 1 ))
+		[ "${steady}" -ge 2 ] && exit 0
+	else
+		steady=0
+		set -- ${want}
+		[ -n "${raised}" ] || wmctrl -i -r "${win}" -b remove,maximized_vert,maximized_horz
+		wmctrl -i -r "${win}" -e "0,$1,$2,$3,$4"
+	fi
+	sleep 0.25
+done

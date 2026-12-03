@@ -1,0 +1,21 @@
+[Unit]
+Description=Journal Service
+# The journal, read with journalctl: what the services write to syslog
+# (/dev/log), what a program is piped into with systemd-cat, and the kernel's
+# messages. This unit takes the place of systemd's own, which waits for
+# sockets that only systemd as process 1 hands over: started by itself,
+# journald opens them in /run/systemd/journal.
+
+[Service]
+Type=notify
+ExecStartPre=/usr/local/sbin/trixie-journal-setup
+# Without the capability to read the kernel's audit messages: on Android
+# those are SELinux's, hundreds an hour, which would fill the journal.
+# It is taken from all three sets a new program gets its capabilities from:
+# KernelSU's root has it in the inheritable and ambient ones as well.
+ExecStart=/usr/bin/setpriv --ambient-caps -audit_read --inh-caps -audit_read --bounding-set -audit_read /usr/lib/systemd/systemd-journald
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

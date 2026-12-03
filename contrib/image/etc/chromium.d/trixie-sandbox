@@ -1,0 +1,11 @@
+# Chromium's pages run without its sandbox in the 32-bit (armhf) image. The
+# phones that need that image have kernels older than Linux 3.17, which have
+# no getrandom system call. The Rust code in Debian's Chromium 156 then reads
+# /dev/urandom for its random numbers, which a page's process cannot open
+# inside the sandbox ("failed to generate random data ... Operation not
+# permitted"), so the page's tab crashed. Chromium warns about --no-sandbox
+# at each start.
+if [ "$(dpkg --print-architecture)" = armhf ]; then
+	CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox"
+fi
+export CHROMIUM_FLAGS

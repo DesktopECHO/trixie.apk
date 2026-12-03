@@ -1,7 +1,21 @@
 Sources
 =======
 
-BusyBox: https://github.com/desktopecho/busybox
+`build-all.sh` builds every program and library the app carries for the
+Android side, from the sources below, into the places the app's build takes
+them from; the repository carries none of them:
+
+    contrib/build-all.sh /path/to/android-ndk-r28c /path/to/FreeRDP [work folder]
+
+It needs curl, git, make, a C compiler, perl, bzip2, xz, patch, cmake, meson,
+ninja, pkg-config, Python 3 and Go 1.24.3 or newer; FreeRDP is a git
+checkout at the tag contrib/freerdp/build.sh names.
+
+BusyBox: https://busybox.net (built by contrib/busybox/build.sh)
+
+curl: https://curl.se (built by contrib/curl/build.sh)
+
+FreeRDP: https://github.com/FreeRDP/FreeRDP (built by contrib/freerdp/build.sh)
 
 PRoot: https://github.com/desktopecho/PRoot
 
@@ -11,5 +25,12 @@ pkgdetails https://dev.openwrt.org/browser/packages/admin/debootstrap/files/pkgd
 
 QEMU: https://packages.debian.org/stretch/qemu-user-static
 
-mke2fs (e2fsprogs): http://packages.debian.org/wheezy/e2fsprogs
+mke2fs and e2fsck (e2fsprogs): https://e2fsprogs.sourceforge.net (built by contrib/e2fsprogs/build.sh)
 
+libtrixie-uname.so: Trixie.apk's own (built by contrib/uname/build.sh)
+libtrixie-statx.so: Trixie.apk's own (built by contrib/statx/build.sh)
+libtrixie-shm.so: Trixie.apk's own, in the image (built by contrib/shm/build.sh)
+
+initd: https://github.com/EdwardLab/initd (built by tools/initd/build.sh with tools/initd/initd-trixie.patch)
+
+virglrenderer and libepoxy: https://gitlab.freedesktop.org/virgl/virglrenderer, https://github.com/anholt/libepoxy (built by contrib/virglrenderer/build.sh, with Termux's patches)

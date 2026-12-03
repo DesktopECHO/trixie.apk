@@ -5,7 +5,7 @@ import android.content.Context;
 class SettingsStore extends ParamUtils {
 
     public static final String name = "settings_conf";
-    private static final String[] params = {"chroot_dir", "profile"};
+    private static final String[] params = {"chroot_dir", "profile", "desktop_autostart"};
 
     SettingsStore() {
         super(name, params);

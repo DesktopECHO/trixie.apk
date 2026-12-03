@@ -1,0 +1,1 @@
+Debian 13 with an Xfce desktop, servers and sound on a rooted Android device

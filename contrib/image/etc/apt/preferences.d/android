@@ -1,0 +1,15 @@
+Package: shairport-sync
+Pin: release a=now
+Pin-Priority: 1001
+
+Package: pavucontrol
+Pin: release a=now
+Pin-Priority: 1001
+
+Package: *
+Pin: release n=trixie-backports
+Pin-Priority: 500
+
+Package: libgcrypt20
+Pin: version /~droid$/
+Pin-Priority: 1001

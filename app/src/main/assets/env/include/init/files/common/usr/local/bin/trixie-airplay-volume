@@ -1,0 +1,21 @@
+#!/bin/sh
+# shairport-sync runs this whenever the AirPlay volume is set, with the volume
+# as the last argument (/etc/shairport-sync.conf, run_this_when_volume_is_set):
+# 0.0 is full volume, -30.0 the lowest, -144.0 mute.
+#
+# It keeps the volume as the one shairport-sync suggests to a sender after it
+# starts (default_airplay_volume, in a file /etc/shairport-sync.conf
+# includes). Without it every start of Trixie begins at -24.0 again.
+# /etc/trixie/boot makes the folder and the file.
+
+FILE=/var/lib/trixie/airplay/volume.conf
+
+for volume in "$@"; do :; done
+# A number from -30 to 0, written with a decimal point: the settings file
+# takes no whole number there. Mute is not a volume to come back to.
+value=$(printf '%s\n' "${volume}" | awk '/^-?[0-9]+(\.[0-9]+)?$/ && $1 >= -30 && $1 <= 0 { printf "%.2f", $1 }')
+[ -n "${value}" ] || exit 0
+
+umask 022
+{ printf 'default_airplay_volume = %s;\n' "${value}" > "${FILE}.new"; } 2>/dev/null && mv -f "${FILE}.new" "${FILE}"
+exit 0

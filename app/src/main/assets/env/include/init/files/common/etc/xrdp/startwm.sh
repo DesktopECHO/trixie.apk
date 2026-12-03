@@ -1,0 +1,87 @@
+#!/bin/sh
+# xrdp X session start script (c) 2015, 2017, 2021 mirabilos
+# published under The MirOS Licence
+
+# Rely on /etc/pam.d/xrdp-sesman using pam_env to load both
+# /etc/environment and /etc/default/locale to initialise the
+# locale and the user environment properly.
+
+if test -r /etc/profile; then
+        . /etc/profile
+fi
+
+if test -r ~/.profile; then
+        . ~/.profile
+fi
+
+# The services are kept from the kernel's out-of-memory killer (trixie-init
+# starts initd that way, and this session inherits it). A desktop program
+# that uses up the memory must be stopped before them, and before Android
+# itself, so the session and what it starts give that up again.
+echo 200 > /proc/$$/oom_score_adj 2>/dev/null
+
+# A session that did not end cleanly leaves xrdp's mount of the client's
+# drives behind, dead, and xrdp cannot mount them again over it.
+redirect="/run/user/$(id -u)/Redirect"
+[ -d "$redirect" ] || fusermount3 -u -z "$redirect" 2>/dev/null
+
+# Cleanup old AirPlay cover art:
+rm -f /tmp/shairport-sync/.cache/coverart/*.jpg
+# One devilspie2 per user: each copy would act on every new window.
+bash -c "sleep 5 ; [ -e /run/user/$(id -u)/Redirect ] && ln -sfn /run/user/$(id -u)/Redirect $HOME/Redirect ; pgrep -x -u $(id -u) devilspie2 >/dev/null || exec devilspie2" &
+
+# Scale the desktop to the screen, so that it looks the same on every phone
+# and on a computer's: its settings are made for 280 dpi, and trixie-scale
+# scales Xfce, the window theme and Qt to the screen trixie-scale-inputs
+# describes, the phone's (as /etc/trixie/boot finds it at every start) or,
+# for a session on another computer through RDP, a desktop's. It runs only
+# when that differs from what the settings were scaled for; trixie-screen-fit
+# runs it again when the session moves to another screen.
+if [ -x /usr/local/bin/trixie-scale ]; then
+        inputs="$(/usr/local/bin/trixie-scale-inputs)"
+        [ -z "$inputs" ] || [ "$inputs" = "$(cat "$HOME/.config/trixie/scale-inputs" 2>/dev/null)" ] ||
+                /usr/local/bin/trixie-scale $inputs
+        [ -r "$HOME/.config/trixie/qt.env" ] && . "$HOME/.config/trixie/qt.env"
+fi
+
+# Start xfce4:
+export GTK_OVERLAY_SCROLLING=0
+# GTK 3 and GTK 4 programs use the image's GTK theme, Trixie.apk
+# (/usr/share/themes/Trixie.apk, in adw-gtk3-dark's colours).
+export GTK_THEME=Trixie.apk
+export ADW_DISABLE_PORTAL=1
+export RUNLEVEL=3
+export PULSE_SERVER=127.0.0.1
+export QT_QPA_PLATFORMTHEME=qt6ct
+# Qt programs report the keyboard focus to the accessibility bus, as GTK ones
+# do, so trixie-text-focus can open Android's keyboard for them too.
+export QT_ACCESSIBILITY=1
+export QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1
+export DESKTOP_SESSION=xfce
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+export XDG_SESSION_TYPE=x11
+export XDG_SESSION_DESKTOP=xfce
+export XDG_STATE_HOME=$HOME/.local/state
+export XDG_SESSION_CLASS=user
+export XDG_MENU_PREFIX=xfce-
+export XDG_CURRENT_DESKTOP=XFCE
+export XDG_CONFIG_HOME=$HOME/.config
+export XDG_CACHE_HOME=$HOME/.cache
+export XDG_DATA_DIRS=$HOME/.local/share:/usr/local/share:/usr/share
+export XDG_DATA_HOME=$HOME/.local/share
+export MOZ_FORCE_DISABLE_E10S=1
+export MOZ_LAYERS_ALLOW_SOFTWARE_GL=1
+export LIBGL_DRI2_DISABLE=true
+export LIBGL_DRI3_DISABLE=true
+export LIBGL_ALWAYS_SOFTWARE=1
+# OpenGL through the device's GPU (virgl), on a device where Trixie.apk has
+# seen it work at this start. Anywhere else programs keep software rendering.
+# "touch /etc/novirgl" turns it off; "GALLIUM_DRIVER=llvmpipe PROGRAM" does
+# for one program.
+if [ -e /run/virgl/ok ] && [ -S /run/virgl/vtest.sock ] && [ ! -e /etc/novirgl ]; then
+        export GALLIUM_DRIVER=virpipe
+        export VTEST_SOCKET_NAME=/run/virgl/vtest.sock
+fi
+
+# Default config:
+exec /bin/sh /etc/X11/Xsession

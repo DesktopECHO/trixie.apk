@@ -1,0 +1,67 @@
+#!/bin/bash
+clear
+echo ; echo "CAUTION: The image configuration will be RESET!"
+read -p "Hit [Enter] to continue, [CTRL-C] to quit. "
+echo ; echo Preparing system image...
+PRI_USER=$(id -nu 1100 2>/dev/null)
+sed -i '/NOPASSWD/d' /etc/sudoers
+# Stop every enabled service, in the order initd stops them, when the
+# container is running. On a stopped container there is nothing to stop.
+if [ -S /run/initd.sock ]; then
+  systemd-services stop
+fi
+# Without the user there is nothing to remove, and "rm -rf /home/" with an
+# empty name would take the whole folder.
+if [ -n "$PRI_USER" ]; then
+  killall -u "$PRI_USER"
+  # killall only signals: deluser refuses a user with a process still
+  # running, so wait for them to end, and kill what is left after 5 s.
+  for i in $(seq 50); do
+    pgrep -u "$PRI_USER" >/dev/null || break
+    sleep 0.1
+  done
+  if pgrep -u "$PRI_USER" >/dev/null; then
+    pkill -KILL -u "$PRI_USER"
+    sleep 0.5
+  fi
+  deluser --remove-home "$PRI_USER"
+  rm -rf "/home/$PRI_USER"
+fi
+rm -rf /etc/pihole/pihole-FTL.db
+rm -rf /etc/ssl/private/ssl-cert-snakeoil.key
+rm -rf /etc/ssl/certs/ssl-cert-snakeoil.pem
+# The link c_rehash made to that certificate, named after its hash.
+find /etc/ssl/certs -maxdepth 1 -type l -lname '*ssl-cert-snakeoil.pem' -delete
+rm -rf /root/.bash_history
+# The logs go and their folders stay, with their owners: a package's own
+# folder (Samba's /var/log/samba) is not made again once it is gone, and
+# its service then cannot open its log.
+find /var/log -mindepth 1 ! -type d -delete
+rm -rf /var/log/journal/*
+rm -rf /var/tmp/*
+rm -rf /var/lib/dbus/machine-id
+rm -rf /etc/machine-id
+rm -rf /var/cache/apt/*
+rm -rf /var/lib/apt/*
+rm -rf /var/swap
+# OpenSSH's host keys: the first start on a device makes new ones.
+rm -rf /etc/ssh/ssh_host_*
+rm -f /etc/trixie/first-run-done
+rm -rf /var/lib/trixie/airplay
+rm -rf /var/lib/pulse/*
+rm -rf /etc/xrdp/*.pem
+# The X server's lock (.X10-lock) too: on another device the process
+# number in it can be a running one, and Xorg then takes display :10 as taken.
+rm -rf /tmp/* /tmp/.x* /tmp/.X*-lock /tmp/.ICE-unix/* /tmp/.X11-unix/* /tmp/.o*
+echo "127.0.0.1  localhost"                  >  /etc/hosts
+echo "::1        ip6-localhost ip6-loopback" >> /etc/hosts
+cd /root ; rm -rf .cache .pcsc* .ssh .vnc .rnd .pki .local .Xauthority .xsession* *.sh
+# PulseAudio's secret, made for each install, and what programs run as root
+# left of their session bus and GVfs.
+rm -rf .config/pulse/cookie .dbus .gvfs
+rm -rf /etc/unbound/*.key /etc/unbound/*.pem  /etc/pihole/tls*
+echo
+echo "The user is gone: Install or Configure in Trixie.apk makes it again,"
+echo "and a start on this device needs one of the two first."
+read -p "Turn off this instance and run image backup or hit [Enter] to exit"
+exit

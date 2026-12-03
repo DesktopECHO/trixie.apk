@@ -1,0 +1,12 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Log Out
+Comment=Log out of the desktop and end the session
+Exec=xfce4-session-logout
+Icon=trixie-logout
+StartupNotify=false
+Terminal=false
+Categories=System;X-XFCE;X-Xfce-Toplevel;
+Keywords=logout;exit;quit;shutdown;
+OnlyShowIn=XFCE;

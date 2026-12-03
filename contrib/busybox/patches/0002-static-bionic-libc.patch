@@ -1,0 +1,32 @@
+--- a/libbb/missing_syscalls.c	2026-11-26 23:40:05
++++ b/libbb/missing_syscalls.c	2026-11-26 23:40:05
+@@ -10,6 +10,8 @@
+ #if defined(ANDROID) || defined(__ANDROID__)
+ /*# include <linux/timex.h> - for struct timex, but may collide with <time.h> */
+ # include <sys/syscall.h>
++/* A static build has these from bionic's libc.a, which has them all. */
++# ifndef BB_STATIC_BIONIC
+ pid_t getsid(pid_t pid)
+ {
+ 	return syscall(__NR_getsid, pid);
+@@ -25,6 +27,7 @@
+ {
+ 	return syscall(__NR_adjtimex, buf);
+ }
++# endif
+ 
+ int pivot_root(const char *new_root, const char *put_old)
+ {
+--- a/include/platform.h	2026-11-26 23:40:05
++++ b/include/platform.h	2026-11-26 23:40:05
+@@ -551,7 +551,9 @@
+ #  undef HAVE_WAIT3
+ # endif
+ # undef HAVE_MEMPCPY
+-# undef HAVE_STRCHRNUL
++# ifndef BB_STATIC_BIONIC /* a static build has it from libc.a */
++#  undef HAVE_STRCHRNUL
++# endif
+ # undef HAVE_STRVERSCMP
+ # undef HAVE_UNLOCKED_LINE_OPS
+ # undef HAVE_NET_ETHERNET_H

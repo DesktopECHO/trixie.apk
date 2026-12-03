@@ -62,12 +62,25 @@ class ParamUtils {
         return value;
     }
 
+    /**
+     * The default of a parameter: the string resource named after it and the
+     * device's architecture (KEY_arm, KEY_arm_64) where there is one, else
+     * the one named after it, else empty.
+     *
+     * @param c   context
+     * @param key parameter
+     * @return its default
+     */
+    public static String defaultValue(Context c, String key) {
+        int resourceId = PrefStore.getResourceId(c, key + "_" + PrefStore.getArch(), "string");
+        if (resourceId <= 0) resourceId = PrefStore.getResourceId(c, key, "string");
+        return resourceId > 0 ? c.getString(resourceId) : "";
+    }
+
     public String get(Context c, String key) {
         SharedPreferences pref = c.getSharedPreferences(this.name, Context.MODE_PRIVATE);
-        int resourceId = PrefStore.getResourceId(c, key, "string");
         Map<String, ?> source = pref.getAll();
-        String defaultValue = "";
-        if (resourceId > 0) defaultValue = c.getString(resourceId);
+        String defaultValue = defaultValue(c, key);
         Object value = source.get(key);
         if (value == null) value = defaultValue;
         return fixOutputParam(c, key, value.toString());
@@ -78,9 +91,7 @@ class ParamUtils {
         Map<String, ?> source = pref.getAll();
         Map<String, String> target = new TreeMap<>();
         for (String key : this.params) {
-            int resourceId = PrefStore.getResourceId(c, key, "string");
-            String defaultValue = "";
-            if (resourceId > 0) defaultValue = c.getString(resourceId);
+            String defaultValue = defaultValue(c, key);
             Object value = source.get(key);
             if (value == null) value = defaultValue;
             target.put(key.toUpperCase(), fixOutputParam(c, key, value.toString()));

@@ -25,6 +25,7 @@ import com.desktopecho.trixie.R;
 import com.desktopecho.trixie.RemoveEnvTask;
 import com.desktopecho.trixie.UpdateEnvTask;
 import com.desktopecho.trixie.receiver.BootReceiver;
+import com.freerdp.freerdpcore.presentation.ApplicationSettingsActivity;
 
 public class SettingsFragment extends PreferenceFragmentCompat implements
         OnSharedPreferenceChangeListener, Preference.OnPreferenceClickListener {
@@ -71,6 +72,10 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
         Preference pref = findPreference(key);
         setSummary(pref, true);
         switch (key) {
+            case "theme":
+                // the desktop viewer follows it before Android 10
+                ApplicationSettingsActivity.applyNightMode(getContext());
+                break;
             case "is_telnet":
                 // start/stop telnetd
                 EnvUtils.execService(getContext(), "telnetd", null);

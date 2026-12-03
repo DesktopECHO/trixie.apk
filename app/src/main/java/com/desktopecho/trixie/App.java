@@ -5,6 +5,8 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.os.Build;
 
+import com.freerdp.freerdpcore.presentation.ApplicationSettingsActivity;
+
 public class App extends Application {
 
     public static final String SERVICE_CHANNEL_ID = "SERVICE_CHANNEL";
@@ -15,6 +17,9 @@ public class App extends Application {
 
         // Create notification channels for Oreo and newer
         createNotificationChannels();
+
+        // The desktop viewer's theme, light or dark
+        ApplicationSettingsActivity.applyNightMode(this);
     }
 
     private void createNotificationChannels() {

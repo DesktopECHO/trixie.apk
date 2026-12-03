@@ -1,0 +1,53 @@
+#!/bin/sh
+# trixie-scale-inputs: prints what this desktop session is to be scaled for,
+# as trixie-scale takes it: "KIND DENSITY WIDTH FONT-SCALE".
+#
+# - phone: the session is on the phone's own screen, through Trixie.apk's
+#   client: the density, short side and font size Android has, as
+#   /etc/trixie/boot writes them to /run/trixie.
+# - remote: the session is on another computer's screen, through an RDP
+#   client there. Its density and display scaling do not reach the session
+#   (xrdp passes neither), so it is scaled as a desktop at 96 dpi: 224 dpi
+#   by the image's measure, 0.8 of its sizes, with the session's short side
+#   for the width.
+#
+# Which one: the session's client is the one connected to xrdp now (port
+# 3389), the phone itself (127.0.0.1) or another computer. xrdp gives a
+# session to one client at a time, and a session can move from one client to
+# the other without a new login. While both are connected, as for a moment
+# when the session moves, the screen's size tells: the phone's client makes
+# it the phone's.
+#
+# Prints nothing when there is nothing to tell (no X screen, or no density
+# for the phone).
+
+REMOTE_DPI=224
+
+size=$(xrandr 2>/dev/null | sed -n 's/^Screen 0:.* current \([0-9]*\) x \([0-9]*\),.*/\1 \2/p')
+set -- ${size}
+[ $# -eq 2 ] || exit 0
+short=$1
+[ "$2" -lt "${short}" ] && short=$2
+
+phone_width=$(cat /run/trixie/width 2>/dev/null)
+here=0
+away=0
+for peer in $(ss -tnH state established '( sport = :3389 )' 2>/dev/null | awk '{ print $4 }'); do
+	case "${peer}" in
+	127.*|"[::1]:"*|"[::ffff:127."*) here=1 ;;
+	*) away=1 ;;
+	esac
+done
+kind=phone
+if [ "${away}" = 1 ] && { [ "${here}" = 0 ] || [ "${short}" != "${phone_width}" ]; }; then
+	kind=remote
+fi
+
+if [ "${kind}" = phone ]; then
+	density=$(cat /run/trixie/density 2>/dev/null)
+	[ -n "${density}" ] || exit 0
+	font=$(cat /run/trixie/font-scale 2>/dev/null)
+	echo "phone ${density} ${phone_width:-${short}} ${font:-1.0}"
+else
+	echo "remote ${REMOTE_DPI} ${short} 1.0"
+fi

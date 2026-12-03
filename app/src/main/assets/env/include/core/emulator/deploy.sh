@@ -15,15 +15,11 @@ do_configure()
 
 do_start()
 {
-    pkill -f /data/data/com.desktopecho.trixie/files/rdplocal
-    rm -f /data/local/tmp/rdplocal.lock
-    /data/data/com.desktopecho.trixie/files/rdplocal > /data/local/tmp/rdplocal.tmp &
     return 0
 }
 
 do_stop()
 {
-    pkill -f /data/data/com.desktopecho.trixie/files/rdplocal
     return 0
 }
 

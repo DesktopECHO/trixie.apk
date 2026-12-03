@@ -1,0 +1,6 @@
+# Chromium tells the desktop's accessibility bus which form field in a page
+# has the focus, so trixie-text-focus opens Android's keyboard when a text
+# field in a page is tapped and closes it when the focus leaves the field.
+# Only form fields are reported: all of a page would slow Chromium down.
+CHROMIUM_FLAGS="$CHROMIUM_FLAGS --force-renderer-accessibility=form-controls"
+export CHROMIUM_FLAGS

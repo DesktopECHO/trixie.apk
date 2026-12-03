@@ -9,19 +9,7 @@
         <item>Répertoire</item>
         <item>Partition</item>
         <item>RAM</item>
-        <item>Custom</item>
-    </string-array>
-    <string-array name="desktop_entries">
-        <item>XTerm</item>
-        <item>LXDE</item>
-        <item>Xfce</item>
-        <item>MATE</item>
-        <item>Autre</item>
-    </string-array>
-    <string-array name="fb_freeze_entries">
-        <item>Ne pas freezer</item>
-        <item>Pause</item>
-        <item>Stop</item>
+        <item>Personnalisé</item>
     </string-array>
 
 </resources>

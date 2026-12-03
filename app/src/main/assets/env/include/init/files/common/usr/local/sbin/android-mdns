@@ -1,0 +1,34 @@
+#!/bin/sh
+# Publishes the container's host name, NAME.local (the phone's model, which
+# /etc/trixie/boot sets), on mDNS for the phone's IPv4 address, and again when
+# the address or the name changes or avahi restarts.
+#
+# avahi-daemon publishes no addresses itself (publish-addresses=no in
+# /etc/avahi/avahi-daemon.conf). With each address it would publish the
+# address's reverse name too (83.0.73.10.in-addr.arpa), and Android 14 and
+# later claim those for a host of their own (Android_<id>.local) once an app
+# registers a network service, as Google Play services' Nearby does: avahi
+# took Android's answer for a name conflict and renamed itself, to
+# OnePlusN200-2, -3 or -4.local. avahi-publish -R publishes the address
+# without its reverse name. The services avahi publishes still point to NAME.
+#
+# One device of a name is assumed on the network: a phone is named after its
+# model.
+addr() { ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p'; }
+pid=""
+trap 'kill $pid 2>/dev/null; exit 0' TERM INT
+while :; do
+    ip=$(addr)
+    name="$(hostname).local"
+    if [ -z "$ip" ]; then sleep 10 & wait $!; continue; fi
+    avahi-publish -a -R "$name" "$ip" >/dev/null 2>&1 &
+    pid=$!
+    echo "Publishing $name for $ip."
+    while kill -0 "$pid" 2>/dev/null && [ "$(addr)" = "$ip" ] && [ "$(hostname).local" = "$name" ]; do
+        sleep 30 & wait $!
+    done
+    kill "$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null
+    # Not at once again: avahi may be restarting.
+    sleep 5 & wait $!
+done

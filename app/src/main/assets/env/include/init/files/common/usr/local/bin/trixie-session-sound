@@ -1,0 +1,89 @@
+#!/bin/sh
+# trixie-session-sound [--move]
+#
+# Run at the start of a Remote Desktop session (/etc/xdg/autostart/
+# pulseaudio-xrdp.desktop). It loads xrdp's PulseAudio modules, which give
+# the session the client's microphone ("xrdp-source") and its sound output
+# ("xrdp-sink"), and make both the defaults.
+#
+# Sound is played by Trixie.apk, from the output "android", with or without a
+# session (android-pulseaudio.service), so that output is made the default
+# again. Trixie.apk reads it as a stream on port 4711 that records
+# "android.monitor" (module-simple-protocol-tcp). PulseAudio moves that
+# stream to the microphone, which just became the default source. A stream
+# moved back is left asking for PulseAudio's shortest latency, 1 ms, which
+# keeps PulseAudio busy a thousand times a second, all the time: the module
+# is loaded again instead, with the arguments it had, and its new stream
+# records "android.monitor" at the module's own 30 ms. Trixie.apk connects
+# again within three seconds.
+#
+# The session's own sound follows the session's screen. While it is on the
+# phone (Trixie.apk's client), the user's programs play on "android", as
+# everything else; while it is on another computer through RDP
+# (trixie-scale-inputs says which), they play on "xrdp-sink", to that
+# computer. PulseAudio is one server for the services too, so its default
+# stays "android": AirPlay (shairport-sync) and other services keep playing
+# on the phone. This then stays running and puts each stream the user's
+# programs open on the session's output; "--move" moves the ones playing
+# now, which trixie-screen-fit runs when the session moves to another screen.
+
+export LC_ALL=C
+USER_NAME=$(id -un)
+
+# The output for the user's sound now.
+target() {
+	case "$(/usr/local/bin/trixie-scale-inputs)" in
+	remote\ *) pactl list short sinks | awk '$2 == "xrdp-sink" { found = 1 } END { exit !found }' &&
+		echo xrdp-sink && return ;;
+	esac
+	echo android
+}
+
+# The user's sink inputs (streams that play), or the one numbered $1.
+user_streams() {
+	pactl list sink-inputs | awk -v user="\"${USER_NAME}\"" -v only="$1" '
+		/^Sink Input #/ { id = substr($3, 2) }
+		/application\.process\.user = / && $3 == user && (only == "" || id == only) { print id }'
+}
+
+move_streams() { # [ONE]
+	sink=$(target)
+	for stream in $(user_streams "$1"); do
+		pactl move-sink-input "${stream}" "${sink}" 2>/dev/null
+	done
+}
+
+if [ "$1" = --move ]; then
+	move_streams
+	exit 0
+fi
+
+/usr/libexec/pulseaudio-module-xrdp/load_pa_modules.sh
+pactl set-default-sink android
+pactl list short modules | while read -r index name args
+do
+	if [ "${name}" = "module-simple-protocol-tcp" ]; then
+		pactl unload-module "${index}"
+		# shellcheck disable=SC2086 # the arguments are words without spaces
+		pactl load-module module-simple-protocol-tcp ${args}
+	fi
+done
+
+# Each new stream of the user's on the session's output, until the session
+# ends: PulseAudio is a system service and outlives it, its X server does
+# not (xprop returns when the X server goes).
+move_streams
+events="${XDG_RUNTIME_DIR:-/tmp}/trixie-session-sound.$$"
+rm -f "${events}"
+mkfifo "${events}" || exit 1
+pactl subscribe > "${events}" 2>/dev/null &
+subscriber=$!
+while read -r line; do
+	case "${line}" in
+	"Event 'new' on sink-input #"*) move_streams "${line##*#}" ;;
+	esac
+done < "${events}" &
+follower=$!
+xprop -root -spy _NET_SUPPORTING_WM_CHECK >/dev/null 2>&1
+kill "${subscriber}" "${follower}" 2>/dev/null
+rm -f "${events}"

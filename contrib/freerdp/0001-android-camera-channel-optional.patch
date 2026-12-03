@@ -1,0 +1,27 @@
+diff --git a/client/Android/cmake/ExternalDeps.cmake b/client/Android/cmake/ExternalDeps.cmake
+index 16081ae..2a92fc5 100644
+--- a/client/Android/cmake/ExternalDeps.cmake
++++ b/client/Android/cmake/ExternalDeps.cmake
+@@ -15,6 +15,9 @@ option(WITH_OPUS "Build Opus audio codec" ON)
+ option(WITH_PNG "Build libpng image support" ON)
+ option(WITH_WEBP "Build libwebp image support" ON)
+ option(WITH_JPEG "Build libjpeg-turbo image support" ON)
++# The camera channel needs the NDK's Camera2 library, which Android 7 (API 24)
++# brought.
++option(WITH_RDPECAM "Build camera redirection (Android 7 and newer)" ON)
+ 
+ set(ANDROID_CMAKE_ARGS
+     -DCMAKE_TOOLCHAIN_FILE:FILEPATH=${CMAKE_TOOLCHAIN_FILE}
+diff --git a/client/Android/cmake/ExternalFreeRDP.cmake b/client/Android/cmake/ExternalFreeRDP.cmake
+index 69a258e..0641741 100644
+--- a/client/Android/cmake/ExternalFreeRDP.cmake
++++ b/client/Android/cmake/ExternalFreeRDP.cmake
+@@ -41,7 +41,7 @@ set(FREERDP_EXTRA_CMAKE_ARGS
+     # Printer channel
+     -DCHANNEL_PRINTER_CLIENT:BOOL=ON
+     # Camera redirection (Android NDK Camera2 HAL)
+-    -DCHANNEL_RDPECAM_CLIENT:BOOL=ON
++    -DCHANNEL_RDPECAM_CLIENT:BOOL=${WITH_RDPECAM}
+     -DWITH_VERBOSE_WINPR_ASSERT:BOOL=OFF
+ )
+ 

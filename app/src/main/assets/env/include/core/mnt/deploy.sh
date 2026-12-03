@@ -8,8 +8,13 @@ do_configure()
     if [ "${METHOD}" = "proot" ]; then
         ln -sf /proc/mounts "${CHROOT_DIR}/etc/mtab"
     else
+        # The kernel's own list, as Debian has it, not a copy made now: a
+        # mount made later was missing from a copy, and fusermount3 refuses
+        # to unmount what /etc/mtab does not list, so xrdp could not remove
+        # its mount of the client's drives when a desktop session ended, and
+        # the next session could not mount them.
         rm -f "${CHROOT_DIR}/etc/mtab"
-        grep "${CHROOT_DIR}" /proc/mounts | sed "s|${CHROOT_DIR}/*|/|g" > "${CHROOT_DIR}/etc/mtab"
+        ln -s ../proc/self/mounts "${CHROOT_DIR}/etc/mtab"
     fi
     return 0
 }

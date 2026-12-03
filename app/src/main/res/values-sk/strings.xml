@@ -4,21 +4,37 @@
     <string name="menu_start">SPUSTIŤ</string>
     <string name="menu_stop">ZASTAVIŤ</string>
     <string name="menu_properties">Vlastnosti</string>
+    <string name="nav_profiles">Profily</string>
+    <string name="nav_repository">Repozitár</string>
+    <string name="nav_desktop">Pracovná plocha</string>
+    <string name="nav_settings">Nastavenia</string>
+    <string name="nav_about">O aplikácii</string>
+    <string name="nav_exit">Skončiť</string>
+    <string name="navigation_drawer_open">Otvoriť navigačný panel</string>
+    <string name="navigation_drawer_close">Zavrieť navigačný panel</string>
+    <string name="menu_install">Inštalácia</string>
+    <string name="menu_configure">Konfigurácia</string>
+    <string name="menu_export">Exportovať</string>
     <string name="menu_status">Stav</string>
     <string name="menu_clear">Vymazať</string>
     <string name="menu_add">Nový</string>
     <string name="menu_edit">Upraviť</string>
     <string name="menu_delete">Odstrániť</string>
+    <string name="menu_change_url">Zmeniť URL</string>
+    <string name="menu_refresh">Obnoviť</string>
+    <string name="menu_more">Ponuka</string>
+    <string name="loading_message">Načítavajú sa údaje...</string>
+    <string name="updating_env_message">Aktualizuje sa operačné prostredie...</string>
+    <string name="removing_env_message">Odstraňuje sa operačné prostredie...</string>
     <string name="notification_current_profile">Aktuálny profil</string>
     <string name="title_activity_about">O aplikácii</string>
     <string name="title_activity_settings">Nastavenia</string>
     <string name="title_activity_properties">Vlastnosti</string>
     <string name="title_activity_profiles">Profily</string>
     <string name="title_activity_mounts">Body pripojení</string>
-    <string name="confirm_start_title">Spustenie</string>
+    <string name="title_activity_repository">Repozitár</string>
     <string name="confirm_stop_title">Zastavenie</string>
-    <string name="confirm_start_message">Pripojiť systém GNU/Linux a spustiť služby?</string>
-    <string name="confirm_stop_message">Zastaviť služby a odpojiť systém GNU/Linux?</string>
+    <string name="confirm_stop_message">Zastaviť služby a odpojiť kontajner?</string>
     <string name="new_profile_title">Názov profilu</string>
     <string name="edit_profile_title">Názov profilu</string>
     <string name="import_profile_title">Importovanie profilu</string>
@@ -27,145 +43,238 @@
     <string name="toast_import_profile_error">Chyba pri importovaní profilu!</string>
     <string name="toast_export_profile_success">Profil bol úspešne exportovaný.</string>
     <string name="toast_export_profile_error">Chyba pri exportovaní profilu!</string>
+    <string name="toast_loading_error">Chyba pri načítavaní údajov!</string>
+    <string name="toast_updating_env_error">Chyba pri aktualizácii operačného prostredia!</string>
     <string name="confirm_profile_discard_title">Odstránenie profilu</string>
     <string name="confirm_profile_discard_message">Odstrániť vybratý profil?</string>
-    <string name="new_mount_title">Bod pripojenia</string>
-    <string name="edit_mount_title">Bod pripojenia</string>
-    <string name="confirm_mount_discard_title">Odstránenie bodu</string>
+    <string name="new_mount_title">Nový bod pripojenia</string>
+    <string name="edit_mount_title">Úprava bodu pripojenia</string>
+    <string name="confirm_mount_discard_title">Odstránenie bodu pripojenia</string>
     <string name="confirm_mount_discard_message">Odstrániť vybratý bod pripojenia zo zoznamu?</string>
+    <string name="repository_import_message">%1$s\n\nVeľkosť: %2$s MB</string>
+    <string name="repository_import_button">Importovať</string>
+    <string name="repository_purchase_button">Kúpiť</string>
+    <string name="repository_change_url_title">URL repozitára</string>
+    <string name="repository_default_description">Bez popisu.</string>
+    <string name="toast_device_unsupported">Toto zariadenie nie je podporované.</string>
+    <string name="message_no_scripts">Žiadne skripty na spracovanie.</string>
+    <string name="message_requires_root">Vyžadujú sa práva superpoužívateľa (root).</string>
+    <string name="write_permissions_disallow">Aplikácii nebol povolený zápis do vášho úložiska</string>
+
+    <!-- APPLICATION -->
     <string name="app_preferences">Aplikácia</string>
-    <string name="title_screenlock_preference">Obrazovka uzamknutia</string>
+    <!-- Lock screen -->
+    <string name="title_screenlock_preference">Nevypínať obrazovku</string>
     <string name="summary_screenlock_preference">Ponechá obrazovku aktívnu, pokiaľ bude aplikácia spustená</string>
+    <!-- Lock Wi-Fi -->
     <string name="title_wifilock_preference">Uzamknúť sieť Wi-Fi</string>
     <string name="summary_wifilock_preference">Ponechá sieť Wi-Fi aktívnu, pokiaľ bude aplikácia spustená</string>
+    <!-- Wake lock -->
+    <string name="title_wakelock_preference">Zabrániť uspaniu</string>
+    <string name="summary_wakelock_preference">Ponechá procesor spustený, aby pracoval aj pri vypnutej obrazovke</string>
+    <!-- Language -->
     <string name="title_language_preference">Jazyk</string>
     <string name="dialog_title_language_preference">Zvoľte jazyk</string>
+    <!-- Font size -->
     <string name="title_fontsize_preference">Veľkosť písma</string>
     <string name="dialog_title_fontsize_preference">Veľkosť písma</string>
+    <!-- Scroll size -->
     <string name="title_maxlines_preference">Veľkosť rolovania</string>
     <string name="dialog_title_maxlines_preference">Veľkosť rolovania</string>
+    <!-- Theme -->
     <string name="title_theme_preference">Téma</string>
     <string name="dialog_title_theme_preference">Zvoľte tému</string>
+    <!-- Timestamp -->
     <string name="title_timestamp_preference">Časová značka</string>
     <string name="summary_timestamp_preference">Zobrazí časovú značku</string>
-    <string name="title_appicon_preference">Zobraziť ikonu</string>
-    <string name="summary_appicon_preference">Zobrazí ikonu v lište upozornení</string>
+    <!-- Show icon -->
+    <!-- Stealth mode -->
+    <string name="title_stealth_preference">Skrytý režim</string>
+    <string name="summary_stealth_preference">Skryje ikonu aplikácie zo spúšťača</string>
+    <!-- Autostart -->
     <string name="title_autostart_preference">Automatické spustenie</string>
-    <string name="summary_autostart_preference">Automaticky spustí systém GNU/Linux po spustení Androidu</string>
+    <string name="summary_autostart_preference">Automaticky spustí kontajner po spustení Androidu</string>
+    <!-- Autostart delay -->
+    <string name="title_autostart_delay_preference">Oneskorenie automatického spustenia</string>
+    <string name="dialog_title_autostart_delay_preference">Oneskorenie (v sekundách)</string>
+    <!-- Network trigger -->
+    <string name="title_nettrack_preference">Sledovať zmeny siete</string>
+    <string name="summary_nettrack_preference">Sleduje zmeny siete a aktualizuje kontajner</string>
+    <!-- Power trigger -->
+    <string name="title_powertrack_preference">Sledovať zmeny napájania</string>
+    <string name="summary_powertrack_preference">Sleduje zmeny napájania a aktualizuje kontajner</string>
+
+    <!-- ENVIRONMENT -->
     <string name="env_preferences">Operačné prostredie</string>
-    <string name="title_installenv_preference">Aktualizácia prostredia</string>
+    <!-- ENV_DIR -->
+    <string name="title_env_dir_preference">Adresár ENV</string>
+    <string name="dialog_title_env_dir_preference">Adresár ENV</string>
+    <!-- PATH -->
+    <string name="title_path_preference">Premenná PATH</string>
+    <string name="dialog_title_path_preference">Premenná PATH</string>
+    <!-- SERVER_URL -->
+    <string name="title_server_url_preference">URL servera</string>
+    <string name="dialog_title_server_url_preference">URL servera</string>
+    <!-- Update ENV -->
+    <string name="title_installenv_preference">Aktualizácia ENV</string>
     <string name="summary_installenv_preference">Aktualizuje operačné prostredie</string>
     <string name="message_installenv_confirm_dialog">Aktualizovať operačné prostredie?</string>
-    <string name="title_removeenv_preference">Odstránenie prostredia</string>
+    <!-- Remove ENV -->
+    <string name="title_removeenv_preference">Odstránenie ENV</string>
     <string name="summary_removeenv_preference">Odstráni operačné prostredie</string>
     <string name="message_removeenv_confirm_dialog">Odstrániť operačné prostredie?</string>
+
+    <string name="services_preferences">Služby</string>
+    <!-- TELNET -->
+    <string name="title_is_telnet_preference">TELNET</string>
+    <string name="summary_is_telnet_preference">Povolí démona telnetd</string>
+    <string name="title_telnet_port_preference">Port</string>
+    <string name="dialog_title_telnet_port_preference">Port TELNET</string>
+    <string name="title_telnet_localhost_preference">Lokálny hostiteľ</string>
+    <string name="summary_telnet_localhost_preference">Povolí pripojenia iba z lokálneho hostiteľa (localhost)</string>
+    <!-- HTTP -->
+    <string name="title_is_http_preference">HTTP</string>
+    <string name="summary_is_http_preference">Povolí démona httpd</string>
+    <string name="title_http_port_preference">Port</string>
+    <string name="dialog_title_http_port_preference">Port HTTP</string>
+    <string name="title_http_conf_preference">Obmedzenie prístupu</string>
+    <string name="dialog_title_http_conf_preference">Obmedzenie prístupu</string>
+
+    <!-- DEBUG -->
     <string name="debug_preferences">Ladenie</string>
+    <string name="title_debug_mode_preference">Režim ladenia</string>
+    <string name="summary_debug_mode_preference">Zobrazí ladiace informácie</string>
+    <string name="title_trace_mode_preference">Režim stopovania</string>
+    <string name="summary_trace_mode_preference">Povolí režim stopovania</string>
     <string name="title_logger_preference">Zaznamenávanie</string>
     <string name="summary_logger_preference">Uloží záznamy do súboru</string>
     <string name="title_logfile_preference">Súbor záznamu</string>
     <string name="dialog_title_logfile_preference">Súbor záznamu</string>
-    <string name="title_suite_preference">Balík distribúcie</string>
-    <string name="dialog_title_suite_preference">Balík distribúcie</string>
+
+    <!-- INSTALL -->
+    <string name="title_install_dialog">Inštalácia</string>
+    <string name="message_install_dialog">Spustiť inštaláciu systému Debian 13 (Trixie)?</string>
+    <!-- CONFIGURE -->
+    <string name="title_configure_dialog">Konfigurácia</string>
+    <string name="message_configure_dialog">Spustiť konfiguráciu kontajnera?</string>
+    <!-- EXPORT -->
+    <string name="title_export_dialog">Exportovanie</string>
+
+    <!-- BOOTSTRAP -->
+    <string name="bootstrap_preferences">ZAVEDENIE</string>
+    <!-- DISTRIB -->
+    <string name="title_distrib_preference">Distribúcia</string>
+    <string name="dialog_title_distrib_preference">Distribúcia</string>
+    <!-- ARCH -->
+    <string name="title_arch_preference">Architektúra</string>
+    <string name="dialog_title_arch_preference">Architektúra</string>
+    <!-- SUITE -->
+    <string name="title_suite_preference">Vydanie distribúcie</string>
+    <string name="dialog_title_suite_preference">Vydanie distribúcie</string>
+    <!-- SOURCE_PATH -->
+    <string name="title_source_path_preference">Zdrojová cesta</string>
+    <string name="dialog_title_source_path_preference">Zdrojová cesta</string>
+    <!-- TARGET_TYPE -->
+    <string name="title_target_type_preference">Typ inštalácie</string>
+    <string name="dialog_title_target_type_preference">Typ inštalácie</string>
+    <!-- TARGET_PATH -->
+    <string name="title_target_path_preference">Cesta inštalácie</string>
+    <string name="dialog_title_target_path_preference">Cesta inštalácie</string>
+    <!-- DISK_SIZE -->
+    <string name="title_disk_size_preference">Veľkosť obrazu (v MB)</string>
+    <string name="dialog_title_disk_size_preference">Veľkosť obrazu disku (v MB)</string>
+    <string name="summary_disk_size_preference">Bude vypočítaná automaticky</string>
+    <!-- FS_TYPE -->
+    <string name="title_fs_type_preference">Systém súborov</string>
+    <string name="dialog_title_fs_type_preference">Systém súborov</string>
+    <!-- USER_NAME -->
+    <string name="title_user_name_preference">Meno používateľa</string>
+    <string name="dialog_title_user_name_preference">Meno používateľa</string>
+    <!-- USER_PASSWORD -->
+    <string name="title_user_password_preference">Heslo používateľa</string>
+    <string name="dialog_title_user_password_preference">Heslo používateľa</string>
+    <!-- PRIVILEGED_USERS -->
+    <string name="title_privileged_users_preference">Privilegovaní používatelia</string>
+    <string name="dialog_title_privileged_users_preference">Privilegovaní používatelia</string>
+    <!-- LOCALE -->
     <string name="title_locale_preference">Lokalizácia</string>
     <string name="dialog_title_locale_preference">Lokalizácia</string>
-    <string name="ssh_preferences">SSH</string>
-    <string name="vnc_preferences">VNC</string>
-    <string name="fb_preferences">Framebuffer</string>
-    <string name="help_text">\n<b>Pomocník</b><![CDATA[\n\nTáto aplikácia nainštaluje vybratú distribúciu systému GNU/Linux a spustí ju v kontajneri chroot.\n\nPostup:\n1. Získajte práva superužívateľa (root).\n2. Skontrolujte pripojenie na internet.\n3. Určte voľby inštalácie.\n4. Spustite inštaláciu (\"Vlastnosti => Inštalácia\").\n5. Počkajte, kým sa dokončí inštalácia.\n6. Ťuknite na tlačidlo \"SPUSTIŤ\" na spustenie kontajnera.\n7. Pripojte sa ku kontajneru pomocou CLI, SSH, VNC, alebo iným spôsobom.\n\nPre viac informácií si prezrite \"O aplikácii\".]]></string>
-    <string name="about_text">Táto aplikácia nainštaluje vybratú distribúciu systému GNU/Linux a spustí ju v kontajneri chroot.\n\nPre viac informácií si prezrite <a href="https://github.com/desktopecho/trixie">stránku projektu</a>, <a href="http://4pda.ru/forum/index.php?showtopic=378043">fórum</a> alebo <a href="https://desktopecho.github.io">stránku vývojára</a>.\n\n© 2012–2019 Anton Skshidlevsky, GPLv3</string>
-    <string name="nav_about">O aplikácii</string>
-    <string name="nav_exit">Skončiť</string>
-    <string name="nav_settings">Nastavenia</string>
-    <string name="message_configure_dialog">Spustiť opätovnú konfiguráciu systému GNU/Linux?</string>
-    <string name="message_install_dialog">Spustiť inštaláciu systému GNU/Linux?</string>
-    <string name="title_install_dialog">Inštalácia</string>
-    <string name="title_export_dialog">Exportovanie</string>
-    <string name="menu_configure">Konfigurácia</string>
-    <string name="title_configure_dialog">Konfigurácia</string>
-    <string name="menu_install">Inštalácia</string>
-    <string name="summary_debug_mode_preference">Zobrazí ladiace informácie</string>
-    <string name="summary_disk_size_preference">Bude vypočítaná automaticky</string>
-    <string name="summary_gui_properties_preference">Zmení nastavenia grafického podsystému</string>
-    <string name="title_x11_display_preference">Displej</string>
-    <string name="title_x11_host_preference">Adresa X servera</string>
-    <string name="title_x11_sdl_preference">XServer XSDL</string>
-    <string name="x11_preferences">X11</string>
-    <string name="title_vnc_args_preference">Voľby servera VNC</string>
-    <string name="title_vnc_depth_preference">Hĺbka (v bitoch)</string>
-    <string name="title_vnc_display_preference">Displej</string>
-    <string name="title_vnc_dpi_preference">DPI</string>
-    <string name="title_vnc_height_preference">Výška</string>
-    <string name="title_vnc_width_preference">Šírka</string>
-    <string name="title_user_name_preference">Meno používateľa</string>
-    <string name="title_trace_mode_preference">Režim stopovania</string>
-    <string name="title_user_password_preference">Heslo používateľa</string>
-    <string name="title_target_path_preference">Cesta inštalácie</string>
-    <string name="title_target_type_preference">Typ inštalácie</string>
-    <string name="title_debug_mode_preference">Režim ladenia</string>
-    <string name="title_desktop_preference">Pracovné prostredie</string>
-    <string name="title_disk_size_preference">Veľkosť obrazu (v MB)</string>
-    <string name="title_distrib_preference">Distribúcia</string>
-    <string name="title_fb_args_preference">Voľby X</string>
-    <string name="title_fb_dev_preference">Zobrazovacie zariadenie</string>
-    <string name="title_fb_display_preference">Displej</string>
-    <string name="title_fb_dpi_preference">DPI</string>
-    <string name="title_fb_freeze_preference">Zmraziť používateľské rozhranie Androidu</string>
-    <string name="title_fb_input_preference">Vstupné zariadenie</string>
-    <string name="title_fb_refresh_preference">Force refresh</string>
-    <string name="title_fs_type_preference">Systém súborov</string>
-    <string name="title_graphics_preference">Grafický podsystém</string>
-    <string name="title_gui_properties_preference">Nastavenia grafického rozhrania</string>
-    <string name="title_mounts_editor_preference">Body pripojení</string>
-    <string name="title_ssh_port_preference">Port</string>
-    <string name="title_ssh_properties_preference">Nastavenia SSH</string>
-    <string name="gui_preferences">Grafické používateľské rozhranie</string>
-    <string name="title_arch_preference">Architektúra</string>
+    <!-- DNS -->
     <string name="title_dns_preference">Server DNS</string>
-    <string name="title_source_path_preference">Zdrojová cesta</string>
-    <string name="summary_x11_sdl_preference">Automaticky otvorí XServer XSDL</string>
-    <string name="summary_trace_mode_preference">Povolí režim stopovania</string>
-    <string name="summary_ssh_properties_preference">Zmení nastavenia servera SSH</string>
-    <string name="summary_is_ssh_preference">Umožní spustenie servera SSH</string>
-    <string name="summary_mounts_editor_preference">Upraví zoznam bodov pripojení</string>
+    <string name="dialog_title_dns_preference">Adresa servera DNS</string>
     <string name="summary_dns_preference">Bude rozpoznaný automaticky</string>
-    <string name="summary_is_mounts_preference">Umožní pripojiť prostriedky systému Android</string>
-    <string name="dialog_title_x11_display_preference">X11: číslo displeja</string>
-    <string name="dialog_title_x11_host_preference">X11: adresa IP alebo názov hostiteľa</string>
-    <string name="dialog_title_user_name_preference">Meno používateľa</string>
-    <string name="dialog_title_user_password_preference">Heslo používateľa</string>
-    <string name="dialog_title_target_path_preference">Cesta inštalácie</string>
+    <!-- NET_TRIGGER -->
+    <string name="title_net_trigger_preference">Sieťový spúšťač</string>
+    <string name="dialog_title_net_trigger_preference">Cesta k skriptu spúšťača</string>
+    <!-- POWER_TRIGGER -->
+    <string name="title_power_trigger_preference">Spúšťač napájania</string>
+    <string name="dialog_title_power_trigger_preference">Cesta k skriptu spúšťača</string>
+
+    <!-- MOUNTS -->
+    <string name="mounts_preferences">BODY PRIPOJENÍ</string>
+    <string name="title_is_mounts_preference">Povoliť</string>
+    <string name="summary_is_mounts_preference">Umožní pripojiť priečinky systému Android v kontajneri</string>
+    <string name="title_mounts_editor_preference">Body pripojení</string>
+    <string name="summary_mounts_editor_preference">Upraví zoznam bodov pripojení</string>
+    <string name="hint_mounts_source">Zdroj</string>
+    <string name="hint_mounts_target">Cieľ (voliteľný)</string>
+
+    <!-- SSH -->
+    <string name="ssh_preferences">SSH</string>
+    <!-- Enable SSH -->
+    <string name="title_is_ssh_preference">Povoliť</string>
+    <string name="summary_is_ssh_preference">Umožní spustenie servera SSH</string>
+    <!-- SSH settings -->
+    <string name="title_ssh_properties_preference">Nastavenia SSH</string>
+    <string name="summary_ssh_properties_preference">Zmení nastavenia servera SSH</string>
+    <!-- SSH_PORT -->
+    <string name="title_ssh_port_preference">Port</string>
     <string name="dialog_title_ssh_port_preference">SSH: port</string>
-    <string name="dialog_title_fs_type_preference">Systém súborov</string>
-    <string name="dialog_title_graphics_preference">Grafický podsystém</string>
-    <string name="dialog_title_source_path_preference">Zdrojová cesta</string>
-    <string name="dialog_title_desktop_preference">Pracovné prostredie</string>
-    <string name="dialog_title_distrib_preference">Distribúcia</string>
-    <string name="dialog_title_dns_preference">Addresa servera DNS</string>
-    <string name="dialog_title_fb_args_preference">FB: voľby X</string>
-    <string name="dialog_title_fb_dev_preference">FB: cesta k zobrazovaciemu zariadeniu</string>
-    <string name="dialog_title_fb_freeze_preference">Zmrazenie používateľského rozhrania Androidu</string>
-    <string name="dialog_title_fb_display_preference">FB: číslo displeja</string>
-    <string name="dialog_title_fb_dpi_preference">FB: počet bodov na palec (DPI)</string>
-    <string name="dialog_title_fb_input_preference">FB: cesta k vstupnému zariadeniu</string>
-    <string name="dialog_title_disk_size_preference">Veľkosť obrazu disku (v MB)</string>
-    <string name="dialog_title_target_type_preference">Typ inštalácie</string>
-    <string name="dialog_title_env_dir_preference">Adresár ENV</string>
-    <string name="dialog_title_arch_preference">Architektúra</string>
-    <string name="services_preferences">Manažment</string>
-    <string name="dialog_title_vnc_args_preference">VNC: voľby programu vncserver</string>
-    <string name="dialog_title_vnc_depth_preference">VNC: hĺbka (v bitoch)</string>
-    <string name="dialog_title_vnc_display_preference">VNC: číslo displeja</string>
-    <string name="dialog_title_vnc_dpi_preference">VNC: počet bodov na palec (DPI)</string>
-    <string name="dialog_title_vnc_height_preference">VNC: výška obrazovky</string>
-    <string name="dialog_title_vnc_width_preference">VNC: šírka obrazovky</string>
-    <string name="summary_fb_refresh_preference">Force refresh framebuffer</string>
-    <string name="title_env_dir_preference">Adresár ENV</string>
-    <string name="menu_export">Exportovať</string>
-    <string name="nav_profiles">Profily</string>
-    <string name="summary_is_gui_preference">Umožní spustenie grafického prostredia</string>
-    <string name="summary_is_http_preference"></string>
-    <string name="summary_is_init_preference">Povolí vykonanie vlastných skriptov</string>
-    <string name="dialog_title_path_preference">PATH</string>
-    <string name="repository_purchase_button">Kúpiť</string>
+    <!-- SSH_OPTIONS -->
+    <string name="title_ssh_options_preference">Voľby SSH</string>
+    <string name="dialog_title_ssh_options_preference">SSH: voľby sshd</string>
+
+    <!-- PULSE -->
+    <string name="pulse_preferences">PulseAudio</string>
+    <!-- Enable audio output -->
+    <string name="title_is_pulse_preference">Povoliť</string>
+    <string name="summary_is_pulse_preference">Umožní použitie zvukového výstupu</string>
+    <!-- PulseAudio settings -->
+    <string name="title_pulse_properties_preference">Nastavenia zvuku</string>
+    <string name="summary_pulse_properties_preference">Zmení nastavenia zvukového výstupu</string>
+    <!-- PULSE_HOST -->
+    <string name="title_pulse_host_preference">Hostiteľ</string>
+    <string name="dialog_title_pulse_host_preference">PulseAudio: hostiteľ</string>
+    <!-- PULSE_PORT -->
+    <string name="title_pulse_port_preference">Port</string>
+    <string name="dialog_title_pulse_port_preference">PulseAudio: port</string>
+
+
+
+
+    <!-- HELP -->
+    <string name="help_text">
+\n Táto aplikácia nainštaluje Debian 13\n (Trixie) v kontajneri chroot.\n\n\n
+" Nasadenie novej inštancie:"\n\n
+"  1. Získajte práva superpoužívateľa"\n
+"     (root)."\n\n
+"  2. Overte pripojenie na internet."\n\n
+"  3. Spustite inštaláciu:"\n
+"     Vpravo hore ťuknite na ponuku (tri"\n
+"     zvislé bodky ⋮ ) a \"Inštalácia\"."\n\n
+"  4. Počkajte niekoľko minút, kým sa"\n
+"     inštalácia dokončí."\n\n
+" Pracovné prostredie sa spustí"\n
+" automaticky po dokončení inštalácie."\n\n\n
+" Otvorenie relácie pracovnej plochy"\n
+" alebo opätovné pripojenie k nej:"\n\n
+"  - Ťuknite na navigačný panel vľavo"\n
+"    hore (tri čiary ≡ ) a potom na"\n
+"    \"Pracovná plocha\""
+    </string>
+    <!-- ABOUT -->
+    <string name="about_text">Táto aplikácia nainštaluje Debian 13\nv kontajneri chroot.\n\nViac informácií nájdete na <a href="https://github.com/desktopecho/trixie.apk">stránke projektu</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>
+    <string name="service_notification_channel_name">Služby</string>
+    <string name="service_notification_channel_description">Kanál na zobrazovanie upozornení služieb</string>
 
 </resources>

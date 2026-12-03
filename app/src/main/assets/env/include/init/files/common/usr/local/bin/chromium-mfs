@@ -1,0 +1,4 @@
+#!/bin/sh
+# The menu's "Chromium (Mobile)": Chromium as big as the screen, telling sites
+# it is a phone (chromium-fs).
+exec /usr/local/bin/chromium-fs --mobile "$@"

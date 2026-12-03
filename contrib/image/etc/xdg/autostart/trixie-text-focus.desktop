@@ -1,0 +1,8 @@
+[Desktop Entry]
+Version=1.0
+Name=Text focus for the on-screen keyboard
+Comment=Tell Trixie.apk where text is typed, so it opens Android's keyboard
+Exec=/usr/local/bin/trixie-text-focus
+Terminal=false
+Type=Application
+NoDisplay=true

@@ -1,0 +1,28 @@
+/* Trixie: header bars (the title bar a program such as gedit draws itself)
+   as high as the panel. trixie-scale writes the file for the panel's size. */
+@import url("trixie-headerbar.css");
+
+tooltip { opacity: 0; }
+scrollbar slider { min-width: 24px; min-height: 24px; }
+
+/* Trixie: file dialogs fit a phone's screen. The search field of a dialog to
+   open or save a file asks for the width of 45 letters, hidden or not, which
+   made the dialog wider than the screen; at half the size it does not. */
+filechooser entry.search { font-size: 50%; }
+
+/* Trixie: the panel's buttons, as the window in front's in the window list
+   and the menu's while it is open, are marked by a square with slightly
+   rounded corners. The theme rounds them by 24 pixels, which on the panel's
+   square buttons made a circle. */
+.xfce4-panel.background button { border-radius: 6px; }
+
+/* Trixie: the Whisker menu's categories are icons without names, and the
+   list of them is no wider than its icons. GTK keeps the width of a scrollbar
+   beside the list even while the list fits and shows none: it is 20 pixels
+   wide there, not the 30 of a touch-size one, with 6 pixels on each side, so
+   that it does not touch the icons or the divider when it shows (in
+   landscape). The icons have more room above and below them than a button's
+   4 pixels. */
+.whiskermenu grid > scrolledwindow > scrollbar { padding: 0; margin: 0 6px; border: 0; }
+.whiskermenu grid > scrolledwindow > scrollbar slider { min-width: 20px; margin: 0; border: 0; }
+.whiskermenu .categories .category-button { padding-top: 10px; padding-bottom: 10px; }

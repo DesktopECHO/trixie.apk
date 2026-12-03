@@ -88,12 +88,7 @@ public class EnvUtils {
     private static void cleanDirectory(File path) {
         if (path == null) return;
         if (path.exists()) {
-            File[] list = path.listFiles();
-            if (list == null) return;
-            for (File f : list) {
-                if (f.isDirectory()) cleanDirectory(f);
-                f.delete();
-            }
+            clearDir(path);
             path.delete();
         }
     }
@@ -105,7 +100,8 @@ public class EnvUtils {
      */
     private static void setPermissions(File path, Boolean executable) {
         if (path == null) return;
-        if (path.exists()) {
+        // a link is left as it is, and not followed
+        if (path.exists() && !isSymlink(path)) {
             path.setReadable(true, false);
             if (path.isDirectory()) {
                 path.setExecutable(true, false);
@@ -121,37 +117,33 @@ public class EnvUtils {
     }
 
     /**
-     * Check root permissions
-     *
-     * @return true if success
-     */
-    private static boolean isRooted() {
-        try {
-            Process process = Runtime.getRuntime().exec("su");
-            try (DataOutputStream stdin = new DataOutputStream(process.getOutputStream());
-                 BufferedReader stdout = new BufferedReader(new InputStreamReader(process.getInputStream()))) {
-
-                stdin.writeBytes("ls /data\n");
-                stdin.writeBytes("exit\n");
-                stdin.flush();
-
-                return stdout.readLine() != null;
-            }
-        } catch (IOException e) {
-            return false;
-        }
-    }
-
-    /**
      * Update version file
      *
      * @param c context
      * @return true if success
      */
+    /**
+     * What the version file holds: the app's version and the moment this APK
+     * was installed. With the version alone, an APK rebuilt under the same
+     * version number kept the files of the one before it.
+     *
+     * @param c context
+     * @return version of the unpacked files
+     */
+    private static String envVersion(Context c) {
+        String version = PrefStore.getVersion();
+        try {
+            return version + "-" + c.getPackageManager()
+                    .getPackageInfo(c.getPackageName(), 0).lastUpdateTime;
+        } catch (Exception e) {
+            return version;
+        }
+    }
+
     private static boolean setVersion(Context c) {
         String f = PrefStore.getEnvDir(c) + "/version";
         try (BufferedWriter bw = new BufferedWriter(new FileWriter(f))) {
-            bw.write(PrefStore.getVersion());
+            bw.write(envVersion(c));
             return true;
         } catch (IOException e) {
             return false;
@@ -170,7 +162,7 @@ public class EnvUtils {
 
         try (BufferedReader br = new BufferedReader(new FileReader(f))) {
             String line = br.readLine();
-            return PrefStore.getVersion().equals(line);
+            return envVersion(c).equals(line);
         } catch (IOException e) {
             return false;
         }
@@ -185,15 +177,12 @@ public class EnvUtils {
      */
     public static boolean exec(final Context c, final String shell, final List<String> params) {
         if (params == null || params.size() == 0) {
-            Logger.log(c, "No scripts for processing.\n");
+            Logger.log(c, c.getString(R.string.message_no_scripts) + "\n");
             return false;
         }
 
-        if ("su".equals(shell) && !isRooted()) {
-            Logger.log(c, "Requires superuser privileges (root).\n");
-            return false;
-        }
-
+        // No separate look for root first: root managers show a message
+        // for each su, and su that cannot start says the same.
         try {
             ProcessBuilder pb = new ProcessBuilder(shell);
             pb.directory(new File(PrefStore.getEnvDir(c)));
@@ -227,7 +216,35 @@ public class EnvUtils {
 
             return process.waitFor() == 0;
         } catch (IOException | InterruptedException e) {
+            if ("su".equals(shell))
+                Logger.log(c, c.getString(R.string.message_requires_root) + "\n");
             return false;
+        }
+    }
+
+    /**
+     * Delete the files and links in a directory (not what links point to)
+     *
+     * @param dir directory
+     */
+    private static void clearDir(File dir) {
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            if (f.isDirectory() && !isSymlink(f)) clearDir(f);
+            //noinspection ResultOfMethodCallIgnored
+            f.delete();
+        }
+    }
+
+    // A link itself, not one in its path (/data/data is a link to
+    // /data/user/0): java.nio's isSymbolicLink needs Android 8.
+    private static boolean isSymlink(File f) {
+        try {
+            File inRealDir = new File(f.getParentFile().getCanonicalFile(), f.getName());
+            return !inRealDir.getCanonicalFile().equals(inRealDir.getAbsoluteFile());
+        } catch (IOException e) {
+            return true;
         }
     }
 
@@ -244,7 +261,10 @@ public class EnvUtils {
         // extract env assets
         if (!extractDir(c, PrefStore.getEnvDir(c), "env", "")) return false;
 
-        // extract bin assets
+        // extract bin assets, into an empty bin: it holds only what this
+        // version ships and the links "busybox --install" makes below, so a
+        // program or applet a version drops does not stay behind
+        clearDir(new File(PrefStore.getBinDir(c)));
         if (!extractDir(c, PrefStore.getBinDir(c), "bin/all", "")) return false;
         String arch = PrefStore.getArch();
         switch (arch) {
@@ -282,9 +302,23 @@ public class EnvUtils {
         File tmpDir = new File(PrefStore.getTmpDir(c));
         tmpDir.mkdirs();
 
-        // set executable env directory
-        File binDir = new File(PrefStore.getEnvDir(c));
-        setPermissions(binDir, true);
+        // set executable what was extracted, and the folders the scripts use;
+        // not the whole env directory, which holds the container's files (and
+        // their links to Android's own folders) when it is installed there
+        File envDir = new File(PrefStore.getEnvDir(c));
+        envDir.setReadable(true, false);
+        envDir.setExecutable(true, false);
+        try {
+            for (String name : c.getAssets().list("env")) {
+                setPermissions(new File(envDir, name), true);
+            }
+        } catch (IOException e) {
+            return false;
+        }
+        setPermissions(new File(PrefStore.getBinDir(c)), true);
+        setPermissions(new File(PrefStore.getWebDir(c)), true);
+        setPermissions(configDir, true);
+        setPermissions(tmpDir, true);
 
         // create .nomedia
         File noMedia = new File(PrefStore.getEnvDir(c) + "/.nomedia");
@@ -334,6 +368,17 @@ public class EnvUtils {
         try (BufferedWriter bw = new BufferedWriter(new FileWriter(scriptFile))) {
             bw.write("#!" + PrefStore.getShell(c) + "\n");
             bw.write("PATH=" + PrefStore.getPath(c) + ":$PATH\n");
+            // The container needs root. A shell that is not root (the one
+            // telnetd gives, for one) runs under Android's filter for apps,
+            // which ends a program that calls chroot with "Bad system call".
+            // So run again as root, with the same arguments.
+            bw.write("if [ \"$(id -u)\" != \"0\" ] && command -v su >/dev/null 2>&1; then\n");
+            bw.write("    cmd=\"'$0'\"\n");
+            bw.write("    for arg in \"$@\"; do\n");
+            bw.write("        cmd=\"$cmd '$(printf '%s' \"$arg\" | sed \"s/'/'\\\\\\\\''/g\")'\"\n");
+            bw.write("    done\n");
+            bw.write("    exec su -c \"$cmd\"\n");
+            bw.write("fi\n");
             bw.write("ENV_DIR=\"" + PrefStore.getEnvDir(c) + "\"\n");
             bw.write(". \"${ENV_DIR}/cli.sh\"\n");
             return true;
@@ -369,15 +414,39 @@ public class EnvUtils {
      */
     public static boolean cli(Context c, String cmd, String args) {
         List<String> params = new ArrayList<>();
+        cliParams(c, params, cmd, args, false);
+        return exec(c, "su", params);
+    }
+
+    /**
+     * Execute a trixie command and, when it succeeds, a second one, with one
+     * su (one root message)
+     */
+    public static boolean cli(Context c, String cmd, String args, String thenCmd, String thenArgs) {
+        List<String> params = new ArrayList<>();
+        cliParams(c, params, cmd, args, true);
+        cliParams(c, params, thenCmd, thenArgs, false);
+        return exec(c, "su", params);
+    }
+
+    private static void cliParams(Context c, List<String> params, String cmd, String args, boolean stopOnError) {
         String opts = "";
         if (PrefStore.isDebugMode(c)) opts += "-d ";
         if (PrefStore.isTraceMode(c)) opts += "-t ";
         if (args == null) args = "";
         else args = " " + args;
         params.add("printf '>>> " + cmd + "\n'");
-        params.add(PrefStore.getBinDir(c) + "/trixie " + opts + cmd + args);
+        // After ">>> start" or ">>> stop", blank lines push the last output
+        // up.
+        if ("start".equals(cmd) || "stop".equals(cmd)) {
+            String busybox = PrefStore.getBinDir(c) + "/busybox";
+            params.add(busybox + " yes ' ' | " + busybox + " sed 80q");
+        }
+        params.add(PrefStore.getBinDir(c) + "/trixie " + opts + cmd + args + "; rc=$?");
         params.add("printf '<<< " + cmd + "\n'");
-        return exec(c, "su", params);
+        // The command's result, not printf's, is the shell's
+        if (stopOnError) params.add("[ $rc -eq 0 ] || exit $rc");
+        else params.add("(exit $rc)");
     }
 
     /**
@@ -445,7 +514,9 @@ public class EnvUtils {
         switch (cmd) {
             case "restart":
             case "stop":
-                params.add("pkill -9 telnetd");
+                // Only when one runs, and without output: the line is run
+                // at every start of the app, and what it prints is shown.
+                params.add("pgrep -x telnetd >/dev/null 2>&1 && pkill -9 -x telnetd >/dev/null 2>&1");
                 if (cmd.equals("stop")) break;
             case "start":
                 if (!PrefStore.isTelnet(c)) break;
@@ -479,7 +550,9 @@ public class EnvUtils {
         switch (cmd) {
             case "restart":
             case "stop":
-                params.add("pkill -9 httpd");
+                // Only when one runs, and without output: the line is run
+                // at every start of the app, and what it prints is shown.
+                params.add("pgrep -x httpd >/dev/null 2>&1 && pkill -9 -x httpd >/dev/null 2>&1");
                 if (cmd.equals("stop")) break;
             case "start":
                 if (!PrefStore.isHttp(c)) break;

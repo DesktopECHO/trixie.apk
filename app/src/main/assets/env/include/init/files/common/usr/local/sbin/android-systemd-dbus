@@ -1,0 +1,408 @@
+#!/usr/bin/python3
+"""Answers, on the system bus, as systemd's manager (org.freedesktop.systemd1)
+would, what systemd-logind asks of it, so that logind opens sessions.
+
+initd runs the services, not systemd, and logind asks systemd to start a
+scope for each login, the user's runtime folder and the user's own service
+manager, and waits for each to be done; with nobody answering, every login
+logged "pam_systemd: Failed to create session". This tells logind each of
+them is done:
+
+  - A session's scope: a control group of its own,
+    /user.slice/user-UID.slice/session-N.scope in the cgroup2 tree, as
+    systemd makes it, with the session's first process moved into it; the
+    processes it starts follow. logind tells a process's session by that
+    group (sd_pid_get_session), so a logout releases its session, and
+    anything that asks which session a process is in gets an answer. The
+    group only groups: no limits are set. Nothing else of Android's control
+    groups is touched, and a process is never killed.
+  - user-runtime-dir@UID.service: /run/user/UID is made if it is missing,
+    owned by the user, but not mounted afresh: Trixie keeps things there.
+  - user@UID.service and other units: only marked active, then inactive
+    when logind stops or abandons them.
+  - Power and sleep targets (poweroff.target, suspend.target...): ignored,
+    so that nothing stops the phone through logind.
+
+Only root may change anything; anyone may read. A unit that was never
+started is "no such unit", which logind takes as not active. After a restart
+the scopes that still hold processes are taken back as running. Run by
+android-systemd-dbus.service, which tells initd it is ready once the name is
+taken.
+"""
+
+import os
+import pwd
+import socket
+import sys
+
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib  # noqa: E402
+
+NAME = "org.freedesktop.systemd1"
+BASE = "/org/freedesktop/systemd1"
+MANAGER = "org.freedesktop.systemd1.Manager"
+UNIT = "org.freedesktop.systemd1.Unit"
+PROPS = "org.freedesktop.DBus.Properties"
+NO_SUCH_UNIT = "org.freedesktop.systemd1.NoSuchUnit"
+CGROUP = "/sys/fs/cgroup"
+
+IGNORED = {
+    "poweroff.target", "reboot.target", "halt.target", "kexec.target",
+    "soft-reboot.target", "suspend.target", "hibernate.target",
+    "hybrid-sleep.target", "suspend-then-hibernate.target", "sleep.target",
+}
+# What a caller other than root may ask.
+READING = {"GetUnit", "Get", "GetAll", "Subscribe", "Unsubscribe",
+           "GetUnitByPID", "GetUnitByPIDFD", "GetUnitByInvocationID",
+           "GetUnitByControlGroup"}
+
+units = {}    # name -> "active" | "inactive"
+groups = {}   # scope name -> its folder in the cgroup2 tree
+jobs = [0]
+
+
+def log(text):
+    print(text, file=sys.stderr, flush=True)
+
+
+def unit_path(name):
+    # sd_bus_path_encode: letters and digits stay, anything else is _xx.
+    return BASE + "/unit/" + "".join(
+        c if c.isascii() and c.isalnum() else "_%02x" % ord(c) for c in name)
+
+
+def unit_name(path):
+    encoded = path[len(BASE + "/unit/"):]
+    out, i = [], 0
+    while i < len(encoded):
+        if encoded[i] == "_" and i + 2 < len(encoded):
+            out.append(chr(int(encoded[i + 1:i + 3], 16)))
+            i += 3
+        else:
+            out.append(encoded[i])
+            i += 1
+    return "".join(out)
+
+
+def runtime_dir(name):
+    # user-runtime-dir@1100.service -> /run/user/1100, the user's own.
+    uid = int(name.split("@", 1)[1].split(".", 1)[0])
+    path = "/run/user/%d" % uid
+    if not os.path.isdir(path):
+        os.makedirs(path, mode=0o700, exist_ok=True)
+        os.chown(path, uid, pwd.getpwuid(uid).pw_gid)
+        log("made %s" % path)
+
+
+def slice_folder(name):
+    # user-1100.slice -> user.slice/user-1100.slice, as systemd nests slices.
+    if not name or name == "-.slice":
+        return ""
+    parts = name[:-len(".slice")].split("-")
+    return "/".join("-".join(parts[:i + 1]) + ".slice" for i in range(len(parts)))
+
+
+def pid_of_pidfd(fd):
+    with open("/proc/self/fdinfo/%d" % fd) as info:
+        for line in info:
+            if line.startswith("Pid:"):
+                return int(line.split()[1])
+    return 0
+
+
+def make_scope(msg, name, properties):
+    """Makes the scope's control group and moves its processes into it."""
+    if not os.path.exists(os.path.join(CGROUP, "cgroup.procs")):
+        return
+    slice_name, pids = "", []
+    fds = msg.get_unix_fd_list()
+    for key, value in properties:
+        if key == "Slice":
+            slice_name = value
+        elif key == "PIDs":
+            pids.extend(value)
+        elif key == "PIDFDs" and fds is not None:
+            for index in value:
+                fd = fds.get(index)
+                try:
+                    pids.append(pid_of_pidfd(fd))
+                finally:
+                    os.close(fd)
+    folder = os.path.join(CGROUP, slice_folder(slice_name), name)
+    try:
+        os.makedirs(folder, exist_ok=True)
+        for pid in pids:
+            if pid > 0:
+                with open(os.path.join(folder, "cgroup.procs"), "w") as procs:
+                    procs.write("%d\n" % pid)
+        groups[name] = folder
+    except OSError as exc:
+        log("%s: %s" % (folder, exc))
+
+
+def recover():
+    """Takes back, after a restart, the scopes that still hold processes and
+    their users' units, so that logind does not take the sessions as over."""
+    top = os.path.join(CGROUP, "user.slice")
+    if not os.path.isdir(top):
+        return
+    for user in os.listdir(top):
+        if not (user.startswith("user-") and user.endswith(".slice")):
+            continue
+        uid = user[len("user-"):-len(".slice")]
+        for scope in os.listdir(os.path.join(top, user)):
+            folder = os.path.join(top, user, scope)
+            if not scope.endswith(".scope") or not os.path.isdir(folder):
+                continue
+            with open(os.path.join(folder, "cgroup.procs")) as procs:
+                if not procs.read().strip():
+                    groups[scope] = folder
+                    continue
+            units[scope] = "active"
+            groups[scope] = folder
+            units["user-runtime-dir@%s.service" % uid] = "active"
+            units["user@%s.service" % uid] = "active"
+            log("took back %s" % scope)
+
+
+def remove_empty_groups():
+    """Removes the groups of scopes that are over once their processes are
+    gone, as systemd does; the slices above them stay."""
+    for name, folder in list(groups.items()):
+        if units.get(name) == "active":
+            continue
+        try:
+            os.rmdir(folder)
+            del groups[name]
+        except FileNotFoundError:
+            del groups[name]
+        except OSError:
+            pass
+    return True
+
+
+def set_state(conn, name, state):
+    if units.get(name) == state:
+        return
+    units[name] = state
+    sub = "running" if state == "active" else "dead"
+    conn.emit_signal(None, unit_path(name), PROPS, "PropertiesChanged",
+                     GLib.Variant("(sa{sv}as)", (UNIT, {
+                         "ActiveState": GLib.Variant("s", state),
+                         "SubState": GLib.Variant("s", sub)}, [])))
+    if state == "inactive":
+        conn.emit_signal(None, BASE, MANAGER, "UnitRemoved",
+                         GLib.Variant("(so)", (name, unit_path(name))))
+        remove_empty_groups()
+
+
+def job(conn, msg, name, state):
+    """Replies with a new job, which is done at once, after the unit took
+    STATE (None: left as it is)."""
+    jobs[0] += 1
+    number = jobs[0]
+    path = "%s/job/%d" % (BASE, number)
+    reply(conn, msg, GLib.Variant("(o)", (path,)))
+    conn.emit_signal(None, BASE, MANAGER, "JobNew",
+                     GLib.Variant("(uos)", (number, path, name)))
+    if state:
+        set_state(conn, name, state)
+    conn.emit_signal(None, BASE, MANAGER, "JobRemoved",
+                     GLib.Variant("(uoss)", (number, path, name, "done")))
+
+
+def wants_reply(msg):
+    # logind's Subscribe, for one, asks for no answer, and D-Bus refuses one.
+    return not msg.get_flags() & Gio.DBusMessageFlags.NO_REPLY_EXPECTED
+
+
+def reply(conn, msg, body=None):
+    if not wants_reply(msg):
+        return
+    answer = Gio.DBusMessage.new_method_reply(msg)
+    if body is not None:
+        answer.set_body(body)
+    conn.send_message(answer, Gio.DBusSendMessageFlags.NONE)
+
+
+def error(conn, msg, name, text):
+    if not wants_reply(msg):
+        return
+    conn.send_message(Gio.DBusMessage.new_method_error_literal(msg, name, text),
+                      Gio.DBusSendMessageFlags.NONE)
+
+
+def unit_props(name):
+    state = units.get(name)
+    props = {
+        "Id": GLib.Variant("s", name),
+        "Names": GLib.Variant("as", [name]),
+        "LoadState": GLib.Variant("s", "loaded"),
+        "ActiveState": GLib.Variant("s", state),
+        "SubState": GLib.Variant("s", "running" if state == "active" else "dead"),
+        "Job": GLib.Variant("(uo)", (0, "/")),
+    }
+    if name in groups:
+        props["ControlGroup"] = GLib.Variant("s", groups[name][len(CGROUP):])
+    return props
+
+
+def manager_props():
+    return {
+        "Version": GLib.Variant("s", "android-systemd-dbus"),
+        "SystemState": GLib.Variant("s", "running"),
+    }
+
+
+def handle_manager(conn, msg, member, args):
+    if member in ("StartUnit", "StartTransientUnit"):
+        name = args[0]
+        if name in IGNORED:
+            log("ignored: start %s" % name)
+            job(conn, msg, name, None)
+            return True
+        if name.startswith("user-runtime-dir@"):
+            runtime_dir(name)
+        if member == "StartTransientUnit" and name.endswith(".scope"):
+            make_scope(msg, name, args[2])
+        job(conn, msg, name, "active")
+    elif member == "StopUnit":
+        job(conn, msg, args[0], "inactive" if args[0] in units else None)
+    elif member in ("RestartUnit", "TryRestartUnit", "ReloadUnit",
+                    "ReloadOrRestartUnit", "ReloadOrTryRestartUnit"):
+        job(conn, msg, args[0], None)
+    elif member == "KillUnit":
+        log("not killed: %s, signal %d" % (args[0], args[2]))
+        reply(conn, msg)
+    elif member == "AbandonScope":
+        set_state(conn, args[0], "inactive")
+        reply(conn, msg)
+    elif member in ("GetUnit", "LoadUnit"):
+        if member == "LoadUnit" and args[0] not in units:
+            units[args[0]] = "inactive"
+        if args[0] in units:
+            reply(conn, msg, GLib.Variant("(o)", (unit_path(args[0]),)))
+        else:
+            error(conn, msg, NO_SUCH_UNIT, "Unit %s not loaded." % args[0])
+    elif member in ("GetUnitByPID", "GetUnitByPIDFD", "GetUnitByInvocationID",
+                    "GetUnitByControlGroup"):
+        error(conn, msg, "org.freedesktop.systemd1.NoUnitForPID",
+              "No unit: initd runs the services")
+    elif member in ("Subscribe", "Unsubscribe", "Reload", "ResetFailed",
+                    "ResetFailedUnit"):
+        reply(conn, msg)
+    else:
+        return False
+    return True
+
+
+def handle_properties(conn, msg, member, args, props):
+    if member == "Get":
+        if args[1] in props:
+            reply(conn, msg, GLib.Variant("(v)", (props[args[1]],)))
+        else:
+            error(conn, msg, "org.freedesktop.DBus.Error.UnknownProperty",
+                  "No property %s" % args[1])
+    elif member == "GetAll":
+        reply(conn, msg, GLib.Variant("(a{sv})", (props,)))
+    else:
+        error(conn, msg, "org.freedesktop.DBus.Error.PropertyReadOnly",
+              "Read-only")
+
+
+def caller_uid(conn, sender):
+    return conn.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                          "org.freedesktop.DBus", "GetConnectionUnixUser",
+                          GLib.Variant("(s)", (sender,)), GLib.VariantType("(u)"),
+                          Gio.DBusCallFlags.NONE, -1, None).unpack()[0]
+
+
+def handle(conn, msg):
+    path, iface, member = msg.get_path() or "", msg.get_interface(), msg.get_member()
+    body = msg.get_body()
+    args = body.unpack() if body is not None else ()
+    try:
+        if iface == "org.freedesktop.DBus.Introspectable":
+            reply(conn, msg, GLib.Variant("(s)", ("<node/>",)))
+        elif member not in READING and caller_uid(conn, msg.get_sender()) != 0:
+            error(conn, msg, "org.freedesktop.DBus.Error.AccessDenied",
+                  "Only root may change units here")
+        elif path == BASE and iface == PROPS:
+            handle_properties(conn, msg, member, args,
+                              manager_props() if args[0] == MANAGER else {})
+        elif path == BASE and iface in (MANAGER, None):
+            if not handle_manager(conn, msg, member, args):
+                error(conn, msg, "org.freedesktop.DBus.Error.UnknownMethod",
+                      "%s is not answered by android-systemd-dbus" % member)
+        elif path.startswith(BASE + "/unit/"):
+            name = unit_name(path)
+            if name not in units:
+                error(conn, msg, NO_SUCH_UNIT, "Unit %s not loaded." % name)
+            elif iface == PROPS:
+                handle_properties(conn, msg, member, args,
+                                  unit_props(name) if args[0] == UNIT else {})
+            elif member == "Abandon":
+                set_state(conn, name, "inactive")
+                reply(conn, msg)
+            elif member == "Stop":
+                job(conn, msg, name, "inactive")
+            elif member == "Kill":
+                log("not killed: %s" % name)
+                reply(conn, msg)
+            else:
+                reply(conn, msg)
+        elif path.startswith(BASE + "/job/"):
+            error(conn, msg, "org.freedesktop.systemd1.NoSuchJob", "Job is done")
+        else:
+            error(conn, msg, "org.freedesktop.DBus.Error.UnknownObject",
+                  "No object %s" % path)
+    except Exception as exc:  # an answer, whatever went wrong
+        log("%s %s: %s" % (path, member, exc))
+        error(conn, msg, "org.freedesktop.DBus.Error.Failed", str(exc))
+    return False
+
+
+def on_message(conn, msg, incoming, own):
+    # In GDBus's own thread: the call is handed to the main loop, in order,
+    # where asking the bus who the caller is cannot block GDBus.
+    if (incoming and msg.get_message_type() == Gio.DBusMessageType.METHOD_CALL
+            and msg.get_destination() in (NAME, own)
+            and msg.get_interface() != "org.freedesktop.DBus.Peer"):
+        GLib.idle_add(handle, conn, msg)
+        return None
+    return msg
+
+
+def notify_ready():
+    address = os.environ.get("NOTIFY_SOCKET")
+    if not address:
+        return
+    if address.startswith("@"):
+        address = "\0" + address[1:]
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+        sock.sendto(b"READY=1", address)
+
+
+def main():
+    conn = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    conn.add_filter(on_message, conn.get_unique_name())
+    result = conn.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                            "org.freedesktop.DBus", "RequestName",
+                            GLib.Variant("(su)", (NAME, 4)),  # do not queue
+                            GLib.VariantType("(u)"),
+                            Gio.DBusCallFlags.NONE, -1, None).unpack()[0]
+    if result != 1:
+        log("%s is taken already" % NAME)
+        sys.exit(1)
+    recover()
+    remove_empty_groups()
+    GLib.timeout_add_seconds(60, remove_empty_groups)
+    notify_ready()
+    log("answering as %s" % NAME)
+    GLib.MainLoop().run()
+
+
+if __name__ == "__main__":
+    main()

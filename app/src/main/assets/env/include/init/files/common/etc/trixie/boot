@@ -1,0 +1,186 @@
+#! /bin/sh
+### BEGIN INIT INFO
+# Provides:          trixie-boot
+# Required-Start:
+# Required-Stop:
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 6
+# Short-Description: Android Init
+### END INIT INFO
+
+PATH=/usr/sbin:/usr/bin
+
+. /lib/init/vars.sh
+. /lib/lsb/init-functions
+
+do_start() {
+        echo '_______________________________________________' ; echo " "
+        PRI_USER=$(id -nu 1100)
+        pkill -u $PRI_USER
+        pkill -f "while true; do tail -n1 /tmp/shairport-sync.log" ; pkill -f "/bin/sh -c while true; do pgrep -x pulseaudio" ; pkill -f /usr/local/sbin/aid_inet_sync ; pkill -f /usr/bin/shairport-sync
+        pkill xrdp ; pkill nqptp ; pkill cron ; pkill unbound ; pkill dbus-daemon ; pkill pihole-FTL ; pkill pulseaudio ; pkill avahi-daemon ; rm -f /run/avahi-daemon/pid ; rm -f /home/$PRI_USER/.x*
+        /usr/local/sbin/aid_inet_sync >/dev/null 2>&1 &
+        /usr/local/bin/neofetch --disable title | sed -r 's/\x1b\[[^@-~]*[@-~]//g'  > /tmp/neo
+        # Without the blank lines neofetch ends with (where its colour blocks
+        # were).
+        cat /tmp/neo | sed -e 's/^/  /' | grep -v Shell | grep -v Terminal | awk '{ line[NR] = $0 } /[^[:space:]]/ { last = NR } END { for (i = 1; i <= last; i++) print line[i] }'
+        echo '_______________________________________________' ; echo " "
+        # /tmp starts empty, but for PHP's opcache file cache, which
+        # NextcloudPi makes once (opcache.file_cache=/tmp/.opcache):
+        # php-fpm does not start without it.
+        find /tmp -mindepth 1 -maxdepth 1 ! -name .opcache -exec rm -rf {} + ; rm -f /run/crond.reboot ; mkdir /tmp/.ICE-unix ; chmod 1777 /tmp/.ICE-unix
+	chgrp aid_inet /dev/fuse ;  chmod g+rwx /dev/fuse
+	while [ -z "$IP" ]; do IP=$(python3 -c "import socket; s=socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(('8.8.8.8', 80)); print(s.getsockname()[0]); s.close()"); [ -n "$IP" ] || sleep 2; done
+	# /usr/local/sbin/anpower > /dev/null 2>&1
+	/usr/local/bin/sntp -S -M 128 216.128.178.20 142.4.192.253 66.59.198.178 >> /var/log/timesync.log 2>&1 &
+        # Album covers: shairport-sync (a service, with its own user) writes
+        # them here, and the desktop user's coverart shows and deletes them.
+        mkdir -p /tmp/shairport-sync/.cache/coverart ; chmod -R 777 /tmp/shairport-sync
+        # The AirPlay volume last set, which shairport-sync starts with
+        # (/usr/local/bin/trixie-airplay-volume writes it, as shairport-sync's
+        # user). /etc/shairport-sync.conf includes the file, so it has to be
+        # there and hold a setting.
+        mkdir -p /var/lib/trixie/airplay
+        grep -q '^default_airplay_volume = -\{0,1\}[0-9][0-9.]*;$' /var/lib/trixie/airplay/volume.conf 2>/dev/null || echo 'default_airplay_volume = -24.0;' > /var/lib/trixie/airplay/volume.conf
+        chown -R shairport-sync /var/lib/trixie/airplay
+        chmod 755 /var/lib/trixie /var/lib/trixie/airplay ; chmod 644 /var/lib/trixie/airplay/volume.conf
+        rm -f /usr/sbin/halt /usr/sbin/poweroff /usr/sbin/shutdown /usr/sbin/telinit
+        rm -f /usr/sbin/reboot ; echo  "unchroot am start -a android.intent.action.REBOOT" > /usr/sbin/reboot ; chmod +x /usr/sbin/reboot
+
+	# Derive hostname from device name (or set to your preference)
+	hostname=$(unchroot getprop ro.product.device); [ -z "$hostname" ] && hostname="Trixie"
+	hstnm=$(echo $hostname | sed -e 's/ /-/g' |  sed -e 's/_/-/g'| sed -e 's/--//g') ; echo $hstnm > /proc/sys/kernel/hostname ; echo $hstnm > /etc/hostname
+
+        # The device's address can change from one start to the next, so the
+        # line that gives the hostname its address is written on every start.
+        hosts=$(grep -v "^[0-9.]*[[:space:]][[:space:]]*$hstnm\$" /etc/hosts)
+        printf '%s\n%s\n' "$hosts" "$IP $hstnm" > /etc/hosts
+
+        # The first start of an image: the mark is written when the set-up
+        # below is through, and "sysprep" takes it away again. (It used to
+        # be a missing SSH host key, which a package upgrade can make.)
+        if [ ! -f /etc/trixie/first-run-done ]; then
+          unchroot sh -c '[ "$(getprop ro.build.version.sdk)" -ge 31 ] && echo "Disabling phantom process killer ..." && /system/bin/device_config set_sync_disabled_for_tests persistent && /system/bin/device_config put activity_manager max_phantom_processes 2147483647 && settings put global settings_enable_monitor_phantom_procs false'
+          usermod -a -G aid_net_bt,aid_net_bt_admin,aid_inet,aid_net_raw,aid_net_admin root
+          dbus-uuidgen --ensure
+          export DEBIAN_FRONTEND=noninteractive
+          # OpenSSH's host keys, which sysprep takes away: each device
+          # makes its own.
+          ssh-keygen -A > /dev/null 2>&1
+          dpkg-reconfigure unbound > /dev/null 2>&1
+          service unbound stop > /dev/null 2>&1
+	  make-ssl-cert generate-default-snakeoil --force-overwrite
+	  cp /etc/ssl/private/ssl-cert-snakeoil.key /etc/xrdp/key.pem
+	  cp /etc/ssl/certs/ssl-cert-snakeoil.pem /etc/xrdp/cert.pem
+	  chown root:xrdp /etc/xrdp/key.pem
+	  chmod 440 /etc/xrdp/key.pem
+
+          PASSWORD="$(xkcdpass -C first -n 2 -d-)"
+          printf "$PRI_USER:%s\n" "$PASSWORD" | chpasswd  >>/tmp/p4a.log 2>&1
+          /usr/local/bin/pihole setpassword "$PASSWORD" >>/tmp/p4a.log 2>&1
+          echo "$PASSWORD" > /var/tmp/p4a
+          echo " " ; /usr/local/bin/pihole updatePihole ; echo " "
+          touch /etc/trixie/first-run-done
+        fi
+
+        # Some devices have hidepid=2 set
+        mount -o remount,rw,hidepid=0 /proc
+        echo 2 | tee /proc/sys/abi/cp15_barrier > /dev/null 2>&1
+        echo "1 4 1 3" > /proc/sys/kernel/printk
+        dmesg -n 1
+        # The device serves a desktop, DNS and AirPlay over Wi-Fi with little
+        # memory. Have the kernel move idle memory to swap (zram) sooner; the
+        # value is lost when Android restarts. Keep Wi-Fi awake, so that the
+        # services answer at once, and stop the scans Android makes for
+        # location while Wi-Fi is off or connected.
+        echo 100 > /proc/sys/vm/swappiness 2>/dev/null
+        unchroot sh -c 'settings put global wifi_power_save 0; settings put global wifi_scan_always_enabled 0; settings put global wifi_supplicant_scan_interval 60' > /dev/null 2>&1
+        # Android must not stop Trixie or put it to sleep to save battery:
+        # off its battery optimisation (Doze, app standby) and allowed to run
+        # in the background. A command an older Android lacks does nothing.
+        unchroot sh -c 'dumpsys deviceidle whitelist +com.desktopecho.trixie; cmd appops set com.desktopecho.trixie RUN_ANY_IN_BACKGROUND allow; am set-inactive com.desktopecho.trixie false' > /dev/null 2>&1
+        # Doze itself is turned off too, until Android restarts. A device on
+        # its charger never dozes, but one whose charging is held at a limit
+        # counts as on battery, and Doze then cuts off Android's own
+        # networking, which the whitelist does not cover.
+        unchroot sh -c 'dumpsys deviceidle disable' > /dev/null 2>&1
+        # Android does not test Wi-Fi for internet access. It would call a
+        # network without it unusable and can leave it, and the services
+        # here answer the local network whether the internet is up or not.
+        # Android 7.1 and later read the first setting, Android 5 to 7.0 the
+        # second.
+        unchroot sh -c 'settings put global captive_portal_mode 0; settings put global captive_portal_detection_enabled 0' > /dev/null 2>&1
+        # Grant Trixie.apk what it would otherwise ask the user for: its
+        # desktop client passes the microphone and the device's storage to
+        # the desktop, and its keep-alive service shows a notification
+        # (Android 13 asks for that). Android 5 grants all at install; a
+        # permission an Android version does not have is skipped.
+        unchroot sh -c 'for p in RECORD_AUDIO READ_EXTERNAL_STORAGE WRITE_EXTERNAL_STORAGE POST_NOTIFICATIONS; do pm grant com.desktopecho.trixie android.permission.$p; done' > /dev/null 2>&1
+        # The screen's density, for the desktop session to scale itself by
+        # (/etc/xrdp/startwm.sh): the one Android uses, so a "Display size"
+        # set in Android's settings counts. Android's own value when wm has
+        # none.
+        density=$(unchroot sh -c 'wm density' 2>/dev/null | sed -n 's/^Override density: *\([0-9]*\).*/\1/p')
+        [ -n "$density" ] || density=$(unchroot sh -c 'wm density' 2>/dev/null | sed -n 's/^Physical density: *\([0-9]*\).*/\1/p')
+        [ -n "$density" ] || density=$(unchroot getprop ro.sf.lcd_density 2>/dev/null)
+        mkdir -p /run/trixie
+        case "$density" in
+          [1-9]*) echo "$density" > /run/trixie/density ;;
+          *) rm -f /run/trixie/density ;;
+        esac
+        # The screen's short side in pixels, as Android uses it, which keeps
+        # the desktop wide enough on a narrow phone, and Android's font size
+        # (Settings, Display), which the desktop's text follows.
+        size=$(unchroot sh -c 'wm size' 2>/dev/null | sed -n 's/^Override size: *\([0-9]*x[0-9]*\).*/\1/p')
+        [ -n "$size" ] || size=$(unchroot sh -c 'wm size' 2>/dev/null | sed -n 's/^Physical size: *\([0-9]*x[0-9]*\).*/\1/p')
+        width=${size%x*}; height=${size#*x}
+        case "$width$height" in
+          *[!0-9]*|"") rm -f /run/trixie/width ;;
+          *) [ "$height" -lt "$width" ] && width=$height; echo "$width" > /run/trixie/width ;;
+        esac
+        font_scale=$(unchroot sh -c 'settings get system font_scale' 2>/dev/null)
+        case "$font_scale" in
+          [0-9]*) echo "$font_scale" > /run/trixie/font-scale ;;
+          *) rm -f /run/trixie/font-scale ;;
+        esac
+        # nqptp runs as its own user and binds ports below 1024.
+        /sbin/setcap 'cap_net_bind_service=+ep' /usr/local/bin/nqptp
+        # Pi-hole's FTL runs as its own user and gets what it may do from its
+        # unit (AmbientCapabilities). A kernel before 4.3 has none of those
+        # (Android 5 and 6 devices), so give the same to the program's file,
+        # which every kernel honours.
+        [ -x /usr/bin/pihole-FTL ] && /sbin/setcap 'cap_net_bind_service,cap_net_raw,cap_net_admin,cap_sys_nice,cap_chown,cap_sys_time+eip' /usr/bin/pihole-FTL
+        rm -f /sbin/runlevel ; echo "echo N 3" > /sbin/runlevel
+        chmod +x /sbin/runlevel
+        ES=$?
+        [ "$VERBOSE" != no ] && log_end_msg $ES
+        return $ES
+}
+
+# Nothing to undo: the banner a stop begins with is /etc/trixie/local's,
+# which runs before the services stop; this runs after them.
+do_stop() {
+       return 0
+}
+
+case "$1" in
+    start)
+        do_start
+        ;;
+    restart|reload|force-reload)
+        echo "Error: argument '$1' not supported" >&2
+        exit 3
+        ;;
+    status)
+        # No-op
+        exit 0
+        ;;
+    stop)
+        do_stop
+        exit 0
+        ;;
+    *)
+        echo "Usage: $0 start|stop" >&2
+        exit 3
+        ;;
+esac

@@ -103,10 +103,65 @@ rootfs_make()
     return 0
 }
 
+# The processes whose root is in the container: its services, and any
+# shell or program a user left running there.
+rootfs_pids()
+{
+    local dir root
+    for dir in /proc/[0-9]*
+    do
+        root=$(readlink "${dir}/root" 2>/dev/null) || continue
+        case "${root}" in
+        "${CHROOT_DIR%/}"|"${CHROOT_DIR%/}"/*) echo "${dir#/proc/}" ;;
+        esac
+    done
+}
+
+# Ends every process in the container: SIGTERM, then SIGKILL for those
+# still there after 5 seconds.
+rootfs_kill()
+{
+    local pids i
+    pids=$(rootfs_pids)
+    [ -n "${pids}" ] || return 0
+    msg -n "Ending the container's processes ... "
+    kill -TERM ${pids} 2>/dev/null
+    for i in 1 2 3 4 5
+    do
+        sleep 1
+        pids=$(rootfs_pids)
+        [ -n "${pids}" ] || break
+    done
+    [ -z "${pids}" ] || kill -KILL ${pids} 2>/dev/null
+    sleep 1
+    [ -z "$(rootfs_pids)" ]
+    is_ok "fail" "done"
+}
+
+# A new deployment replaces the container's file system, so it starts from
+# a container whose services are stopped and that is unmounted: rootfs_make
+# formats the image or empties the folder, which must not happen under
+# running programs or with /proc, /sys and /dev mounted in it.
+rootfs_release()
+{
+    container_mounted || return 0
+    msg ":: Stopping the container ... "
+    # In a subshell: container_stop sets DO_ACTION, which the deployment's
+    # next components still need.
+    (container_stop)
+    rootfs_kill
+    container_umount
+    if container_mounted; then
+        msg "The container is still mounted, so it cannot be deployed again."
+        return 1
+    fi
+    return 0
+}
+
 do_install()
 {
     if [ "${CHROOT_DIR}" != "${TARGET_PATH}" ]; then
-        container_mounted && { msg "The container is already mounted."; return 1; }
+        rootfs_release || return 1
     fi
 
     msg ":: Installing ${COMPONENT} ... "

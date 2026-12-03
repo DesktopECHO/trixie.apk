@@ -1,0 +1,150 @@
+#!/bin/bash
+# Opens Chromium as big as the screen: the menu's "Chromium (Desktop)", and,
+# with --mobile, "Chromium (Mobile)" (chromium-mfs), which tells sites it is a
+# phone. With --fit it opens nothing and fits Chromium's open windows to the
+# screen again, as trixie-screen-fit does when the screen turns.
+#
+#   chromium-fs [--mobile] [URL...]
+#   chromium-fs --fit
+#
+# Chromium cannot be maximized where the screen is narrower than its smallest
+# window, as a phone's is upright, so its window is moved and sized instead:
+# from the top of the screen to the bottom, as wide as the screen or, where
+# Chromium is wider than that, centred. With a compositor running Chromium
+# draws its own shadow around the window (_GTK_FRAME_EXTENTS), which is left
+# outside the screen. Chromium sets the size it saved last just after its
+# window appears, so the size is set again until Chromium leaves it.
+#
+# Under a panel at the top of the screen the window starts lower, so that
+# its row of tabs ends where the panel does and the panel does not cover the
+# address bar below it: other windows' title bars are as high as the panel
+# (trixie-scale), and Chromium's row of tabs is lower than that.
+
+# The height of Chromium's row of tabs in a window that is not maximized, at
+# a scale of 1 (Chromium 156). Chromium's scale is GTK's times Xft's DPI/96.
+TAB_STRIP=40
+
+MOBILE_AGENT="Mozilla/5.0 (Linux; Android 9; SM-A325N) AppleWebKit/537.36 (KHTML like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
+
+# Chromium's windows, oldest first.
+windows() {
+	wmctrl -lx | awk '$3 ~ /[Cc]hromium/ { print $1 }'
+}
+
+# A window's geometry, without the window manager's frame: x y width height.
+geometry() {
+	xwininfo -id "$1" | awk '
+		/Absolute upper-left X:/ { x = $NF }
+		/Absolute upper-left Y:/ { y = $NF }
+		/^ *Width:/ { w = $2 }
+		/^ *Height:/ { h = $2 }
+		END { print x, y, w, h }'
+}
+
+# How far below the top of the screen a window starts: what a panel at the
+# top of the screen is higher than Chromium's row of tabs.
+panel_offset() {
+	local panel scale dpi strip
+	panel=$(wmctrl -lGx | awk '$7 ~ /xfce4-panel/ && $4 == 0 && $6 <= $5 && $6 > h { h = $6 }
+		END { print h + 0 }')
+	scale=$(xfconf-query -c xsettings -p /Gdk/WindowScalingFactor 2>/dev/null)
+	dpi=$(xfconf-query -c xsettings -p /Xft/DPI 2>/dev/null)
+	case "${scale}" in ''|*[!0-9]*) scale=1 ;; esac
+	case "${dpi}" in ''|*[!0-9]*) dpi=96 ;; esac
+	[ "${dpi}" -gt 0 ] || dpi=96
+	strip=$(( (TAB_STRIP * scale * dpi + 48) / 96 ))
+	[ "${panel}" -gt "${strip}" ] && echo $(( panel - strip )) || echo 0
+}
+
+# Where a window goes: x y width height.
+target() {
+	local screen_w screen_h left right top bottom min_w width offset
+	read -r screen_w screen_h < <(xprop -root _NET_DESKTOP_GEOMETRY |
+		sed 's/^.*= //; s/,/ /g')
+	read -r left right top bottom < <(xprop -id "$1" _GTK_FRAME_EXTENTS |
+		sed -n 's/^.*= //p' | sed 's/,/ /g')
+	left=${left:-0} right=${right:-0} top=${top:-0} bottom=${bottom:-0}
+	min_w=$(xprop -id "$1" WM_NORMAL_HINTS |
+		sed -n 's/.*minimum size: \([0-9]*\) by.*/\1/p')
+
+	width=$(( screen_w + left + right ))
+	[ "${min_w:-0}" -gt "${width}" ] && width=${min_w}
+	offset=$(panel_offset)
+	echo $(( (screen_w - (width - left - right)) / 2 - left )) $(( offset - top )) \
+		"${width}" $(( screen_h + top + bottom - offset ))
+}
+
+# Whether a window can be maximized: it has the window manager's title bar
+# (no _GTK_FRAME_EXTENTS of its own) and is no wider at its smallest than the
+# screen. Maximized, it has no borders, like other maximized windows.
+fits() {
+	local screen_w min_w
+	xprop -id "$1" _GTK_FRAME_EXTENTS | grep -q '=' && return 1
+	screen_w=$(xprop -root _NET_DESKTOP_GEOMETRY | sed 's/^.*= //; s/,.*//')
+	min_w=$(xprop -id "$1" WM_NORMAL_HINTS |
+		sed -n 's/.*minimum size: \([0-9]*\) by.*/\1/p')
+	[ "${min_w:-0}" -le "${screen_w}" ]
+}
+
+maximize() {
+	local steady=0
+	for _ in $(seq 20); do
+		if xprop -id "$1" _NET_WM_STATE | grep -q MAXIMIZED_HORZ; then
+			steady=$(( steady + 1 ))
+			[ "${steady}" -ge 2 ] && return
+		else
+			steady=0
+			wmctrl -i -r "$1" -b add,maximized_vert,maximized_horz
+		fi
+		sleep 0.25
+	done
+}
+
+fit() {
+	local want steady=0 x y w h
+	if fits "$1"; then
+		maximize "$1"
+		return
+	fi
+	wmctrl -i -r "$1" -b remove,maximized_vert,maximized_horz
+	for _ in $(seq 20); do
+		want=$(target "$1")
+		if [ "$(geometry "$1")" = "${want}" ]; then
+			steady=$(( steady + 1 ))
+			[ "${steady}" -ge 2 ] && return
+		else
+			steady=0
+			read -r x y w h <<< "${want}"
+			wmctrl -i -r "$1" -e "0,${x},${y},${w},${h}"
+		fi
+		sleep 0.25
+	done
+}
+
+if [ "$1" = "--fit" ]; then
+	for win in $(windows); do
+		fit "${win}" &
+	done
+	wait
+	exit 0
+fi
+
+flags=()
+if [ "$1" = "--mobile" ]; then
+	flags+=("--user-agent=${MOBILE_AGENT}")
+	shift
+fi
+
+if ! pidof /usr/lib/chromium/chromium >/dev/null; then
+	chromium "${flags[@]}" "${@:-about:home}" >/dev/null 2>&1 &
+elif [ $# -gt 0 ]; then
+	chromium "$@" >/dev/null 2>&1 &
+fi
+
+# Chromium's newest window.
+for _ in $(seq 100); do
+	win=$(windows | tail -n 1)
+	[ -n "${win}" ] && break
+	sleep 0.2
+done
+[ -n "${win}" ] && fit "${win}"

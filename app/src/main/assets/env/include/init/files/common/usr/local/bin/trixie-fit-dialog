@@ -1,0 +1,82 @@
+#!/bin/sh
+# Fits a dialog to the screen and keeps it there while it settles. Run by a
+# devilspie2 rule (fit_dialogs.lua) as a dialog to open or save a file opens,
+# in the background, and by trixie-screen-fit, with --all, when the screen
+# changes, as when the device turns.
+#
+# GTK opens such a dialog at the size it had when it was last closed, and
+# sizes it again after it is on the screen, so one look is not enough: the
+# dialog is fitted now and looked at again for three seconds.
+#
+# It is maximized. The window manager maximizes no window whose smallest
+# size is larger than the screen (the text editor's "Open Files" is 744
+# pixels at its narrowest, an upright phone 720): such a dialog is put in the
+# screen's top left corner at the size of the screen, and comes out as small
+# as it goes.
+#
+# A dialog that trixie-text-focus keeps above Android's keyboard is not
+# touched: that fits it as the maximized dialog it should be, and maximizes it
+# when the keyboard closes.
+#
+#   trixie-fit-dialog WINDOW-ID
+#   trixie-fit-dialog --all
+
+
+fit() {
+	win="$1"
+	state=$(xprop -id "${win}" _NET_WM_STATE 2>/dev/null) || return 1
+	# trixie-text-focus keeps this window above Android's keyboard just now:
+	# it took it out of being maximized to do so, and maximizes it again
+	# when the keyboard closes. It is left alone until then.
+	xprop -id "${win}" _TRIXIE_KEYBOARD_FITTED 2>/dev/null | grep -q "= 1" && return 0
+	case "${state}" in
+	*_NET_WM_STATE_MAXIMIZED_HORZ*_NET_WM_STATE_MAXIMIZED_VERT*) return 0 ;;
+	*_NET_WM_STATE_MAXIMIZED_VERT*_NET_WM_STATE_MAXIMIZED_HORZ*) return 0 ;;
+	esac
+	wmctrl -i -r "${win}" -b add,maximized_vert,maximized_horz
+	sleep 0.3
+	state=$(xprop -id "${win}" _NET_WM_STATE 2>/dev/null) || return 1
+	case "${state}" in
+	*_NET_WM_STATE_MAXIMIZED_*) return 0 ;;
+	esac
+	# x, y, width, height of the desktop less the panels that keep room
+	set -- $(xprop -root _NET_WORKAREA 2>/dev/null | sed 's/^.*= //; s/,/ /g')
+	[ $# -ge 4 ] || return 0
+	x=$1 y=$2 width=$3 height=$4
+	# left, right, top, bottom of the window manager's frame
+	set -- $(xprop -id "${win}" _NET_FRAME_EXTENTS 2>/dev/null | sed -n 's/^.*= //p' | sed 's/,/ /g')
+	width=$(( width - ${1:-0} - ${2:-0} ))
+	height=$(( height - ${3:-0} - ${4:-0} ))
+	# as it is now: x y of the frame, the window's own width and height
+	set -- $(xwininfo -id "${win}" 2>/dev/null | awk '
+		/Absolute upper-left X:/ { ax = $NF } /Absolute upper-left Y:/ { ay = $NF }
+		/Relative upper-left X:/ { rx = $NF } /Relative upper-left Y:/ { ry = $NF }
+		/^ *Width:/ { w = $NF } /^ *Height:/ { h = $NF }
+		END { print ax - rx, ay - ry, w, h }')
+	# the same already, or as small as it goes after one try: leave it
+	[ "$1 $2 $4" = "${x} ${y} ${height}" ] && [ "$3" -ge "${width}" ] && [ "$3" = "${narrowest}" ] && return 0
+	wmctrl -i -r "${win}" -e "0,${x},${y},${width},${height}"
+	sleep 0.3
+	narrowest=$(xwininfo -id "${win}" 2>/dev/null | awk '/^ *Width:/ { print $NF }')
+	return 0
+}
+
+if [ "$1" = --all ]
+then
+	wmctrl -l 2>/dev/null | while read -r win rest
+	do
+		case "$(xprop -id "${win}" WM_WINDOW_ROLE 2>/dev/null)" in
+		*FileChooser*) "$0" "${win}" & ;;
+		esac
+	done
+	exit 0
+fi
+
+[ -n "$1" ] || exit 1
+narrowest=
+for wait in 0 0.4 0.8 1.5
+do
+	sleep "${wait}"
+	fit "$1" || exit 0
+done
+exit 0

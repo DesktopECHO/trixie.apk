@@ -1,0 +1,30 @@
+[Unit]
+Description=PulseAudio system sound server
+# PulseAudio aborts when it starts without D-Bus and Avahi.
+Requires=avahi-daemon.service
+After=dbus.service avahi-daemon.service
+
+[Service]
+Type=simple
+# Volumes set in Volume Control are remembered from one start to the next:
+# an output's (module-device-restore, loaded before the outputs are made) and
+# each program's (module-stream-restore; which output a program plays on is
+# not remembered, as that is always "android"). They are kept in
+# /var/lib/pulse, which has to belong to the user PulseAudio runs as; sysprep
+# empties it.
+ExecStartPre=/bin/sh -c "mkdir -p /var/lib/pulse && chown -R pulse:pulse /var/lib/pulse"
+# The sink "android" is the device's own sound output: what plays on it is
+# offered as a plain stream on port 4711 of the device itself, which
+# Trixie.apk reads and plays. Sound, AirPlay for one, so needs no Remote
+# Desktop session.
+# A clean environment: with the XDG_CONFIG_HOME of the shell that started
+# initd, PulseAudio looks for its cookie in /root, cannot read it as user
+# pulse, and then loads neither its socket nor its TCP module.
+# Its messages go to the journal (journalctl -u android-pulseaudio), at
+# PulseAudio's own level: initd passes what it prints there.
+ExecStart=/usr/bin/env -i PATH=/usr/sbin:/usr/bin /usr/bin/pulseaudio --system --disallow-exit --exit-idle-time=-1 --log-target=stderr -L module-device-restore -L "module-stream-restore restore_device=false" -L "module-native-protocol-tcp auth-ip-acl=127.0.0.1;10.0.0.0/8;172.16.0.0/12;192.168.0.0/16 auth-anonymous=1" -L "module-null-sink sink_name=android" -L "module-simple-protocol-tcp source=android.monitor record=true playback=false listen=127.0.0.1 port=4711 rate=44100 format=s16le channels=2"
+Restart=always
+RestartSec=1
+
+[Install]
+WantedBy=multi-user.target

@@ -1,14 +1,197 @@
 #!/bin/sh
 # Trixie.apk (Linux Deploy) Component
 # (c) Anton Skshidlevsky <meefik@gmail.com>, GPLv3
+#
+# initd (https://github.com/EdwardLab/initd, built by tools/initd/build.sh)
+# is the container's init system. It runs systemd unit files, and its
+# systemctl is the container's systemctl. The units belong to the
+# container's image; this component brings initd, the two hooks it runs
+# around them, /etc/trixie/boot and /etc/trixie/local, and Trixie's own
+# scripts (files/common), and starts and stops them.
 
-INIT="${INIT##*/}"
+INIT_FILES="${INCLUDE_DIR}/init/files"
+INIT_CTL="/usr/local/sbin/trixie-init"
+
+# Which build of initd the container runs. The container's own programs
+# say: byte 5 of an ELF file is 1 for 32-bit and 2 for 64-bit. A profile's
+# architecture setting can be wrong for an image that was imported.
+init_arch_dir()
+{
+    local file class
+    for file in /bin/sh /usr/bin/env /bin/busybox /sbin/init; do
+        [ -f "${CHROOT_DIR}${file}" ] || continue
+        class=$(dd if="${CHROOT_DIR}${file}" bs=1 skip=4 count=1 2>/dev/null | od -An -tu1 | tr -d ' ')
+        case "${class}" in
+        1) echo "armv7"; return 0 ;;
+        2) echo "arm64"; return 0 ;;
+        esac
+    done
+    case "${ARCH}" in
+    arm64|aarch64|arm_64) echo "arm64" ;;
+    arm|armel|armhf|armhfp|armv7*) echo "armv7" ;;
+    *) return 1 ;;
+    esac
+}
+
+# init_kernel_older MAJOR MINOR: true when the kernel is older than
+# MAJOR.MINOR ("5.4.280-qgki" is older than 5.8).
+init_kernel_older()
+{
+    local release major minor
+    release=$(uname -r)
+    major=${release%%.*}
+    minor=${release#*.}
+    minor=${minor%%[!0-9]*}
+    case "${major}${minor}" in
+    ''|*[!0-9]*) return 1 ;;
+    esac
+    [ "${major}" -lt "$1" ] || { [ "${major}" -eq "$1" ] && [ "${minor}" -lt "$2" ]; }
+}
+
+# init_copy SOURCE PATH-IN-CONTAINER MODE
+# Copies only a file that differs, and moves it into place, so a program
+# that is running can be replaced.
+init_copy()
+{
+    local src="$1" dst="${CHROOT_DIR}$2" mode="$3"
+    if [ ! -e "${src}" ]; then
+        msg "${src} is missing."
+        return 1
+    fi
+    if [ ! -L "${dst}" ] && cmp -s "${src}" "${dst}" 2>/dev/null; then
+        return 0
+    fi
+    mkdir -p "${dst%/*}" || return 1
+    rm -f "${dst}.new"
+    cp "${src}" "${dst}.new" && chmod "${mode}" "${dst}.new" && mv -f "${dst}.new" "${dst}"
+}
+
+# Puts initd, its systemctl and Trixie's own scripts in the container, at
+# every start, so the container always has the init system and the scripts
+# of the Trixie.apk that starts it.
+init_install()
+{
+    local arch dst src
+    arch=$(init_arch_dir) || { msg "initd is not built for ${ARCH}."; return 1; }
+
+    init_copy "${INIT_FILES}/${arch}/usr/local/bin/initd" /usr/local/bin/initd 755 || return 1
+    init_copy "${INIT_FILES}/${arch}/usr/local/bin/systemctl" /usr/local/bin/systemctl 755 || return 1
+    # Trixie's own programs: the scripts that drive initd (trixie-init,
+    # systemd-services), the desktop session's (startwm.sh, the scaling,
+    # the keyboard, the windows, Chromium, the sound), the glue to Android
+    # (mDNS, logind, the network groups, power, the journal, the PAM helper
+    # that lets the app's client log in) and NextcloudPi's installer, here
+    # rather than in the image, so a new app brings new ones without a new
+    # image. A program the user puts in /usr/local is left alone.
+    for src in "${INIT_FILES}"/common/usr/local/bin/* "${INIT_FILES}"/common/usr/local/sbin/*; do
+        init_copy "${src}" "${src#"${INIT_FILES}/common"}" 755 || return 1
+    done
+    init_copy "${INIT_FILES}/common/etc/xrdp/startwm.sh" /etc/xrdp/startwm.sh 755 || return 1
+    # QTerminal, qt6ct and the terminal start through trixie-qt, at the
+    # desktop's scale.
+    for dst in qterminal qt6ct x-terminal-emulator; do
+        [ "$(readlink "${CHROOT_DIR}/usr/local/bin/${dst}" 2>/dev/null)" = "trixie-qt" ] ||
+            ln -sfn trixie-qt "${CHROOT_DIR}/usr/local/bin/${dst}"
+    done
+    # The hooks: boot runs before initd at a start (it sets the container
+    # and the device up) and last at a stop, local once every service is up
+    # (it opens the desktop) and first at a stop, so a new app brings new
+    # ones without a new image. What a user adds goes in /etc/rc.local and
+    # /etc/rc.shutdown, which local runs.
+    init_copy "${INIT_FILES}/common/etc/trixie/boot" /etc/trixie/boot 755 || return 1
+    init_copy "${INIT_FILES}/common/etc/trixie/local" /etc/trixie/local 755 || return 1
+    init_copy "${INIT_FILES}/common/usr/lib/systemd/system/pihole-FTL.service.d/trixie-unbound.conf" /usr/lib/systemd/system/pihole-FTL.service.d/trixie-unbound.conf 644 || return 1
+    init_copy "${INIT_FILES}/common/usr/lib/systemd/system/ssh.service.d/trixie-early.conf" /usr/lib/systemd/system/ssh.service.d/trixie-early.conf 644 || return 1
+    init_copy "${INIT_FILES}/common/usr/local/share/licenses/initd/LICENSE" /usr/local/share/licenses/initd/LICENSE 644
+    init_copy "${INIT_FILES}/common/usr/local/share/licenses/initd/VERSION" /usr/local/share/licenses/initd/VERSION 644
+
+    # A 32-bit container answers "armv7l" to uname(), not the 64-bit
+    # kernel's "aarch64" or "armv8l", so programs that pick a binary by it
+    # (Nextcloud's notify_push) pick the 32-bit one (contrib/uname).
+    if [ "${arch}" = "armv7" ]; then
+        init_copy "${INIT_FILES}/armv7/usr/local/lib/libtrixie-uname.so" /usr/local/lib/libtrixie-uname.so 644 || return 1
+        grep -qx /usr/local/lib/libtrixie-uname.so "${CHROOT_DIR}/etc/ld.so.preload" 2>/dev/null ||
+            echo /usr/local/lib/libtrixie-uname.so >> "${CHROOT_DIR}/etc/ld.so.preload"
+    fi
+
+    # statx() gives the mount ID that Debian forky's systemd requires and
+    # kernels older than 5.8 leave out; without it systemd's own programs,
+    # and every package that runs them as it is installed, fail
+    # (contrib/statx). Only such a kernel gets it; on a newer one it is
+    # taken out again.
+    local statx=/usr/local/lib/libtrixie-statx.so
+    if init_kernel_older 5 8; then
+        init_copy "${INIT_FILES}/${arch}${statx}" "${statx}" 644 || return 1
+        grep -qx "${statx}" "${CHROOT_DIR}/etc/ld.so.preload" 2>/dev/null ||
+            echo "${statx}" >> "${CHROOT_DIR}/etc/ld.so.preload"
+    else
+        if grep -qx "${statx}" "${CHROOT_DIR}/etc/ld.so.preload" 2>/dev/null; then
+            grep -vx "${statx}" "${CHROOT_DIR}/etc/ld.so.preload" > "${CHROOT_DIR}/etc/ld.so.preload.new"
+            chmod 644 "${CHROOT_DIR}/etc/ld.so.preload.new" &&
+                mv -f "${CHROOT_DIR}/etc/ld.so.preload.new" "${CHROOT_DIR}/etc/ld.so.preload"
+        fi
+        rm -f "${CHROOT_DIR}${statx}"
+    fi
+
+    # One systemctl. The distribution's own would talk to a systemd that is
+    # not running, and a package upgrade can put it back.
+    for dst in /usr/bin/systemctl /usr/sbin/systemctl; do
+        [ -d "${CHROOT_DIR}${dst%/*}" ] || continue
+        [ "$(readlink "${CHROOT_DIR}${dst}" 2>/dev/null)" = "/usr/local/bin/systemctl" ] && continue
+        if [ "${dst}" = "/usr/sbin/systemctl" ] && [ ! -e "${CHROOT_DIR}${dst}" ]; then
+            continue
+        fi
+        rm -f "${CHROOT_DIR}${dst}"
+        ln -s /usr/local/bin/systemctl "${CHROOT_DIR}${dst}"
+    done
+    return 0
+}
+
+do_install()
+{
+    msg ":: Installing ${COMPONENT} ... "
+    init_install
+}
+
+# trixie-init runs as root with a clean environment, not through "su - root":
+# su opens a login session (pam_systemd, logind), and "stop" stops D-Bus
+# before su could close it, which logged "pam_systemd: Failed to connect to
+# system bus" at every stop.
+init_ctl()
+{
+    chroot_exec /usr/bin/env -i HOME=/root \
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+        DESKTOP_AUTOSTART="${DESKTOP_AUTOSTART:-true}" \
+        "${INIT_CTL}" "$1"
+}
+
+do_start()
+{
+    init_install || return 1
+    init_ctl start
+}
+
+do_stop()
+{
+    [ -x "${CHROOT_DIR}${INIT_CTL}" ] || return 0
+    init_ctl stop
+}
+
+do_status()
+{
+    msg -n ":: ${COMPONENT} ... "
+    [ -S "${CHROOT_DIR}/run/initd.sock" ]
+    is_ok "stopped" "started"
+    return 0
+}
 
 do_help()
 {
 cat <<EOF
-   --init="${INIT}"
-     Initialization system.
+   The container's init system is initd, which runs systemd unit files:
+   enable a service with "systemctl enable NAME" in the container. A start
+   runs /etc/trixie/boot, starts initd and every enabled unit, then runs
+   /etc/trixie/local; a stop does the reverse.
 
 EOF
 }

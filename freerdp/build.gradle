@@ -1,0 +1,29 @@
+// FreeRDP's Android session screen (client/Android/Studio/freeRDPCore of
+// FreeRDP, see contrib/freerdp/README.md), for Android 5.0 and newer. The
+// native libraries come from contrib/freerdp/build.sh, in
+// app/src/main/jniLibs.
+apply plugin: 'com.android.library'
+
+android {
+    namespace 'com.freerdp.freerdpcore'
+    compileSdkVersion 36
+    defaultConfig {
+        minSdkVersion 21
+        consumerProguardFiles 'proguard-rules.pro'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+    buildFeatures {
+        viewBinding true
+    }
+    lint {
+        disable 'MissingTranslation', 'ExtraTranslation'
+    }
+}
+
+dependencies {
+    implementation 'androidx.appcompat:appcompat:1.7.1'
+    implementation 'androidx.preference:preference:1.2.1'
+}

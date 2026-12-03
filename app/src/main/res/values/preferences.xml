@@ -1,5 +1,6 @@
 <resources>
 
+    <string name="desktop_autostart" translatable="false">true</string>
     <string name="screenlock" translatable="false">true</string>
     <string name="wifilock" translatable="false">true</string>
     <string name="wakelock" translatable="false">true</string>
@@ -8,7 +9,6 @@
     <string name="language" translatable="false"></string>
     <string name="theme" translatable="false">dark</string>
     <string name="timestamp" translatable="false">false</string>
-    <string name="appicon" translatable="false">true</string>
     <string name="stealth" translatable="false">false</string>
     <string name="autostart" translatable="false">false</string>
     <string name="autostart_delay" translatable="false">30</string>
@@ -24,8 +24,8 @@
     <string name="http_port" translatable="false">5080</string>
     <!-- https://wiki.openwrt.org/doc/howto/http.httpd -->
     <string name="http_conf" translatable="false">A:127.0.0.1 D:*</string>
-    <string name="profile" translatable="false">Trixie</string>
-    <string name="debug_mode" translatable="true">true</string>
+    <string name="profile" translatable="false">Debian</string>
+    <string name="debug_mode" translatable="false">false</string>
     <string name="trace_mode" translatable="false">false</string>
     <string name="logger" translatable="false">false</string>
     <string name="logfile" translatable="false">output.log</string>
@@ -33,7 +33,13 @@
     <string name="distrib" translatable="false">rootfs</string>
     <string name="suite" translatable="false">@string/debian_suite</string>
     <string name="arch" translatable="false">@string/arm_debian_arch</string>
-    <string name="source_path" translatable="false">https://github.com/DesktopECHO/trixie.apk/releases/latest/download/trixie.tar.xz</string>
+    <!-- Source path: the release's Debian image for the device, 64-bit
+         (source_path) or 32-bit ARM (source_path_arm); ParamUtils takes the
+         one named for the device's architecture where there is one. Each
+         image's SHA-256 is in trusted_digest in assets/env/cli.sh: an
+         install of either stops if the download does not match it. -->
+    <string name="source_path" translatable="false">https://github.com/DesktopECHO/trixie.apk/releases/download/1.2.0/trixie.tar.xz</string>
+    <string name="source_path_arm" translatable="false">https://github.com/DesktopECHO/trixie.apk/releases/download/1.2.0/trixie32.tar.xz</string>
     <string name="target_type" translatable="false">directory</string>
     <string name="target_path" translatable="false">@string/target_path_directory</string>
     <string name="target_path_directory" translatable="false">trixie</string>
@@ -51,35 +57,11 @@
     <string name="dns" translatable="false"></string>
     <string name="net_trigger" translatable="false"></string>
     <string name="power_trigger" translatable="false"></string>
-    <string name="is_init" translatable="false">true</string>
-    <string name="init" translatable="false">sysv</string>
-    <string name="init_path" translatable="false">/etc/rc.local</string>
-    <string name="init_level" translatable="false">3</string>
-    <string name="init_user" translatable="false">root</string>
     <string name="is_mounts" translatable="false">false</string>
     <string name="mounts" translatable="false">/system /sdcard:/mnt/sdcard</string>
-    <string name="is_ssh" translatable="false">false</string>
-    <string name="ssh_port" translatable="false">22</string>
-    <string name="ssh_options" translatable="false"></string>
     <string name="is_pulse" translatable="false">false</string>
     <string name="pulse_host" translatable="false">127.0.0.1</string>
     <string name="pulse_port" translatable="false">4712</string>
-    <string name="is_gui" translatable="false">false</string>
-    <string name="graphics" translatable="false">vnc</string>
-    <string name="desktop" translatable="false">lxde</string>
-    <string name="vnc_display" translatable="false">0</string>
-    <string name="vnc_depth" translatable="false">16</string>
-    <string name="vnc_dpi" translatable="false">75</string>
-    <string name="vnc_width" translatable="false"></string>
-    <string name="vnc_height" translatable="false"></string>
-    <string name="vnc_args" translatable="false"></string>
-    <string name="x11_display" translatable="false">0</string>
-    <string name="x11_host" translatable="false">127.0.0.1</string>
-    <string name="x11_sdl_delay" translatable="false">15</string>
-    <string name="fb_display" translatable="false">0</string>
-    <string name="fb_dev" translatable="false">/dev/graphics/fb0</string>
-    <string name="fb_input" translatable="false">/dev/input/event0</string>
-    <string name="fb_args" translatable="false">-dpi 100 -sharevts vt0</string>
 
     <!-- Debian -->
     <string name="debian_suite" translatable="false">buster</string>

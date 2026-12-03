@@ -1,0 +1,6 @@
+// An upgrade keeps the settings files the image changed (xrdp.ini,
+// sshd_config and the others) and does not stop to ask about them.
+Dpkg::Options {
+   "--force-confdef";
+   "--force-confold";
+};

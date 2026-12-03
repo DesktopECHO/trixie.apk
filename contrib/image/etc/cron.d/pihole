@@ -1,0 +1,28 @@
+# Pi-hole: A black hole for Internet advertisements
+# (c) 2017 Pi-hole, LLC (https://pi-hole.net)
+# Network-wide ad blocking via your own hardware.
+#
+# Updates ad sources every week
+#
+# This file is copyright under the latest version of the EUPL.
+# Please see LICENSE file for your rights under this license.
+#
+#
+#
+# This file is under source-control of the Pi-hole installation and update
+# scripts, any changes made to this file will be overwritten when the software
+# is updated or re-installed. Please make any changes to the appropriate crontab
+# or other cron file snippets.
+
+# Pi-hole: Update the ad sources once a week on Sunday at a random time in the
+#          early morning. Download any updates from the adlists
+#          Squash output to log, then splat the log to stdout on error to allow for
+#          standard crontab job error handling.
+21 3   * * 7   pihole    PATH="$PATH:/usr/sbin:/usr/local/bin/" pihole updateGravity >/var/log/pihole/pihole_updateGravity.log || cat /var/log/pihole/pihole_updateGravity.log
+
+# Pi-hole: Grab remote and local version every 24 hours.
+#          Runs as the unprivileged "pihole" user (like updateGravity above) so
+#          that root never writes into the pihole-owned /etc/pihole directory.
+#          See GHSA-xch2-4qxw-g5vj.
+46 13  * * *   pihole    PATH="$PATH:/usr/sbin:/usr/local/bin/" pihole updatechecker
+@reboot pihole    PATH="$PATH:/usr/sbin:/usr/local/bin/" pihole updatechecker reboot

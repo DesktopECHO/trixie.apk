@@ -1,10 +1,29 @@
 # Changelog
-All notable changes to this project will be documented in this file.
 
-The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
-and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
+## [1.2.0] - 2026-11-25
 
-## [Unreleased]
+### Added
+- initd, which runs systemd unit files, is the container's init system: `systemctl`, `journalctl` and `loginctl` work as in Debian, and services start in the order their units ask for.
+- Trixie.apk has its own Remote Desktop client (FreeRDP 3.33), "Desktop" in the menu, which works on Android 5.0 and newer. A checkbox beside "Desktop" decides whether a start opens the desktop.
+- OpenGL in the desktop through the device's GPU (virgl), and Chromium draws pages through it.
+- The desktop looks the same on every phone, follows the device as it turns, and scales itself for a computer that connects through RDP, which also gets the sound.
+- Android's keyboard opens when a text field gets the focus, and windows and the menu stay above it.
+- `nextcloudpi-install` installs NextcloudPi in the container on 32 and 64 bit devices.
+- Trixie.apk keeps running in the background (a foreground service), and the image keeps Android's battery optimisation from stopping it, for a device that serves around the clock.
+
+### Changed
+- BusyBox, e2fsprogs and curl are built from source, static, for Android 5.0 and newer.
+- The desktop's fonts are free ones (Selawik and Cascadia Mono), and one theme covers GTK, Qt and the window manager.
+- Chromium comes with uBlock Origin Lite.
+
+### Fixed
+- Trixie.apk runs on Android 5 again, and on kernels as old as Linux 3.10.
+- Chromium no longer crashes on 32-bit ARM devices, and plays video with fewer dropped frames.
+- AirPlay, Pi-hole, MariaDB, PHP-FPM, Samba and NextcloudPi's services start reliably under initd.
+- The app's text is translated in full in all twelve languages.
+
+### Removed
+- The SysV and run-parts init systems, and the SSH, D-Bus, desktop and graphics components: the image's own units and xrdp take their place.
 
 ## [2.6.0] - 2020-02-01
 ### Changed

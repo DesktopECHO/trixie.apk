@@ -1,0 +1,129 @@
+#!/bin/bash
+# Also remove from aid_inet any members that no longer exist in /etc/passwd.
+# Polls /etc/passwd every 5s (cksum-based). Logs to /var/log/aid_inet.log.
+
+PASSWD="/etc/passwd"
+
+# --- pick a writable log path ---
+LOG="/var/log/aid_inet.log"
+echo > "$LOG"
+
+# --- simple logger ---
+_log() {
+  TS="$(date '+%Y-%m-%dT%H:%M:%S%z')"
+  printf '%s %s\n' "$TS" "$*" >> "$LOG"
+}
+
+# --- root check ---
+if [ "$(id -u)" != "0" ]; then
+  echo "Must run as root" >&2
+  exit 1
+fi
+
+# --- ensure group exists ---
+ensure_group() {
+  if getent group aid_inet >/dev/null 2>&1; then
+    return 0
+  fi
+  if command -v groupadd >/dev/null 2>&1; then
+    groupadd -r aid_inet 2>/dev/null || groupadd aid_inet 2>/dev/null || true
+  elif command -v addgroup >/dev/null 2>&1; then
+    addgroup --system aid_inet 2>/dev/null || addgroup aid_inet 2>/dev/null || true
+  fi
+  if getent group aid_inet >/dev/null 2>&1; then
+    _log "[OK] Created group aid_inet"
+  else
+    _log "[WARN] Could not create group aid_inet (continuing)"
+  fi
+  return 0
+}
+
+# --- add user to group if missing ---
+add_user_to_group() {
+  U="$1"
+  MEMBERS="$(getent group aid_inet 2>/dev/null | awk -F: '{print $4}')"
+  case ",$MEMBERS," in
+    *,"$U",*) _log "[SKIP] $U already in aid_inet"; return 0 ;;
+  esac
+
+  if command -v usermod >/dev/null 2>&1; then
+    if usermod -a -G aid_inet "$U" 2>/dev/null; then
+      _log "[OK] added $U to aid_inet"; return 0
+    fi
+  fi
+  if command -v adduser >/dev/null 2>&1; then
+    if adduser "$U" aid_inet >/dev/null 2>&1; then
+      _log "[OK] added $U to aid_inet (adduser)"; return 0
+    fi
+  fi
+  if command -v gpasswd >/dev/null 2>&1; then
+    if gpasswd -a "$U" aid_inet >/dev/null 2>&1; then
+      _log "[OK] added $U to aid_inet (gpasswd)"; return 0
+    fi
+  fi
+
+  _log "[FAIL] could not add $U to aid_inet"
+  return 1
+}
+
+# --- remove non-existent users from group ---
+prune_stale_members() {
+  LINE="$(getent group aid_inet 2>/dev/null)"
+  [ -n "$LINE" ] || return 0
+  MEMBERS="$(printf '%s\n' "$LINE" | awk -F: '{print $4}')"
+  [ -n "$MEMBERS" ] || return 0
+
+  # split CSV into lines
+  echo "$MEMBERS" | tr ',' '\n' | while IFS= read -r M; do
+    [ -n "$M" ] || continue
+    if ! getent passwd "$M" >/dev/null 2>&1; then
+      # try gpasswd -d, then deluser USER GROUP (Debian), else log fail
+      if command -v gpasswd >/dev/null 2>&1; then
+        if gpasswd -d "$M" aid_inet >/dev/null 2>&1; then
+          _log "[OK] removed stale member $M from aid_inet (gpasswd)"
+          continue
+        fi
+      fi
+      if command -v deluser >/dev/null 2>&1; then
+        if deluser "$M" aid_inet >/dev/null 2>&1; then
+          _log "[OK] removed stale member $M from aid_inet (deluser)"
+          continue
+        fi
+      fi
+      _log "[FAIL] could not remove stale member $M from aid_inet"
+    fi
+  done
+}
+
+# --- one sync pass ---
+sync_membership() {
+  # Add eligible users
+  awk -F: '($3>=30 && $3<=999) || ($3>=5000 && $3<=5100) {print $1}' "$PASSWD" \
+  | while IFS= read -r U; do
+      [ -n "$U" ] || continue
+      getent passwd "$U" >/dev/null 2>&1 || continue
+      add_user_to_group "$U"
+    done
+
+  # Prune non-existent members
+  prune_stale_members
+}
+
+# ----- main loop -----
+ensure_group
+_log "[INFO] aid_inet watcher starting"
+sync_membership
+
+OLD_SUM="$(cksum "$PASSWD" 2>/dev/null)"
+[ -z "$OLD_SUM" ] && OLD_SUM="INIT"
+
+while :; do
+  sleep 5
+  NEW_SUM="$(cksum "$PASSWD" 2>/dev/null)"
+  [ -z "$NEW_SUM" ] && NEW_SUM="MISSING"
+  if [ "$NEW_SUM" != "$OLD_SUM" ]; then
+    OLD_SUM="$NEW_SUM"
+    _log "[INFO] Detected change in $PASSWD"
+    sync_membership
+  fi
+done

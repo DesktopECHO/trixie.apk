@@ -1,15 +1,13 @@
 package com.desktopecho.trixie;
 
+import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
-import android.graphics.Point;
 import android.os.Environment;
 import android.text.TextUtils;
-import android.view.Display;
-import android.view.WindowManager;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.TaskStackBuilder;
@@ -33,7 +31,7 @@ public class PrefStore {
 
     private final static SettingsStore SETTINGS = new SettingsStore();
     private final static PropertiesStore PROPERTIES = new PropertiesStore();
-    private final static int NOTIFY_ID = 1;
+    final static int NOTIFY_ID = 1;
 
     /**
      * Get application version
@@ -50,6 +48,13 @@ public class PrefStore {
      * @param c context
      * @return path, e.g. /data/data/package/files
      */
+    /**
+     * Get the installation path of the current profile, as it is set
+     */
+    public static String getTargetPath(Context c) {
+        return PROPERTIES.get(c, "target_path");
+    }
+
     public static String getEnvDir(Context c) {
         String envDir = SETTINGS.get(c, "env_dir");
         if (envDir.isEmpty()) {
@@ -334,6 +339,23 @@ public class PrefStore {
     }
 
     /**
+     * Whether a start of the container opens the desktop: the checkbox
+     * beside "Desktop" in the menu, on by default. The container's start
+     * hook reads it from cli.conf (DESKTOP_AUTOSTART).
+     *
+     * @param c context
+     * @return true if enabled
+     */
+    public static boolean isDesktopAutostart(Context c) {
+        return SETTINGS.get(c, "desktop_autostart").equals("true");
+    }
+
+    public static void setDesktopAutostart(Context c, boolean on) {
+        SETTINGS.set(c, "desktop_autostart", on ? "true" : "false");
+        dumpSettings(c);
+    }
+
+    /**
      * Application autostart is enabled
      *
      * @param c context
@@ -375,16 +397,6 @@ public class PrefStore {
      */
     public static Boolean isPowerTrack(Context c) {
         return SETTINGS.get(c, "powertrack").equals("true");
-    }
-
-    /**
-     * Show icon is enabled
-     *
-     * @param c context
-     * @return true if enabled
-     */
-    private static Boolean isNotification(Context c) {
-        return SETTINGS.get(c, "appicon").equals("true");
     }
 
     /**
@@ -507,16 +519,6 @@ public class PrefStore {
         return auth;
     }
 
-    /**
-     * Framebuffer is enabled
-     *
-     * @param c context
-     * @return true if enabled
-     */
-    public static boolean isFramebuffer(Context c) {
-        return PROPERTIES.get(c, "is_gui").equals("true") &&
-                PROPERTIES.get(c, "graphics").equals("fb");
-    }
 
     /**
      * Get global configuration file path
@@ -639,34 +641,6 @@ public class PrefStore {
     }
 
     /**
-     * Get width of device screen
-     *
-     * @param c context
-     * @return screen width
-     */
-    static int getScreenWidth(Context c) {
-        WindowManager wm = (WindowManager) c.getSystemService(Context.WINDOW_SERVICE);
-        Display display = wm.getDefaultDisplay();
-        Point size = new Point();
-        display.getSize(size);
-        return size.x;
-    }
-
-    /**
-     * Get height of device screen
-     *
-     * @param c context
-     * @return screen height
-     */
-    static int getScreenHeight(Context c) {
-        WindowManager wm = (WindowManager) c.getSystemService(Context.WINDOW_SERVICE);
-        Display display = wm.getDefaultDisplay();
-        Point size = new Point();
-        display.getSize(size);
-        return size.y;
-    }
-
-    /**
      * Get local IP address
      *
      * @return ip address
@@ -692,6 +666,18 @@ public class PrefStore {
     }
 
     /**
+     * The default of a container property for this device (ParamUtils),
+     * such as the Source path of its architecture's image
+     *
+     * @param c   context
+     * @param key property
+     * @return its default
+     */
+    public static String getPropertyDefault(Context c, String key) {
+        return ParamUtils.defaultValue(c, key);
+    }
+
+    /**
      * Get Android resource id
      *
      * @param c            context
@@ -708,65 +694,73 @@ public class PrefStore {
     }
 
     /**
-     * Show icon on notification bar
+     * Show the notification and keep the application running: starts the
+     * service that holds both, or has a running one read the settings again.
      *
      * @param context context
-     * @param intent  intent
+     * @param intent  not used
      */
     public static void showNotification(Context context, Intent intent) {
-        NotificationManager notificationManager = (NotificationManager) context
-                .getSystemService(Context.NOTIFICATION_SERVICE);
-        if (isNotification(context)) {
-            setLocale(context);
-            NotificationCompat.Builder notificationBuilder = new NotificationCompat.Builder(context, SERVICE_CHANNEL_ID)
-                    .setSmallIcon(R.mipmap.ic_launcher)
-                    .setContentTitle(context.getString(R.string.app_name))
-                    .setContentText(context.getString(R.string.notification_current_profile)
-                            + ": " + getProfileName(context));
-
-            if (isStealth(context)) {
-                Intent stealthReceive = new Intent();
-                stealthReceive.setAction("com.desktopecho.trixie.BROADCAST_ACTION");
-                stealthReceive.putExtra("show", true);
-                PendingIntent pendingIntentStealth = PendingIntent.getBroadcast(context, 2, stealthReceive, PendingIntent.FLAG_UPDATE_CURRENT);
-                notificationBuilder.setContentIntent(pendingIntentStealth);
-            } else {
-                Intent resultIntent = intent;
-                if (resultIntent == null) resultIntent = new Intent(context, MainActivity.class);
-                TaskStackBuilder stackBuilder = TaskStackBuilder.create(context);
-                stackBuilder.addParentStack(MainActivity.class);
-                stackBuilder.addNextIntent(resultIntent);
-                PendingIntent resultPendingIntent = stackBuilder.getPendingIntent(1, PendingIntent.FLAG_UPDATE_CURRENT);
-                notificationBuilder.setContentIntent(resultPendingIntent);
-
-                Intent startReceive = new Intent();
-                startReceive.setAction("com.desktopecho.trixie.BROADCAST_ACTION");
-                startReceive.putExtra("start", true);
-                PendingIntent pendingIntentStart = PendingIntent.getBroadcast(context, 3, startReceive, PendingIntent.FLAG_UPDATE_CURRENT);
-                notificationBuilder.addAction(R.drawable.ic_play_arrow_24dp, context.getString(R.string.menu_start), pendingIntentStart);
-
-                Intent stopReceive = new Intent();
-                stopReceive.setAction("com.desktopecho.trixie.BROADCAST_ACTION");
-                stopReceive.putExtra("stop", true);
-                PendingIntent pendingIntentStop = PendingIntent.getBroadcast(context, 4, stopReceive, PendingIntent.FLAG_UPDATE_CURRENT);
-                notificationBuilder.addAction(R.drawable.ic_stop_24dp, context.getString(R.string.menu_stop), pendingIntentStop);
-            }
-            notificationBuilder.setOngoing(true);
-            notificationBuilder.setWhen(0);
-            notificationManager.notify(NOTIFY_ID, notificationBuilder.build());
-        } else {
-            notificationManager.cancel(NOTIFY_ID);
-        }
+        KeepAliveService.start(context);
     }
 
     /**
-     * Hide icon from notification bar
+     * The notification of the service that keeps the application running.
+     *
+     * @param context context
+     * @param intent  the activity to open from the notification, or null
+     * @return notification
+     */
+    static Notification buildNotification(Context context, Intent intent) {
+        setLocale(context);
+        NotificationCompat.Builder notificationBuilder = new NotificationCompat.Builder(context, SERVICE_CHANNEL_ID)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(context.getString(R.string.app_name))
+                .setContentText(context.getString(R.string.notification_current_profile)
+                        + ": " + getProfileName(context));
+
+        if (isStealth(context)) {
+            Intent stealthReceive = new Intent();
+            stealthReceive.setAction("com.desktopecho.trixie.BROADCAST_ACTION");
+            stealthReceive.putExtra("show", true);
+            PendingIntent pendingIntentStealth = PendingIntent.getBroadcast(context, 2, stealthReceive, PendingIntent.FLAG_UPDATE_CURRENT);
+            notificationBuilder.setContentIntent(pendingIntentStealth);
+        } else {
+            Intent resultIntent = intent;
+            if (resultIntent == null) resultIntent = new Intent(context, MainActivity.class);
+            TaskStackBuilder stackBuilder = TaskStackBuilder.create(context);
+            stackBuilder.addParentStack(MainActivity.class);
+            stackBuilder.addNextIntent(resultIntent);
+            PendingIntent resultPendingIntent = stackBuilder.getPendingIntent(1, PendingIntent.FLAG_UPDATE_CURRENT);
+            notificationBuilder.setContentIntent(resultPendingIntent);
+
+            Intent startReceive = new Intent();
+            startReceive.setAction("com.desktopecho.trixie.BROADCAST_ACTION");
+            startReceive.putExtra("start", true);
+            PendingIntent pendingIntentStart = PendingIntent.getBroadcast(context, 3, startReceive, PendingIntent.FLAG_UPDATE_CURRENT);
+            notificationBuilder.addAction(R.drawable.ic_play_arrow_24dp, context.getString(R.string.menu_start), pendingIntentStart);
+
+            Intent stopReceive = new Intent();
+            stopReceive.setAction("com.desktopecho.trixie.BROADCAST_ACTION");
+            stopReceive.putExtra("stop", true);
+            PendingIntent pendingIntentStop = PendingIntent.getBroadcast(context, 4, stopReceive, PendingIntent.FLAG_UPDATE_CURRENT);
+            notificationBuilder.addAction(R.drawable.ic_stop_24dp, context.getString(R.string.menu_stop), pendingIntentStop);
+        }
+        notificationBuilder.setOngoing(true);
+        notificationBuilder.setWhen(0);
+        return notificationBuilder.build();
+    }
+
+    /**
+     * Stop the service that keeps the application running, and with it take
+     * the notification away.
      *
      * @param context context
      */
     public static void hideNotification(Context context) {
+        KeepAliveService.stop(context);
         NotificationManager notificationManager = (NotificationManager) context
                 .getSystemService(Context.NOTIFICATION_SERVICE);
-        notificationManager.cancel(NOTIFY_ID);
+        if (notificationManager != null) notificationManager.cancel(NOTIFY_ID);
     }
 }

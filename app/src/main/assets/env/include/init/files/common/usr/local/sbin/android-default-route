@@ -1,0 +1,98 @@
+#!/bin/bash
+# android-default-route
+#
+# Android keeps each network's default route in a table of its own (wlan0's,
+# rmnet_data0's) and routes by its rules, never by the main table, so
+# "ip route" in the container shows no default route. Programs that find
+# the device's address or gateway there (NextcloudPi's get_ip,
+# /proc/net/route) find none. This copies the route Android uses now into
+# the main table, and follows it when the network changes, removing it while
+# there is none. Android's rules do not read the main table, so it routes
+# nothing. trixie-init starts and stops it with the container.
+#
+# It looks again when the kernel says a route, a routing rule, an address or
+# a network interface changed ("ip monitor"), once Android has made all the
+# changes of the moment (it rewrites many routes at once), and at least every
+# minute. It does not wake the device otherwise.
+#
+# The route it adds is marked "proto 88", so it changes only its own, and
+# leaves a default route someone else put in the main table alone.
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+PROTO=88
+
+# "via GATEWAY dev DEVICE", or "dev DEVICE", of the route Android takes to
+# the internet now; nothing while there is none. The gateway is the first
+# address after "via": kernel 3.18 prints a second, empty one after it
+# ("1.1.1.1 via 10.73.0.1 via ??? ??? dev wlan0"), and the route without a
+# gateway that its last "via" gave was no default route to NextcloudPi
+# ("Device "" does not exist", and "Visit https:///").
+wanted()
+{
+    ip -4 route get 1.1.1.1 2>/dev/null | awk 'NR == 1 {
+        for (i = 1; i < NF; i++) {
+            if ($i == "via" && gw == "" && $(i + 1) ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/)
+                gw = $(i + 1)
+            if ($i == "dev" && dev == "")
+                dev = $(i + 1)
+        }
+        if (dev != "" && dev != "lo")
+            print (gw != "" ? "via " gw " " : "") "dev " dev
+    }'
+}
+
+# The same for the route this put in the main table.
+current()
+{
+    ip -4 route show table main exact 0.0.0.0/0 proto "${PROTO}" | sed -n '1{
+        s/^default via \([0-9.]*\) dev \([^ ]*\).*/via \1 dev \2/p
+        t
+        s/^default dev \([^ ]*\).*/dev \1/p
+    }'
+}
+
+sync_route()
+{
+    want="$(wanted)"
+    have="$(current)"
+    [ "${want}" = "${have}" ] && return 0
+    while [ -n "$(ip -4 route show table main exact 0.0.0.0/0 proto "${PROTO}")" ]; do
+        ip -4 route del default table main proto "${PROTO}" 2>/dev/null || break
+    done
+    [ -n "${want}" ] || return 0
+    [ -z "$(ip -4 route show table main exact 0.0.0.0/0)" ] || return 0
+    # shellcheck disable=SC2086
+    ip -4 route add default ${want} table main proto "${PROTO}" 2>/dev/null
+}
+
+if [ "$(id -u)" != "0" ]; then
+    echo "Please run as root." >&2
+    exit 1
+fi
+
+# Follows the kernel's changes until "ip monitor" ends.
+follow()
+{
+    ip -4 monitor route rule address link 2>/dev/null | while :; do
+        # the next change, or a minute without one
+        read -r -t 60 _
+        status=$?
+        # ip monitor ended
+        [ "${status}" -gt 128 ] || [ "${status}" -eq 0 ] || break
+        # the rest of the changes of the moment
+        while read -r -t 0.5 _; do :; done
+        sync_route
+    done
+}
+
+# trixie-init starts this in a session of its own and ends it with TERM: so
+# does everything it started, "ip monitor" too. Bash runs the trap during a
+# "wait", not while a pipeline it waits for runs on.
+trap 'trap - TERM INT; kill 0' TERM INT
+
+while :; do
+    sync_route
+    follow &
+    wait $!
+    sleep 1
+done

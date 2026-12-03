@@ -39,6 +39,8 @@ public class UpdateEnvTask extends AsyncTask<String, Void, Boolean> {
             if (dialog.isShowing()) dialog.dismiss();
             if (!success) {
                 Toast.makeText(context, R.string.toast_updating_env_error, Toast.LENGTH_SHORT).show();
+            } else if (context instanceof com.desktopecho.trixie.activity.MainActivity) {
+                ((com.desktopecho.trixie.activity.MainActivity) context).installIfMissing();
             }
         }
     }

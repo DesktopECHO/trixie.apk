@@ -1,21 +1,40 @@
 <resources>
 
-    <string name="app_version">version %1$s</string>
+    <string name="app_version">Version %1$s</string>
     <string name="menu_start">START</string>
     <string name="menu_stop">STOP</string>
     <string name="menu_properties">Eigenschaften</string>
+    <string name="nav_profiles">Profile</string>
+    <string name="nav_repository">Repository</string>
+    <string name="nav_desktop">Desktop</string>
     <string name="nav_settings">Einstellungen</string>
+    <string name="nav_about">Über</string>
+    <string name="nav_exit">Beenden</string>
+    <string name="navigation_drawer_open">Navigationsmenü öffnen</string>
+    <string name="navigation_drawer_close">Navigationsmenü schließen</string>
+    <string name="menu_install">Installieren</string>
+    <string name="menu_configure">Konfigurieren</string>
+    <string name="menu_export">Exportieren</string>
     <string name="menu_status">Status</string>
     <string name="menu_clear">Leeren</string>
     <string name="menu_add">Neu</string>
     <string name="menu_edit">Bearbeiten</string>
+    <string name="menu_delete">Löschen</string>
+    <string name="menu_change_url">URL ändern</string>
+    <string name="menu_refresh">Aktualisieren</string>
+    <string name="menu_more">Menü</string>
+    <string name="loading_message">Daten werden geladen...</string>
+    <string name="updating_env_message">Betriebsumgebung wird aktualisiert...</string>
+    <string name="removing_env_message">Betriebsumgebung wird entfernt...</string>
+    <string name="notification_current_profile">Aktuelles Profil</string>
+    <string name="title_activity_about">Über</string>
     <string name="title_activity_settings">Einstellungen</string>
     <string name="title_activity_properties">Eigenschaften</string>
     <string name="title_activity_profiles">Profile</string>
-    <string name="confirm_start_title">Start</string>
-    <string name="confirm_stop_title">Stop</string>
-    <string name="confirm_start_message">Soll das GNU/Linux System eingebunden und gestartet werden?</string>
-    <string name="confirm_stop_message">Soll das GNU/Linux System wirklich angehalten und ausgehangen werden?</string>
+    <string name="title_activity_mounts">Einhängepunkte</string>
+    <string name="title_activity_repository">Repository</string>
+    <string name="confirm_stop_title">Stoppen</string>
+    <string name="confirm_stop_message">Dienste stoppen und Container aushängen?</string>
     <string name="new_profile_title">Profilname</string>
     <string name="edit_profile_title">Profilname</string>
     <string name="import_profile_title">Profil importieren</string>
@@ -23,148 +42,239 @@
     <string name="toast_import_profile_success">Profil erfolgreich importiert.</string>
     <string name="toast_import_profile_error">Fehler beim Importieren des Profils!</string>
     <string name="toast_export_profile_success">Profil erfolgreich exportiert.</string>
-    <string name="toast_export_profile_error">Fehler beim Exportieren das Profils!</string>
+    <string name="toast_export_profile_error">Fehler beim Exportieren des Profils!</string>
+    <string name="toast_loading_error">Fehler beim Laden der Daten!</string>
+    <string name="toast_updating_env_error">Fehler beim Aktualisieren der Betriebsumgebung!</string>
     <string name="confirm_profile_discard_title">Profil entfernen</string>
-    <string name="app_preferences">Anwendung</string>
-    <string name="title_screenlock_preference">Bildschirm angeschaltet lassen</string>
-    <string name="title_wifilock_preference">WLAN aktiv halten</string>
-    <string name="title_language_preference">Sprachen</string>
-    <string name="title_theme_preference">Design</string>
-    <string name="title_timestamp_preference">Timestamp</string>
-    <string name="summary_timestamp_preference">Show timestamp</string>
-    <string name="title_appicon_preference">Icon anzeigen</string>
-    <string name="summary_appicon_preference">Ein Trixie-Icon wird in der Benachrichtigungsleiste angezeigt.</string>
-    <string name="title_autostart_preference">Autostart</string>
-    <string name="summary_autostart_preference">Soll das GNU/Linux-System beim Hochfahren des Handys oder Tablets automatisch gestartet werden?</string>
-    <string name="env_preferences">Betriebsumgebung (ENV)</string>
-    <string name="title_installenv_preference">Update ENV</string>
-    <string name="summary_installenv_preference">Update die Betriebsumgebung (ENV)</string>
-    <string name="message_installenv_confirm_dialog">Update die Betreibsumgebung (ENV)?</string>
-    <string name="summary_removeenv_preference">Die Betriebsumgebung (ENV) Löschen</string>
-    <string name="debug_preferences">Debugging</string>
-    <string name="title_logger_preference">Logging</string>
-    <string name="summary_logger_preference">Logs in einer Datei Speichern</string>
-    <string name="title_logfile_preference">Log Datei</string>
-    <string name="title_install_dialog">Installieren</string>
-    <string name="message_install_dialog">Starte die Installation von GNU/Linux System?</string>
-    <string name="title_configure_dialog">Configure</string>
-    <string name="message_configure_dialog">Starte die configuration von GNU/Linux System?</string>
-    <string name="title_export_dialog">Export</string>
-    <string name="title_suite_preference">Distribution Suite</string>
-    <string name="dialog_title_suite_preference">Distribution Suite</string>
-    <string name="title_locale_preference">Lokalisation</string>
-    <string name="ssh_preferences">SSH</string>
-    <string name="vnc_preferences">VNC</string>
-    <string name="fb_preferences">Framebuffer</string>
-    <string name="about_text">This application installs the selected GNU/Linux distribution and executes it in a chroot-container.\n\nFor more information see <a href="https://github.com/desktopecho/trixie">project page</a>, <a href="http://4pda.ru/forum/index.php?showtopic=378043">forum</a> or <a href="https://desktopecho.github.io">developer site</a>.\n\n© 2012–2019 Anton Skshidlevsky, GPLv3</string>
-    <string name="menu_install">Installieren</string>
-    <string name="menu_configure">Configure</string>
-    <string name="dialog_title_fb_args_preference">FB: X Eigenschaften</string>
-    <string name="dialog_title_fb_dev_preference">FB: Videogerätepfad</string>
-    <string name="dialog_title_fb_display_preference">FB: Bildschirm Nummer</string>
-    <string name="dialog_title_fb_dpi_preference">FB: dots per inch (DPI)</string>
-    <string name="dialog_title_fb_freeze_preference">Freeze Android UI</string>
-    <string name="dialog_title_fb_input_preference">FB: Eingabegerätpfad</string>
-    <string name="dialog_title_fs_type_preference">Dateisystem</string>
-    <string name="dialog_title_graphics_preference">Grafik-Subsystem</string>
-    <string name="dialog_title_ssh_port_preference">SSH: port</string>
-    <string name="dialog_title_user_name_preference">Benutzername</string>
-    <string name="dialog_title_user_password_preference">Benutzerpasswort</string>
-    <string name="dialog_title_vnc_args_preference">VNC: Server Einstellungen</string>
-    <string name="dialog_title_vnc_depth_preference">VNC: Tiefe (Bit)</string>
-    <string name="dialog_title_vnc_display_preference">VNC: Bildschirm Nummer</string>
-    <string name="dialog_title_vnc_dpi_preference">VNC: dots per inch (DPI)</string>
-    <string name="dialog_title_vnc_height_preference">VNC: Bildschirm höche</string>
-    <string name="dialog_title_vnc_width_preference">VNC: Bildschirm weite</string>
-    <string name="dialog_title_x11_display_preference">X11: Bildschirm Nummer</string>
-    <string name="dialog_title_x11_host_preference">X11: IP oder Host Name</string>
-    <string name="dialog_title_dns_preference">Addrese vom DNS Server</string>
-    <string name="summary_debug_mode_preference">Sehe die Debugging Information</string>
-    <string name="summary_disk_size_preference">Automatische Berechnung</string>
-    <string name="summary_gui_properties_preference">Ändern der Einstellungen für das Grafik-Subsystem</string>
-    <string name="title_x11_display_preference">Bildschirm</string>
-    <string name="title_x11_host_preference">X Server Addrese</string>
-    <string name="title_x11_sdl_preference">XServer XSDL</string>
-    <string name="x11_preferences">X11</string>
-    <string name="title_vnc_depth_preference">Tiefe (Bit)</string>
-    <string name="title_vnc_args_preference">VNC Einstellungen</string>
-    <string name="title_vnc_display_preference">Bildschirm</string>
-    <string name="title_vnc_dpi_preference">DPI</string>
-    <string name="title_vnc_height_preference">Höche</string>
-    <string name="title_vnc_width_preference">Weite</string>
-    <string name="title_user_name_preference">Benutzername</string>
-    <string name="title_trace_mode_preference">Trace-Modus</string>
-    <string name="title_user_password_preference">Benutzerpasswort</string>
-    <string name="title_target_path_preference">Installations Pfad</string>
-    <string name="title_target_type_preference">Installations typ</string>
-    <string name="title_debug_mode_preference">Debugging Modus</string>
-    <string name="title_desktop_preference">Desktop Oberfläche</string>
-    <string name="title_disk_size_preference">Image Größe (MB)</string>
-    <string name="title_distrib_preference">Distribution</string>
-    <string name="title_fb_args_preference">X Eigenschaften</string>
-    <string name="title_fb_dev_preference">Videogerät</string>
-    <string name="title_fb_display_preference">Bildschirm</string>
-    <string name="title_fb_dpi_preference">DPI</string>
-    <string name="title_fb_freeze_preference">Freeze Android UI</string>
-    <string name="title_fb_input_preference">Eingabegerät</string>
-    <string name="title_fs_type_preference">Dateisystem</string>
-    <string name="title_graphics_preference">Grafik-Subsystem</string>
-    <string name="title_gui_properties_preference">GUI Einstellungen</string>
-    <string name="title_mounts_editor_preference">Mount Punkte</string>
-    <string name="title_ssh_port_preference">Port</string>
-    <string name="title_ssh_properties_preference">SSH Einstellungen</string>
-    <string name="title_arch_preference">Architekture</string>
-    <string name="title_dns_preference">DNS Server</string>
-    <string name="title_source_path_preference">Quellpfad</string>
-    <string name="summary_x11_sdl_preference">Automatically open XServer XSDL</string>
-    <string name="summary_trace_mode_preference">Aktiviere Trance-Modus</string>
-    <string name="summary_ssh_properties_preference">SSH Server Einstellungen ändern</string>
-    <string name="summary_is_ssh_preference">Erlauben das der SSH Server hochfährt</string>
-    <string name="summary_mounts_editor_preference">Bearbeite die Mountliste</string>
-    <string name="summary_dns_preference">Automatische Erkennung</string>
-    <string name="summary_is_mounts_preference">Erlaube das mount der Android resources</string>
-    <string name="dialog_title_target_path_preference">Installations Pfad</string>
-    <string name="dialog_title_source_path_preference">Quellpfad</string>
-    <string name="dialog_title_desktop_preference">Desktop Oberfläche</string>
-    <string name="dialog_title_distrib_preference">Distribution</string>
-    <string name="dialog_title_disk_size_preference">Disk Image Größe (MB)</string>
-    <string name="dialog_title_target_type_preference">Installations typ</string>
-    <string name="dialog_title_env_dir_preference">Verzeichnisse ENV</string>
-    <string name="dialog_title_arch_preference">Architekture</string>
-    <string name="confirm_mount_discard_title">Punkt löschen</string>
-    <string name="confirm_mount_discard_message">Ausgewählten Punkt von der Liste löschen?</string>
-    <string name="dialog_title_fontsize_preference">Schriftgröße</string>
-    <string name="confirm_profile_discard_message">Ausgewähltes Profil löschen?</string>
-    <string name="dialog_title_language_preference">Sprache auswählen</string>
-    <string name="dialog_title_maxlines_preference">Scroll Größe</string>
-    <string name="dialog_title_logfile_preference">Log Datei</string>
-    <string name="dialog_title_locale_preference">Lokalisation</string>
-    <string name="dialog_title_theme_preference">Design auswählen</string>
-    <string name="edit_mount_title">Einhängepunkt</string>
-    <string name="help_text">\n<b>Help</b>\n\nThis application installs the selected GNU/Linux distribution and executes it in a chroot-container.\n\nProcedure:\n1. Get superuser privileges (root).\n2. Install <a href="https://play.google.com/store/apps/details?id=com.desktopecho.busybox">BusyBox</a><![CDATA[.\n3. Check the connection to Internet.\n4. Specify the installation options.\n5. Start the installation (\"Properties => Install\").\n6. Wait until the installation is complete.\n7. Tap \"START\" button to run the container.\n8. Connect to the container through CLI, SSH, VNC, or others.\n\nFor more information, see \"About\".]]></string>
-    <string name="services_preferences">Management</string>
-    <string name="message_removeenv_confirm_dialog">Die Betriebsumgebung (ENV) Löschen?</string>
-    <string name="nav_about">Über</string>
-    <string name="nav_exit">Schließen</string>
-    <string name="new_mount_title">Einhängepunkt</string>
-    <string name="notification_current_profile">Ausgewähltes Profil</string>
-    <string name="menu_delete">Löschen</string>
-    <string name="summary_screenlock_preference">Der Bildschirm bleibt angeschaltet, während die App ausgeführt wird.</string>
-    <string name="summary_wifilock_preference">Halte WLAN aktiv, solange die App ausgeführt wird.</string>
-    <string name="title_activity_about">Über</string>
-    <string name="title_activity_mounts">Einhängepunkte</string>
-    <string name="title_fontsize_preference">Schriftgröße</string>
-    <string name="title_maxlines_preference">Scroll Größe</string>
-    <string name="title_removeenv_preference">ENV Löschen</string>
-    <string name="title_fb_refresh_preference">Aktualisieren erzwingen</string>
-    <string name="summary_fb_refresh_preference">Force refresh frambuffer</string>
-    <string name="title_env_dir_preference">Verzeichnisse ENV</string>
-    <string name="menu_export">Exportieren</string>
-    <string name="nav_profiles">Profile</string>
-    <string name="summary_is_gui_preference">Die Desktopumgebung wird beim Start des Linux-Systems hochgefahren</string>
-    <string name="summary_is_init_preference">Aktiviere die benutzerdefinierte Skripts Ausführung</string>
-    <string name="dialog_title_path_preference">PATH</string>
-    <string name="gui_preferences">GUI</string>
+    <string name="confirm_profile_discard_message">Ausgewähltes Profil entfernen?</string>
+    <string name="new_mount_title">Neuer Einhängepunkt</string>
+    <string name="edit_mount_title">Einhängepunkt bearbeiten</string>
+    <string name="confirm_mount_discard_title">Einhängepunkt entfernen</string>
+    <string name="confirm_mount_discard_message">Ausgewählten Einhängepunkt aus der Liste entfernen?</string>
+    <string name="repository_import_message">%1$s\n\nGröße: %2$s MB</string>
+    <string name="repository_import_button">Importieren</string>
     <string name="repository_purchase_button">Kaufen</string>
+    <string name="repository_change_url_title">Repository-URL</string>
+    <string name="repository_default_description">Keine Beschreibung.</string>
+    <string name="toast_device_unsupported">Dieses Gerät wird nicht unterstützt.</string>
+    <string name="message_no_scripts">Keine Skripte zu verarbeiten.</string>
+    <string name="message_requires_root">Superuser-Rechte (root) sind erforderlich.</string>
+    <string name="write_permissions_disallow">Die App darf nicht auf Ihren Speicher schreiben</string>
+
+    <!-- APPLICATION -->
+    <string name="app_preferences">Anwendung</string>
+    <!-- Lock screen -->
+    <string name="title_screenlock_preference">Bildschirm angeschaltet lassen</string>
+    <string name="summary_screenlock_preference">Bildschirm aktiv halten, solange die App ausgeführt wird</string>
+    <!-- Lock Wi-Fi -->
+    <string name="title_wifilock_preference">WLAN aktiv halten</string>
+    <string name="summary_wifilock_preference">WLAN aktiv halten, solange die App ausgeführt wird</string>
+    <!-- Wake lock -->
+    <string name="title_wakelock_preference">CPU wach halten</string>
+    <string name="summary_wakelock_preference">CPU weiterlaufen lassen, damit bei ausgeschaltetem Bildschirm gearbeitet wird</string>
+    <!-- Language -->
+    <string name="title_language_preference">Sprache</string>
+    <string name="dialog_title_language_preference">Sprache auswählen</string>
+    <!-- Font size -->
+    <string name="title_fontsize_preference">Schriftgröße</string>
+    <string name="dialog_title_fontsize_preference">Schriftgröße</string>
+    <!-- Scroll size -->
+    <string name="title_maxlines_preference">Scroll-Größe</string>
+    <string name="dialog_title_maxlines_preference">Scroll-Größe</string>
+    <!-- Theme -->
+    <string name="title_theme_preference">Design</string>
+    <string name="dialog_title_theme_preference">Design auswählen</string>
+    <!-- Timestamp -->
+    <string name="title_timestamp_preference">Zeitstempel</string>
+    <string name="summary_timestamp_preference">Zeitstempel anzeigen</string>
+    <!-- Show icon -->
+    <!-- Stealth mode -->
+    <string name="title_stealth_preference">Tarnmodus</string>
+    <string name="summary_stealth_preference">App-Symbol im Launcher ausblenden</string>
+    <!-- Autostart -->
+    <string name="title_autostart_preference">Autostart</string>
+    <string name="summary_autostart_preference">Container beim Start von Android automatisch ausführen</string>
+    <!-- Autostart delay -->
+    <string name="title_autostart_delay_preference">Autostart-Verzögerung</string>
+    <string name="dialog_title_autostart_delay_preference">Verzögerung (Sekunden)</string>
+    <!-- Network trigger -->
+    <string name="title_nettrack_preference">Netzwerkänderungen verfolgen</string>
+    <string name="summary_nettrack_preference">Netzwerkänderungen verfolgen und den Container aktualisieren</string>
+    <!-- Power trigger -->
+    <string name="title_powertrack_preference">Stromversorgung verfolgen</string>
+    <string name="summary_powertrack_preference">Änderungen der Stromversorgung verfolgen und den Container aktualisieren</string>
+
+    <!-- ENVIRONMENT -->
+    <string name="env_preferences">Umgebung</string>
+    <!-- ENV_DIR -->
+    <string name="title_env_dir_preference">ENV-Verzeichnis</string>
+    <string name="dialog_title_env_dir_preference">ENV-Verzeichnis</string>
+    <!-- PATH -->
+    <string name="title_path_preference">PATH-Variable</string>
+    <string name="dialog_title_path_preference">PATH-Variable</string>
+    <!-- SERVER_URL -->
+    <string name="title_server_url_preference">Server-URL</string>
+    <string name="dialog_title_server_url_preference">Server-URL</string>
+    <!-- Update ENV -->
+    <string name="title_installenv_preference">ENV aktualisieren</string>
+    <string name="summary_installenv_preference">Betriebsumgebung aktualisieren</string>
+    <string name="message_installenv_confirm_dialog">Betriebsumgebung aktualisieren?</string>
+    <!-- Remove ENV -->
+    <string name="title_removeenv_preference">ENV entfernen</string>
+    <string name="summary_removeenv_preference">Betriebsumgebung entfernen</string>
+    <string name="message_removeenv_confirm_dialog">Betriebsumgebung entfernen?</string>
+
+    <string name="services_preferences">Dienste</string>
+    <!-- TELNET -->
+    <string name="title_is_telnet_preference">TELNET</string>
+    <string name="summary_is_telnet_preference">telnetd-Daemon aktivieren</string>
+    <string name="title_telnet_port_preference">Port</string>
+    <string name="dialog_title_telnet_port_preference">TELNET-Port</string>
+    <string name="title_telnet_localhost_preference">Localhost</string>
+    <string name="summary_telnet_localhost_preference">Verbindungen nur von localhost zulassen</string>
+    <!-- HTTP -->
+    <string name="title_is_http_preference">HTTP</string>
+    <string name="summary_is_http_preference">httpd-Daemon aktivieren</string>
+    <string name="title_http_port_preference">Port</string>
+    <string name="dialog_title_http_port_preference">HTTP-Port</string>
+    <string name="title_http_conf_preference">Zugriffsbeschränkung</string>
+    <string name="dialog_title_http_conf_preference">Zugriffsbeschränkung</string>
+
+    <!-- DEBUG -->
+    <string name="debug_preferences">Debugging</string>
+    <string name="title_debug_mode_preference">Debug-Modus</string>
+    <string name="summary_debug_mode_preference">Debugging-Informationen anzeigen</string>
+    <string name="title_trace_mode_preference">Trace-Modus</string>
+    <string name="summary_trace_mode_preference">Trace-Modus aktivieren</string>
+    <string name="title_logger_preference">Protokollierung</string>
+    <string name="summary_logger_preference">Protokolle in einer Datei speichern</string>
+    <string name="title_logfile_preference">Protokolldatei</string>
+    <string name="dialog_title_logfile_preference">Protokolldatei</string>
+
+    <!-- INSTALL -->
+    <string name="title_install_dialog">Installieren</string>
+    <string name="message_install_dialog">Installation von Debian 13 (Trixie) starten?</string>
+    <!-- CONFIGURE -->
+    <string name="title_configure_dialog">Konfigurieren</string>
+    <string name="message_configure_dialog">Konfiguration des Containers starten?</string>
+    <!-- EXPORT -->
+    <string name="title_export_dialog">Exportieren</string>
+
+    <!-- BOOTSTRAP -->
+    <string name="bootstrap_preferences">BOOTSTRAP</string>
+    <!-- DISTRIB -->
+    <string name="title_distrib_preference">Distribution</string>
+    <string name="dialog_title_distrib_preference">Distribution</string>
+    <!-- ARCH -->
+    <string name="title_arch_preference">Architektur</string>
+    <string name="dialog_title_arch_preference">Architektur</string>
+    <!-- SUITE -->
+    <string name="title_suite_preference">Distributions-Suite</string>
+    <string name="dialog_title_suite_preference">Distributions-Suite</string>
+    <!-- SOURCE_PATH -->
+    <string name="title_source_path_preference">Quellpfad</string>
+    <string name="dialog_title_source_path_preference">Quellpfad</string>
+    <!-- TARGET_TYPE -->
+    <string name="title_target_type_preference">Installationstyp</string>
+    <string name="dialog_title_target_type_preference">Installationstyp</string>
+    <!-- TARGET_PATH -->
+    <string name="title_target_path_preference">Installationspfad</string>
+    <string name="dialog_title_target_path_preference">Installationspfad</string>
+    <!-- DISK_SIZE -->
+    <string name="title_disk_size_preference">Image-Größe (MB)</string>
+    <string name="dialog_title_disk_size_preference">Größe des Disk-Images (MB)</string>
+    <string name="summary_disk_size_preference">Automatische Berechnung</string>
+    <!-- FS_TYPE -->
+    <string name="title_fs_type_preference">Dateisystem</string>
+    <string name="dialog_title_fs_type_preference">Dateisystem</string>
+    <!-- USER_NAME -->
+    <string name="title_user_name_preference">Benutzername</string>
+    <string name="dialog_title_user_name_preference">Benutzername</string>
+    <!-- USER_PASSWORD -->
+    <string name="title_user_password_preference">Benutzerpasswort</string>
+    <string name="dialog_title_user_password_preference">Benutzerpasswort</string>
+    <!-- PRIVILEGED_USERS -->
+    <string name="title_privileged_users_preference">Privilegierte Benutzer</string>
+    <string name="dialog_title_privileged_users_preference">Privilegierte Benutzer</string>
+    <!-- LOCALE -->
+    <string name="title_locale_preference">Lokalisierung</string>
+    <string name="dialog_title_locale_preference">Lokalisierung</string>
+    <!-- DNS -->
+    <string name="title_dns_preference">DNS</string>
+    <string name="dialog_title_dns_preference">Adresse des DNS-Servers</string>
+    <string name="summary_dns_preference">Automatische Erkennung</string>
+    <!-- NET_TRIGGER -->
+    <string name="title_net_trigger_preference">Netzwerk-Trigger</string>
+    <string name="dialog_title_net_trigger_preference">Pfad zum Trigger-Skript</string>
+    <!-- POWER_TRIGGER -->
+    <string name="title_power_trigger_preference">Strom-Trigger</string>
+    <string name="dialog_title_power_trigger_preference">Pfad zum Trigger-Skript</string>
+
+    <!-- MOUNTS -->
+    <string name="mounts_preferences">EINHÄNGEPUNKTE</string>
+    <string name="title_is_mounts_preference">Aktivieren</string>
+    <string name="summary_is_mounts_preference">Einhängen von Android-Ordnern im Container erlauben</string>
+    <string name="title_mounts_editor_preference">Einhängepunkte</string>
+    <string name="summary_mounts_editor_preference">Liste der Einhängepunkte bearbeiten</string>
+    <string name="hint_mounts_source">Quelle</string>
+    <string name="hint_mounts_target">Ziel (optional)</string>
+
+    <!-- SSH -->
+    <string name="ssh_preferences">SSH</string>
+    <!-- Enable SSH -->
+    <string name="title_is_ssh_preference">Aktivieren</string>
+    <string name="summary_is_ssh_preference">Verwendung eines SSH-Servers erlauben</string>
+    <!-- SSH settings -->
+    <string name="title_ssh_properties_preference">SSH-Einstellungen</string>
+    <string name="summary_ssh_properties_preference">Einstellungen des SSH-Servers ändern</string>
+    <!-- SSH_PORT -->
+    <string name="title_ssh_port_preference">Port</string>
+    <string name="dialog_title_ssh_port_preference">SSH: Port</string>
+    <!-- SSH_OPTIONS -->
+    <string name="title_ssh_options_preference">SSH-Optionen</string>
+    <string name="dialog_title_ssh_options_preference">SSH: sshd-Optionen</string>
+
+    <!-- PULSE -->
+    <string name="pulse_preferences">PulseAudio</string>
+    <!-- Enable audio output -->
+    <string name="title_is_pulse_preference">Aktivieren</string>
+    <string name="summary_is_pulse_preference">Verwendung der Audioausgabe erlauben</string>
+    <!-- PulseAudio settings -->
+    <string name="title_pulse_properties_preference">Audio-Einstellungen</string>
+    <string name="summary_pulse_properties_preference">Einstellungen der Audioausgabe ändern</string>
+    <!-- PULSE_HOST -->
+    <string name="title_pulse_host_preference">Host</string>
+    <string name="dialog_title_pulse_host_preference">PulseAudio: Host</string>
+    <!-- PULSE_PORT -->
+    <string name="title_pulse_port_preference">Port</string>
+    <string name="dialog_title_pulse_port_preference">PulseAudio: Port</string>
+
+
+
+
+    <!-- HELP -->
+    <string name="help_text">
+\n Diese App installiert Debian 13\n (Trixie) in einem chroot-Container.\n\n\n
+" Neue Instanz einrichten:"\n\n
+"  1. Superuser-Rechte (root) erlangen."\n\n
+"  2. Internetverbindung prüfen."\n\n
+"  3. Installation beginnen:"\n
+"     Oben rechts auf das Optionsmenü"\n
+"     (drei Punkte ⋮ ) und dann auf"\n
+"     \"Installieren\" tippen."\n\n
+"  4. Einige Minuten warten, bis die"\n
+"     Installation abgeschlossen ist."\n\n
+" Die Desktop-Umgebung startet nach"\n
+" der Installation automatisch."\n\n\n
+" Desktop-Sitzung öffnen oder erneut"\n
+" verbinden:"\n\n
+"  - Oben links auf das Navigationsmenü"\n
+"    (drei Linien ≡ ) und dann auf"\n
+"    \"Desktop\" tippen."
+    </string>
+    <!-- ABOUT -->
+    <string name="about_text">Diese App installiert Debian 13\nin einem chroot-Container.\n\nWeitere Informationen auf der <a href="https://github.com/desktopecho/trixie.apk">Projektseite</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>
+    <string name="service_notification_channel_name">Dienste</string>
+    <string name="service_notification_channel_description">Kanal zur Anzeige von Dienstbenachrichtigungen</string>
 
 </resources>

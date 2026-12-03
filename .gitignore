@@ -1,10 +1,29 @@
 app/.DS_Store
 .DS_Store
 /app/release
-/build
-/.gradle
 /.idea
 app/ass
 *.hprof
 /app/.idea
-/app/.gradle
+
+# Build output: Gradle's in each module, native builds, and the work
+# folders of contrib/*/build.sh
+build/
+.gradle/
+.cxx/
+.externalNativeBuild/
+/build-*/
+
+# The Android SDK and NDK paths of this machine
+local.properties
+
+# Programs and libraries for the Android side: built from source by
+# contrib/build-all.sh, never committed
+/app/src/main/jniLibs/
+/app/src/main/assets/bin/arm/
+/app/src/main/assets/bin/arm_64/
+/app/src/main/assets/env/include/init/files/arm64/usr/local/bin/
+/app/src/main/assets/env/include/init/files/arm64/usr/local/lib/
+/app/src/main/assets/env/include/init/files/armv7/usr/local/bin/
+/app/src/main/assets/env/include/init/files/armv7/usr/local/lib/
+*.apk

@@ -1,27 +1,31 @@
 package com.desktopecho.trixie.activity;
 
-import androidx.core.content.FileProvider;
-import java.io.File;
+import java.io.BufferedReader;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
 import android.Manifest;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.net.ConnectivityManager;
-import android.net.Uri;
-import android.net.wifi.WifiManager;
-import android.net.wifi.WifiManager.WifiLock;
+import android.content.res.ColorStateList;
+import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.PowerManager;
 import android.text.method.LinkMovementMethod;
 import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -38,10 +42,12 @@ import androidx.drawerlayout.widget.DrawerLayout;
 
 import com.google.android.material.navigation.NavigationView;
 
+import com.desktopecho.trixie.DesktopClient;
 import com.desktopecho.trixie.EnvUtils;
 import com.desktopecho.trixie.Logger;
 import com.desktopecho.trixie.PrefStore;
 import com.desktopecho.trixie.R;
+import com.desktopecho.trixie.RootShell;
 import com.desktopecho.trixie.UpdateEnvTask;
 import com.desktopecho.trixie.receiver.NetworkReceiver;
 import com.desktopecho.trixie.receiver.PowerReceiver;
@@ -52,10 +58,162 @@ public class MainActivity extends AppCompatActivity implements
     private static final int REQUEST_WRITE_STORAGE = 112;
     private static TextView output;
     private static ScrollView scroll;
-    private static WifiLock wifiLock;
-    private static PowerManager.WakeLock wakeLock;
 
     private DrawerLayout drawer;
+
+    // "Desktop" in the menu, and whether a look at xrdp-sesman is under way.
+    private MenuItem desktopItem;
+    private volatile boolean desktopCheck = false;
+
+    /**
+     * "Desktop" in the menu can be chosen only while the container's
+     * xrdp-sesman runs, as there is no desktop to open without it. The
+     * process is root's, which the app itself cannot see, so a root shell
+     * looks through /proc; that works on every Android, with no tool that
+     * some lack. The answer comes a moment later, from another thread.
+     */
+    private void showDesktopItem(final boolean enabled) {
+        if (desktopItem == null) return;
+        desktopItem.setEnabled(enabled);
+        // The row that shows the item does not always take the new state
+        // over by itself (it kept the grey of an item that became active),
+        // so give it to the row and to what is in it, once the menu has
+        // drawn the change.
+        final View menu = findViewById(R.id.nav_view);
+        if (menu == null) return;
+        menu.post(new Runnable() {
+            @Override
+            public void run() {
+                setEnabledDeep(menu.findViewById(R.id.nav_terminal), enabled);
+            }
+        });
+    }
+
+    private static void setEnabledDeep(View view, boolean enabled) {
+        if (view == null) return;
+        // The checkbox beside it can be changed while there is no desktop.
+        if (view.getId() == R.id.desktop_autostart) return;
+        view.setEnabled(enabled);
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                setEnabledDeep(group.getChildAt(i), enabled);
+            }
+        }
+        view.refreshDrawableState();
+    }
+
+    /**
+     * The menu's colours have none for an item that cannot be chosen, so such
+     * an item looks like the others. Give the names and the icons a grey for
+     * that state; the menu then draws it from the item's own state.
+     */
+    private static ColorStateList withDisabledGrey(ColorStateList colors) {
+        int normal = colors != null ? colors.getDefaultColor() : Color.WHITE;
+        return new ColorStateList(
+                new int[][]{{-android.R.attr.state_enabled}, {}},
+                new int[]{Color.GRAY, normal});
+    }
+
+    private volatile boolean desktopGone = false;
+
+    /**
+     * START can be pressed only while the container does not run, and STOP
+     * only while it does: the one that would do nothing is grey. The
+     * container runs while its init (initd) or its xrdp-sesman does, which
+     * the look for the desktop reports as well. While that is not known (no
+     * answer yet, or no root), both can be pressed. A button just pressed
+     * stays grey for a while: starting and stopping take time, and the
+     * container's init is not there from the first moment.
+     */
+    private boolean containerKnown = false;
+    private boolean containerUp = false;
+    private static final long PRESSED_MS = 20000;
+    private long startPressed = -PRESSED_MS;
+    private long stopPressed = -PRESSED_MS;
+
+    private void showButtons() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        boolean start = !(containerKnown && containerUp) && now - startPressed > PRESSED_MS;
+        boolean stop = !(containerKnown && !containerUp) && now - stopPressed > PRESSED_MS;
+        showButton(R.id.startButton, start);
+        showButton(R.id.stopButton, stop);
+    }
+
+    private void showButton(int id, boolean enabled) {
+        View button = findViewById(id);
+        if (button == null) return;
+        button.setEnabled(enabled);
+        // the icon has no grey of its own
+        button.setAlpha(enabled ? 1.0f : 0.4f);
+    }
+
+    // While the screen is shown, the look is taken every few seconds: the
+    // container starts and stops while it is.
+    private final android.os.Handler stateHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable stateLook = new Runnable() {
+        @Override
+        public void run() {
+            updateDesktopItem();
+            stateHandler.postDelayed(this, 3000);
+        }
+    };
+
+    /**
+     * Asks the app's root shell whether xrdp-sesman runs. It also notes
+     * whether the container runs. A shell that does not answer (a prompt
+     * for root that nobody takes) is ended, or no later look could start.
+     */
+    private boolean desktopIsUp() throws IOException {
+        if (desktopGone) throw new IOException("the activity is gone");
+        String answer = RootShell.run("d=down; c=down; for f in /proc/[0-9]*/comm; do read n < $f || continue; case \"$n\" in xrdp-sesman) d=up; c=up; break;; initd) c=up;; esac; done 2>/dev/null; echo $d $c", 5000);
+        if (answer == null) throw new IOException("no root");
+        answer = answer.trim();
+        lookContainerUp = answer.endsWith(" up");
+        return answer.startsWith("up");
+    }
+
+    // What the last look said of the container; read by the thread that took it.
+    private volatile boolean lookContainerUp = false;
+
+    private void updateDesktopItem() {
+        if (desktopCheck) return;
+        desktopCheck = true;
+        new Thread() {
+            @Override
+            public void run() {
+                boolean up = false;
+                boolean answered = false;
+                try {
+                    up = desktopIsUp();
+                    answered = true;
+                } catch (Exception e) {
+                    // No root shell: no desktop either.
+                } finally {
+                    desktopCheck = false;
+                }
+                final boolean enabled = up;
+                final boolean known = answered;
+                final boolean running = answered && lookContainerUp;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        showDesktopItem(enabled);
+                        containerKnown = known;
+                        containerUp = running;
+                        showButtons();
+                    }
+                });
+            }
+        }.start();
+    }
+
+    @Override
+    protected void onDestroy() {
+        desktopGone = true;
+        stateHandler.removeCallbacks(stateLook);
+        super.onDestroy();
+    }
 
     private NetworkReceiver networkReceiver;
     private PowerReceiver powerReceiver;
@@ -99,7 +257,7 @@ public class MainActivity extends AppCompatActivity implements
         // Check for ARM architecture
         String arch = System.getProperty("os.arch", "").toLowerCase();
         if (!(arch.contains("arm") || arch.contains("aarch64"))) {
-            Toast.makeText(this, "This device is not supported.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, R.string.toast_device_unsupported, Toast.LENGTH_LONG).show();
             finish();
             return;
         }
@@ -121,23 +279,65 @@ public class MainActivity extends AppCompatActivity implements
         NavigationView navigationView = findViewById(R.id.nav_view);
         navigationView.setNavigationItemSelectedListener(this);
 
+        // "Desktop" starts inactive, and is looked at again whenever the
+        // menu starts to open.
+        desktopItem = navigationView.getMenu().findItem(R.id.nav_terminal);
+        navigationView.setItemTextColor(withDisabledGrey(navigationView.getItemTextColor()));
+        navigationView.setItemIconTintList(withDisabledGrey(navigationView.getItemIconTintList()));
+        showDesktopItem(false);
+
+        // The checkbox beside "Desktop": whether a start of the container
+        // opens the desktop.
+        View autostart = desktopItem.getActionView();
+        if (autostart instanceof CheckBox) {
+            CheckBox box = (CheckBox) autostart;
+            box.setChecked(PrefStore.isDesktopAutostart(this));
+            box.setOnCheckedChangeListener((b, checked) ->
+                    PrefStore.setDesktopAutostart(MainActivity.this, checked));
+            // The menu puts it in a frame at the top of the row, with the
+            // frame's default place in it (its layout_gravity is lost, as the
+            // menu inflates it without a parent): put both in the middle of
+            // the row's height.
+            box.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override
+                public void onViewAttachedToWindow(View v) {
+                    if (!(v.getParent() instanceof View)) return;
+                    View frame = (View) v.getParent();
+                    ViewGroup.LayoutParams own = v.getLayoutParams();
+                    if (own instanceof FrameLayout.LayoutParams &&
+                            ((FrameLayout.LayoutParams) own).gravity != Gravity.CENTER_VERTICAL) {
+                        ((FrameLayout.LayoutParams) own).gravity = Gravity.CENTER_VERTICAL;
+                        v.setLayoutParams(own);
+                    }
+                    ViewGroup.LayoutParams lp = frame.getLayoutParams();
+                    if (lp instanceof LinearLayout.LayoutParams &&
+                            ((LinearLayout.LayoutParams) lp).gravity != Gravity.CENTER_VERTICAL) {
+                        ((LinearLayout.LayoutParams) lp).gravity = Gravity.CENTER_VERTICAL;
+                        frame.setLayoutParams(lp);
+                    }
+                }
+
+                @Override
+                public void onViewDetachedFromWindow(View v) {
+                }
+            });
+        }
+        drawer.addDrawerListener(new DrawerLayout.SimpleDrawerListener() {
+            @Override
+            public void onDrawerStateChanged(int newState) {
+                if (newState != DrawerLayout.STATE_IDLE) updateDesktopItem();
+            }
+
+            @Override
+            public void onDrawerOpened(View drawerView) {
+                updateDesktopItem();
+            }
+        });
+
         output = findViewById(R.id.outputView);
         scroll = findViewById(R.id.scrollView);
 
         output.setMovementMethod(LinkMovementMethod.getInstance());
-
-        // WiFi lock init
-        WifiManager wifiManager = (WifiManager) getApplicationContext().getSystemService(android.content.Context.WIFI_SERVICE);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            // WIFI_MODE_FULL has been deprecated since API level 29 and will have no impact!
-            wifiLock = wifiManager.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, getPackageName());
-        } else {
-            wifiLock = wifiManager.createWifiLock(WifiManager.WIFI_MODE_FULL, getPackageName());
-        }
-
-        // Wake lock
-        PowerManager powerManager = (PowerManager) getSystemService(POWER_SERVICE);
-        wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, getPackageName());
 
         // Network receiver
         if (PrefStore.isNetTrack(this)) {
@@ -161,6 +361,7 @@ public class MainActivity extends AppCompatActivity implements
         if (EnvUtils.isLatestVersion(this)) {
             // start services
             EnvUtils.execServices(getBaseContext(), new String[]{"telnetd", "httpd"}, "start");
+            installIfMissing();
         } else {
             // Update ENV
             updateEnvWithRequestPermissions();
@@ -234,37 +435,7 @@ public class MainActivity extends AppCompatActivity implements
                 break;
 
             case R.id.nav_terminal:
-                // Create a File object for the .rdp file in your app's internal storage.
-                File rdpFile = new File(getFilesDir(), "trixie.rdp");
-
-                // Always check if the file actually exists before trying to share it.
-                if (!rdpFile.exists()) {
-                    Toast.makeText(this, "RDP file (trixie.rdp) not found!", Toast.LENGTH_LONG).show();
-                    break; // Exit if the file isn't there.
-                }
-
-                // Get the secure content URI from the FileProvider.
-                Uri rdpUri = FileProvider.getUriForFile(
-                        MainActivity.this,
-                        "com.desktopecho.trixie.provider",
-                        rdpFile
-                );
-
-                // Create a generic Intent to VIEW the RDP file.
-                Intent rdpIntent = new Intent(Intent.ACTION_VIEW);
-                rdpIntent.setDataAndType(rdpUri, "application/x-rdp");
-                rdpIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-
-                // --- GENERIC LAUNCH ---
-                // Check if there is ANY app on the system that can handle this RDP file intent.
-                if (rdpIntent.resolveActivity(getPackageManager()) != null) {
-                    // At least one app can handle it. Launch the intent.
-                    // Android will show an "Open with..." dialog if there are multiple options.
-                    startActivity(rdpIntent);
-                } else {
-                    // No app on the entire system can open an RDP file.
-                    Toast.makeText(this, "No application found that can open RDP files.", Toast.LENGTH_LONG).show();
-                }
+                DesktopClient.start(this);
                 break;
 
             case R.id.nav_settings:
@@ -278,8 +449,6 @@ public class MainActivity extends AppCompatActivity implements
                 break;
 
             case R.id.nav_exit:
-                if (wifiLock.isHeld()) wifiLock.release();
-                if (wakeLock.isHeld()) wakeLock.release();
                 EnvUtils.execServices(getBaseContext(), new String[]{"telnetd", "httpd"}, "stop");
                 PrefStore.hideNotification(getBaseContext());
                 finish();
@@ -291,14 +460,29 @@ public class MainActivity extends AppCompatActivity implements
     }
 
     @Override
+    public void onPause() {
+        stateHandler.removeCallbacks(stateLook);
+        super.onPause();
+    }
+
+    @Override
     public void onResume() {
         super.onResume();
+
+        // Root refused earlier is asked for again when the user comes back
+        RootShell.retry();
 
         String profileName = PrefStore.getProfileName(this);
         String ipAddress = PrefStore.getLocalIpAddress();
         setTitle(profileName + "  •  " + ipAddress);
 
-        // show icon
+        // The desktop item and the START and STOP buttons follow the
+        // container, from now until the screen is left.
+        stateHandler.removeCallbacks(stateLook);
+        stateLook.run();
+
+        // Keep running in the background, with the notification and the
+        // wake and Wi-Fi locks of the settings
         PrefStore.showNotification(getBaseContext(), getIntent());
 
         // Restore font size
@@ -313,20 +497,6 @@ public class MainActivity extends AppCompatActivity implements
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-
-        // WiFi lock
-        if (PrefStore.isWifiLock(this)) {
-            if (!wifiLock.isHeld()) wifiLock.acquire();
-        } else {
-            if (wifiLock.isHeld()) wifiLock.release();
-        }
-
-        // Wake lock
-        if (PrefStore.isWakeLock(this)) {
-            if (!wakeLock.isHeld()) wakeLock.acquire(60 * 60 * 1000L /*60 minutes*/);
-        } else {
-            if (wakeLock.isHeld()) wakeLock.release();
-        }
     }
 
     /**
@@ -338,33 +508,15 @@ public class MainActivity extends AppCompatActivity implements
     }
 
     /**
-     * Start container action
+     * Start container action, at once: a start changes nothing that a stop
+     * does not undo.
      *
      * @param view
      */
     public void containerStart(View view) {
-        new AlertDialog.Builder(this).setTitle(R.string.confirm_start_title)
-                .setMessage(R.string.confirm_start_message)
-                .setIcon(android.R.drawable.ic_dialog_alert)
-                .setCancelable(false)
-                .setPositiveButton(android.R.string.yes,
-                        (dialog, id) -> {
-                            // actions
-                            Handler h = new Handler();
-                            if (PrefStore.isFramebuffer(getApplicationContext())) {
-                                EnvUtils.execService(getBaseContext(), "start", "-m");
-                                h.postDelayed(() -> {
-                                    Intent intent = new Intent(getApplicationContext(),
-                                            FullscreenActivity.class);
-                                    startActivity(intent);
-                                }, 1500);
-                            } else {
-                                EnvUtils.execService(getBaseContext(), "start", "-m");
-                            }
-                        })
-                .setNegativeButton(android.R.string.no,
-                        (dialog, id) -> dialog.cancel())
-                .show();
+        EnvUtils.execService(getBaseContext(), "start", "-m");
+        startPressed = android.os.SystemClock.elapsedRealtime();
+        showButtons();
     }
 
     /**
@@ -378,10 +530,37 @@ public class MainActivity extends AppCompatActivity implements
                 .setIcon(android.R.drawable.ic_dialog_alert)
                 .setCancelable(false)
                 .setPositiveButton(android.R.string.yes,
-                        (dialog, id) -> EnvUtils.execService(getBaseContext(), "stop", "-u"))
+                        (dialog, id) -> {
+                            EnvUtils.execService(getBaseContext(), "stop", "-u");
+                            stopPressed = android.os.SystemClock.elapsedRealtime();
+                            showButtons();
+                        })
                 .setNegativeButton(android.R.string.no,
                         (dialog, id) -> dialog.cancel())
                 .show();
+    }
+
+    /**
+     * When the app is ready and nothing is installed at the installation
+     * path yet, ask to install, as Install in the menu does. The path can
+     * be one only root can see, so a root shell looks; without root nothing
+     * is asked.
+     */
+    public void installIfMissing() {
+        final String target = PrefStore.getTargetPath(this);
+        final String envDir = PrefStore.getEnvDir(this);
+        new Thread() {
+            @Override
+            public void run() {
+                String answer = RootShell.run("p=\"" + target.replace("\"", "\\\"") + "\"; case \"$p\" in \"\"|/*) ;; *) p=\"" + envDir + "/$p\" ;; esac; "
+                        + "if [ -z \"$p\" ] || [ -e \"$p\" ]; then echo present; else echo missing; fi", 10000);
+                if (answer != null && answer.trim().equals("missing")) {
+                    runOnUiThread(() -> {
+                        if (!isFinishing()) containerDeploy();
+                    });
+                }
+            }
+        }.start();
     }
 
     /**
@@ -442,12 +621,30 @@ public class MainActivity extends AppCompatActivity implements
     private void updateEnvWithRequestPermissions() {
         boolean hasPermission = (ContextCompat.checkSelfPermission(this,
                 Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED);
-        if (!hasPermission) {
-            ActivityCompat.requestPermissions(this,
-                    new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQUEST_WRITE_STORAGE);
-        } else {
+        if (hasPermission) {
             new UpdateEnvTask(this).execute();
+            return;
         }
+        // The app needs root anyway, so root grants the permission and the
+        // user is not asked for it. Without root, the user is asked.
+        final String pkg = getPackageName();
+        new Thread() {
+            @Override
+            public void run() {
+                RootShell.run("pm grant " + pkg + " android.permission.READ_EXTERNAL_STORAGE; "
+                        + "pm grant " + pkg + " android.permission.WRITE_EXTERNAL_STORAGE", 30000);
+                runOnUiThread(() -> {
+                    if (isFinishing()) return;
+                    if (ContextCompat.checkSelfPermission(MainActivity.this,
+                            Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED) {
+                        new UpdateEnvTask(MainActivity.this).execute();
+                    } else {
+                        ActivityCompat.requestPermissions(MainActivity.this,
+                                new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQUEST_WRITE_STORAGE);
+                    }
+                });
+            }
+        }.start();
     }
 
     @Override

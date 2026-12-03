@@ -1,0 +1,6 @@
+- Built-in desktop client (FreeRDP): logs in by itself in about 2 s, with H.264, sound and the microphone
+- The desktop is scaled to the screen; touch drags, long-press right-clicks, two-finger scroll is smooth
+- OpenGL through the device's GPU (virgl)
+- Downloads use Trixie's own curl and certificates, and are checked against their SHA-256
+- BusyBox 1.38, e2fsprogs 1.47, all built from source
+- Fixes: updates that never finished, the microphone played through the speaker

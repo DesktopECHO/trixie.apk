@@ -1,0 +1,80 @@
+/* Qt widgets drawn like the GTK theme's (adw-gtk3-dark): flat and rounded,
+   with its fills, on Fusion with the trixie-adw palette (../colors). Sizes are
+   in em, so that they follow the font as GTK's do: a Qt em is the font's line
+   height, 1.3 times the font's size. Marks and arrows: trixie-adw/, as PNGs,
+   as Qt here has no SVG image plugin. */
+QPushButton, QComboBox, QToolButton[autoRaise="false"] {
+  background: #38383b; color: white; border: none; border-radius: 0.281em;
+  min-height: 1.65em; padding: 0 0.45em; font-weight: bold;
+}
+QPushButton:hover, QComboBox:hover, QToolButton[autoRaise="false"]:hover { background: #434346; }
+QPushButton:pressed, QComboBox:on, QToolButton[autoRaise="false"]:pressed { background: #535356; }
+QPushButton:default { background: #3584e4; }
+QPushButton:default:hover { background: #4a91e7; }
+QPushButton:disabled, QComboBox:disabled { color: rgba(255,255,255,0.5); background: #2c2c30; }
+QComboBox { padding-right: 1.1em; }
+QComboBox::drop-down { border: none; width: 1.1em; subcontrol-position: center right; }
+QComboBox::down-arrow { image: url(/usr/local/share/qt6ct/qss/trixie-adw/arrow-down.png); width: 0.8em; height: 0.8em; }
+QComboBox::down-arrow:disabled { image: url(/usr/local/share/qt6ct/qss/trixie-adw/arrow-down-dim.png); }
+QComboBox QAbstractItemView { background: #2e2e32; border: none; border-radius: 0.281em; padding: 0.15em;
+  selection-background-color: #3d3d41; selection-color: white; outline: none; }
+
+QLineEdit, QSpinBox, QDoubleSpinBox, QAbstractSpinBox {
+  background: #38383b; color: white; border: 2px solid transparent; border-radius: 0.281em;
+  min-height: 1.575em; padding: 0 0.3em; selection-background-color: #3584e4; selection-color: white;
+}
+QLineEdit:focus, QAbstractSpinBox:focus { border: 2px solid rgba(53,132,228,0.5); }
+QLineEdit:disabled, QAbstractSpinBox:disabled { color: rgba(255,255,255,0.5); background: #2c2c30; }
+QAbstractSpinBox { padding-right: 3.3em; }
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {
+  subcontrol-origin: border; width: 1.575em; border: none; border-left: 1px solid rgba(255,255,255,0.1);
+  background: transparent; }
+QAbstractSpinBox::up-button { subcontrol-position: center right; height: 100%; }
+QAbstractSpinBox::down-button { subcontrol-position: center right; position: relative; right: 1.575em; height: 100%; }
+QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover { background: rgba(255,255,255,0.07); }
+QAbstractSpinBox::up-arrow { image: url(/usr/local/share/qt6ct/qss/trixie-adw/plus.png); width: 0.75em; height: 0.75em; }
+QAbstractSpinBox::down-arrow { image: url(/usr/local/share/qt6ct/qss/trixie-adw/minus.png); width: 0.75em; height: 0.75em; }
+QAbstractSpinBox::up-arrow:disabled, QAbstractSpinBox::up-arrow:off { image: url(/usr/local/share/qt6ct/qss/trixie-adw/plus-dim.png); }
+QAbstractSpinBox::down-arrow:disabled, QAbstractSpinBox::down-arrow:off { image: url(/usr/local/share/qt6ct/qss/trixie-adw/minus-dim.png); }
+
+QCheckBox, QRadioButton { spacing: 0.225em; }
+QCheckBox::indicator, QRadioButton::indicator { width: 0.95em; height: 0.95em; }
+QRadioButton::indicator:unchecked { image: url(/usr/local/share/qt6ct/qss/trixie-adw/radio-off.png); }
+QRadioButton::indicator:checked { image: url(/usr/local/share/qt6ct/qss/trixie-adw/radio-on.png); }
+QCheckBox::indicator:unchecked { image: url(/usr/local/share/qt6ct/qss/trixie-adw/check-off.png); }
+QCheckBox::indicator:checked, QCheckBox::indicator:indeterminate { image: url(/usr/local/share/qt6ct/qss/trixie-adw/check-on.png); }
+
+QTabWidget::pane { border: none; background: transparent; }
+QTabWidget::tab-bar { left: 0.225em; }
+QTabBar::tab { background: transparent; color: white; border: none; border-radius: 0.281em;
+  min-height: 1.8em; padding: 0 0.45em; margin: 0.135em 0.075em; }
+QTabBar::tab:hover { background: #2c2c30; }
+QTabBar::tab:selected { background: #38383b; }
+QTabBar::scroller { width: 1.8em; }
+
+QGroupBox { border: none; margin-top: 1.2em; padding-top: 0.15em; font-weight: bold; }
+QGroupBox::title { subcontrol-origin: margin; left: 0.075em; top: 0.15em; }
+
+QProgressBar { background: #38383b; border: none; border-radius: 0.188em; max-height: 0.375em; color: transparent; text-align: center; }
+QProgressBar::chunk { background: #3584e4; border-radius: 0.188em; }
+
+QMenuBar { background: transparent; }
+QMenuBar::item { background: transparent; padding: 0.225em 0.45em; border-radius: 0.281em; }
+QMenuBar::item:selected { background: #38383b; }
+QMenu { background: #2e2e32; border: 1px solid rgba(0,0,0,0.5); border-radius: 0.281em; padding: 0.225em; }
+QMenu::item { padding: 0.3em 0.9em 0.3em 0.45em; border-radius: 0.281em; }
+QMenu::item:selected { background: #3d3d41; }
+QMenu::separator { height: 1px; background: rgba(255,255,255,0.1); margin: 0.225em 0.15em; }
+QToolTip { background: #2e2e32; color: white; border: none; padding: 0.225em; }
+QToolButton[autoRaise="true"] { background: transparent; border: none; border-radius: 0.281em; padding: 0.2em; }
+QToolButton[autoRaise="true"]:hover { background: #2c2c30; }
+QToolButton[autoRaise="true"]:pressed, QToolButton[autoRaise="true"]:checked { background: #38383b; }
+QToolButton::menu-indicator { image: none; width: 0; }
+QTabBar QToolButton, QTabBar QToolButton[autoRaise="false"] { background: #222226; border: none; border-radius: 0.281em; padding: 0; min-height: 0; }
+QTabBar QToolButton:hover, QTabBar QToolButton[autoRaise="false"]:hover { background: #2c2c30; }
+QTabBar QToolButton::left-arrow { image: url(/usr/local/share/qt6ct/qss/trixie-adw/arrow-left.png); width: 0.6em; height: 0.6em; }
+QTabBar QToolButton::right-arrow { image: url(/usr/local/share/qt6ct/qss/trixie-adw/arrow-right.png); width: 0.6em; height: 0.6em; }
+QTabBar QToolButton::left-arrow:disabled { image: url(/usr/local/share/qt6ct/qss/trixie-adw/arrow-left-dim.png); }
+QTabBar QToolButton::right-arrow:disabled { image: url(/usr/local/share/qt6ct/qss/trixie-adw/arrow-right-dim.png); }
+/* a dialog's OK, Cancel and Apply: as wide as one another */
+QDialogButtonBox QPushButton { min-width: 3.2em; }

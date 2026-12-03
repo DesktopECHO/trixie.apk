@@ -1,0 +1,2 @@
+initd 0.0.2, commit a19238fd4399d5aee2a98c6080801547ce835d49, with Trixie.apk tools/initd/initd-trixie.patch
+source=https://github.com/EdwardLab/initd

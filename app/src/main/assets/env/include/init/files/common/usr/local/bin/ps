@@ -1,0 +1,53 @@
+#!/bin/sh
+# ps, for programs that ask whether systemd is the init system.
+#
+# Pi-hole's installer asks for the name of process 1, and installs its
+# systemd unit only when the answer is systemd. In the container process 1
+# is Android's init, so it installed an init script, which nothing here runs.
+# initd runs systemd units, so that one question is answered "systemd";
+# every other call goes to the real ps unchanged.
+#
+# The question is a call that selects process 1 and nothing else, and asks
+# for its command name and nothing else, however it is spelled:
+#   ps -p 1 -o comm=          ps --pid 1 --format comm=
+#   ps -p1 -ocomm=            ps --pid=1 --format=comm=
+#
+# /usr/local/bin is ahead of /usr/bin in the path of root and of every user.
+
+pid=""      # the process asked for
+format=""   # the columns asked for
+header=1    # 0 when the call wants no header line
+other=0     # 1 when the call has anything else in it
+expect=""   # what the next argument is a value for
+
+for arg in "$@"; do
+    case "$expect" in
+    pid) pid="$pid $arg"; expect=""; continue ;;
+    format) format="$format $arg"; expect=""; continue ;;
+    esac
+    case "$arg" in
+    -p|--pid|-q|--quick-pid) expect=pid ;;
+    --pid=*|--quick-pid=*) pid="$pid ${arg#*=}" ;;
+    -p*|-q*) pid="$pid ${arg#-?}" ;;
+    -o|--format) expect=format ;;
+    --format=*) format="$format ${arg#*=}" ;;
+    -o*) format="$format ${arg#-o}" ;;
+    --no-headers|--no-heading) header=0 ;;
+    *) other=1 ;;
+    esac
+done
+
+if [ "$other" = 0 ] && [ -z "$expect" ] && [ "$pid" = " 1" ]; then
+    case "$format" in
+    " comm=")
+        echo systemd
+        exit 0
+        ;;
+    " comm")
+        [ "$header" = 0 ] || echo COMMAND
+        echo systemd
+        exit 0
+        ;;
+    esac
+fi
+exec /usr/bin/ps "$@"

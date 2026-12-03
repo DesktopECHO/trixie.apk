@@ -34,13 +34,238 @@ is_ok()
     fi
 }
 
-resolve_ip()
+# The certificates curl trusts: Trixie.apk's own list, Mozilla's as curl.se
+# publishes it (assets/env/etc/cacert.pem, contrib/curl/build.sh), kept
+# current by cacerts_update. Android's certificates are not used.
+CACERT_URL="https://curl.se/ca/cacert.pem"
+
+# cacert: where the list is (ENV_DIR is known only once the script runs).
+cacert()
 {
-    host="$1"
-    OUT=$(ping -n -c1 -W1 "$host" 2>&1)
-    ip=$(printf "%s\n" "$OUT" | grep -m1 -oE '([0-9]{1,3}\.){3}[0-9]{1,3}')
-    [ -z "$ip" ] && ip=$(printf "%s\n" "$OUT" | sed -n 's/.*(\([0-9.]\+\)).*/\1/p')
-    echo "$ip"
+    echo "${ENV_DIR}/etc/cacert.pem"
+}
+
+# The DNS over HTTPS servers curl looks names up with: Cloudflare, then
+# Quad9, each at its address, so that no name has to be looked up first.
+DOH_URLS="https://1.1.1.1/dns-query https://9.9.9.9/dns-query"
+# the one of them that answered, kept for the rest of the run
+DOH_URL=""
+
+# tls_get URL [CURL OPTIONS...]: curl, checking the server's certificate
+# against the list.
+# curl is a static program, which cannot use Android's name lookup: on
+# Android 8 and newer it found no DNS server unless one answered on the phone
+# itself (the container's Pi-hole), so with the container stopped, at a
+# first install or a deploy, it could not look up github.com, and on Android
+# 5 to 7 it did not understand the system's answers. So curl looks every name
+# up itself, by DNS over HTTPS, and needs nothing of Android's for it; the
+# servers' certificates are checked against the list as any other's. Until
+# one of DOH_URLS has answered, a name the first cannot give, or not within
+# 15 seconds, is asked of the next; the one that answered is kept (DOH_URL),
+# so that a download's retries do not wait on a server that cannot be
+# reached.
+tls_get()
+{
+    local url="$1" err="${TEMP_DIR}/curl.err.$$" doh rc=6
+    shift
+    [ -d "${TEMP_DIR}" ] || mkdir -p "${TEMP_DIR}"
+    for doh in ${DOH_URL:-${DOH_URLS}}
+    do
+        "$CURL" --cacert "$(cacert)" -fsSL --connect-timeout 15 \
+            --doh-url "${doh}" "$@" "${url}" 2>"${err}"
+        rc=$?
+        if ! grep -q -e "Could not resolve host" -e "Resolving timed out" "${err}"; then
+            DOH_URL="${doh}"
+            break
+        fi
+    done
+    [ ${rc} -eq 0 ] || cat "${err}" >&2
+    rm -f "${err}"
+    return ${rc}
+}
+
+# cacerts_update: replaces the list with curl.se's current one when that has
+# changed, once per run. The new list must match the SHA-256 curl.se
+# publishes for it and hold certificates; else the list stays as it is.
+# Returns 0 when the list is current, 1 when curl.se could not be asked or
+# its new list was not taken.
+cacerts_update()
+{
+    local sum new="${TEMP_DIR}/cacert.pem.new"
+    [ -z "${CACERTS_CHECKED}" ] || return 0
+    CACERTS_CHECKED=1
+    sum=$(tls_get "${CACERT_URL}.sha256" --max-time 30 | cut -d' ' -f1)
+    case "${sum}" in
+    [0-9a-f]*) [ "${#sum}" -eq 64 ] || return 1 ;;
+    *) return 1 ;;
+    esac
+    [ "$(sha256sum "$(cacert)" | cut -d' ' -f1)" != "${sum}" ] || return 0
+    mkdir -p "${TEMP_DIR}"
+    if tls_get "${CACERT_URL}" --max-time 120 -o "${new}" &&
+        [ "$(sha256sum "${new}" | cut -d' ' -f1)" = "${sum}" ] &&
+        [ "$(grep -c 'BEGIN CERTIFICATE' "${new}")" -ge 100 ]; then
+        mv -f "${new}" "$(cacert)"
+        msg "Updated the certificate list from curl.se"
+        return 0
+    fi
+    rm -f "${new}"
+    return 1
+}
+
+# cacerts_renew: at a start, renews the list in the background when it was
+# last checked a month ago or more, so that a phone in use renews it long
+# before its certificates expire (cacert.checked: the last check that reached
+# curl.se). Nothing of it holds up the start or its output.
+cacerts_renew()
+{
+    local stamp="${ENV_DIR}/etc/cacert.checked"
+    if [ -f "${stamp}" ] && [ -z "$(find "${stamp}" -mtime +29 2>/dev/null)" ]; then
+        return 0
+    fi
+    # exec inside the subshell: BusyBox's shell would otherwise keep copies of
+    # the old descriptors, the start's output among them, while it runs.
+    ( exec >/dev/null 2>&1 3>&- </dev/null; cacerts_update && touch "${stamp}" ) &
+}
+
+# fetch URL [CURL OPTIONS...]: tls_get, with a current certificate list.
+fetch()
+{
+    cacerts_update
+    tls_get "$@"
+}
+
+# release_api URL: the GitHub API address of the release that a download
+# address is in (https://github.com/OWNER/REPO/releases/download/TAG/NAME, or
+# .../releases/latest/download/NAME); nothing for any other address.
+release_api()
+{
+    echo "$1" | sed -n \
+        -e 's|^https://github\.com/\([^/]*\)/\([^/]*\)/releases/latest/download/[^/]*$|https://api.github.com/repos/\1/\2/releases/latest|p' \
+        -e 's|^https://github\.com/\([^/]*\)/\([^/]*\)/releases/download/\([^/]*\)/[^/]*$|https://api.github.com/repos/\1/\2/releases/tags/\3|p'
+}
+
+# release_asset API NAME: prints the download address, the SHA-256 and the
+# size in bytes that the release at API publishes for its file NAME, or
+# nothing.
+release_asset()
+{
+    fetch "$1" --retry 5 --retry-delay 3 | tr ',' '\n' | awk -v want="$2" '
+        /"name"[ \t]*:/ { v = $0; sub(/^.*"name"[ \t]*:[ \t]*"/, "", v); sub(/".*$/, "", v); name = v }
+        /"digest"[ \t]*:/ && name == want { v = $0; sub(/^.*"sha256:/, "", v); sub(/".*$/, "", v); digest = v }
+        /"size"[ \t]*:/ && name == want { v = $0; sub(/^.*"size"[ \t]*:[ \t]*/, "", v); sub(/[^0-9].*$/, "", v); size = v }
+        /"browser_download_url"[ \t]*:/ && name == want { v = $0; sub(/^.*"browser_download_url"[ \t]*:[ \t]*"/, "", v); sub(/".*$/, "", v); url = v }
+        END { if (url != "" && digest ~ /^[0-9a-f]+$/ && length(digest) == 64) print url, digest, size + 0 }'
+}
+
+# trusted_digest URL: the SHA-256 of an image this Trixie.apk sets as the
+# Source path by itself (source_path and source_path_arm in
+# app/src/main/res/values/preferences.xml), or nothing for any other
+# address. A new release's images need their SHA-256 here.
+trusted_digest()
+{
+    case "$1" in
+    https://github.com/DesktopECHO/trixie.apk/releases/download/1.2.0/trixie.tar.xz)
+        echo b254e383455874d8ed52525e08f48722f1ff239c20ba32534416ac39c0a2f1f6 ;;
+    https://github.com/DesktopECHO/trixie.apk/releases/download/1.2.0/trixie32.tar.xz)
+        echo b1d9d86072b94a67498c7cca66412f68943ad4c991ede0575191bcedc3eaefec ;;
+    esac
+}
+
+# download_image URL FILE: downloads the image at URL (the Source path) to
+# FILE, under a bar that the marks fill as the download goes: the bar is the
+# same length for every image, whatever its size, which the release (or the
+# server's answer) tells. Without a size there is no bar, and a mark per
+# 10 MB. The image this Trixie.apk sets by itself must have the SHA-256 the
+# app knows for it (trusted_digest): the install stops, before the download
+# when the release publishes another one, and an image that does not match
+# is removed, never unpacked. Another image of a GitHub release, one the
+# user chose, is checked against the SHA-256 the release publishes for it;
+# from anywhere else, only the server's certificate is checked, as nothing
+# publishes a checksum.
+download_image()
+{
+    local source="$1" file="$2" api name asset url digest="" trusted got pid size marks=0 shown=0
+    local total=0 width=37 step head="${TEMP_DIR}/download.head.$$"
+    name="${source##*/}"
+    url="${source}"
+    trusted=$(trusted_digest "${source}")
+    api=$(release_api "${source}")
+    if [ -n "${api}" ]; then
+        asset=$(release_asset "${api}" "${name}")
+        if [ -z "${asset}" ]; then
+            msg "E: the release has no ${name}"
+            return 1
+        fi
+        url="${asset%% *}"; digest="${asset#* }"
+        total="${digest#* }"; digest="${digest% *}"
+    fi
+    if [ -n "${trusted}" ]; then
+        if [ -n "${digest}" ] && [ "${digest}" != "${trusted}" ]; then
+            msg "E: ${name} is not the image this Trixie.apk was made for: the release publishes the SHA-256 ${digest}, not ${trusted}. Nothing was downloaded."
+            return 1
+        fi
+        digest="${trusted}"
+    fi
+    rm -f "${file}"
+    # One byte first, without retries: it follows the address to the server
+    # that has the file, which tells the file's size when the release does
+    # not.
+    fetch "${url}" -r 0-0 -o /dev/null -D "${head}" 2>/dev/null
+    # "Content-Range: bytes 0-0/SIZE", of the last server asked
+    case "${total}" in
+    ""|0|*[!0-9]*)
+        total=$(tr -d '\r' < "${head}" 2>/dev/null |
+            sed -n 's|^[Cc]ontent-[Rr]ange: *bytes *0-0/\([0-9][0-9]*\)$|\1|p' | tail -n 1)
+    ;;
+    esac
+    rm -f "${head}"
+    case "${total}" in ""|*[!0-9]*) total=0 ;; esac
+    if [ "${total}" -ge "${width}" ]; then
+        # the bytes of one mark, and the bar the marks fill
+        step=$(( total / width ))
+        msg "[—————————————————————————————————————]"
+    else
+        total=0; step=$(( 10*1024*1024 ))
+    fi
+    msg -n " "
+    fetch "${url}" --continue-at - --http3 --retry 20 --retry-delay 5 --retry-max-time 0 \
+        --retry-all-errors -o "${file}" &
+    pid=$!
+    while kill -0 "${pid}" 2>/dev/null; do
+        sleep 5
+        if [ -f "${file}" ]; then
+            size=$(stat -c %s "${file}" 2>/dev/null)
+            marks=$(( ${size:-0} / step ))
+            [ "${total}" -eq 0 ] || [ "${marks}" -le "${width}" ] || marks=${width}
+            while [ "${shown}" -lt "${marks}" ]; do
+                printf '#'
+                shown=$((shown + 1))
+            done
+        fi
+    done
+    wait "${pid}" || { msg " "; msg "E: the download failed"; rm -f "${file}"; return 1; }
+    # the whole file is there: the bar is full
+    if [ "${total}" -gt 0 ]; then
+        while [ "${shown}" -lt "${width}" ]; do
+            printf '#'
+            shown=$((shown + 1))
+        done
+    fi
+    msg " "
+    [ -n "${digest}" ] || return 0
+    msg -n "Checking the download ... "
+    got=$(sha256sum "${file}" | cut -d' ' -f1)
+    if [ "${got}" != "${digest}" ]; then
+        msg "fail"
+        if [ -n "${trusted}" ]; then
+            msg "E: ${name} is not the image this Trixie.apk was made for: its SHA-256 is ${got:-unknown}, not ${trusted}. The download was removed and nothing was installed."
+        else
+            msg "E: ${name} does not match the SHA-256 the release publishes"
+        fi
+        rm -f "${file}"
+        return 1
+    fi
+    msg "done"
 }
 
 get_platform()
@@ -205,6 +430,42 @@ make_dirs()
     return 0
 }
 
+# chroot_shell COMMAND: runs an interactive COMMAND (one string) on a terminal
+# that it controls, which a shell needs for job control (Ctrl-Z, fg, bg).
+# This process has the terminal open but does not always control it: Magisk's
+# su starts a root program in a session of its own, where bash says "cannot
+# set terminal process group" and "no job control in this shell"; KernelSU's
+# su keeps the session. Without a controlling terminal, give the command a
+# new one ("script" makes it and passes everything through).
+chroot_shell()
+{
+    if [ -t 0 ] && ! ( : < /dev/tty ) 2>/dev/null && [ -x /system/bin/sh ] &&
+       command -v script >/dev/null 2>&1; then
+        # "script" runs the command with $SHELL, which here names the
+        # container's shell: a program Android does not have. It needs the
+        # whole path of one that Android has.
+        local shell="${SHELL}"
+        SHELL=/system/bin/sh script -q -c "SHELL='${shell}'; export SHELL; $1" /dev/null
+    else
+        sh -c "$1"
+    fi
+}
+
+# The words of a command as one line that a shell reads back as the same
+# words, each in single quotes.
+quote_words()
+{
+    local word line=""
+    for word in "$@"
+    do
+        line="${line}${line:+ }'$(printf '%s' "${word}" | sed "s/'/'\\\\''/g")'"
+    done
+    printf '%s' "${line}"
+}
+
+# chroot_exec [-u USER] COMMAND...: without -u, runs COMMAND's words as given;
+# with -u, "su -c" runs them as one line of the user's shell, so a single word
+# can be a whole line ("pihole -up && ...").
 chroot_exec()
 {
     unset TMP TEMP TMPDIR LD_PRELOAD LD_DEBUG
@@ -219,10 +480,13 @@ chroot_exec()
             if [ $# -gt 0 ]; then
                 chroot "${CHROOT_DIR}" /bin/su - ${username} -c "$*"
             else
-                chroot "${CHROOT_DIR}" /bin/su - ${username}
+                chroot_shell "chroot '${CHROOT_DIR}' /bin/su - ${username}"
             fi
+        elif [ $# -eq 0 ]; then
+            PATH="${path}" chroot_shell "chroot '${CHROOT_DIR}'"
         else
-            PATH="${path}" chroot "${CHROOT_DIR}" $*
+            # Each word as it was given: "sh -c 'a; b'" stays three words.
+            PATH="${path}" chroot "${CHROOT_DIR}" "$@"
         fi
     ;;
     proot)
@@ -244,7 +508,7 @@ chroot_exec()
                 proot -r "${CHROOT_DIR}" -w / ${mounts} ${emulator} -0 -l -e /bin/su - ${username}
             fi
         else
-            PATH="${path}" proot -r "${CHROOT_DIR}" -w / ${mounts} ${emulator} -0 -l -e $*
+            PATH="${path}" proot -r "${CHROOT_DIR}" -w / ${mounts} ${emulator} -0 -l -e "$@"
         fi
     ;;
     esac
@@ -565,6 +829,29 @@ mount_part()
             mount -o remount,exec,suid,dev "${CHROOT_DIR}"
             is_ok "fail" "done" || return 1
         else
+            # Mounted already, but maybe as a copy in this mount namespace of
+            # a mount made in another (Android gives each app its own): a
+            # bind mount of /data starts as nosuid and nodev, and a remount
+            # in the other namespace does not reach the copy. Without suid,
+            # Chromium's sandbox cannot start and Chromium does not open.
+            mount -o remount,exec,suid,dev "${CHROOT_DIR}"
+            msg "skip"
+        fi
+    ;;
+    run)
+        # An empty /run at every start, as on a system that was booted. In
+        # the image's own folder, the pid files, sockets and locks of a start
+        # that did not end cleanly would still be there at the next one.
+        local target="${CHROOT_DIR}/run"
+        if [ -L "${target}" ]; then
+            return 0
+        fi
+        msg -n "/run ... "
+        if ! is_mounted "${target}" ; then
+            [ -d "${target}" ] || mkdir -p "${target}"
+            mount -o rw,nosuid,nodev,mode=755 -t tmpfs tmpfs "${target}"
+            is_ok "fail" "done"
+        else
             msg "skip"
         fi
     ;;
@@ -673,7 +960,7 @@ container_mount()
     [ "${METHOD}" = "chroot" ] || return 0
 
     if [ $# -eq 0 ]; then
-        container_mount root proc sys dev shm pts fd tty tun binfmt_misc
+        container_mount root run proc sys dev shm pts fd tty tun binfmt_misc
         return $?
     fi
 
@@ -691,6 +978,29 @@ container_mount()
     done
 
     return 0
+}
+
+# mount_holders MOUNT-POINT: names the processes that keep a mount busy, by
+# their working directory, root, program, open files or mapped files.
+mount_holders()
+{
+    local mnt="${1%/}"
+    local dir pid name found=0
+    for dir in /proc/[0-9]*
+    do
+        pid="${dir#/proc/}"
+        if ls -l "${dir}/cwd" "${dir}/root" "${dir}/exe" "${dir}/fd" 2>/dev/null |
+               grep -q -e " -> ${mnt}\$" -e " -> ${mnt}/" ||
+           grep -q " ${mnt}/" "${dir}/maps" 2>/dev/null; then
+            name=$(tr '\0' ' ' < "${dir}/cmdline" 2>/dev/null | cut -c1-60)
+            [ -n "${name}" ] || name=$(cat "${dir}/comm" 2>/dev/null)
+            msg "    held by process ${pid}: ${name}"
+            found=1
+        fi
+    done
+    if [ ${found} -eq 0 ]; then
+        msg "    no process holds it: something is mounted below it, or the process is in another mount namespace"
+    fi
 }
 
 container_umount()
@@ -719,12 +1029,24 @@ container_umount()
         do
             local part_name=$(echo ${part} | sed "s|^${CHROOT_DIR%/}/*|/|g")
             msg -n "${part_name} ... "
-            for i in 1 2 3
+            # A process that was just killed can keep the mount busy for a
+            # moment, so only the last try reports an error.
+            local umounted=1
+            for i in 1 2 3 4 5
             do
-                umount ${part} && break
+                if umount ${part} 2>/dev/null; then
+                    umounted=0
+                    break
+                fi
                 sleep 1
             done
-            is_ok "fail" "done"
+            if [ ${umounted} -eq 0 ]; then
+                msg "done"
+            else
+                msg "fail"
+                umount ${part}
+                mount_holders "${part}"
+            fi
             is_mnt=1
         done
     done
@@ -750,6 +1072,9 @@ container_start()
     else
         component_exec "${INCLUDE}"
     fi
+    local status=$?
+    cacerts_renew
+    return ${status}
 }
 
 container_stop()
@@ -782,6 +1107,15 @@ container_shell()
         msg $(cat "${CHROOT_DIR}/etc/motd")
     fi
 
+    # "shell -u USER CMD ARG..." runs its words as given, as without -u: su
+    # takes the command as one line, so the words are quoted into it. A
+    # single word stays a line of the user's shell.
+    if [ "$1" = "-u" ] && [ $# -gt 3 ]; then
+        local user="$2"
+        shift 2
+        set -- -u "${user}" "$(quote_words "$@")"
+    fi
+
     chroot_exec "$@" 2>&1
 
     return $?
@@ -789,7 +1123,7 @@ container_shell()
 
 rootfs_import()
 {
-    local rootfs_file="$1"
+    local rootfs_file="$1" unpacked
     [ -n "${rootfs_file}" ] || return 1
 
     container_mounted || container_mount root || return 1
@@ -800,7 +1134,7 @@ rootfs_import()
         if [ -e "${rootfs_file}" ]; then
             tar xf "${rootfs_file}" -C "${CHROOT_DIR}"
         elif [ -z "${rootfs_file##http*}" ]; then
-            wget -q -O - "${rootfs_file}" | tar x -C "${CHROOT_DIR}"
+            fetch "${rootfs_file}" | tar x -C "${CHROOT_DIR}"
         else
             msg "fail"; return 1
         fi
@@ -812,40 +1146,16 @@ rootfs_import()
             tar xf "${rootfs_file}" -C "${CHROOT_DIR}"
         elif [ -z "${rootfs_file##http*}" ]; then
             msg "Downloading tar.gz archive ... "
-            msg -n " "
-
-            ob=$(resolve_ip objects.githubusercontent.com) ; cl=$(resolve_ip codeload.github.com) ; ra=$(resolve_ip release-assets.githubusercontent.com) ; gh=$(resolve_ip github.com)
-
             OUTFILE="/data/local/tmp/trixie.tar.gz"
-            BLOCKSIZE=$((10*1024*1024))
-            HASHES=0
-            LAST_HASH=0
-
-            # Start curl download in the background (with resume)
-            pkill -9 -f "$CURL" ; rm -f "$OUTFILE"
-            "$CURL" -s -k -L --continue-at - --http3 --retry 20 --retry-delay 5 --retry-max-time 0 --retry-all-errors --connect-to objects.githubusercontent.com:443:$ob --connect-to codeload.github.com:443:$cl --connect-to github.com:443:$gh --connect-to release-assets.githubusercontent.com:443:$ra https://github.com/DesktopECHO/trixie.apk/releases/latest/download/trixie.gz -o "$OUTFILE" &
-            CURL_PID=$!
-
-            # Print hash marks for new data during this run
-            while ps | grep -w "$CURL_PID" | grep -v grep >/dev/null; do
-                sleep 5
-                if [ -f "$OUTFILE" ]; then
-                    SIZE=$(stat -c %s "$OUTFILE" 2>/dev/null || stat -f %z "$OUTFILE" 2>/dev/null)
-                    HASHES=$((SIZE / BLOCKSIZE))
-                    while [ $LAST_HASH -lt $HASHES ]; do
-                        printf '#'
-                        LAST_HASH=$((LAST_HASH + 1))
-                    done
-                fi
-            done
-
-            # Extract and cleanup
-            msg " "
+            download_image "${rootfs_file}" "$OUTFILE" || return 1
             msg "Installing Trixie rootfs ... "
-            tar -xJf "$OUTFILE" -C "${CHROOT_DIR}"
+            # The archive goes once it is unpacked, or after a failure: it
+            # is hundreds of megabytes. Whether tar worked is what counts.
+            tar -xzf "$OUTFILE" -C "${CHROOT_DIR}"
+            unpacked=$?
             rm -f "$OUTFILE"
+            [ "${unpacked}" -eq 0 ]
         else
-            rm -f "$OUTFILE"
             msg "fail"; return 1
         fi
         is_ok "fail" "done" || return 1
@@ -855,77 +1165,15 @@ rootfs_import()
             msg "Importing rootfs from tar.xz archive ... "
             tar xJf "${rootfs_file}" -C "${CHROOT_DIR}"
         elif [ -z "${rootfs_file##http*}" ]; then
-            if [ ! -d /data/data/com.microsoft.rdc.androidx ]; then
-            msg "Download RDC ... "
-            PKG="com.microsoft.rdc.androidx"
-            TMP="/data/local/tmp"
-            APK="/data/data/com.desktopecho.trixie/files/rdc.apk"
-            REL="$(getprop ro.build.version.release 2>/dev/null)"
-            MAJOR="$(echo "$REL" | sed -n 's/^\([0-9][0-9]*\).*/\1/p')"
-            [ -z "$MAJOR" ] && { echo "E: bad Android release '$REL'"; exit 1; }
-            [ "$MAJOR" -ge 9 ] && MAJOR=9
-
-            # mapping (sha256, raw URL) b
-            case "$MAJOR" in
-              5) SHA="9fa0308d6c4da30819ffaadcb7c1183ba499159f8c656f5481e6938c4cf6aea9"
-                 URL="https://raw.githubusercontent.com/DesktopECHO/trixie.apk/refs/heads/main/rdc/10.0.7.1066.apk" ;;
-              6) SHA="41203e9641a9e557c19793091a50125cc664041226bc876e6818d6a5a8dd36b0"
-                 URL="https://raw.githubusercontent.com/DesktopECHO/trixie.apk/refs/heads/main/rdc/10.0.9.1114.apk" ;;
-              7) SHA="8e1404ce75e85570af8e3b6ba494f54990204801d54933484adec07ef499681f"
-                 URL="https://raw.githubusercontent.com/DesktopECHO/trixie.apk/refs/heads/main/rdc/10.0.10.1129.apk" ;;
-              8) SHA="5c57411bcb2980f5a4cdc86709a6ba90683ed33585ef90f00e37a56f7b10405f"
-                 URL="https://raw.githubusercontent.com/DesktopECHO/trixie.apk/refs/heads/main/rdc/10.0.13.1160.apk" ;;
-              9) SHA="5ce3fb6149c3a08e535b37de17dcd70b137eb631eebfc3a71292de6df3efbdcd"
-                 URL="https://raw.githubusercontent.com/DesktopECHO/trixie.apk/refs/heads/main/rdc/11.0.0.68.apk" ;;
-              *) echo "E: no mapping for Android $MAJOR"; exit 2 ;;
-            esac
-
-            GH_IP="$(nslookup raw.githubusercontent.com 1.1.1.1 2>/dev/null | awk '/^Address [0-9]+: /{ip=$3} END{print ip}')"
-            CT=""
-            [ -n "$GH_IP" ] && CT="--connect-to raw.githubusercontent.com:443:$GH_IP"
-            "$CURL" -s -k -L --continue-at - --http3 --retry 20 --retry-delay 5 --retry-max-time 0 --retry-all-errors $CT --output "$APK" "$URL" || { echo "E: download failed"; rm -f "$APK"; exit 3; }
-
-            ACT="$(busybox sha256sum "$APK" 2>/dev/null | awk '{print $1}')"
-            [ "$ACT" = "$SHA" ] || { echo "E: SHA mismatch"; rm -f "$APK"; exit 4; }
-            msg "Install RDC ... "
-            pm install -r "$APK" >/dev/null 2>&1 || cmd package install -r "$APK" >/dev/null 2>&1 || { echo "E: install failed"; rm -f "$APK"; exit 5; }
-            fi
             msg "Downloading tar.xz archive ... "
-            msg "[—————————————————————————————————————]"
-            msg -n " "
-
-            ob=$(resolve_ip objects.githubusercontent.com) ; cl=$(resolve_ip codeload.github.com) ; ra=$(resolve_ip release-assets.githubusercontent.com) ; gh=$(resolve_ip github.com)
-
             OUTFILE="/data/local/tmp/trixie.tar.xz"
-            ARCH=$(uname -m); case "$ARCH" in aarch64|arm64) TRIXIEURL="https://github.com/DesktopECHO/trixie.apk/releases/latest/download/trixie.tar.xz" ;; *) TRIXIEURL="https://github.com/DesktopECHO/trixie.apk/releases/latest/download/trixie32.tar.xz" && printf "##" ;; esac
-            BLOCKSIZE=$((10*1024*1024))
-            HASHES=0
-            LAST_HASH=0
-
-            # Start curl download in the background (with resume)
-            pkill -f "$CURL" ; rm -f "$OUTFILE"
-            "$CURL" -s -k -L --continue-at - --http3 --retry 20 --retry-delay 5 --retry-max-time 0 --retry-all-errors --connect-to objects.githubusercontent.com:443:$ob --connect-to codeload.github.com:443:$cl --connect-to github.com:443:$gh --connect-to release-assets.githubusercontent.com:443:$ra "$TRIXIEURL" -o "$OUTFILE" &
-            CURL_PID=$!
-
-            # Print hash marks for new data during this run
-            while ps | grep -w "$CURL_PID" | grep -v grep >/dev/null; do
-                sleep 5
-                if [ -f "$OUTFILE" ]; then
-                    SIZE=$(stat -c %s "$OUTFILE" 2>/dev/null || stat -f %z "$OUTFILE" 2>/dev/null)
-                    HASHES=$((SIZE / BLOCKSIZE))
-                    while [ $LAST_HASH -lt $HASHES ]; do
-                        printf '#'
-                        LAST_HASH=$((LAST_HASH + 1))
-                    done
-                fi
-            done
-
-            # Extract and cleanup
-            msg " "
+            download_image "${rootfs_file}" "$OUTFILE" || return 1
             msg "Installing Trixie rootfs ... "
             tar -xJf "$OUTFILE" -C "${CHROOT_DIR}"
-        else
+            unpacked=$?
             rm -f "$OUTFILE"
+            [ "${unpacked}" -eq 0 ]
+        else
             msg "fail"; return 1
         fi
         is_ok "fail" "done" || return 1
@@ -935,7 +1183,7 @@ rootfs_import()
         if [ -e "${rootfs_file}" ]; then
             tar xjf "${rootfs_file}" -C "${CHROOT_DIR}"
         elif [ -z "${rootfs_file##http*}" ]; then
-            wget -q -O - "${rootfs_file}" | tar xj -C "${CHROOT_DIR}"
+            fetch "${rootfs_file}" | tar xj -C "${CHROOT_DIR}"
         else
             msg "fail"; return 1
         fi
@@ -949,34 +1197,90 @@ rootfs_import()
     return 0
 }
 
+# Android puts everything an app starts in the app's control group, and
+# stops the whole group when it stops the app. Where "su" does not start
+# its commands from a process of its own (KernelSU), that takes in the
+# container: its services would end with the app. So a command run as root
+# leaves the app's group for the top one.
+leave_app_cgroup()
+{
+    [ "$(id -u 2>/dev/null)" = "0" ] || return 0
+    local group=$(sed -n 's/^[0-9]*:[^:]*:\(\/uid_[0-9]*\/pid_[0-9]*\)$/\1/p' /proc/$$/cgroup 2>/dev/null | head -n 1)
+    [ -n "${group}" ] || return 0
+    local dir
+    for dir in $(awk '$3 == "cgroup" || $3 == "cgroup2" { print $2 }' /proc/mounts 2>/dev/null)
+    do
+        if [ -d "${dir}${group}" ]; then
+            { echo $$ > "${dir}/cgroup.procs"; } 2>/dev/null
+        fi
+    done
+    return 0
+}
+
 rootfs_export()
 {
     local rootfs_file="$1"
     [ -n "${rootfs_file}" ] || return 1
 
-    container_mounted || container_mount root || return 1
-
+    local kind
     case "${rootfs_file}" in
-    *gz)
-        msg -n "Exporting rootfs as tar.gz archive ... "
-        tar czvf "${rootfs_file}" --exclude='./dev' --exclude='./sys' --exclude='./proc' -C "${CHROOT_DIR}" . >/dev/null
-        is_ok "fail" "done" || return 1
-    ;;
-    *bz2)
-        msg -n "Exporting rootfs as tar.bz2 archive ... "
-        tar cjvf "${rootfs_file}" --exclude='./dev' --exclude='./sys' --exclude='./proc' -C "${CHROOT_DIR}" . >/dev/null
-        is_ok "fail" "done" || return 1
-    ;;
-    *xz)
-        msg -n "Exporting rootfs as tar.xz archive ... "
-        tar cJvf "${rootfs_file}" --exclude='./dev' --exclude='./sys' --exclude='./proc' -C "${CHROOT_DIR}" . >/dev/null
-        is_ok "fail" "done" || return 1
-    ;;
+    *gz) kind="gz" ;;
+    *bz2) kind="bz2" ;;
+    *xz) kind="xz" ;;
     *)
         msg "Incorrect filename, supported only gz, bz2 or xz archives."
         return 1
     ;;
     esac
+
+    container_mounted || container_mount root || return 1
+
+    # The env's own xz can only unpack, so an xz archive is packed by the
+    # container's xz.
+    if [ "${kind}" = "xz" ] && [ ! -x "${CHROOT_DIR}/usr/bin/xz" ]; then
+        msg "The container has no xz (package xz-utils); export as tar.gz instead."
+        return 1
+    fi
+
+    # /dev, /sys and /proc are the device's. What is in /run belongs to the
+    # running system and is made anew at every start; a desktop session can
+    # leave a mount there that not even root may read, which fails the archive.
+    local errors="${TEMP_DIR}/export.err"
+    local status="${TEMP_DIR}/export.status"
+    local result=0
+    rm -f "${errors}" "${status}"
+
+    msg -n "Exporting rootfs as tar.${kind} archive ... "
+    case "${kind}" in
+    gz)
+        tar czf "${rootfs_file}" --exclude='./dev' --exclude='./sys' --exclude='./proc' --exclude='./run/*' -C "${CHROOT_DIR}" . 2>"${errors}"
+        result=$?
+    ;;
+    bz2)
+        tar cjf "${rootfs_file}" --exclude='./dev' --exclude='./sys' --exclude='./proc' --exclude='./run/*' -C "${CHROOT_DIR}" . 2>"${errors}"
+        result=$?
+    ;;
+    xz)
+        (
+            tar cf - --exclude='./dev' --exclude='./sys' --exclude='./proc' --exclude='./run/*' -C "${CHROOT_DIR}" . 2>"${errors}"
+            echo $? > "${status}"
+        ) | chroot_exec /usr/bin/xz -T0 --memlimit-compress=30% -c > "${rootfs_file}" 2>>"${errors}"
+        result=$?
+        [ "$(cat "${status}" 2>/dev/null)" = "0" ] || result=1
+    ;;
+    esac
+
+    # Error output is hidden unless Debug Mode is on, so say here why an
+    # export failed.
+    if [ "${result}" -eq 0 ]; then
+        msg "done"
+    else
+        msg "fail"
+        [ ! -s "${errors}" ] || cat "${errors}"
+        [ -s "${rootfs_file}" ] || rm -f "${rootfs_file}"
+    fi
+    rm -f "${errors}" "${status}"
+    return ${result}
 }
 
 container_status()
@@ -1097,6 +1401,40 @@ Help:
 EOF
 }
 
+# The container's mounts are in the mount namespace of the root shell that
+# started it, which is the app process's. When Android starts the app process
+# again (after an update, or after it was killed), its root shells get a new
+# namespace: they do not see the mounts, "stop" says the container is not
+# mounted while it runs, and "start" would mount and start it a second time.
+# So when the container is not mounted here but is in another namespace, run
+# the command there. The namespace is found by its processes: one inside the
+# container (its root is the container: initd, a service), whose own mount
+# list hides the container's mount point, or one outside it that lists the
+# mount. BusyBox's nsenter enters it, as Android's own fails on some devices
+# ("/proc/PID/ns/ipc"). On a kernel that cannot change the namespace, the
+# command runs here as before.
+join_container_namespace()
+{
+    [ "$(id -u 2>/dev/null)" = "0" ] || return 0
+    [ -z "${TRIXIE_NS_JOINED}" ] || return 0
+    [ "${METHOD}" = "chroot" ] || return 0
+    [ -n "${CHROOT_DIR}" ] || return 0
+    is_mounted "${CHROOT_DIR}" && return 0
+    local nsenter="${ENV_DIR}/bin/busybox nsenter"
+    local dir pid
+    for dir in /proc/[0-9]*
+    do
+        if [ "$(readlink "${dir}/root" 2>/dev/null)" != "${CHROOT_DIR%/}" ]; then
+            grep -q " ${CHROOT_DIR%/} " "${dir}/mounts" 2>/dev/null || continue
+        fi
+        pid="${dir#/proc/}"
+        ${nsenter} -t "${pid}" -m grep -q " ${CHROOT_DIR%/} " /proc/mounts 2>/dev/null || continue
+        TRIXIE_NS_JOINED=1 ${nsenter} -t "${pid}" -m sh "${ENV_DIR}/bin/trixie" "$@"
+        exit $?
+    done
+    return 0
+}
+
 ################################################################################
 
 umask 0022
@@ -1117,6 +1455,8 @@ fi
 if [ -z "${INCLUDE_DIR}" ]; then
     INCLUDE_DIR="${ENV_DIR}/include"
 fi
+leave_app_cgroup
+
 if [ -z "${TEMP_DIR}" ]; then
     TEMP_DIR="${ENV_DIR}/tmp"
 fi
@@ -1126,6 +1466,7 @@ fi
 if [ -z "${METHOD}" ]; then
     METHOD="chroot"
 fi
+join_container_namespace "$@"
 
 # parse options
 OPTIND=1
@@ -1167,6 +1508,14 @@ PROFILE=$(basename "${CONF_FILE}" ".conf")
 # read config
 OPTLST=" " # space is required
 params_read "${CONF_FILE}"
+
+# A relative installation path (the default is "trixie") is a folder of the
+# app's own, wherever the command is run from. Without this it was looked for
+# in the current folder, so "trixie mount" worked only from the app's folder.
+case "${TARGET_PATH}" in
+""|/*) ;;
+*) TARGET_PATH="${ENV_DIR}/${TARGET_PATH}" ;;
+esac
 
 # fix params
 WITHOUT_CHECK="false"
@@ -1343,6 +1692,9 @@ stop)
     container_stop "$@" || exit 1
 
     if [ "${umount_flag}" = "true" ]; then
+        # A blank line between the services' lines and the unmount's: a
+        # space, as the app does not show an empty line.
+        msg " "
         container_umount
     fi
 ;;

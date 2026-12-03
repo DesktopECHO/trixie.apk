@@ -1,0 +1,3357 @@
+diff --git a/cmd/initd/main.go b/cmd/initd/main.go
+index 184cb8b..f113469 100644
+--- a/cmd/initd/main.go
++++ b/cmd/initd/main.go
+@@ -3,6 +3,8 @@ package main
+ import (
+ 	"fmt"
+ 	"os"
++	"os/exec"
++	"strconv"
+ 	"os/signal"
+ 	"strings"
+ 	"syscall"
+@@ -15,7 +17,27 @@ import (
+ 
+ const initdVersion = "0.0.2"
+ 
++// listenExec is the first thing a socket-activated service's process runs:
++// "initd --listen-exec PROGRAM ARGS". It sets LISTEN_PID to its own PID,
++// which the service checks before it takes the sockets it was handed, and
++// becomes PROGRAM.
++func listenExec(args []string) {
++	if len(args) == 0 {
++		os.Exit(127)
++	}
++	os.Setenv("LISTEN_PID", strconv.Itoa(os.Getpid()))
++	path, err := exec.LookPath(args[0])
++	if err == nil {
++		err = syscall.Exec(path, args, os.Environ())
++	}
++	fmt.Fprintf(os.Stderr, "initd: %s: %v\n", args[0], err)
++	os.Exit(127)
++}
++
+ func main() {
++	if len(os.Args) > 1 && os.Args[1] == "--listen-exec" {
++		listenExec(os.Args[2:])
++	}
+ 	socketPath, initMode, err := parseArgs(os.Args[1:])
+ 	if err != nil {
+ 		logging.KernelPrintf(os.Stderr, "initd", os.Getpid(), "%v", err)
+diff --git a/cmd/systemctl/main.go b/cmd/systemctl/main.go
+index 900bdb4..b6df779 100644
+--- a/cmd/systemctl/main.go
++++ b/cmd/systemctl/main.go
+@@ -1,11 +1,12 @@
+ package main
+ 
+ import (
++	"bufio"
+ 	"encoding/json"
+-	"flag"
+ 	"fmt"
+-	"io"
+ 	"os"
++	"path/filepath"
++	"sort"
+ 	"strings"
+ 	"time"
+ 	"initd/internal/ipc"
+@@ -25,31 +26,48 @@ func main() {
+ 		return
+ 	}
+ 
+-	flags := flag.NewFlagSet("systemctl", flag.ContinueOnError)
+-	flags.SetOutput(io.Discard)
+-	socketPath := flags.String("socket", "/run/initd.sock", "path to initd unix socket")
+-	if err := flags.Parse(os.Args[1:]); err != nil {
++	opts, rest, ok := parseArgs(os.Args[1:])
++	if !ok {
+ 		usage()
+ 		os.Exit(1)
+ 	}
+-
+-	if flags.NArg() < 1 {
+-		usage()
+-		os.Exit(1)
++	// With no command, as systemd's: list the units.
++	if len(rest) < 1 {
++		rest = []string{"list-units"}
+ 	}
+ 
+-	cmd := flags.Arg(0)
+-	args := flags.Args()[1:]
++	cmd := rest[0]
++	args := rest[1:]
+ 
+-	client := &ipc.Client{SocketPath: *socketPath}
++	client := &ipc.Client{SocketPath: opts.socket}
+ 
+ 	switch cmd {
+-	case "start", "stop", "restart", "reload", "status", "is-active", "is-enabled", "enable", "disable":
++	case "start", "stop", "restart", "reload", "status", "is-active", "is-enabled", "enable", "disable",
++		"reload-or-restart", "try-restart", "try-reload-or-restart", "condrestart", "force-reload", "kill":
+ 		if len(args) < 1 {
+ 			fmt.Fprintf(os.Stderr, "%s requires a unit name\n", cmd)
+ 			os.Exit(1)
+ 		}
+-		handleUnitCommand(client, cmd, args[0])
++		os.Exit(handleUnits(client, cmd, args, opts))
++
++	case "show":
++		for _, unit := range args {
++			showUnit(client, unit, opts)
++		}
++
++	case "preset":
++		os.Exit(handlePreset(client, args, opts))
++
++	case "mask", "unmask":
++		if len(args) < 1 {
++			fmt.Fprintln(os.Stderr, "Too few arguments.")
++			os.Exit(1)
++		}
++		os.Exit(handleMask(client, cmd, args, opts))
++
++	case "preset-all", "reenable":
++		// Debian's package scripts call these beside making the links
++		// themselves; there is nothing more for initd to do.
+ 
+ 	case "list-units":
+ 		handleListUnits(client)
+@@ -69,6 +87,107 @@ func main() {
+ 	}
+ }
+ 
++type options struct {
++	socket     string
++	quiet      bool
++	now        bool
++	value      bool
++	properties []string
++	presetMode string
++	runtime    bool
++	force      bool
++	noReload   bool
++}
++
++// parseArgs takes the options out of the arguments, wherever they stand, as
++// systemd's systemctl does. Programs written for systemd pass options that
++// mean nothing here ("--no-pager", "--no-block"); those are accepted and
++// ignored, so that such a program does not fail on them.
++func parseArgs(args []string) (options, []string, bool) {
++	opts := options{socket: "/run/initd.sock"}
++	var rest []string
++	// Options of systemd's systemctl that take a value as the next argument.
++	withValue := map[string]bool{
++		"-t": true, "--type": true, "--state": true,
++		"-n": true, "--lines": true, "-o": true, "--output": true, "-s": true,
++		"--signal": true, "--kill-whom": true, "--kill-who": true, "-H": true,
++		"--host": true, "-M": true, "--machine": true, "--root": true,
++		"--job-mode": true, "--preset-mode": true, "--what": true, "--when": true,
++	}
++	for i := 0; i < len(args); i++ {
++		arg := args[i]
++		switch {
++		case arg == "--":
++			rest = append(rest, args[i+1:]...)
++			return opts, rest, true
++		case arg == "-socket" || arg == "--socket":
++			if i+1 >= len(args) {
++				return opts, nil, false
++			}
++			i++
++			opts.socket = args[i]
++		case strings.HasPrefix(arg, "-socket=") || strings.HasPrefix(arg, "--socket="):
++			opts.socket = arg[strings.Index(arg, "=")+1:]
++		case arg == "-q" || arg == "--quiet":
++			opts.quiet = true
++		case arg == "--now":
++			opts.now = true
++		case arg == "--runtime":
++			opts.runtime = true
++		case arg == "-f" || arg == "--force":
++			opts.force = true
++		case arg == "--no-reload":
++			opts.noReload = true
++		case arg == "--value":
++			opts.value = true
++		case arg == "-p" || arg == "--property":
++			if i+1 >= len(args) {
++				return opts, nil, false
++			}
++			i++
++			opts.properties = append(opts.properties, strings.Split(args[i], ",")...)
++		case strings.HasPrefix(arg, "--property="):
++			opts.properties = append(opts.properties, strings.Split(arg[len("--property="):], ",")...)
++		case strings.HasPrefix(arg, "-p") && !strings.HasPrefix(arg, "--"):
++			opts.properties = append(opts.properties, strings.Split(arg[2:], ",")...)
++		case arg == "--preset-mode":
++			if i+1 < len(args) {
++				i++
++				opts.presetMode = args[i]
++			}
++		case strings.HasPrefix(arg, "--preset-mode="):
++			opts.presetMode = arg[len("--preset-mode="):]
++		case withValue[arg]:
++			i++
++		case strings.HasPrefix(arg, "-") && len(arg) > 1:
++			// Any other option: nothing to do for it here.
++		default:
++			rest = append(rest, arg)
++		}
++	}
++	return opts, rest, true
++}
++
++// handleUnits runs one command for each unit named. The exit code is that
++// of systemd's systemctl: for "is-active" and "is-enabled" 0 when any of the
++// units is, for the rest the first failure.
++func handleUnits(client *ipc.Client, cmd string, units []string, opts options) int {
++	result := 0
++	anyYes := false
++	for _, unit := range units {
++		code := handleUnitCommand(client, cmd, unit, opts)
++		if code == 0 {
++			anyYes = true
++		} else if result == 0 {
++			result = code
++		}
++	}
++	if (cmd == "is-active" || cmd == "is-enabled") && anyYes {
++		return 0
++	}
++	return result
++}
++
+ func handleSimple(client *ipc.Client, action string) {
+ 	resp, err := client.Do(ipc.Request{Action: action})
+ 	if err != nil {
+@@ -105,43 +224,326 @@ func handleIsSystemRunning(client *ipc.Client) {
+ 	}
+ }
+ 
+-func handleUnitCommand(client *ipc.Client, action, unit string) {
++// unitRequest sends one action for one unit. Failures are printed unless
++// quiet is set.
++func unitRequest(client *ipc.Client, action, unit string, quiet bool) (ipc.Response, bool) {
++	resp, err := client.Do(ipc.Request{Action: action, Unit: unit})
++	if err != nil {
++		if !quiet {
++			fmt.Fprintf(os.Stderr, "%v\n", err)
++		}
++		return resp, false
++	}
++	if !resp.Success {
++		if !quiet {
++			fmt.Fprintf(os.Stderr, "%s\n", resp.Message)
++		}
++		return resp, false
++	}
++	return resp, true
++}
++
++func unitIsActive(client *ipc.Client, unit string) bool {
++	resp, ok := unitRequest(client, "is-active", unit, true)
++	return ok && fmt.Sprintf("%v", resp.Data) == "active"
++}
++
++func handleUnitCommand(client *ipc.Client, action, unit string, opts options) int {
+ 	resolvedUnit, err := resolveUnitName(client, unit)
+ 	if err != nil {
+ 		fmt.Fprintf(os.Stderr, "%s\n", err)
+-		os.Exit(1)
++		return 1
+ 	}
+-	resp, err := client.Do(ipc.Request{Action: action, Unit: resolvedUnit})
+-	if err != nil {
+-		fmt.Fprintf(os.Stderr, "%v\n", err)
+-		os.Exit(1)
++
++	// initd has no targets: with initd running, each one counts as reached.
++	// Debian's invoke-rc.d asks for sysinit.target before it does anything.
++	if strings.HasSuffix(resolvedUnit, ".target") && action == "is-active" {
++		if _, err := client.Do(ipc.Request{Action: "is-system-running"}); err != nil {
++			if !opts.quiet {
++				fmt.Println("inactive")
++			}
++			return 3
++		}
++		if !opts.quiet {
++			fmt.Println("active")
++		}
++		return 0
+ 	}
+-	if !resp.Success {
+-		fmt.Fprintf(os.Stderr, "%s\n", resp.Message)
+-		os.Exit(1)
++
++	// systemd's commands that initd has no action of its own for.
++	switch action {
++	case "kill":
++		action = "stop"
++	case "reload-or-restart", "force-reload":
++		action = "restart"
++	case "try-restart", "try-reload-or-restart", "condrestart":
++		if !unitIsActive(client, resolvedUnit) {
++			return 0
++		}
++		action = "restart"
++	}
++
++	// A masked unit that is not running is no unit for initd, but it is
++	// one for systemd: inactive, and masked.
++	if (action == "status" || action == "is-active") && maskLink(resolvedUnit) != "" && !unitLoaded(client, resolvedUnit) {
++		if !opts.quiet {
++			if action == "status" {
++				fmt.Printf("○ %s\n", resolvedUnit)
++				fmt.Printf("   Loaded: masked (Reason: Unit %s is masked.)\n", resolvedUnit)
++				fmt.Printf("   Active: inactive (dead)\n")
++			} else {
++				fmt.Println("inactive")
++			}
++		}
++		return 3
++	}
++
++	resp, ok := unitRequest(client, action, resolvedUnit, opts.quiet && strings.HasPrefix(action, "is-"))
++	if !ok {
++		if action == "is-active" {
++			return 3
++		}
++		return 1
+ 	}
+ 
+ 	switch action {
++	case "enable":
++		if opts.now {
++			if _, ok := unitRequest(client, "start", resolvedUnit, false); !ok {
++				return 1
++			}
++		}
++	case "disable":
++		if opts.now {
++			if _, ok := unitRequest(client, "stop", resolvedUnit, false); !ok {
++				return 1
++			}
++		}
+ 	case "status":
+ 		status := decodeStatus(resp)
+ 		enabled := fetchEnabledState(client, resolvedUnit)
+-		printStatus(status, enabled)
+-		exitForState(string(status.State))
++		if !opts.quiet {
++			printStatus(status, enabled)
++		}
++		return codeForState(string(status.State))
+ 	case "is-active":
+ 		state := fmt.Sprintf("%v", resp.Data)
+-		fmt.Println(state)
++		if !opts.quiet {
++			fmt.Println(state)
++		}
+ 		if state == "active" {
+-			os.Exit(0)
++			return 0
+ 		}
+-		os.Exit(3)
++		return 3
+ 	case "is-enabled":
+ 		state := fmt.Sprintf("%v", resp.Data)
+-		fmt.Println(state)
++		if !opts.quiet {
++			fmt.Println(state)
++		}
+ 		if state == "enabled" {
+-			os.Exit(0)
++			return 0
+ 		}
+-		os.Exit(1)
++		return 1
+ 	}
++	return 0
++}
++
++// unitFolders are the folders initd reads units from, the first that has a
++// unit winning, as systemd's.
++var unitFolders = []string{"/etc/systemd/system", "/run/systemd/system", "/lib/systemd/system", "/usr/lib/systemd/system"}
++
++// unitFilePath is the file initd reads a unit from: the first of its
++// folders that has it.
++func unitFilePath(unit string) string {
++	for _, dir := range unitFolders {
++		path := dir + "/" + unit
++		if _, err := os.Lstat(path); err == nil {
++			return path
++		}
++	}
++	return ""
++}
++
++// showUnit prints a unit's properties as systemd's "systemctl show" does,
++// "Name=value" a line, or the values alone with --value. It knows the
++// properties that Debian's invoke-rc.d, service and init script functions ask
++// for; one it does not know is left out, as systemd leaves out one that it
++// does not know.
++func showUnit(client *ipc.Client, unit string, opts options) {
++	resolvedUnit, _ := resolveUnitName(client, unit)
++	path := unitFilePath(resolvedUnit)
++
++	load, active, mainPID, description := "not-found", "inactive", "0", ""
++	// A masked unit that still runs has its state and process, as in
++	// systemd; one that does not is inactive.
++	if resp, ok := unitRequest(client, "status", resolvedUnit, true); ok {
++		status := decodeStatus(resp)
++		load = "loaded"
++		active = string(status.State)
++		mainPID = fmt.Sprintf("%d", status.MainPID)
++		description = status.Description
++	}
++	if maskLink(resolvedUnit) != "" {
++		load = "masked"
++	}
++
++	canReload := "no"
++	if load == "loaded" {
++		if data, err := os.ReadFile(path); err == nil {
++			for _, line := range strings.Split(string(data), "\n") {
++				if strings.HasPrefix(strings.TrimSpace(line), "ExecReload=") {
++					canReload = "yes"
++				}
++			}
++		}
++	}
++
++	fileState := ""
++	if load == "masked" {
++		fileState = "masked"
++	} else if load == "loaded" {
++		fileState = fetchEnabledState(client, resolvedUnit)
++	}
++
++	names := []string{"Id", "Description", "LoadState", "ActiveState", "UnitFileState", "MainPID", "CanReload", "FragmentPath", "SourcePath", "Triggers"}
++	values := map[string]string{
++		"Id": resolvedUnit, "Description": description, "LoadState": load,
++		"ActiveState": active, "UnitFileState": fileState, "MainPID": mainPID,
++		"CanReload": canReload, "FragmentPath": path, "SourcePath": "", "Triggers": "",
++	}
++	if len(opts.properties) > 0 {
++		names = opts.properties
++	}
++	for _, name := range names {
++		value, known := values[name]
++		if !known {
++			continue
++		}
++		if opts.value {
++			fmt.Println(value)
++		} else {
++			fmt.Printf("%s=%s\n", name, value)
++		}
++	}
++}
++
++// maskLink gives the link that masks a unit: its file in the first unit
++// folder that has one, when that is a link to /dev/null; "" when the unit is
++// not masked.
++func maskLink(unit string) string {
++	path := unitFilePath(unit)
++	if path == "" {
++		return ""
++	}
++	if target, err := os.Readlink(path); err == nil && target == "/dev/null" {
++		return path
++	}
++	return ""
++}
++
++// unitLoaded tells whether initd has the unit loaded: a masked unit stays
++// loaded while it runs.
++func unitLoaded(client *ipc.Client, unit string) bool {
++	_, ok := unitRequest(client, "is-active", unit, true)
++	return ok
++}
++
++// handleMask masks or unmasks units as systemd's systemctl does. A mask is
++// a link to /dev/null of the unit's name in /etc/systemd/system, or in
++// /run/systemd/system with --runtime, where it lasts until the container
++// stops; initd then neither starts nor enables the unit, and one that runs
++// keeps running until it is stopped (--now stops it). A file of the name
++// that is not such a link is left alone, a link elsewhere replaced only with
++// --force. "unmask" removes the masking links in both folders, or in
++// /run/systemd/system alone with --runtime. Neither needs initd to run, as
++// package scripts mask units while an image is made; when it runs, it reads
++// the units again afterwards, unless --no-reload.
++func handleMask(client *ipc.Client, cmd string, units []string, opts options) int {
++	folders := []string{"/etc/systemd/system", "/run/systemd/system"}
++	if opts.runtime {
++		folders = folders[1:]
++	}
++	result := 0
++	changed := false
++	var masked []string
++	for _, unit := range units {
++		name, _ := resolveUnitName(client, unit)
++		if strings.Contains(name, "/") || name == "" {
++			fmt.Fprintf(os.Stderr, "Failed to %s unit: Unit name %s is not valid.\n", cmd, unit)
++			result = 1
++			continue
++		}
++		if cmd == "unmask" {
++			for _, dir := range folders {
++				path := filepath.Join(dir, name)
++				if target, err := os.Readlink(path); err == nil && target == "/dev/null" {
++					if err := os.Remove(path); err != nil {
++						fmt.Fprintf(os.Stderr, "Failed to unmask unit: %v\n", err)
++						result = 1
++						continue
++					}
++					fmt.Fprintf(os.Stderr, "Removed '%s'.\n", path)
++					changed = true
++				}
++			}
++			continue
++		}
++		path := filepath.Join(folders[0], name)
++		masked = append(masked, name)
++		target, err := os.Readlink(path)
++		if err == nil && target == "/dev/null" {
++			continue
++		}
++		if _, statErr := os.Lstat(path); statErr == nil && (err != nil || !opts.force) {
++			// A unit file, or a link elsewhere without --force.
++			fmt.Fprintf(os.Stderr, "Failed to mask unit: File %s already exists.\n", path)
++			result = 1
++			continue
++		}
++		if err := os.MkdirAll(folders[0], 0o755); err != nil {
++			fmt.Fprintf(os.Stderr, "Failed to mask unit: %v\n", err)
++			result = 1
++			continue
++		}
++		// Made beside it and renamed over it, so that the name is never
++		// missing: a missing name would be the unit's file further down.
++		temp := path + ".mask-tmp"
++		_ = os.Remove(temp)
++		if err := os.Symlink("/dev/null", temp); err == nil {
++			err = os.Rename(temp, path)
++			if err != nil {
++				_ = os.Remove(temp)
++			}
++		}
++		if target, err := os.Readlink(path); err != nil || target != "/dev/null" {
++			fmt.Fprintf(os.Stderr, "Failed to mask unit: could not link %s to /dev/null.\n", path)
++			result = 1
++			continue
++		}
++		fmt.Fprintf(os.Stderr, "Created symlink '%s' → '/dev/null'.\n", path)
++		changed = true
++	}
++
++	// initd runs (its socket is there): it reads the units again, and
++	// --now stops the units just masked.
++	if _, err := os.Stat(opts.socket); err != nil {
++		return result
++	}
++	if changed && !opts.noReload {
++		if _, ok := unitRequest(client, "daemon-reload", "", false); !ok {
++			result = 1
++		}
++	}
++	if opts.now && cmd == "mask" {
++		for _, name := range masked {
++			if unitIsActive(client, name) {
++				if _, ok := unitRequest(client, "stop", name, false); !ok {
++					result = 1
++				}
++			}
++		}
++	}
++	return result
+ }
+ 
+ func resolveUnitName(_ *ipc.Client, unit string) (string, error) {
+@@ -220,7 +622,11 @@ func printStatus(status ipc.StatusData, enabled string) {
+ 	unitBase := strings.TrimSuffix(status.Name, ".service")
+ 
+ 	fmt.Printf("● %s - %s\n", status.Name, status.Description)
+-	fmt.Printf("   Loaded: loaded (%s; %s)\n", status.Name, enabled)
++	if enabled == "masked" {
++		fmt.Printf("   Loaded: masked (Reason: Unit %s is masked.)\n", status.Name)
++	} else {
++		fmt.Printf("   Loaded: loaded (%s; %s)\n", status.Name, enabled)
++	}
+ 
+ 	activeLine := string(status.State)
+ 	if status.State == "active" {
+@@ -317,14 +723,14 @@ func fetchEnabledState(client *ipc.Client, unit string) string {
+ 	return fmt.Sprintf("%v", resp.Data)
+ }
+ 
+-func exitForState(state string) {
++func codeForState(state string) int {
+ 	switch state {
+ 	case "active":
+-		os.Exit(0)
++		return 0
+ 	case "failed":
+-		os.Exit(1)
++		return 1
+ 	default:
+-		os.Exit(3)
++		return 3
+ 	}
+ }
+ 
+@@ -354,7 +760,7 @@ func wantsVersion(args []string) bool {
+ }
+ 
+ func printHelp() {
+-	fmt.Println("systemctl [OPTIONS...] COMMAND [UNIT...]")
++	fmt.Println("systemctl [OPTIONS...] [COMMAND] [UNIT...]")
+ 	fmt.Println()
+ 	fmt.Println("Query or send control commands to the initd system manager.")
+ 	fmt.Println()
+@@ -362,19 +768,27 @@ func printHelp() {
+ 	fmt.Println("  --socket=PATH        Path to initd control socket")
+ 	fmt.Println("  -h, --help           Show this help")
+ 	fmt.Println("  -V, --version        Show version")
++	fmt.Println("  -q, --quiet          Print no state; the exit code tells")
++	fmt.Println("      --now            With enable or disable: start or stop too")
++	fmt.Println("  Other options of systemd's systemctl are accepted and ignored.")
+ 	fmt.Println()
+ 	fmt.Println("Unit Commands:")
+ 	fmt.Println("  start UNIT...        Start (activate) one or more units")
+ 	fmt.Println("  stop UNIT...         Stop (deactivate) one or more units")
+ 	fmt.Println("  restart UNIT...      Restart one or more units")
+ 	fmt.Println("  reload UNIT...       Reload one or more units")
++	fmt.Println("  reload-or-restart UNIT...  Restart one or more units")
++	fmt.Println("  try-restart UNIT...  Restart the units that are active")
+ 	fmt.Println("  status UNIT...       Show runtime status of one or more units")
++	fmt.Println("  show UNIT...         Print units' properties (-p NAME, --value)")
+ 	fmt.Println("  is-active UNIT...    Check whether units are active")
+ 	fmt.Println("  is-system-running    Check overall system state")
+ 	fmt.Println("  is-enabled UNIT...   Check whether unit files are enabled")
+ 	fmt.Println("  enable UNIT...       Enable one or more unit files")
+ 	fmt.Println("  disable UNIT...      Disable one or more unit files")
+-	fmt.Println("  list-units           List loaded units")
++	fmt.Println("  mask UNIT...         Mask one or more units (--now, --runtime)")
++	fmt.Println("  unmask UNIT...       Unmask one or more units")
++	fmt.Println("  list-units           List loaded units (the default)")
+ 	fmt.Println("  list-unit-files      List installed unit files")
+ 	fmt.Println("  daemon-reload        Reload unit files")
+ 	fmt.Println("System Commands:")
+@@ -388,3 +802,86 @@ func printHelp() {
+ func printVersion() {
+ 	fmt.Printf("systemctl (initd) %s by EdwardLab (https://github.com/EdwardLab) MIT License\n", systemctlVersion)
+ }
++
++// The folders systemd reads presets from, the first winning over the rest
++// for a file of the same name.
++var presetDirs = []string{
++	"/etc/systemd/system-preset",
++	"/run/systemd/system-preset",
++	"/usr/local/lib/systemd/system-preset",
++	"/usr/lib/systemd/system-preset",
++}
++
++// presetFor tells what the preset files say of unit, as systemd reads them:
++// the files of all the folders in the order of their names, and in them the
++// first "enable", "disable" or "ignore" line whose pattern matches. A unit
++// no line names is enabled.
++func presetFor(unit string) string {
++	files := map[string]string{}
++	for i := len(presetDirs) - 1; i >= 0; i-- {
++		entries, _ := os.ReadDir(presetDirs[i])
++		for _, entry := range entries {
++			if strings.HasSuffix(entry.Name(), ".preset") {
++				files[entry.Name()] = filepath.Join(presetDirs[i], entry.Name())
++			}
++		}
++	}
++	names := make([]string, 0, len(files))
++	for name := range files {
++		names = append(names, name)
++	}
++	sort.Strings(names)
++	for _, name := range names {
++		file, err := os.Open(files[name])
++		if err != nil {
++			continue
++		}
++		scanner := bufio.NewScanner(file)
++		for scanner.Scan() {
++			fields := strings.Fields(scanner.Text())
++			if len(fields) < 2 || strings.HasPrefix(fields[0], "#") || strings.HasPrefix(fields[0], ";") {
++				continue
++			}
++			if matched, _ := filepath.Match(fields[1], unit); matched {
++				file.Close()
++				return fields[0]
++			}
++		}
++		file.Close()
++	}
++	return "enable"
++}
++
++// handlePreset enables or disables each unit as the presets say. Debian's
++// deb-systemd-helper enables a newly installed package's services this way
++// where systemctl exists, and makes no links itself, so without it no
++// service of a package installed later (MariaDB, PHP-FPM) was enabled.
++// With --preset-mode=enable-only a unit is only ever enabled.
++func handlePreset(client *ipc.Client, units []string, opts options) int {
++	result := 0
++	for _, unit := range units {
++		resolved, _ := resolveUnitName(client, unit)
++		action := presetFor(resolved)
++		if action == "disable" && opts.presetMode == "enable-only" {
++			continue
++		}
++		if action != "enable" && action != "disable" {
++			continue
++		}
++		if action == "enable" && strings.Contains(resolved, "@.") {
++			continue // a template: systemd needs an instance to enable
++		}
++		// A unit without an [Install] section is left as it is, as by
++		// systemd's preset.
++		resp, ok := unitRequest(client, action, resolved, true)
++		if !ok && resp.Message != "WantedBy not set" {
++			if !opts.quiet {
++				fmt.Fprintf(os.Stderr, "%s: %s\n", resolved, resp.Message)
++			}
++			if result == 0 {
++				result = 1
++			}
++		}
++	}
++	return result
++}
+diff --git a/internal/boot/power.go b/internal/boot/power.go
+index d6488e4..cc94545 100644
+--- a/internal/boot/power.go
++++ b/internal/boot/power.go
+@@ -43,5 +43,8 @@ func Halt() {
+ 	logging.KernelPrintf(os.Stderr, "initd", 1, "system halted")
+ 
+ 	syscall.Sync()
+-	_ = syscall.Reboot(syscall.LINUX_REBOOT_CMD_HALT)
++	// The halt command (0xCDEF0123) does not fit a 32-bit int, which is what
++	// Reboot takes on armv7; the kernel reads the same 32 bits either way.
++	halt := uint32(syscall.LINUX_REBOOT_CMD_HALT)
++	_ = syscall.Reboot(int(int32(halt)))
+ }
+diff --git a/internal/ipc/server.go b/internal/ipc/server.go
+index 42f05e3..8b97007 100644
+--- a/internal/ipc/server.go
++++ b/internal/ipc/server.go
+@@ -86,6 +86,9 @@ func dispatch(req Request, manager *supervisor.Manager) Response {
+ 		if err := manager.StartUnit(req.Unit); err != nil {
+ 			return Response{Success: false, Message: err.Error()}
+ 		}
++		if err := manager.WaitStarted(req.Unit); err != nil {
++			return Response{Success: false, Message: err.Error()}
++		}
+ 		return Response{Success: true}
+ 	case "reload":
+ 		if err := manager.ReloadUnit(req.Unit); err != nil {
+@@ -101,6 +104,9 @@ func dispatch(req Request, manager *supervisor.Manager) Response {
+ 		if err := manager.RestartUnit(req.Unit); err != nil {
+ 			return Response{Success: false, Message: err.Error()}
+ 		}
++		if err := manager.WaitStarted(req.Unit); err != nil {
++			return Response{Success: false, Message: err.Error()}
++		}
+ 		return Response{Success: true}
+ 	case "status":
+ 		unit, err := manager.FindUnit(req.Unit)
+@@ -146,14 +152,24 @@ func dispatch(req Request, manager *supervisor.Manager) Response {
+ 			return Response{Success: false, Message: err.Error()}
+ 		}
+ 		data := make([]UnitFileData, 0, len(units))
++		listed := map[string]struct{}{}
+ 		for _, unit := range units {
+-			enabled, _ := manager.IsEnabled(unit.Config.Name)
+ 			state := "disabled"
+-			if enabled {
++			if manager.IsMasked(unit.Config.Name) {
++				state = "masked"
++			} else if enabled, _ := manager.IsEnabled(unit.Config.Name); enabled {
+ 				state = "enabled"
+ 			}
++			listed[unit.Config.Name] = struct{}{}
+ 			data = append(data, UnitFileData{Name: unit.Config.Name, State: state, Path: unit.Path})
+ 		}
++		// The masked units that are not running are no units, but they are
++		// unit files, as systemd lists them.
++		for _, name := range manager.MaskedNames() {
++			if _, ok := listed[name]; !ok {
++				data = append(data, UnitFileData{Name: name, State: "masked", Path: "/dev/null"})
++			}
++		}
+ 		return Response{Success: true, Data: data}
+ 	case "enable":
+ 		if err := manager.EnableUnit(req.Unit); err != nil {
+@@ -166,6 +182,9 @@ func dispatch(req Request, manager *supervisor.Manager) Response {
+ 		}
+ 		return Response{Success: true}
+ 	case "is-enabled":
++		if manager.IsMasked(req.Unit) {
++			return Response{Success: true, Data: "masked"}
++		}
+ 		enabled, err := manager.IsEnabled(req.Unit)
+ 		if err != nil {
+ 			return Response{Success: false, Message: err.Error()}
+diff --git a/internal/logging/journal.go b/internal/logging/journal.go
+new file mode 100644
+index 0000000..925dbae
+--- /dev/null
++++ b/internal/logging/journal.go
+@@ -0,0 +1,80 @@
++package logging
++
++import (
++	"bytes"
++	"encoding/binary"
++	"net"
++	"strconv"
++	"strings"
++	"sync"
++	"time"
++)
++
++// The journal's own socket, where systemd-journald takes entries with
++// fields. A container that runs journald (Trixie's images do) then has what
++// its services print in `journalctl`, as under systemd.
++const journalSocket = "/run/systemd/journal/socket"
++
++// JournalUnit is journald's own unit: what it prints is not sent back to it.
++const JournalUnit = "systemd-journald.service"
++
++var (
++	journalMu   sync.Mutex
++	journalConn *net.UnixConn
++)
++
++// Journal sends one line of a unit to the journal: tag is the name shown
++// before the message, and pid the process it is shown with. journald names
++// initd as the sender, and `journalctl -u UNIT` finds the entry by
++// OBJECT_SYSTEMD_UNIT, which it accepts from root. Without a journal, or
++// with one that does not take the entry at once, the line is dropped: it is
++// in the unit's own log either way.
++func Journal(unit, tag string, pid int, level Level, message string) {
++	if unit == JournalUnit {
++		return
++	}
++	priority := "6"
++	if level == LevelError && tag == "initd" {
++		priority = "3"
++	}
++	var b bytes.Buffer
++	journalField(&b, "MESSAGE", message)
++	journalField(&b, "PRIORITY", priority)
++	journalField(&b, "SYSLOG_IDENTIFIER", tag)
++	if pid > 0 {
++		journalField(&b, "SYSLOG_PID", strconv.Itoa(pid))
++	}
++	journalField(&b, "OBJECT_SYSTEMD_UNIT", unit)
++	journalField(&b, "UNIT", unit)
++
++	journalMu.Lock()
++	defer journalMu.Unlock()
++	if journalConn == nil {
++		conn, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Net: "unixgram"})
++		if err != nil {
++			return
++		}
++		journalConn = conn
++	}
++	_ = journalConn.SetWriteDeadline(time.Now().Add(20 * time.Millisecond))
++	_, _ = journalConn.WriteToUnix(b.Bytes(), &net.UnixAddr{Name: journalSocket, Net: "unixgram"})
++}
++
++// journalField writes a field as the journal's protocol has it: NAME=value
++// on a line, or, for a value with a line break, NAME, the value's length as
++// 64 bits and the value.
++func journalField(b *bytes.Buffer, name, value string) {
++	if !strings.Contains(value, "\n") {
++		b.WriteString(name + "=" + value + "\n")
++		return
++	}
++	b.WriteString(name + "\n")
++	_ = binary.Write(b, binary.LittleEndian, uint64(len(value)))
++	b.WriteString(value + "\n")
++}
++
++// JournalTag is the name a unit's lines carry in the journal: the unit's
++// name without ".service".
++func JournalTag(unit string) string {
++	return strings.TrimSuffix(unit, ".service")
++}
+diff --git a/internal/logging/logging.go b/internal/logging/logging.go
+index 818cbd9..9c516fb 100644
+--- a/internal/logging/logging.go
++++ b/internal/logging/logging.go
+@@ -84,6 +84,7 @@ func (l *LineLogger) Write(p []byte) (int, error) {
+ 			Message:   line,
+ 		}
+ 		l.Buffer.Add(entry)
++		Journal(entry.Unit, JournalTag(entry.Unit), entry.PID, entry.Level, entry.Message)
+ 		if l.Output != nil {
+ 			_, _ = fmt.Fprintf(l.Output, "%s\n", FormatEntry(entry))
+ 		}
+diff --git a/internal/notify/notify.go b/internal/notify/notify.go
+index 85e3f75..5b187e4 100644
+--- a/internal/notify/notify.go
++++ b/internal/notify/notify.go
+@@ -5,7 +5,6 @@ import (
+ 	"net"
+ 	"os"
+ 	"path/filepath"
+-	"strconv"
+ 	"strings"
+ 	"sync"
+ 	"time"
+@@ -17,30 +16,34 @@ type Server struct {
+ 	Ready chan struct{}
+ 
+ 	once sync.Once
++	stop sync.Once
+ }
+ 
++// Start opens the socket a Type=notify service reports to (NOTIFY_SOCKET).
++// It is a file, as systemd's /run/systemd/notify is, not an abstract socket:
++// OpenSSH's sshd connects to an abstract name with the whole address
++// structure, padding included, so it never reached initd, and every start of
++// ssh waited for its 30-second readiness timeout.
+ func Start() (*Server, error) {
+-	name := "initd-notify-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+-	abstractAddr := &net.UnixAddr{Name: "\x00" + name, Net: "unixgram"}
+-	if conn, err := net.ListenUnixgram("unixgram", abstractAddr); err == nil {
+-		s := &Server{
+-			Path:  "@" + name,
+-			Conn:  conn,
+-			Ready: make(chan struct{}),
+-		}
+-		go s.listen()
+-		return s, nil
++	dir := "/run/initd"
++	if err := os.MkdirAll(dir, 0o755); err != nil {
++		return nil, err
+ 	}
+-
+-	path := filepath.Join("/run/initd", fmt.Sprintf("notify-%d.sock", time.Now().UnixNano()))
++	_ = os.Chmod(dir, 0o755)
++	path := filepath.Join(dir, fmt.Sprintf("notify-%d.sock", time.Now().UnixNano()))
+ 	_ = os.Remove(path)
+-	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+ 
+ 	addr := &net.UnixAddr{Name: path, Net: "unixgram"}
+ 	conn, err := net.ListenUnixgram("unixgram", addr)
+ 	if err != nil {
+ 		return nil, err
+ 	}
++	// A service that runs as its own user (MariaDB) reports too.
++	if err := os.Chmod(path, 0o666); err != nil {
++		_ = conn.Close()
++		_ = os.Remove(path)
++		return nil, err
++	}
+ 
+ 	s := &Server{
+ 		Path:  path,
+@@ -60,18 +63,25 @@ func (s *Server) listen() {
+ 			return
+ 		}
+ 		msg := string(buf[:n])
++		// READY is all initd acts on, but the socket stays for as long as
++		// the unit runs, as systemd's does: php-fpm reports its status
++		// every 10 seconds and logged "failed to notify status to systemd"
++		// each time once the socket had gone. What a service sends after
++		// READY is read and dropped. The unit stops the server when the
++		// service stops, exits or starts again.
+ 		if strings.Contains(msg, "READY=1") {
+ 			s.once.Do(func() { close(s.Ready) })
+-			return
+ 		}
+ 	}
+ }
+ 
+ func (s *Server) Stop() {
+-	if s.Conn != nil {
+-		_ = s.Conn.Close()
+-	}
+-	if s.Path != "" && !strings.HasPrefix(s.Path, "@") {
+-		_ = os.Remove(s.Path)
+-	}
++	s.stop.Do(func() {
++		if s.Conn != nil {
++			_ = s.Conn.Close()
++		}
++		if s.Path != "" && !strings.HasPrefix(s.Path, "@") {
++			_ = os.Remove(s.Path)
++		}
++	})
+ }
+diff --git a/internal/parser/unit.go b/internal/parser/unit.go
+index e0a87e2..98e24c8 100644
+--- a/internal/parser/unit.go
++++ b/internal/parser/unit.go
+@@ -5,6 +5,7 @@ import (
+ 	"fmt"
+ 	"os"
+ 	"path/filepath"
++	"sort"
+ 	"strings"
+ )
+ 
+@@ -53,6 +54,7 @@ type ServiceSection struct {
+ 	User                     string
+ 	Group                    string
+ 	SupplementaryGroups      []string
++	AmbientCapabilities      []string
+ 	UMask                    string
+ 	LimitNOFILE              string
+ 	Environment              []string
+@@ -63,10 +65,17 @@ type SocketSection struct {
+ 	ListenStream   []string
+ 	ListenDatagram []string
+ 	SocketMode     string
++	BindIPv6Only   string
++	// Service is the service the socket activates: Service=, or the
++	// service of the socket's own name.
++	Service string
+ }
+ 
+ type InstallSection struct {
+ 	WantedBy []string
++	// Alias is the unit's other names: "systemctl enable" links each one
++	// to the unit, as Debian's redis-server.service gives redis.service.
++	Alias []string
+ }
+ 
+ var ignoredKeys = map[string]struct{}{
+@@ -80,7 +89,6 @@ var ignoredKeys = map[string]struct{}{
+ 	"ProtectSystem":            {},
+ 	"RestrictNamespaces":       {},
+ 	"CapabilityBoundingSet":    {},
+-	"AmbientCapabilities":      {},
+ 	"SystemCallFilter":         {},
+ 	"SystemCallArchitectures":  {},
+ 	"ProtectProc":              {},
+@@ -135,14 +143,16 @@ var ignoredKeys = map[string]struct{}{
+ }
+ 
+ func ParseUnit(path string) (*Unit, error) {
+-	file, err := os.Open(path)
+-	if err != nil {
+-		return nil, err
+-	}
+-	defer file.Close()
++	return ParseUnitAs(path, filepath.Base(path))
++}
+ 
++// ParseUnitAs reads the unit file at path as the unit called name: an
++// instance of a template, as getty@tty1.service is read from
++// getty@.service. A value's specifiers (%i, %n and the others) stand for
++// that name, as in systemd.
++func ParseUnitAs(path, name string) (*Unit, error) {
+ 	unit := &Unit{
+-		Name:    filepath.Base(path),
++		Name:    name,
+ 		Ignored: map[string]string{},
+ 	}
+ 
+@@ -155,6 +165,77 @@ func ParseUnit(path string) (*Unit, error) {
+ 		unit.Type = "unknown"
+ 	}
+ 
++	if err := parseInto(unit, path); err != nil {
++		return nil, err
++	}
++	// Drop-ins, as in systemd: NAME.d/*.conf, and for an instance its
++	// template's TEMPLATE.d/*.conf first, from every unit folder; a file
++	// in /etc/systemd/system replaces one of the same name further down,
++	// and all are read in the order of their names. "systemctl edit" and
++	// packages that change another package's unit write them.
++	for _, dropIn := range dropInFiles(name) {
++		if err := parseInto(unit, dropIn); err != nil {
++			return nil, err
++		}
++	}
++
++	if unit.Type == "socket" {
++		if len(unit.Socket.ListenStream) == 0 && len(unit.Socket.ListenDatagram) == 0 {
++			return nil, fmt.Errorf("socket unit missing ListenStream/ListenDatagram")
++		}
++	}
++	return unit, nil
++}
++
++// DropInRoots are the folders whose NAME.d folders hold a unit's drop-ins,
++// the first the strongest.
++var DropInRoots = []string{
++	"/etc/systemd/system",
++	"/run/systemd/system",
++	"/lib/systemd/system",
++	"/usr/lib/systemd/system",
++}
++
++// dropInFiles gives the drop-in files of the unit called name, in the order
++// they are read: a template's before the instance's own, each by file name.
++func dropInFiles(name string) []string {
++	names := []string{}
++	if template, _, ok := SplitInstance(name); ok {
++		names = append(names, template)
++	}
++	names = append(names, name)
++	var files []string
++	for _, unitName := range names {
++		byName := map[string]string{}
++		for i := len(DropInRoots) - 1; i >= 0; i-- {
++			matches, _ := filepath.Glob(filepath.Join(DropInRoots[i], unitName+".d", "*.conf"))
++			for _, match := range matches {
++				byName[filepath.Base(match)] = match
++			}
++		}
++		confs := make([]string, 0, len(byName))
++		for conf := range byName {
++			confs = append(confs, conf)
++		}
++		sort.Strings(confs)
++		for _, conf := range confs {
++			if target, err := os.Readlink(byName[conf]); err == nil && target == "/dev/null" {
++				continue
++			}
++			files = append(files, byName[conf])
++		}
++	}
++	return files
++}
++
++// parseInto reads one unit file, or a drop-in, into unit. A list setting
++// adds to the list, and an empty one clears it, as in systemd.
++func parseInto(unit *Unit, path string) error {
++	file, err := os.Open(path)
++	if err != nil {
++		return err
++	}
++	defer file.Close()
+ 
+ 	scanner := bufio.NewScanner(file)
+ 	section := ""
+@@ -164,16 +245,37 @@ func ParseUnit(path string) (*Unit, error) {
+ 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+ 			continue
+ 		}
++		// A line that ends in a backslash goes on in the next one, as in
++		// systemd: the backslash becomes a space, and comment lines in
++		// between are left out. MariaDB's unit writes its ExecStart= so;
++		// its last line, without "=", made the whole unit unreadable.
++		for strings.HasSuffix(line, "\\") {
++			line = strings.TrimSuffix(line, "\\") + " "
++			next, more := "", false
++			for scanner.Scan() {
++				next = strings.TrimSpace(scanner.Text())
++				if strings.HasPrefix(next, "#") || strings.HasPrefix(next, ";") {
++					continue
++				}
++				more = true
++				break
++			}
++			if !more {
++				break
++			}
++			line += next
++		}
++		line = strings.TrimSpace(line)
+ 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+ 			section = strings.TrimSuffix(strings.TrimPrefix(line, "["), "]")
+ 			continue
+ 		}
+ 		parts := strings.SplitN(line, "=", 2)
+ 		if len(parts) != 2 {
+-			return nil, fmt.Errorf("invalid line in %s: %s", path, line)
++			return fmt.Errorf("invalid line in %s: %s", path, line)
+ 		}
+ 		key := strings.TrimSpace(parts[0])
+-		value := strings.TrimSpace(parts[1])
++		value := ExpandSpecifiers(strings.TrimSpace(parts[1]), unit.Name)
+ 
+ 		if _, ok := ignoredKeys[key]; ok {
+ 			unit.Ignored[key] = value
+@@ -186,13 +288,13 @@ func ParseUnit(path string) (*Unit, error) {
+ 			case "Description":
+ 				unit.Description = value
+ 			case "After":
+-				unit.After = splitList(value)
++				unit.After = addTo(unit.After, value, true)
+ 			case "Requires":
+-				unit.Requires = splitList(value)
++				unit.Requires = addTo(unit.Requires, value, true)
+ 			case "Wants":
+-				unit.Wants = splitList(value)
++				unit.Wants = addTo(unit.Wants, value, true)
+ 			case "ConditionPathExists":
+-				unit.ConditionPathExists = append(unit.ConditionPathExists, value)
++				unit.ConditionPathExists = addTo(unit.ConditionPathExists, value, false)
+ 			default:
+ 				unit.Ignored["Unit."+key] = value
+ 			}
+@@ -203,19 +305,19 @@ func ParseUnit(path string) (*Unit, error) {
+ 			case "PermissionsStartOnly":
+ 				unit.Service.PermissionsStartOnly = strings.EqualFold(value, "yes") || strings.EqualFold(value, "true")
+ 			case "ExecCondition":
+-				unit.Service.ExecCondition = append(unit.Service.ExecCondition, value)
++				unit.Service.ExecCondition = addTo(unit.Service.ExecCondition, value, false)
+ 			case "ExecStartPre":
+-				unit.Service.ExecStartPre = append(unit.Service.ExecStartPre, value)
++				unit.Service.ExecStartPre = addTo(unit.Service.ExecStartPre, value, false)
+ 			case "ExecStartPost":
+-				unit.Service.ExecStartPost = append(unit.Service.ExecStartPost, value)
++				unit.Service.ExecStartPost = addTo(unit.Service.ExecStartPost, value, false)
+ 			case "ExecStart":
+ 				unit.Service.ExecStart = value
+ 			case "ExecStop":
+ 				unit.Service.ExecStop = value
+ 			case "ExecStopPost":
+-				unit.Service.ExecStopPost = append(unit.Service.ExecStopPost, value)
++				unit.Service.ExecStopPost = addTo(unit.Service.ExecStopPost, value, false)
+ 			case "ExecReload":
+-				unit.Service.ExecReload = append(unit.Service.ExecReload, value)
++				unit.Service.ExecReload = addTo(unit.Service.ExecReload, value, false)
+ 			case "Restart":
+ 				unit.Service.Restart = value
+ 			case "RestartSec":
+@@ -231,17 +333,17 @@ func ParseUnit(path string) (*Unit, error) {
+ 			case "RootDirectory":
+ 				unit.Service.RootDirectory = value
+ 			case "RuntimeDirectory":
+-				unit.Service.RuntimeDirectory = splitList(value)
++				unit.Service.RuntimeDirectory = addTo(unit.Service.RuntimeDirectory, value, true)
+ 			case "RuntimeDirectoryMode":
+ 				unit.Service.RuntimeDirectoryMode = value
+ 			case "StateDirectory":
+-				unit.Service.StateDirectory = splitList(value)
++				unit.Service.StateDirectory = addTo(unit.Service.StateDirectory, value, true)
+ 			case "CacheDirectory":
+-				unit.Service.CacheDirectory = splitList(value)
++				unit.Service.CacheDirectory = addTo(unit.Service.CacheDirectory, value, true)
+ 			case "LogsDirectory":
+-				unit.Service.LogsDirectory = splitList(value)
++				unit.Service.LogsDirectory = addTo(unit.Service.LogsDirectory, value, true)
+ 			case "ConfigurationDirectory":
+-				unit.Service.ConfigurationDirectory = splitList(value)
++				unit.Service.ConfigurationDirectory = addTo(unit.Service.ConfigurationDirectory, value, true)
+ 			case "KillMode":
+ 				unit.Service.KillMode = value
+ 			case "TimeoutStartSec":
+@@ -254,8 +356,10 @@ func ParseUnit(path string) (*Unit, error) {
+ 				unit.Service.User = value
+ 			case "Group":
+ 				unit.Service.Group = value
++			case "AmbientCapabilities":
++				unit.Service.AmbientCapabilities = addTo(unit.Service.AmbientCapabilities, value, true)
+ 			case "SupplementaryGroups":
+-				unit.Service.SupplementaryGroups = splitList(value)
++				unit.Service.SupplementaryGroups = addTo(unit.Service.SupplementaryGroups, value, true)
+ 			case "UMask":
+ 				unit.Service.UMask = value
+ 			case "LimitNOFILE":
+@@ -263,18 +367,22 @@ func ParseUnit(path string) (*Unit, error) {
+ 			default:
+ 				unit.Ignored["Service."+key] = value
+ 			case "Environment":
+-				unit.Service.Environment = append(unit.Service.Environment, value)
++				unit.Service.Environment = addTo(unit.Service.Environment, value, false)
+ 			case "EnvironmentFile":
+-				unit.Service.EnvironmentFile = append(unit.Service.EnvironmentFile, value)
++				unit.Service.EnvironmentFile = addTo(unit.Service.EnvironmentFile, value, false)
+ 			}
+ 		case "Socket":
+ 			switch key {
+ 			case "ListenStream":
+-				unit.Socket.ListenStream = append(unit.Socket.ListenStream, value)
++				unit.Socket.ListenStream = addTo(unit.Socket.ListenStream, value, false)
+ 			case "ListenDatagram":
+-				unit.Socket.ListenDatagram = append(unit.Socket.ListenDatagram, value)
++				unit.Socket.ListenDatagram = addTo(unit.Socket.ListenDatagram, value, false)
+ 			case "SocketMode":
+ 				unit.Socket.SocketMode = value
++			case "BindIPv6Only":
++				unit.Socket.BindIPv6Only = value
++			case "Service":
++				unit.Socket.Service = value
+ 			default:
+ 				unit.Ignored["Socket."+key] = value
+ 			}
+@@ -282,7 +390,9 @@ func ParseUnit(path string) (*Unit, error) {
+ 		case "Install":
+ 			switch key {
+ 			case "WantedBy":
+-				unit.Install.WantedBy = splitList(value)
++				unit.Install.WantedBy = addTo(unit.Install.WantedBy, value, true)
++			case "Alias":
++				unit.Install.Alias = addTo(unit.Install.Alias, value, true)
+ 			default:
+ 				unit.Ignored["Install."+key] = value
+ 			}
+@@ -291,24 +401,128 @@ func ParseUnit(path string) (*Unit, error) {
+ 		}
+ 	}
+ 
+-	if err := scanner.Err(); err != nil {
+-		return nil, err
++	return scanner.Err()
++}
++
++// addTo adds a setting's values to a list setting, or clears the list for
++// an empty one. With split, the value is a list of its own.
++func addTo(list []string, value string, split bool) []string {
++	if value == "" {
++		return nil
+ 	}
+-	
+-	if unit.Type == "socket" {
+-		if len(unit.Socket.ListenStream) == 0 && len(unit.Socket.ListenDatagram) == 0 {
+-			return nil, fmt.Errorf("socket unit missing ListenStream/ListenDatagram")
+-		}
++	if split {
++		return append(list, strings.Fields(value)...)
++	}
++	return append(list, value)
++}
++
++// SplitInstance gives the template and the instance of a unit name:
++// "getty@.service" and "tty1" for "getty@tty1.service". ok is false for a
++// name that is no instance, a template's own name among them.
++func SplitInstance(name string) (template, instance string, ok bool) {
++	dot := strings.LastIndex(name, ".")
++	at := strings.Index(name, "@")
++	if dot < 0 || at < 0 || at+1 >= dot {
++		return "", "", false
+ 	}
++	return name[:at+1] + name[dot:], name[at+1 : dot], true
++}
+ 
++// IsTemplate says whether name is a template's: "getty@.service".
++func IsTemplate(name string) bool {
++	dot := strings.LastIndex(name, ".")
++	return dot > 0 && name[dot-1] == '@'
++}
+ 
+-	return unit, nil
++// ExpandSpecifiers replaces the specifiers in a unit file's value for the
++// unit called name, as systemd does: %n the name, %N without its suffix,
++// %p the part before "@", %i the instance, %P, %I and %f those unescaped,
++// the folders %t, %S, %C, %L, %E, %T and %V, %H the host name, and %% a
++// percent sign. Another is left as it is.
++func ExpandSpecifiers(value, name string) string {
++	if !strings.Contains(value, "%") {
++		return value
++	}
++	base := name
++	if dot := strings.LastIndex(base, "."); dot >= 0 {
++		base = base[:dot]
++	}
++	prefix, instance := base, ""
++	if at := strings.Index(base, "@"); at >= 0 {
++		prefix, instance = base[:at], base[at+1:]
++	}
++	var out strings.Builder
++	for i := 0; i < len(value); i++ {
++		if value[i] != '%' || i+1 >= len(value) {
++			out.WriteByte(value[i])
++			continue
++		}
++		i++
++		switch value[i] {
++		case '%':
++			out.WriteByte('%')
++		case 'n':
++			out.WriteString(name)
++		case 'N':
++			out.WriteString(base)
++		case 'p':
++			out.WriteString(prefix)
++		case 'P':
++			out.WriteString(unescapeUnitName(prefix))
++		case 'i':
++			out.WriteString(instance)
++		case 'I':
++			out.WriteString(unescapeUnitName(instance))
++		case 'f':
++			if instance != "" {
++				out.WriteString("/" + strings.TrimPrefix(unescapeUnitName(instance), "/"))
++			} else {
++				out.WriteString("/" + strings.TrimPrefix(unescapeUnitName(prefix), "/"))
++			}
++		case 't':
++			out.WriteString("/run")
++		case 'S':
++			out.WriteString("/var/lib")
++		case 'C':
++			out.WriteString("/var/cache")
++		case 'L':
++			out.WriteString("/var/log")
++		case 'E':
++			out.WriteString("/etc")
++		case 'T':
++			out.WriteString("/tmp")
++		case 'V':
++			out.WriteString("/var/tmp")
++		case 'H':
++			host, _ := os.Hostname()
++			out.WriteString(host)
++		default:
++			out.WriteByte('%')
++			out.WriteByte(value[i])
++		}
++	}
++	return out.String()
+ }
+ 
+-func splitList(value string) []string {
+-	fields := strings.Fields(value)
+-	if len(fields) == 0 {
+-		return nil
++// unescapeUnitName undoes systemd's escaping of a name part: "-" is "/" and
++// "\xHH" is the byte HH.
++func unescapeUnitName(part string) string {
++	var out strings.Builder
++	for i := 0; i < len(part); i++ {
++		switch {
++		case part[i] == '-':
++			out.WriteByte('/')
++		case part[i] == '\\' && i+3 < len(part) && part[i+1] == 'x':
++			var b byte
++			if _, err := fmt.Sscanf(part[i+2:i+4], "%02x", &b); err == nil {
++				out.WriteByte(b)
++				i += 3
++				continue
++			}
++			out.WriteByte(part[i])
++		default:
++			out.WriteByte(part[i])
++		}
+ 	}
+-	return fields
++	return out.String()
+ }
+diff --git a/internal/service/service.go b/internal/service/service.go
+index 99ecb63..8f89839 100644
+--- a/internal/service/service.go
++++ b/internal/service/service.go
+@@ -1,6 +1,11 @@
+ package service
+ 
+ import (
++	"bytes"
++	"crypto/rand"
++	"encoding/hex"
++	"net"
++	"io"
+ 	"bufio"
+ 	"errors"
+ 	"fmt"
+@@ -48,11 +53,23 @@ type Unit struct {
+ 	Path           string
+ 	Runtime        Runtime
+ 	Cmd            *exec.Cmd
++	// cmdExited is closed once the exit of Cmd has been collected and
++	// handled, for a notify service that initd waits for itself.
++	cmdExited      chan struct{}
+ 	Logs           *logging.Buffer
+ 	restartHistory []time.Time
+ 	startToken     int
++	// stopRequested is set by Stop and cleared by Start: a service that was
++	// stopped is not restarted by its Restart= setting.
++	stopRequested  bool
+ 	reaper         ExitReaper
+ 	notifyServer   *notify.Server
++	// Socket activation: the socket units this service takes its listening
++	// sockets from, and the sockets while they are open.
++	sockets       []*parser.Unit
++	socketClosers []io.Closer
++	socketFiles   []*os.File
++	socketNames   []string
+ }
+ 
+ type ExitReaper interface {
+@@ -81,6 +98,164 @@ func NewUnit(config *parser.Unit, path string) *Unit {
+ 	}
+ }
+ 
++// SetConfig gives a loaded unit the settings of a re-read unit file. Its
++// runtime state is left as it is; the settings apply from its next start.
++func (u *Unit) SetConfig(config *parser.Unit, path string) {
++	u.mu.Lock()
++	u.Config = config
++	u.Path = path
++	u.mu.Unlock()
++}
++
++// SetSockets names the socket units whose sockets the service is handed
++// when it starts, as systemd does for a socket-activated service.
++func (u *Unit) SetSockets(sockets []*parser.Unit) {
++	u.mu.Lock()
++	u.sockets = sockets
++	u.mu.Unlock()
++}
++
++// openSockets opens the service's listening sockets, unless they are open
++// already, and returns them in the order the service receives them: file
++// descriptor 3 and up. They stay open over a restart of the service, so
++// clients queue instead of failing, and are closed when the unit is stopped.
++func (u *Unit) openSockets() ([]*os.File, []string, error) {
++	u.mu.Lock()
++	defer u.mu.Unlock()
++	if len(u.sockets) == 0 {
++		return nil, nil, nil
++	}
++	if len(u.socketFiles) > 0 {
++		return u.socketFiles, u.socketNames, nil
++	}
++	fail := func(err error) ([]*os.File, []string, error) {
++		u.closeSocketsLocked()
++		return nil, nil, err
++	}
++	for _, unit := range u.sockets {
++		mode := os.FileMode(0666)
++		if raw := strings.TrimSpace(unit.Socket.SocketMode); raw != "" {
++			parsed, err := strconv.ParseUint(raw, 8, 32)
++			if err != nil {
++				return fail(fmt.Errorf("%s: invalid SocketMode %q", unit.Name, raw))
++			}
++			mode = os.FileMode(parsed)
++		}
++		for _, address := range unit.Socket.ListenStream {
++			network, address := socketAddress(address, "unix", "tcp")
++			network = ipNetwork(unit.Socket.BindIPv6Only, network, address)
++			if network == "unix" && !strings.HasPrefix(address, "@") {
++				if err := os.MkdirAll(filepath.Dir(address), 0755); err != nil {
++					return fail(err)
++				}
++				_ = os.Remove(address)
++			}
++			listener, err := net.Listen(network, address)
++			if err != nil {
++				return fail(fmt.Errorf("%s: %w", unit.Name, err))
++			}
++			u.socketClosers = append(u.socketClosers, listener)
++			if network == "unix" && !strings.HasPrefix(address, "@") {
++				if err := os.Chmod(address, mode); err != nil {
++					return fail(err)
++				}
++			}
++			file, err := listener.(interface{ File() (*os.File, error) }).File()
++			if err != nil {
++				return fail(fmt.Errorf("%s: %w", unit.Name, err))
++			}
++			u.socketFiles = append(u.socketFiles, file)
++			u.socketNames = append(u.socketNames, unit.Name)
++		}
++		for _, address := range unit.Socket.ListenDatagram {
++			network, address := socketAddress(address, "unixgram", "udp")
++			network = ipNetwork(unit.Socket.BindIPv6Only, network, address)
++			if network == "unixgram" && !strings.HasPrefix(address, "@") {
++				if err := os.MkdirAll(filepath.Dir(address), 0755); err != nil {
++					return fail(err)
++				}
++				_ = os.Remove(address)
++			}
++			conn, err := net.ListenPacket(network, address)
++			if err != nil {
++				return fail(fmt.Errorf("%s: %w", unit.Name, err))
++			}
++			u.socketClosers = append(u.socketClosers, conn)
++			if network == "unixgram" && !strings.HasPrefix(address, "@") {
++				if err := os.Chmod(address, mode); err != nil {
++					return fail(err)
++				}
++			}
++			file, err := conn.(interface{ File() (*os.File, error) }).File()
++			if err != nil {
++				return fail(fmt.Errorf("%s: %w", unit.Name, err))
++			}
++			u.socketFiles = append(u.socketFiles, file)
++			u.socketNames = append(u.socketNames, unit.Name)
++		}
++	}
++	return u.socketFiles, u.socketNames, nil
++}
++
++// ipNetwork says which family a socket on an IP address gets, as systemd
++// does: an IPv4 address an IPv4 socket ("tcp4", "udp4"), an IPv6 address an
++// IPv6 socket that takes IPv4 as well, or IPv6 only with BindIPv6Only=
++// ipv6-only ("tcp6", "udp6"). Go's "tcp" and "udp" open an IPv6 socket that
++// takes IPv4 too even on 0.0.0.0, so rpcbind.socket's 0.0.0.0:111 and
++// [::]:111 got in each other's way ("address already in use").
++func ipNetwork(bindIPv6Only, network, address string) string {
++	if network != "tcp" && network != "udp" {
++		return network
++	}
++	host, _, err := net.SplitHostPort(address)
++	if err != nil {
++		return network
++	}
++	ip := net.ParseIP(host)
++	switch {
++	case ip == nil:
++		return network
++	case ip.To4() != nil:
++		return network + "4"
++	case strings.TrimSpace(bindIPv6Only) == "ipv6-only":
++		return network + "6"
++	}
++	return network
++}
++
++// socketAddress reads a ListenStream= or ListenDatagram= value: a path or
++// an abstract name (@name) is a Unix socket, a number is a port on every
++// address, anything else is address:port.
++func socketAddress(value, unixNetwork, inetNetwork string) (string, string) {
++	value = strings.TrimSpace(value)
++	if strings.HasPrefix(value, "/") || strings.HasPrefix(value, "@") {
++		return unixNetwork, value
++	}
++	if _, err := strconv.ParseUint(value, 10, 16); err == nil {
++		return inetNetwork, ":" + value
++	}
++	return inetNetwork, value
++}
++
++func (u *Unit) closeSockets() {
++	u.mu.Lock()
++	u.closeSocketsLocked()
++	u.mu.Unlock()
++}
++
++func (u *Unit) closeSocketsLocked() {
++	for _, file := range u.socketFiles {
++		_ = file.Close()
++	}
++	// Closing a Unix listener removes its path.
++	for _, closer := range u.socketClosers {
++		_ = closer.Close()
++	}
++	u.socketFiles = nil
++	u.socketClosers = nil
++	u.socketNames = nil
++}
++
+ func (u *Unit) SetReaper(reaper ExitReaper) {
+ 	u.mu.Lock()
+ 	u.reaper = reaper
+@@ -108,6 +283,7 @@ func (u *Unit) Start() (int, error) {
+ 		return token, nil
+ 	}
+ 	u.startToken++
++	u.stopRequested = false
+ 	token := u.startToken
+ 	u.Runtime.State = StateActivating
+ 	u.Runtime.LastError = ""
+@@ -118,17 +294,26 @@ func (u *Unit) Start() (int, error) {
+ 	u.Runtime.MainPID = 0
+ 	u.mu.Unlock()
+ 
+-	if err := u.checkConditions(); err != nil {
+-		u.markFailed(err, false)
+-		return token, err
++	// A condition that does not hold skips the unit, as in systemd: it
++	// stays inactive, the start does not fail, and Restart= does not start
++	// it again (as after a stop).
++	skip := func() (int, error) {
++		u.mu.Lock()
++		u.stopRequested = true
++		u.mu.Unlock()
++		u.transitionState(StateInactive, "")
++		return token, nil
++	}
++	if ok, reason := u.checkConditions(); !ok {
++		u.Log(logging.LevelInfo, fmt.Sprintf("Skipped: %s was not met.", reason))
++		return skip()
+ 	}
+ 
+ 	if status, err := u.runExecCondition(); err != nil {
+ 		u.markFailed(err, false)
+ 		return token, err
+ 	} else if status == "skip" {
+-		u.transitionState(StateInactive, "")
+-		return token, nil
++		return skip()
+ 	}
+ 
+ 	execStart := strings.TrimSpace(u.Config.Service.ExecStart)
+@@ -150,8 +335,7 @@ func (u *Unit) Start() (int, error) {
+ 	}
+ 
+ 	execStart, ignoreFailure := stripPrefix(execStart)
+-	expandedStart := expandWithEnv(execStart, envMap)
+-	args, err := shlex.Split(expandedStart)
++	args, err := expandArgs(execStart, envMap)
+ 	if err != nil {
+ 		u.markFailed(err, ignoreFailure)
+ 		if ignoreFailure {
+@@ -187,6 +371,18 @@ func (u *Unit) runStartSequence(token int, args []string, envMap map[string]stri
+ 
+ 	serviceType := u.canonicalServiceType()
+ 
++	socketFiles, socketNames, err := u.openSockets()
++	if err != nil {
++		u.markFailed(fmt.Errorf("socket activation failed: %w", err), ignoreFailure)
++		return
++	}
++	if len(socketFiles) > 0 {
++		// LISTEN_PID has to be the service's own PID, which is known only
++		// in the new process: initd runs there first, sets it, and then
++		// becomes the service (see listenExec in cmd/initd).
++		args = append([]string{"/proc/self/exe", "--listen-exec"}, args...)
++	}
++
+ 	cmd, err := u.buildExecCommand(args, commandOptions{})
+ 	if err != nil {
+ 		u.markFailed(err, ignoreFailure)
+@@ -205,7 +401,13 @@ func (u *Unit) runStartSequence(token int, args []string, envMap map[string]stri
+ 
+ 		envList = append(envList, "NOTIFY_SOCKET="+server.Path)
+ 
++		// One socket for a unit: the one of an earlier start, which a
++		// service that handed over to another process may still have,
++		// goes when the unit starts again.
+ 		u.mu.Lock()
++		if u.notifyServer != nil {
++			u.notifyServer.Stop()
++		}
+ 		u.notifyServer = server
+ 		u.mu.Unlock()
+ 	}
+@@ -226,6 +428,12 @@ func (u *Unit) runStartSequence(token int, args []string, envMap map[string]stri
+ 	}
+ 
+ 	u.configureCommand(cmd, envList, stdoutLogger, stderrLogger)
++	if len(socketFiles) > 0 {
++		cmd.ExtraFiles = socketFiles
++		cmd.Env = append(cmd.Env,
++			"LISTEN_FDS="+strconv.Itoa(len(socketFiles)),
++			"LISTEN_FDNAMES="+strings.Join(socketNames, ":"))
++	}
+ 
+ 	if err := cmd.Start(); err != nil {
+ 		u.markFailed(err, ignoreFailure)
+@@ -249,6 +457,11 @@ func (u *Unit) runStartSequence(token int, args []string, envMap map[string]stri
+ 	}
+ 
+ 	u.Cmd = cmd
++	u.cmdExited = nil
++	if serviceType == "notify" && u.reaper == nil {
++		u.cmdExited = make(chan struct{})
++	}
++	exited := u.cmdExited
+ 	u.Runtime.StartedAt = time.Now()
+ 	u.Runtime.StartedAtMonotonic = logging.MonotonicNow()
+ 	stdoutLogger.PID = cmd.Process.Pid
+@@ -291,6 +504,9 @@ func (u *Unit) runStartSequence(token int, args []string, envMap map[string]stri
+ 	case "forking":
+ 		go u.waitForking(token, envMap, envList, ignoreFailure)
+ 	case "notify":
++		if exited != nil {
++			go u.waitNotifyExit(token, cmd, exited, ignoreFailure)
++		}
+ 		go u.waitNotify(token, envMap, envList, ignoreFailure)
+ 	default:
+ 		go u.waitSimple(token, envMap, envList, ignoreFailure)
+@@ -298,6 +514,31 @@ func (u *Unit) runStartSequence(token int, args []string, envMap map[string]stri
+ }
+ 
+ 
++// waitNotifyExit collects the exit of a notify service's process where initd
++// has no reaper (it is not PID 1, as in a chroot container), as waitSimple
++// does for a simple service. Without it, a service that died before it was
++// ready (a second MariaDB server that could not lock its files) stayed a
++// zombie and "activating" until its start timeout, and one that died later
++// stayed "active".
++func (u *Unit) waitNotifyExit(token int, cmd *exec.Cmd, exited chan struct{}, ignoreFailure bool) {
++	err := cmd.Wait()
++	exitCode := 0
++	if err != nil {
++		exitCode = 1
++		if exitErr, ok := err.(*exec.ExitError); ok {
++			if status, ok := exitErr.Sys().(syscall.WaitStatus); ok {
++				exitCode = status.ExitStatus()
++				if status.Signaled() {
++					exitCode = 128 + int(status.Signal())
++				}
++			}
++		}
++	}
++	// Handled before Stop is told, so the state Stop sets is the last.
++	u.handleExitCode(token, cmd.Process.Pid, exitCode, err, ignoreFailure, true)
++	close(exited)
++}
++
+ func (u *Unit) waitSimple(token int, envMap map[string]string, envList []string, ignoreFailure bool) {
+ 	if err := u.runExecStartPost(token, envMap, envList); err != nil {
+ 		u.killMainProcess(syscall.SIGTERM)
+@@ -335,7 +576,50 @@ func (u *Unit) waitForking(token int, envMap map[string]string, envList []string
+ 
+ 	// systemd waits for the PIDFile to appear for Type=forking; without cgroups
+ 	// we treat the PIDFile PID as the main process once it shows up.
+-	pid, err := u.waitForPIDFile(timeout, poll)
++	var pid int
++	var err error
++	// collected: this function has taken the exit of the started program.
++	collected := false
++	if strings.TrimSpace(u.Config.Service.PIDFile) == "" {
++		// A forking service that names no PIDFile (Debian's postfix): systemd
++		// finds its daemon in the unit's control group. Without those, the
++		// service is ready once the program that was started has left its
++		// daemon behind and exited, and it has no main process: it is
++		// stopped with its ExecStop. A start that failed (Apache's
++		// "apachectl start" ends with 1 when the server cannot start) leaves
++		// the unit failed, not active: a reaper records that when it
++		// collects the program's exit, which the check below then sees, and
++		// without a reaper the exit is collected here.
++		started := 0
++		u.mu.Lock()
++		if u.Cmd != nil && u.Cmd.Process != nil {
++			started = u.Cmd.Process.Pid
++		}
++		u.mu.Unlock()
++		deadline := time.Now().Add(timeout)
++		for started != 0 && processRunning(started) {
++			if time.Now().After(deadline) {
++				err = errors.New("start timeout: the started program did not exit")
++				break
++			}
++			time.Sleep(poll)
++		}
++		time.Sleep(poll)
++		if err == nil && u.reaper == nil {
++			u.mu.Lock()
++			cmd := u.Cmd
++			u.mu.Unlock()
++			if cmd != nil {
++				collected = true
++				if waitErr := cmd.Wait(); waitErr != nil {
++					u.handleExit(token, waitErr, ignoreFailure, false)
++					return
++				}
++			}
++		}
++	} else {
++		pid, err = u.waitForPIDFile(timeout, poll)
++	}
+ 
+ 	if err != nil {
+ 		u.markFailed(err, ignoreFailure)
+@@ -359,7 +643,7 @@ func (u *Unit) waitForking(token int, envMap map[string]string, envList []string
+ 		u.markFailed(err, ignoreFailure)
+ 		return
+ 	}
+-	if u.reaper != nil {
++	if u.reaper != nil || collected {
+ 		return
+ 	}
+ 
+@@ -375,6 +659,7 @@ func (u *Unit) waitForking(token int, envMap map[string]string, envList []string
+ }
+ 
+ func (u *Unit) Stop(timeout time.Duration) error {
++	defer u.closeSockets()
+ 	runStopPost := true
+ 	defer func() {
+ 		u.mu.Lock()
+@@ -399,37 +684,71 @@ func (u *Unit) Stop(timeout time.Duration) error {
+ 	killProcessGroup := !u.killModeProcess()
+ 
+ 	u.mu.Lock()
++	u.stopRequested = true
+ 	if u.Runtime.State == StateInactive {
+ 		runStopPost = false
+ 		u.mu.Unlock()
+ 		return nil
+ 	}
++	// A failed service with nothing left running has nothing to stop. Its
++	// state never changed from "stopping", so the stop waited out its whole
++	// timeout and "systemctl restart" of a failed service failed.
++	if u.Runtime.State == StateFailed && !u.anyProcessRunningLocked() {
++		runStopPost = false
++		u.mu.Unlock()
++		return nil
++	}
+ 	u.Runtime.State = StateStopping
+ 	pid := u.Runtime.MainPID
+ 	cmd := u.Cmd
++	exited := u.cmdExited
+ 	u.mu.Unlock()
+ 
+ 	// -----------------------------
+ 	// Special handling for notify
+ 	// -----------------------------
+ 	if serviceType == "notify" {
+-		if pid != 0 {
+-			// Respect KillMode=process
+-			_ = syscall.Kill(pid, syscall.SIGTERM)
++		// The process to stop is the main one or, while the service is still
++		// starting and has none yet, the one initd started: a restart that
++		// came before php-fpm was ready signalled nothing, and the timeout
++		// then killed its master, whose workers kept its socket. With the
++		// default KillMode the rest of its group is signalled too, as
++		// systemd signals the whole service.
++		target := pid
++		if target == 0 && cmd != nil && cmd.Process != nil {
++			target = cmd.Process.Pid
++		}
++		signal := func(sig syscall.Signal) {
++			if target == 0 {
++				return
++			}
++			if killProcessGroup && cmd != nil && cmd.Process != nil {
++				_ = syscall.Kill(-cmd.Process.Pid, sig)
++			}
++			_ = syscall.Kill(target, sig)
+ 		}
++		signal(syscall.SIGTERM)
+ 
+ 		if u.reaper == nil && cmd != nil {
+-			done := make(chan error, 1)
++			// waitNotifyExit is the one that waits for the process.
++			done := make(chan struct{})
+ 			go func() {
+-				done <- cmd.Wait()
++				if exited != nil {
++					<-exited
++				} else {
++					_ = cmd.Wait()
++				}
++				close(done)
+ 			}()
+ 
+ 			if timeout > 0 {
+ 				select {
+ 				case <-done:
+ 				case <-time.After(timeout):
+-					if pid != 0 {
+-						_ = syscall.Kill(pid, syscall.SIGKILL)
++					signal(syscall.SIGKILL)
++					// and the process initd waits for, if it is another
++					if cmd.Process != nil && cmd.Process.Pid != target {
++						_ = cmd.Process.Kill()
+ 					}
+ 					<-done
+ 				}
+@@ -467,7 +786,7 @@ func (u *Unit) Stop(timeout time.Duration) error {
+ 
+ 	waitUntilStopped := func() bool {
+ 		if serviceType == "forking" {
+-			if pid == 0 || !processAlive(pid) {
++			if pid == 0 || !processRunning(pid) {
+ 				u.transitionState(StateInactive, "")
+ 				return true
+ 			}
+@@ -511,19 +830,26 @@ func (u *Unit) Stop(timeout time.Duration) error {
+ 		}
+ 	}
+ 
++	// As in systemd, the unit is failed, and the stop itself is done: the
++	// service is no longer running, which is what was asked. An error here
++	// ended a script that stopped a slow service (fail2ban on a busy phone)
++	// though nothing was left to do.
+ 	u.transitionState(StateFailed, "terminated after timeout")
+-	return errors.New("stop timeout")
++	return nil
+ }
+ 
+ 
+-func (u *Unit) Restart(timeout time.Duration) error {
+-	if err := u.Stop(timeout); err != nil {
+-		return err
++// WaitStarted waits, at most timeout, until the unit is no longer starting:
++// systemctl start returns once the service is ready or has failed, as with
++// systemd, so that a reload right after it finds the service active.
++func (u *Unit) WaitStarted(timeout time.Duration) {
++	deadline := time.Now().Add(timeout)
++	for u.Snapshot().State == StateActivating && time.Now().Before(deadline) {
++		time.Sleep(50 * time.Millisecond)
+ 	}
+-	_, err := u.Start()
+-	return err
+ }
+ 
++
+ func (u *Unit) Reload() error {
+ 	u.mu.Lock()
+ 	active := u.Runtime.State == StateActive
+@@ -567,6 +893,14 @@ func (u *Unit) buildEnvironment() (map[string]string, []string, error) {
+ 		}
+ 	}
+ 
++	// systemd gives each run of a unit an id, and a program can ask for it
++	// to tell that a service manager started it: Debian's postfix refuses to
++	// start without ("started through systemd but not under systemd?").
++	var id [16]byte
++	if _, err := rand.Read(id[:]); err == nil {
++		envMap["INVOCATION_ID"] = hex.EncodeToString(id[:])
++	}
++
+ 	for _, entry := range u.Config.Service.EnvironmentFile {
+ 		if err := u.loadEnvironmentFile(entry, envMap); err != nil {
+ 			return nil, nil, err
+@@ -638,7 +972,7 @@ func (u *Unit) waitForPIDFile(timeout time.Duration, poll time.Duration) (int, e
+ 	deadline := time.Now().Add(timeout)
+ 	for time.Now().Before(deadline) {
+ 		pid, err := u.readPIDFile()
+-		if err == nil && pid > 0 && processAlive(pid) {
++		if err == nil && pid > 0 && processRunning(pid) {
+ 			return pid, nil
+ 		}
+ 		time.Sleep(poll)
+@@ -665,7 +999,14 @@ func (u *Unit) handleExit(token int, err error, ignoreFailure bool, resetActive
+ 		exitCode = 1
+ 		if exitErr, ok := err.(*exec.ExitError); ok {
+ 			if status, ok := exitErr.Sys().(syscall.WaitStatus); ok {
+-				exitCode = status.ExitStatus()
++				// A process killed by a signal has no exit status (Go
++				// gives -1): 128 and the signal's number, as the shell
++				// and systemd count it.
++				if status.Signaled() {
++					exitCode = 128 + int(status.Signal())
++				} else {
++					exitCode = status.ExitStatus()
++				}
+ 			}
+ 		}
+ 	}
+@@ -702,13 +1043,20 @@ func (u *Unit) handleExitCode(token int, watchedPID int, exitCode int, err error
+ 		if adoptTimeout <= 0 {
+ 			adoptTimeout = 30 * time.Second
+ 		}
++		// A process that failed, or that was told to stop, has left no
++		// main process behind to wait for: only one that exits cleanly
++		// while it starts may have handed over to another (MAINPID=).
++		u.mu.Lock()
++		stopping := u.Runtime.State == StateStopping
++		u.mu.Unlock()
++		if exitCode != 0 || stopping {
++			adoptTimeout = 0
++		}
+ 		if adoptedPID := u.waitForNotifyMainPID(watchedPID, adoptTimeout, 50*time.Millisecond); adoptedPID != 0 && adoptedPID != watchedPID {
+ 			u.mu.Lock()
+ 			if u.startToken == token {
+-				if u.notifyServer != nil {
+-					u.notifyServer.Stop()
+-					u.notifyServer = nil
+-				}
++				// The service runs on in the process it handed over to,
++				// and its socket stays with it.
+ 				u.Runtime.State = StateActive
+ 				u.Runtime.MainPID = adoptedPID
+ 				u.Runtime.ExitCode = 0
+@@ -728,21 +1076,13 @@ func (u *Unit) handleExitCode(token int, watchedPID int, exitCode int, err error
+ 
+ 	if serviceType == "notify" && watchedPID != 0 {
+ 		if adoptedPID := u.adoptedNotifyPIDWithCurrent(watchedPID, u.Runtime.MainPID); adoptedPID != 0 && adoptedPID != watchedPID {
+-			if u.notifyServer != nil {
+-				u.notifyServer.Stop()
+-				u.notifyServer = nil
+-			}
+ 			u.Runtime.State = StateActive
+ 			u.Runtime.MainPID = adoptedPID
+ 			u.Runtime.ExitCode = 0
+ 			u.Runtime.LastError = ""
+ 			return
+ 		}
+-		if currentPID := u.Runtime.MainPID; currentPID != 0 && currentPID != watchedPID && processAlive(currentPID) {
+-			if u.notifyServer != nil {
+-				u.notifyServer.Stop()
+-				u.notifyServer = nil
+-			}
++		if currentPID := u.Runtime.MainPID; currentPID != 0 && currentPID != watchedPID && processRunning(currentPID) {
+ 			u.Runtime.State = StateActive
+ 			u.Runtime.ExitCode = 0
+ 			u.Runtime.LastError = ""
+@@ -762,6 +1102,16 @@ func (u *Unit) handleExitCode(token int, watchedPID int, exitCode int, err error
+ 			exitCode = 0
+ 		}
+ 	}
++	// As in systemd, a service that SIGHUP, SIGINT, SIGTERM or SIGPIPE ends
++	// has ended cleanly, but for Type=oneshot, which only its exit status
++	// judges: a stop's SIGTERM leaves a service that does not catch it
++	// inactive, not failed.
++	if exitCode > 128 && serviceType != "oneshot" {
++		switch syscall.Signal(exitCode - 128) {
++		case syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM, syscall.SIGPIPE:
++			err = nil
++		}
++	}
+ 
+ 	// Cleanup notify socket
+ 	if u.notifyServer != nil {
+@@ -773,16 +1123,18 @@ func (u *Unit) handleExitCode(token int, watchedPID int, exitCode int, err error
+ 		u.Runtime.MainPID = 0
+ 	}
+ 
++	// The main process of a running service has ended (resetActive), or a
++	// start or stop has: as in systemd, a clean end leaves the unit
++	// inactive and any other failed. Without resetActive (Type=oneshot) an
++	// active unit is one that stays active after it ends (RemainAfterExit).
+ 	if err != nil {
+-		if u.Runtime.State == StateActive && resetActive {
+-			u.Runtime.State = StateInactive
+-		} else if u.Runtime.State != StateActive {
++		if u.Runtime.State != StateActive || resetActive {
+ 			u.Runtime.State = StateFailed
+ 		}
+ 		u.Runtime.LastError = err.Error()
+ 		u.Runtime.ExitCode = exitCode
+ 	} else {
+-		if u.Runtime.State != StateActive {
++		if u.Runtime.State != StateActive || resetActive {
+ 			u.Runtime.State = StateInactive
+ 		}
+ 		u.Runtime.ExitCode = exitCode
+@@ -811,6 +1163,7 @@ func (u *Unit) Log(level logging.Level, message string) {
+ 		Level:     level,
+ 		Message:   message,
+ 	})
++	logging.Journal(u.Config.Name, "initd", 0, level, message)
+ }
+ 
+ func (u *Unit) RecordRestart(now time.Time, interval time.Duration) int {
+@@ -838,22 +1191,204 @@ func (u *Unit) MarkFailed(reason string) {
+ 	u.transitionState(StateFailed, reason)
+ }
+ 
+-func expandWithEnv(input string, envMap map[string]string) string {
+-	return os.Expand(input, func(key string) string {
+-		if value, ok := envMap[key]; ok {
+-			return value
++// expandArgs splits a command line into words and puts in the environment's
++// values as systemd does: "${NAME}" anywhere in a word, "$NAME" only as a
++// word of its own, which becomes the value's words (none when it is not
++// set), and "$$" a single "$". Any other "$" stays: in a script given to
++// "sh -c", MariaDB's for one, "$VAR" and "$?" are the shell's, and putting
++// in empty values there broke the script.
++func expandArgs(command string, envMap map[string]string) ([]string, error) {
++	words, err := splitCommandLine(command)
++	if err != nil {
++		return nil, err
++	}
++	args := make([]string, 0, len(words))
++	for _, word := range words {
++		if name, ok := wholeVariable(word); ok {
++			args = append(args, strings.Fields(envMap[name])...)
++			continue
+ 		}
+-		return ""
+-	})
++		args = append(args, expandBraces(word, envMap))
++	}
++	return args, nil
++}
++
++// splitCommandLine splits a command line into words as systemd does: words
++// are separated by spaces, '...' and "..." keep spaces in a word, and a
++// backslash starts a C escape inside quotes as well as outside: \\ is one
++// backslash, \" and \' quotes, \n, \t and the others, \xHH, \NNN in
++// octal and \s a space. A shell keeps single-quoted text as it is, so
++// NextcloudPi's worker, whose class name is written 'OC\\TaskProcessing\\...',
++// got two backslashes. Another character after a backslash is taken as it is.
++func splitCommandLine(command string) ([]string, error) {
++	var words []string
++	var word strings.Builder
++	inWord := false
++	var quote byte
++	for i := 0; i < len(command); i++ {
++		c := command[i]
++		switch {
++		case c == '\\':
++			if i+1 >= len(command) {
++				return nil, errors.New("command line ends in a backslash")
++			}
++			n := unescapeC(command[i+1:], &word)
++			i += n
++			inWord = true
++		case quote != 0:
++			if c == quote {
++				quote = 0
++			} else {
++				word.WriteByte(c)
++			}
++		case c == '\'' || c == '"':
++			quote = c
++			inWord = true
++		case c == ' ' || c == '\t' || c == '\n' || c == '\r':
++			if inWord {
++				words = append(words, word.String())
++				word.Reset()
++				inWord = false
++			}
++		default:
++			word.WriteByte(c)
++			inWord = true
++		}
++	}
++	if quote != 0 {
++		return nil, errors.New("command line has an unclosed quote")
++	}
++	if inWord {
++		words = append(words, word.String())
++	}
++	return words, nil
++}
++
++// unescapeC writes what the escape at the start of rest (the text after a
++// backslash) stands for, and gives the number of bytes of rest it took.
++func unescapeC(rest string, out *strings.Builder) int {
++	simple := map[byte]byte{'a': 7, 'b': 8, 'f': 12, 'n': 10, 'r': 13, 't': 9, 'v': 11, 's': ' '}
++	c := rest[0]
++	if b, ok := simple[c]; ok {
++		out.WriteByte(b)
++		return 1
++	}
++	isHex := func(b byte) bool {
++		return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
++	}
++	if c == 'x' && len(rest) >= 3 && isHex(rest[1]) && isHex(rest[2]) {
++		v, _ := strconv.ParseUint(rest[1:3], 16, 8)
++		out.WriteByte(byte(v))
++		return 3
++	}
++	if c >= '0' && c <= '7' && len(rest) >= 3 && rest[1] >= '0' && rest[1] <= '7' && rest[2] >= '0' && rest[2] <= '7' {
++		v, _ := strconv.ParseUint(rest[0:3], 8, 16)
++		if v <= 255 {
++			out.WriteByte(byte(v))
++			return 3
++		}
++	}
++	out.WriteByte(c)
++	return 1
++}
++
++// wholeVariable tells whether word is "$NAME" and nothing else.
++func wholeVariable(word string) (string, bool) {
++	if len(word) < 2 || word[0] != '$' {
++		return "", false
++	}
++	name := word[1:]
++	for i, c := range name {
++		if c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
++			(i > 0 && c >= '0' && c <= '9') {
++			continue
++		}
++		return "", false
++	}
++	return name, true
++}
++
++// expandBraces puts in "${NAME}" and turns "$$" into "$".
++func expandBraces(word string, envMap map[string]string) string {
++	var out strings.Builder
++	for i := 0; i < len(word); i++ {
++		if word[i] == '$' && i+1 < len(word) {
++			if word[i+1] == '$' {
++				out.WriteByte('$')
++				i++
++				continue
++			}
++			if word[i+1] == '{' {
++				if end := strings.IndexByte(word[i+2:], '}'); end >= 0 {
++					out.WriteString(envMap[word[i+2:i+2+end]])
++					i += 2 + end
++					continue
++				}
++			}
++		}
++		out.WriteByte(word[i])
++	}
++	return out.String()
+ }
+ 
+ func stripPrefix(command string) (string, bool) {
++	command, ignoreFailure, _ := splitPrefix(command)
++	return command, ignoreFailure
++}
++
++// splitPrefix takes systemd's prefixes off a command line: "-" ignores a
++// failure, and "+" (or "!") runs the command as root whatever User= says.
++// "@" and ":" are accepted and change nothing here.
++func splitPrefix(command string) (string, bool, bool) {
+ 	ignoreFailure := false
+-	if strings.HasPrefix(command, "-") {
+-		ignoreFailure = true
+-		command = strings.TrimSpace(strings.TrimPrefix(command, "-"))
++	asRoot := false
++	command = strings.TrimSpace(command)
++	for len(command) > 0 {
++		switch command[0] {
++		case '-':
++			ignoreFailure = true
++		case '+', '!':
++			asRoot = true
++		case '@', ':':
++		default:
++			return command, ignoreFailure, asRoot
++		}
++		command = strings.TrimSpace(command[1:])
+ 	}
+-	return command, ignoreFailure
++	return command, ignoreFailure, asRoot
++}
++
++// ambientCapabilities maps the names in AmbientCapabilities= to numbers.
++// A name the kernel does not have is left out.
++func ambientCapabilities(names []string) []uintptr {
++	caps := make([]uintptr, 0, len(names))
++	for _, name := range names {
++		if number, ok := capabilityNumbers[strings.ToUpper(strings.TrimSpace(name))]; ok {
++			caps = append(caps, number)
++		}
++	}
++	return caps
++}
++
++// ambientSupported asks the kernel whether it has ambient capabilities:
++// prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_IS_SET, 0) fails on one that does not.
++func ambientSupported() bool {
++	_, _, errno := syscall.RawSyscall6(syscall.SYS_PRCTL, 47, 1, 0, 0, 0, 0)
++	return errno == 0
++}
++
++var capabilityNumbers = map[string]uintptr{
++	"CAP_CHOWN": 0, "CAP_DAC_OVERRIDE": 1, "CAP_DAC_READ_SEARCH": 2, "CAP_FOWNER": 3,
++	"CAP_FSETID": 4, "CAP_KILL": 5, "CAP_SETGID": 6, "CAP_SETUID": 7, "CAP_SETPCAP": 8,
++	"CAP_LINUX_IMMUTABLE": 9, "CAP_NET_BIND_SERVICE": 10, "CAP_NET_BROADCAST": 11,
++	"CAP_NET_ADMIN": 12, "CAP_NET_RAW": 13, "CAP_IPC_LOCK": 14, "CAP_IPC_OWNER": 15,
++	"CAP_SYS_MODULE": 16, "CAP_SYS_RAWIO": 17, "CAP_SYS_CHROOT": 18, "CAP_SYS_PTRACE": 19,
++	"CAP_SYS_PACCT": 20, "CAP_SYS_ADMIN": 21, "CAP_SYS_BOOT": 22, "CAP_SYS_NICE": 23,
++	"CAP_SYS_RESOURCE": 24, "CAP_SYS_TIME": 25, "CAP_SYS_TTY_CONFIG": 26, "CAP_MKNOD": 27,
++	"CAP_LEASE": 28, "CAP_AUDIT_WRITE": 29, "CAP_AUDIT_CONTROL": 30, "CAP_SETFCAP": 31,
++	"CAP_MAC_OVERRIDE": 32, "CAP_MAC_ADMIN": 33, "CAP_SYSLOG": 34, "CAP_WAKE_ALARM": 35,
++	"CAP_BLOCK_SUSPEND": 36, "CAP_AUDIT_READ": 37, "CAP_PERFMON": 38, "CAP_BPF": 39,
++	"CAP_CHECKPOINT_RESTORE": 40,
+ }
+ 
+ func processAlive(pid int) bool {
+@@ -864,6 +1399,20 @@ func processAlive(pid int) bool {
+ 	return err == nil
+ }
+ 
++// processRunning is processAlive without a zombie: a process that has exited
++// and that initd has not waited for yet.
++func processRunning(pid int) bool {
++	if !processAlive(pid) {
++		return false
++	}
++	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
++	if err != nil {
++		return true
++	}
++	fields := strings.Fields(string(stat[bytes.LastIndexByte(stat, ')')+1:]))
++	return len(fields) == 0 || fields[0] != "Z"
++}
++
+ func (u *Unit) canonicalServiceType() string {
+ 	serviceType := strings.ToLower(strings.TrimSpace(u.Config.Service.Type))
+ 
+@@ -871,9 +1420,14 @@ func (u *Unit) canonicalServiceType() string {
+ 	case "", "simple":
+ 		return "simple"
+ 
+-	case "forking", "oneshot", "idle", "exec":
++	case "forking", "oneshot":
+ 		return serviceType
+ 
++	case "idle", "exec":
++		// Nothing marks these as started, so they stayed "activating"
++		// for ever; they start like a simple service.
++		return "simple"
++
+ 	case "notify", "notify-reload":
+ 		return "notify"
+ 
+@@ -1065,9 +1619,22 @@ func (u *Unit) runCommand(command string, envMap map[string]string, envList []st
+ }
+ 
+ func (u *Unit) runCommandStatus(command string, envMap map[string]string, envList []string, opts commandOptions) (int, error) {
+-	command, ignoreFailure := stripPrefix(command)
+-	expanded := expandWithEnv(command, envMap)
+-	args, err := shlex.Split(expanded)
++	command, ignoreFailure, asRoot := splitPrefix(command)
++	if asRoot {
++		opts.rootOnly = true
++	}
++	// $MAINPID in a command line is the running service's main process, as
++	// in systemd: "ExecReload=/bin/kill -USR2 $MAINPID" (php-fpm) sent kill
++	// no process at all, so every reload failed.
++	if pid := u.mainPID(); pid != 0 {
++		withPID := make(map[string]string, len(envMap)+1)
++		for key, value := range envMap {
++			withPID[key] = value
++		}
++		withPID["MAINPID"] = strconv.Itoa(pid)
++		envMap = withPID
++	}
++	args, err := expandArgs(command, envMap)
+ 	if err != nil {
+ 		if ignoreFailure {
+ 			return 0, nil
+@@ -1147,6 +1714,14 @@ func (u *Unit) buildExecCommand(args []string, opts commandOptions) (*exec.Cmd,
+ 	sysProcAttr := &syscall.SysProcAttr{Setpgid: true}
+ 	if creds.set {
+ 		sysProcAttr.Credential = &syscall.Credential{Uid: creds.uid, Gid: creds.gid, Groups: creds.groups}
++		// The capabilities a service keeps although it is not root.
++		// A kernel before 4.3 has none (Android 5 and 6 devices run 3.x):
++		// asking for them there fails the start itself with "invalid
++		// argument". The service then starts without them, and a program
++		// that needs one as a user gets it from its file capabilities.
++		if caps := ambientCapabilities(u.Config.Service.AmbientCapabilities); len(caps) > 0 && ambientSupported() {
++			sysProcAttr.AmbientCaps = caps
++		}
+ 	}
+ 	if rootDir := strings.TrimSpace(u.Config.Service.RootDirectory); rootDir != "" {
+ 		sysProcAttr.Chroot = rootDir
+@@ -1162,26 +1737,48 @@ func (u *Unit) configureCommand(cmd *exec.Cmd, envList []string, stdoutLogger, s
+ 	})
+ 	cmd.Stdout = stdoutLogger
+ 	cmd.Stderr = stderrLogger
+-}
+-
+-func (u *Unit) checkConditions() error {
++	// A daemon's child can keep its output open after the daemon has exited;
++	// Wait then gives up on the output instead of waiting for ever, and a stop
++	// or restart returns.
++	cmd.WaitDelay = 5 * time.Second
++}
++
++// checkConditions tells whether the unit's ConditionPathExists= lines hold,
++// as in systemd: "!" negates one, and those that start with "|" are
++// triggering, of which one must hold when there are any (Debian's logind
++// starts with either D-Bus, "|/usr/bin/dbus-daemon" and
++// "|/usr/bin/dbus-broker"), while every other one must hold. The reason is
++// the first condition that failed.
++func (u *Unit) checkConditions() (bool, string) {
++	triggering, triggered, firstFailed := 0, false, ""
+ 	for _, condition := range u.Config.ConditionPathExists {
+ 		condition = strings.TrimSpace(condition)
+ 		if condition == "" {
+ 			continue
+ 		}
+-		negated := strings.HasPrefix(condition, "!")
+-		path := strings.TrimPrefix(condition, "!")
++		path := condition
++		trigger := strings.HasPrefix(path, "|")
++		path = strings.TrimPrefix(path, "|")
++		negated := strings.HasPrefix(path, "!")
++		path = strings.TrimPrefix(path, "!")
+ 		_, err := os.Stat(path)
+-		exists := err == nil
+-		if negated {
+-			exists = !exists
++		holds := (err == nil) != negated
++		if trigger {
++			triggering++
++			triggered = triggered || holds
++			if !holds && firstFailed == "" {
++				firstFailed = condition
++			}
++			continue
+ 		}
+-		if !exists {
+-			return fmt.Errorf("ConditionPathExists=%s failed", condition)
++		if !holds {
++			return false, "ConditionPathExists=" + condition
+ 		}
+ 	}
+-	return nil
++	if triggering > 0 && !triggered {
++		return false, "ConditionPathExists=" + firstFailed
++	}
++	return true, ""
+ }
+ 
+ func (u *Unit) killModeProcess() bool {
+@@ -1221,6 +1818,25 @@ func (u *Unit) isCurrentToken(token int) bool {
+ 	return u.startToken == token
+ }
+ 
++// anyProcessRunningLocked tells whether the service's main process, or the
++// process initd started for it, still runs. The caller holds u.mu.
++func (u *Unit) anyProcessRunningLocked() bool {
++	if u.Runtime.MainPID != 0 && processRunning(u.Runtime.MainPID) {
++		return true
++	}
++	if u.Cmd != nil && u.Cmd.Process != nil && u.Cmd.ProcessState == nil && processRunning(u.Cmd.Process.Pid) {
++		return true
++	}
++	return false
++}
++
++// StopRequested tells whether the service was stopped since its last start.
++func (u *Unit) StopRequested() bool {
++	u.mu.Lock()
++	defer u.mu.Unlock()
++	return u.stopRequested
++}
++
+ func (u *Unit) IsCurrentToken(token int) bool {
+ 	return u.isCurrentToken(token)
+ }
+@@ -1234,7 +1850,9 @@ func (u *Unit) StopTimeout() time.Duration {
+ 	if raw == "" {
+ 		raw = strings.TrimSpace(u.Config.Service.TimeoutSec)
+ 	}
+-	return parseSystemdDuration(raw, 10*time.Second)
++	// systemd's default (DefaultTimeoutStopSec). A shutdown has its own
++	// limit for all services together (boot.stopServices).
++	return parseSystemdDuration(raw, 90*time.Second)
+ }
+ 
+ func (u *Unit) StartTimeout() time.Duration {
+@@ -1272,7 +1890,7 @@ func commandExitStatus(status syscall.WaitStatus) int {
+ 
+ func (u *Unit) livePIDFilePID() int {
+ 	pid, err := u.readPIDFile()
+-	if err != nil || pid <= 0 || !processAlive(pid) {
++	if err != nil || pid <= 0 || !processRunning(pid) {
+ 		return 0
+ 	}
+ 	return pid
+@@ -1311,7 +1929,7 @@ func (u *Unit) processGroupMemberPID(pgid int, exclude int) int {
+ 			continue
+ 		}
+ 		memberPGID, err := syscall.Getpgid(pid)
+-		if err != nil || memberPGID != pgid || !processAlive(pid) {
++		if err != nil || memberPGID != pgid || !processRunning(pid) {
+ 			continue
+ 		}
+ 		return pid
+@@ -1323,7 +1941,7 @@ func (u *Unit) adoptedNotifyPIDWithCurrent(watchedPID int, currentPID int) int {
+ 	if pid := u.livePIDFilePID(); pid != 0 && pid != watchedPID {
+ 		return pid
+ 	}
+-	if currentPID != 0 && currentPID != watchedPID && processAlive(currentPID) {
++	if currentPID != 0 && currentPID != watchedPID && processRunning(currentPID) {
+ 		return currentPID
+ 	}
+ 	if memberPID := u.processGroupMemberPID(watchedPID, watchedPID); memberPID != 0 {
+@@ -1354,11 +1972,16 @@ func (u *Unit) notifyMainPID(cmd *exec.Cmd) int {
+ 		return pid
+ 	}
+ 	if cmd != nil && cmd.Process != nil {
++		// The process initd started is the main one while it runs, as in
++		// systemd. Another process of its group (a worker of php-fpm's master,
++		// say) is taken only once it has gone: a stop sent to a worker left
++		// the master running and the stop waiting for it.
++		if processRunning(cmd.Process.Pid) {
++			return cmd.Process.Pid
++		}
+ 		if pid := u.processGroupMemberPID(cmd.Process.Pid, cmd.Process.Pid); pid != 0 {
+ 			return pid
+ 		}
+-	}
+-	if cmd != nil && cmd.Process != nil {
+ 		return cmd.Process.Pid
+ 	}
+ 	return 0
+@@ -1368,6 +1991,7 @@ func (u *Unit) waitNotify(token int, envMap map[string]string, envList []string,
+ 	u.mu.Lock()
+ 	server := u.notifyServer
+ 	cmd := u.Cmd
++	exited := u.cmdExited
+ 	u.mu.Unlock()
+ 
+ 	if server == nil {
+@@ -1380,6 +2004,11 @@ func (u *Unit) waitNotify(token int, envMap map[string]string, envList []string,
+ 
+ 	select {
+ 
++	// The process exited before it was ready: waitNotifyExit has
++	// recorded that, and there is nothing left to wait for.
++	case <-exited:
++		return
++
+ 	case <-server.Ready:
+ 		pid := u.notifyMainPID(cmd)
+ 		u.mu.Lock()
+@@ -1411,7 +2040,7 @@ func (u *Unit) waitNotify(token int, envMap map[string]string, envList []string,
+ 		}
+ 		u.mu.Unlock()
+ 
+-		if pid != 0 && processAlive(pid) {
++		if pid != 0 && processRunning(pid) {
+ 			u.mu.Lock()
+ 			if u.startToken == token {
+ 				u.Runtime.State = StateActive
+@@ -1491,10 +2120,48 @@ func (u *Unit) resolveCredentialsForStart(rootOnly bool) (credentialSpec, error)
+ 	if err != nil {
+ 		return credentialSpec{}, err
+ 	}
++	// A service that runs as a user is in every group the user is in, as
++	// under systemd, not in its primary group alone. On Android a process
++	// needs the user's aid_inet group to open a socket at all.
++	if userName != "" {
++		groups = appendUserGroups(groups, userName)
++	}
+ 
+ 	return credentialSpec{uid: uid, gid: gid, groups: groups, set: true}, nil
+ }
+ 
++// appendUserGroups adds the groups /etc/group lists the user in. A user
++// given as a number, or one whose groups cannot be read, adds nothing.
++func appendUserGroups(groups []uint32, userName string) []uint32 {
++	if _, err := strconv.ParseUint(userName, 10, 32); err == nil {
++		return groups
++	}
++	info, err := user.Lookup(userName)
++	if err != nil {
++		return groups
++	}
++	ids, err := info.GroupIds()
++	if err != nil {
++		return groups
++	}
++	seen := make(map[uint32]struct{}, len(groups)+len(ids))
++	for _, gid := range groups {
++		seen[gid] = struct{}{}
++	}
++	for _, id := range ids {
++		gid, err := strconv.ParseUint(id, 10, 32)
++		if err != nil {
++			continue
++		}
++		if _, ok := seen[uint32(gid)]; ok {
++			continue
++		}
++		seen[uint32(gid)] = struct{}{}
++		groups = append(groups, uint32(gid))
++	}
++	return groups
++}
++
+ func (u *Unit) workingDirectory() string {
+ 	if dir := strings.TrimSpace(u.Config.Service.WorkingDirectory); dir != "" {
+ 		return dir
+diff --git a/internal/supervisor/manager.go b/internal/supervisor/manager.go
+index 52b7893..5260455 100644
+--- a/internal/supervisor/manager.go
++++ b/internal/supervisor/manager.go
+@@ -8,6 +8,7 @@ import (
+ 	"sort"
+ 	"strings"
+ 	"sync"
++	"syscall"
+ 	"time"
+ 
+ 	"initd/internal/logging"
+@@ -17,9 +18,20 @@ import (
+ )
+ 
+ type Manager struct {
+-	mu          sync.Mutex
+-	startMu     sync.Mutex
+-	Units       map[string]*service.Unit
++	mu      sync.Mutex
++	startMu sync.Mutex
++	Units   map[string]*service.Unit
++	// Aliases maps a unit's other names to the unit's own: a unit file
++	// that is a link to a unit file of another name, as Debian's
++	// mysqld.service and mysql.service are links to mariadb.service.
++	Aliases     map[string]string
++	// Templates maps a template's name (getty@.service) to its file. A
++	// template is no unit; its instances (getty@tty1.service) are, each
++	// read from the template's file for its own name.
++	Templates map[string]string
++	// Masked holds the names linked to /dev/null in a search path, as
++	// "systemctl mask" links them: they cannot be started or enabled.
++	Masked      map[string]struct{}
+ 	SearchPaths []string
+ 	UnitOrder   []string
+ 	reaper      service.ExitReaper
+@@ -29,9 +41,15 @@ type Manager struct {
+ 
+ func NewManager() *Manager {
+ 	return &Manager{
+-		Units: map[string]*service.Unit{},
++		Units:     map[string]*service.Unit{},
++		Aliases:   map[string]string{},
++		Templates: map[string]string{},
++		Masked:    map[string]struct{}{},
++		// As systemd's: /run/systemd/system holds what "systemctl
++		// --runtime" writes, which lasts until the container stops.
+ 		SearchPaths: []string{
+ 			"/etc/systemd/system",
++			"/run/systemd/system",
+ 			"/lib/systemd/system",
+ 			"/usr/lib/systemd/system",
+ 		},
+@@ -56,7 +74,10 @@ func (m *Manager) LoadUnits() error {
+ 	defer m.mu.Unlock()
+ 
+ 	units := map[string]*service.Unit{}
++	aliases := map[string]string{}
++	templates := map[string]string{}
+ 	order := []string{}
++	masked := map[string]struct{}{}
+ 
+ 	for _, dir := range m.SearchPaths {
+ 		entries, err := os.ReadDir(dir)
+@@ -67,13 +88,56 @@ func (m *Manager) LoadUnits() error {
+ 			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".service") {
+ 				continue
+ 			}
++			// The first search path that has a unit wins, as in systemd:
++			// /etc/systemd/system overrides the distribution's unit.
++			if _, ok := units[entry.Name()]; ok {
++				continue
++			}
++			if _, ok := aliases[entry.Name()]; ok {
++				continue
++			}
++			if _, ok := masked[entry.Name()]; ok {
++				continue
++			}
++			if _, ok := templates[entry.Name()]; ok {
++				continue
++			}
+ 			path := filepath.Join(dir, entry.Name())
++			// A unit linked to /dev/null is masked: it does not exist, and
++			// neither does a unit of the same name further down the paths.
++			if target, err := os.Readlink(path); err == nil && target == "/dev/null" {
++				masked[entry.Name()] = struct{}{}
++				continue
++			}
++			if parser.IsTemplate(entry.Name()) {
++				templates[entry.Name()] = path
++				continue
++			}
++			// A link to a unit file of another name is an alias, as in
++			// systemd: the same unit, not a second one. Loaded as a unit
++			// of its own, "systemctl restart mysqld" started a second
++			// MariaDB server beside mariadb.service's.
++			if target := aliasTarget(path); target != "" && target != entry.Name() {
++				aliases[entry.Name()] = target
++				continue
++			}
+ 			unitConfig, err := parser.ParseUnit(path)
+ 			if err != nil {
++				// Said, not only left out: the unit is "not found" after this.
++				logKernelWarning(fmt.Sprintf("%s not loaded: %v", entry.Name(), err))
+ 				continue
+ 			}
+ 			unitConfig.Name = entry.Name()
+-			unit := service.NewUnit(unitConfig, path)
++			// A unit that is already loaded keeps its state, process and
++			// logs over a daemon-reload and only takes the new file's
++			// settings. A new object would report a running service as
++			// inactive, and its next start would run a second copy.
++			unit, loaded := m.Units[entry.Name()]
++			if loaded {
++				unit.SetConfig(unitConfig, path)
++			} else {
++				unit = service.NewUnit(unitConfig, path)
++			}
+ 			if m.reaper != nil {
+ 				unit.SetReaper(m.reaper)
+ 			}
+@@ -82,16 +146,307 @@ func (m *Manager) LoadUnits() error {
+ 		}
+ 	}
+ 
++	// Socket units, by the same rules: the first search path wins and a
++	// link to /dev/null masks.
++	sockets := map[string]*parser.Unit{}
++	maskedSockets := map[string]struct{}{}
++	for _, dir := range m.SearchPaths {
++		entries, err := os.ReadDir(dir)
++		if err != nil {
++			continue
++		}
++		for _, entry := range entries {
++			name := entry.Name()
++			if entry.IsDir() || !strings.HasSuffix(name, ".socket") || strings.HasSuffix(name, "@.socket") {
++				continue
++			}
++			if _, ok := sockets[name]; ok {
++				continue
++			}
++			if _, ok := maskedSockets[name]; ok {
++				continue
++			}
++			path := filepath.Join(dir, name)
++			if target, err := os.Readlink(path); err == nil && target == "/dev/null" {
++				maskedSockets[name] = struct{}{}
++				continue
++			}
++			socketConfig, err := parser.ParseUnit(path)
++			if err != nil {
++				continue
++			}
++			socketConfig.Name = name
++			if len(socketConfig.Socket.ListenStream)+len(socketConfig.Socket.ListenDatagram) > 0 {
++				sockets[name] = socketConfig
++			}
++		}
++	}
++	// Instances of templates: the enabled ones, and those that were loaded
++	// already (started by name), which keep their state as other units do.
++	instances := map[string]struct{}{}
++	for name := range m.Units {
++		instances[name] = struct{}{}
++	}
++	for name := range wantedUnitNames() {
++		instances[name] = struct{}{}
++	}
++	instanceNames := make([]string, 0, len(instances))
++	for name := range instances {
++		if _, ok := units[name]; ok {
++			continue
++		}
++		if _, ok := masked[name]; ok {
++			continue
++		}
++		instanceNames = append(instanceNames, name)
++	}
++	sort.Strings(instanceNames)
++	for _, name := range instanceNames {
++		template, _, ok := parser.SplitInstance(name)
++		if !ok {
++			continue
++		}
++		path, ok := templates[template]
++		if !ok {
++			continue
++		}
++		unit, err := m.instanceUnit(name, path)
++		if err != nil {
++			logKernelWarning(fmt.Sprintf("%s not loaded: %v", name, err))
++			continue
++		}
++		units[name] = unit
++		order = append(order, name)
++	}
++
++	for name, unit := range units {
++		unit.SetSockets(activationSockets(name, unit.Config, sockets))
++	}
++
++	// An alias can name another alias; one whose unit is missing names
++	// nothing.
++	for alias := range aliases {
++		target := aliases[alias]
++		for i := 0; i < 8; i++ {
++			next, ok := aliases[target]
++			if !ok {
++				break
++			}
++			target = next
++		}
++		if _, ok := units[target]; ok {
++			aliases[alias] = target
++		} else {
++			delete(aliases, alias)
++		}
++	}
++
++	// A unit masked while it runs stays a unit until it stops, as in
++	// systemd: it can be stopped, not started again.
++	for name := range masked {
++		unit, ok := m.Units[name]
++		if !ok {
++			continue
++		}
++		if state := unit.Snapshot().State; state != service.StateInactive && state != service.StateFailed {
++			units[name] = unit
++			order = append(order, name)
++		}
++	}
++
+ 	m.Units = units
++	m.Aliases = aliases
++	m.Templates = templates
++	m.Masked = masked
+ 	m.UnitOrder = order
+ 	return nil
+ }
+ 
++// IsMasked tells whether a unit, by its own name or an alias, is masked.
++func (m *Manager) IsMasked(name string) bool {
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	if _, ok := m.Masked[name]; ok {
++		return true
++	}
++	_, ok := m.Masked[m.unitName(name)]
++	return ok
++}
++
++// MaskedNames gives the masked names, sorted.
++func (m *Manager) MaskedNames() []string {
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	names := make([]string, 0, len(m.Masked))
++	for name := range m.Masked {
++		names = append(names, name)
++	}
++	sort.Strings(names)
++	return names
++}
++
++// maskedError is systemd's answer for a masked unit.
++func maskedError(name string) error {
++	return fmt.Errorf("Unit %s is masked.", name)
++}
++
++// instanceUnit reads an instance of a template from the template's file,
++// or gives the loaded unit the file's settings again. The caller holds
++// m.mu.
++func (m *Manager) instanceUnit(name, path string) (*service.Unit, error) {
++	unitConfig, err := parser.ParseUnitAs(path, name)
++	if err != nil {
++		return nil, err
++	}
++	unit, loaded := m.Units[name]
++	if loaded {
++		unit.SetConfig(unitConfig, path)
++	} else {
++		unit = service.NewUnit(unitConfig, path)
++	}
++	if m.reaper != nil {
++		unit.SetReaper(m.reaper)
++	}
++	return unit, nil
++}
++
++// loadInstance makes the instance a name stands for, when its template is
++// there: "systemctl start getty@tty1.service" with getty@.service. It is
++// kept with the other units from then on.
++func (m *Manager) loadInstance(name string) {
++	template, _, ok := parser.SplitInstance(name)
++	if !ok {
++		return
++	}
++	m.mu.Lock()
++	_, known := m.Templates[template]
++	m.mu.Unlock()
++	if !known {
++		// A template written since the units were loaded.
++		for _, dir := range m.SearchPaths {
++			if _, err := os.Lstat(filepath.Join(dir, template)); err == nil {
++				if err := m.LoadUnits(); err != nil {
++					logKernelWarning(fmt.Sprintf("loading %s failed: %v", template, err))
++				}
++				break
++			}
++		}
++	}
++	m.mu.Lock()
++	defer m.mu.Unlock()
++	if _, ok := m.Units[name]; ok {
++		return
++	}
++	if _, ok := m.Masked[name]; ok {
++		return
++	}
++	path, ok := m.Templates[template]
++	if !ok {
++		return
++	}
++	unit, err := m.instanceUnit(name, path)
++	if err != nil {
++		logKernelWarning(fmt.Sprintf("%s not loaded: %v", name, err))
++		return
++	}
++	m.Units[name] = unit
++	m.UnitOrder = append(m.UnitOrder, name)
++}
++
++// activationSockets picks the socket units a service is handed its sockets
++// from: one its unit requires, and the one of its own name when that is
++// enabled (linked in sockets.target.wants). A socket unit that merely
++// exists is left alone, as a service started without it opens its own.
++// Only the service a socket activates gets it, as in systemd: the one its
++// Service= names, else the one of its own name. Another that requires the
++// socket only needs it there: Debian's rpc-statd.service requires
++// rpcbind.socket, and opening port 111 again for it failed, as rpcbind had
++// it.
++func activationSockets(serviceName string, config *parser.Unit, sockets map[string]*parser.Unit) []*parser.Unit {
++	var picked []*parser.Unit
++	seen := map[string]struct{}{}
++	add := func(name string) {
++		name = strings.TrimSpace(name)
++		if _, ok := seen[name]; ok {
++			return
++		}
++		if socketUnit, ok := sockets[name]; ok && socketService(name, socketUnit) == serviceName {
++			seen[name] = struct{}{}
++			picked = append(picked, socketUnit)
++		}
++	}
++	for _, name := range config.Requires {
++		if strings.HasSuffix(strings.TrimSpace(name), ".socket") {
++			add(name)
++		}
++	}
++	own := strings.TrimSuffix(serviceName, ".service") + ".socket"
++	if _, err := os.Lstat(filepath.Join("/etc/systemd/system/sockets.target.wants", own)); err == nil {
++		add(own)
++	}
++	return picked
++}
++
++// socketService is the service a socket unit activates.
++func socketService(name string, socketUnit *parser.Unit) string {
++	if service := strings.TrimSpace(socketUnit.Socket.Service); service != "" {
++		return service
++	}
++	return strings.TrimSuffix(name, ".socket") + ".service"
++}
++
++// aliasTarget gives the name of the unit file a unit file links to, or ""
++// when it is not a link to a unit file.
++func aliasTarget(path string) string {
++	target, err := os.Readlink(path)
++	if err != nil {
++		return ""
++	}
++	name := filepath.Base(target)
++	if !strings.HasSuffix(name, ".service") {
++		return ""
++	}
++	return name
++}
++
++// unitName gives a unit's own name for one of its aliases. The caller holds
++// m.mu.
++func (m *Manager) unitName(name string) string {
++	if target, ok := m.Aliases[name]; ok {
++		return target
++	}
++	return name
++}
++
++// loadNewUnit loads the unit files again when a unit is asked for that initd
++// has not loaded but whose file is there now, as systemd loads a new unit
++// file when it is first named: an installer that writes a unit and starts
++// it at once (NextcloudPi's nc-provisioning.service) found it "not found".
++func (m *Manager) loadNewUnit(name string) {
++	m.mu.Lock()
++	_, loaded := m.Units[m.unitName(name)]
++	paths := m.SearchPaths
++	m.mu.Unlock()
++	if loaded {
++		return
++	}
++	for _, dir := range paths {
++		if _, err := os.Lstat(filepath.Join(dir, name)); err == nil {
++			if err := m.LoadUnits(); err != nil {
++				logKernelWarning(fmt.Sprintf("loading %s failed: %v", name, err))
++			}
++			break
++		}
++	}
++	m.loadInstance(name)
++}
++
+ func (m *Manager) FindUnit(name string) (*service.Unit, error) {
++	m.loadNewUnit(name)
+ 	m.mu.Lock()
+ 	defer m.mu.Unlock()
+ 
+-	unit, ok := m.Units[name]
++	unit, ok := m.Units[m.unitName(name)]
+ 	if !ok {
+ 		return nil, fmt.Errorf("unit %s not found", name)
+ 	}
+@@ -108,6 +463,9 @@ func (m *Manager) StartUnit(name string) error {
+ }
+ 
+ func (m *Manager) startUnitWithDependencies(name string, started map[string]struct{}, stack map[string]struct{}) error {
++	m.mu.Lock()
++	name = m.unitName(name)
++	m.mu.Unlock()
+ 	if _, ok := started[name]; ok {
+ 		return nil
+ 	}
+@@ -116,6 +474,10 @@ func (m *Manager) startUnitWithDependencies(name string, started map[string]stru
+ 		return nil
+ 	}
+ 
++	m.loadNewUnit(name)
++	if m.IsMasked(name) {
++		return maskedError(name)
++	}
+ 	unit, err := m.FindUnit(name)
+ 	if err != nil {
+ 		return err
+@@ -189,11 +551,26 @@ func (m *Manager) collectDependencies(unit *service.Unit) []dependency {
+ 		seen[name] = struct{}{}
+ 		deps = append(deps, dependency{name: name, required: required})
+ 	}
++	// Only services are started here. A required socket unit is opened when
++	// its service starts; targets, paths and timers do not exist.
+ 	for _, dep := range unit.Config.Requires {
+-		add(dep, true)
++		if strings.HasSuffix(strings.TrimSpace(dep), ".service") {
++			add(dep, true)
++		}
+ 	}
+ 	for _, dep := range unit.Config.Wants {
+-		add(dep, false)
++		if strings.HasSuffix(strings.TrimSpace(dep), ".service") {
++			add(dep, false)
++		}
++	}
++	// A Type=dbus service needs the system bus, as under systemd.
++	if strings.EqualFold(strings.TrimSpace(unit.Config.Service.Type), "dbus") && unit.Config.Name != "dbus.service" {
++		m.mu.Lock()
++		_, haveBus := m.Units["dbus.service"]
++		m.mu.Unlock()
++		if haveBus {
++			add("dbus.service", true)
++		}
+ 	}
+ 	return deps
+ }
+@@ -207,6 +584,14 @@ func (m *Manager) startDependencies(unit *service.Unit, deps []dependency, start
+ 	depMeta := make(map[string]dependency, len(deps))
+ 	for _, dep := range deps {
+ 		depUnit, err := m.FindUnit(dep.name)
++		if err != nil && m.IsMasked(dep.name) {
++			// As in systemd: a masked unit that is wanted is left out, one
++			// that is required fails the unit.
++			if dep.required {
++				return fmt.Errorf("required unit %s is masked", dep.name)
++			}
++			continue
++		}
+ 		if err != nil {
+ 			if dep.required {
+ 				return fmt.Errorf("required unit %s not found", dep.name)
+@@ -275,7 +660,6 @@ func (m *Manager) StopAllUnits() {
+ 	}
+ }
+ 
+-
+ func (m *Manager) StopUnit(name string) error {
+ 	unit, err := m.FindUnit(name)
+ 	if err != nil {
+@@ -284,15 +668,49 @@ func (m *Manager) StopUnit(name string) error {
+ 	return unit.Stop(unit.StopTimeout())
+ }
+ 
++// RestartUnit stops and starts a unit, and watches it under its Restart=
++// setting again: the start made here is a new one, and a restarted
++// MariaDB that was killed afterwards stayed down.
+ func (m *Manager) RestartUnit(name string) error {
++	// As in systemd, a masked unit can only be stopped.
++	m.loadNewUnit(name)
++	if m.IsMasked(name) {
++		return maskedError(name)
++	}
+ 	unit, err := m.FindUnit(name)
+ 	if err != nil {
+ 		return err
+ 	}
+-	return unit.Restart(unit.StopTimeout())
++	if err := unit.Stop(unit.StopTimeout()); err != nil {
++		return err
++	}
++	token, err := unit.Start()
++	if err != nil {
++		return err
++	}
++	m.applyRestartPolicy(unit, token)
++	return nil
++}
++
++// WaitStarted waits until the unit has started or failed, and tells which.
++func (m *Manager) WaitStarted(name string) error {
++	unit, err := m.FindUnit(name)
++	if err != nil {
++		return err
++	}
++	unit.WaitStarted(unit.StartTimeout() + 5*time.Second)
++	if snapshot := unit.Snapshot(); snapshot.State == service.StateFailed {
++		return fmt.Errorf("%s failed: %s", name, snapshot.LastError)
++	}
++	return nil
+ }
+ 
+ func (m *Manager) ReloadUnit(name string) error {
++	// As in systemd, a masked unit can only be stopped.
++	m.loadNewUnit(name)
++	if m.IsMasked(name) {
++		return maskedError(name)
++	}
+ 	unit, err := m.FindUnit(name)
+ 	if err != nil {
+ 		return err
+@@ -364,7 +782,7 @@ func (m *Manager) applyRestartPolicy(unit *service.Unit, token int) {
+ 	go func() {
+ 		for {
+ 			time.Sleep(500 * time.Millisecond)
+-			if !unit.IsCurrentToken(token) {
++			if !unit.IsCurrentToken(token) || unit.StopRequested() {
+ 				return
+ 			}
+ 			unitState := unit.Snapshot().State
+@@ -376,13 +794,28 @@ func (m *Manager) applyRestartPolicy(unit *service.Unit, token int) {
+ 				return
+ 			}
+ 			shouldRestart := false
++			// As systemd: an exit status above 128 is death by a signal,
++			// and SIGHUP, SIGINT, SIGPIPE and SIGTERM end a service
++			// cleanly. MariaDB's on-abnormal was not known, so a server
++			// that was killed stayed down.
++			signaled := exitCode > 128
++			cleanSignal := false
++			switch exitCode - 128 {
++			case int(syscall.SIGHUP), int(syscall.SIGINT), int(syscall.SIGPIPE), int(syscall.SIGTERM):
++				cleanSignal = signaled
++			}
++			clean := exitCode == 0 || cleanSignal
+ 			switch restart {
+ 			case "always":
+ 				shouldRestart = true
++			case "on-success":
++				shouldRestart = clean
+ 			case "on-failure":
+-				shouldRestart = exitCode != 0
++				shouldRestart = !clean
++			case "on-abnormal", "on-abort":
++				shouldRestart = signaled && !cleanSignal
+ 			}
+-			if !shouldRestart {
++			if !shouldRestart || m.IsMasked(unit.Config.Name) {
+ 				return
+ 			}
+ 			restartCount := unit.RecordRestart(time.Now(), startLimitInterval)
+@@ -404,11 +837,15 @@ func (m *Manager) applyRestartPolicy(unit *service.Unit, token int) {
+ }
+ 
+ func (m *Manager) EnableUnit(name string) error {
++	m.loadNewUnit(name)
++	if m.IsMasked(name) {
++		return fmt.Errorf("Unit file %s is masked.", name)
++	}
+ 	unit, err := m.FindUnit(name)
+ 	if err != nil {
+ 		return err
+ 	}
+-	if len(unit.Config.Install.WantedBy) == 0 {
++	if len(unit.Config.Install.WantedBy) == 0 && len(unit.Config.Install.Alias) == 0 {
+ 		return errors.New("WantedBy not set")
+ 	}
+ 	for _, target := range unit.Config.Install.WantedBy {
+@@ -416,12 +853,37 @@ func (m *Manager) EnableUnit(name string) error {
+ 		if err := os.MkdirAll(wantsDir, 0o755); err != nil {
+ 			return err
+ 		}
+-		linkPath := filepath.Join(wantsDir, name)
++		linkPath := filepath.Join(wantsDir, unit.Config.Name)
++		_ = os.Remove(linkPath)
++		if err := os.Symlink(unit.Path, linkPath); err != nil {
++			return err
++		}
++	}
++	// Each Alias= is a link to the unit in /etc/systemd/system, as systemd
++	// makes it. Without it Debian's redis.service did not exist, and
++	// NextcloudPi's notify_push, which requires it, failed.
++	for _, alias := range unit.Config.Install.Alias {
++		if alias == unit.Config.Name || strings.Contains(alias, "/") {
++			continue
++		}
++		linkPath := filepath.Join("/etc/systemd/system", alias)
++		if target, err := os.Readlink(linkPath); err == nil && target == unit.Path {
++			continue
++		}
++		if info, err := os.Lstat(linkPath); err == nil && info.Mode()&os.ModeSymlink == 0 {
++			// A unit file of that name: a unit of its own, left alone.
++			continue
++		}
+ 		_ = os.Remove(linkPath)
+ 		if err := os.Symlink(unit.Path, linkPath); err != nil {
+ 			return err
+ 		}
+ 	}
++	if len(unit.Config.Install.Alias) > 0 {
++		if err := m.LoadUnits(); err != nil {
++			return err
++		}
++	}
+ 	return nil
+ }
+ 
+@@ -432,14 +894,26 @@ func (m *Manager) DisableUnit(name string) error {
+ 	}
+ 	for _, target := range unit.Config.Install.WantedBy {
+ 		wantsDir := filepath.Join("/etc/systemd/system", fmt.Sprintf("%s.wants", target))
+-		linkPath := filepath.Join(wantsDir, name)
++		linkPath := filepath.Join(wantsDir, unit.Config.Name)
+ 		_ = os.Remove(linkPath)
+ 	}
++	// Only the alias links that lead to this unit.
++	for _, alias := range unit.Config.Install.Alias {
++		if alias == unit.Config.Name || strings.Contains(alias, "/") {
++			continue
++		}
++		linkPath := filepath.Join("/etc/systemd/system", alias)
++		if target, err := os.Readlink(linkPath); err == nil && filepath.Base(target) == unit.Config.Name {
++			_ = os.Remove(linkPath)
++		}
++	}
+ 	return nil
+ }
+ 
+ func (m *Manager) IsEnabled(name string) (bool, error) {
++	m.loadNewUnit(name)
+ 	m.mu.Lock()
++	name = m.unitName(name)
+ 	_, ok := m.Units[name]
+ 	m.mu.Unlock()
+ 	if !ok {
+@@ -485,13 +959,28 @@ func (m *Manager) EnabledUnits() ([]*service.Unit, error) {
+ }
+ 
+ func (m *Manager) enabledUnitNames() (map[string]struct{}, error) {
+-	root := "/etc/systemd/system"
+-	dirs, err := os.ReadDir(root)
+-	if err != nil {
++	if _, err := os.ReadDir("/etc/systemd/system"); err != nil {
+ 		return nil, err
+ 	}
++	enabled := wantedUnitNames()
++	// A unit enabled under one of its aliases is enabled.
++	m.mu.Lock()
++	for name := range enabled {
++		enabled[m.unitName(name)] = struct{}{}
++	}
++	m.mu.Unlock()
++	return enabled, nil
++}
+ 
++// wantedUnitNames gives the services linked in a *.wants folder of
++// /etc/systemd/system: the enabled ones, by the names they are linked by.
++func wantedUnitNames() map[string]struct{} {
++	root := "/etc/systemd/system"
+ 	enabled := map[string]struct{}{}
++	dirs, err := os.ReadDir(root)
++	if err != nil {
++		return enabled
++	}
+ 	for _, entry := range dirs {
+ 		if !entry.IsDir() || !strings.HasSuffix(entry.Name(), ".wants") {
+ 			continue
+@@ -512,7 +1001,7 @@ func (m *Manager) enabledUnitNames() (map[string]struct{}, error) {
+ 			enabled[name] = struct{}{}
+ 		}
+ 	}
+-	return enabled, nil
++	return enabled
+ }
+ 
+ func (m *Manager) orderUnitsByAfter(units []*service.Unit) []*service.Unit {

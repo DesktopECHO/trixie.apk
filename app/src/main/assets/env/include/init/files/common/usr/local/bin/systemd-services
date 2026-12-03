@@ -1,0 +1,239 @@
+#!/bin/sh
+# systemd-services start|stop|list
+#
+# Starts or stops every enabled service, with a line for each:
+#   [OK] Start NAME     [FAIL] Start NAME     [SKIP] Start NAME
+# where NAME is the unit's name without ".service".
+# "list" prints the enabled services in the order they start: a service
+# comes after the enabled services its unit names in Requires= or After=,
+# and before those it names in Before=, so each one is started here by name
+# and not as a side effect of one that needs it.
+# TRIXIE_FIRST names services to start right after the system bus (above).
+# They stop in the reverse order.
+
+MODE="$1"
+TIMEOUT=10      # seconds to wait for a service to start or stop
+
+case "${MODE}" in
+start|stop|list) ;;
+*)
+    echo "Usage: systemd-services start | stop | list" >&2
+    exit 2
+    ;;
+esac
+
+if [ "${MODE}" != "list" ] && [ "$(id -u)" != "0" ]; then
+    echo "Please run as root (sudo)." >&2
+    exit 1
+fi
+
+# Enabled services, without templates (name@.service).
+ENABLED="$(systemctl list-unit-files 2>/dev/null |
+    awk '$2 == "enabled" && $1 ~ /\.service$/ && $1 !~ /@\.service$/ { print $1 }' | sort)"
+
+# The file initd reads a unit from: the first of its folders. An
+# instance (name@1.service) is read from its template's (name@.service)
+# where it has no file of its own.
+unit_file()
+{
+    for name in "$1" "${1%%@*}@.service"; do
+        for dir in /etc/systemd/system /run/systemd/system /lib/systemd/system /usr/lib/systemd/system; do
+            if [ -f "${dir}/${name}" ]; then
+                echo "${dir}/${name}"
+                return 0
+            fi
+        done
+        case "$1" in
+        *@?*.service) ;;
+        *) return 1 ;;
+        esac
+    done
+    return 1
+}
+
+# The unit a name stands for: an alias (a link to a unit file of another
+# name, as Alias= makes: redis.service for redis-server.service) is that
+# unit.
+unit_name()
+{
+    for dir in /etc/systemd/system /run/systemd/system /lib/systemd/system /usr/lib/systemd/system; do
+        if [ -L "${dir}/$1" ]; then
+            target="$(readlink -f "${dir}/$1")"
+            case "${target}" in
+            *.service) echo "${target##*/}"; return 0 ;;
+            esac
+        fi
+        [ -e "${dir}/$1" ] && break
+    done
+    echo "$1"
+}
+
+# A unit's drop-ins (NAME.d/*.conf, and an instance's template's), which
+# initd reads after its file.
+drop_ins()
+{
+    case "$1" in
+    *@?*.service) names="${1%%@*}@.service $1" ;;
+    *) names="$1" ;;
+    esac
+    for name in ${names}; do
+        for dir in /etc/systemd/system /run/systemd/system /lib/systemd/system /usr/lib/systemd/system; do
+            for conf in "${dir}/${name}.d"/*.conf; do
+                [ -f "${conf}" ] && echo "${conf}"
+            done
+        done
+    done
+}
+
+# The services a unit's file and drop-ins name in the settings given
+# (a sed pattern: Requires\|After), by their own names.
+named_in()
+{
+    file="$(unit_file "$1")" || return 0
+    for dep in $(sed -n "s/^\\($2\\)=//p" "${file}" $(drop_ins "$1") | tr ' ' '\n' | grep '\.service$'); do
+        unit_name "${dep}"
+    done
+}
+
+# BEFORE: "LATER<EARLIER" for each enabled service EARLIER whose unit names
+# LATER in Before=.
+BEFORE=""
+for svc in ${ENABLED}; do
+    for later in $(named_in "${svc}" Before); do
+        BEFORE="${BEFORE} ${later}<${svc}"
+    done
+done
+
+# The services a unit comes after: those it names in Requires= or After=,
+# those that name it in Before=, and the system bus for a Type=dbus service.
+comes_after()
+{
+    named_in "$1" 'Requires\|After'
+    for pair in ${BEFORE}; do
+        case "${pair}" in
+        "$1<"*) echo "${pair#*<}" ;;
+        esac
+    done
+    file="$(unit_file "$1")" || return 0
+    if [ "$1" != "dbus.service" ] && grep -q '^Type=dbus' "${file}"; then
+        echo "dbus.service"
+    fi
+}
+
+# place NAME: adds the enabled services NAME comes after to SERVICES, then NAME.
+# VISITING stops a loop of units that require one another.
+SERVICES=""
+VISITING=""
+place()
+{
+    case " ${SERVICES} " in *" $1 "*) return 0 ;; esac
+    case " ${VISITING} " in *" $1 "*) return 0 ;; esac
+    VISITING="${VISITING} $1"
+    for dep in $(comes_after "$1"); do
+        case " $(echo ${ENABLED}) " in *" ${dep} "*) place "${dep}" ;; esac
+    done
+    SERVICES="${SERVICES} $1"
+}
+for svc in ${ENABLED}; do
+    place "${svc}"
+done
+SERVICES="$(echo ${SERVICES})"
+
+# The journal starts first and stops last, so that it has what the other
+# services print and log.
+JOURNAL="systemd-journald.service"
+case " ${SERVICES} " in
+*" ${JOURNAL} "*)
+    rest=""
+    for svc in ${SERVICES}; do
+        [ "${svc}" = "${JOURNAL}" ] || rest="${rest} ${svc}"
+    done
+    SERVICES="${JOURNAL}${rest}"
+    ;;
+esac
+
+# TRIXIE_FIRST, from trixie-init when a start opens the desktop: these
+# services, and the enabled services they come after, start right after the
+# system bus and before the rest, so the desktop session starts alongside
+# the others. Those up to the system bus keep their place, the rest their
+# order. A name that is not enabled is left out.
+if [ "${MODE}" != "stop" ] && [ -n "${TRIXIE_FIRST}" ]; then
+    case " ${SERVICES} " in
+    *" dbus.service "*)
+        all="${SERVICES}"
+        SERVICES=""
+        VISITING=""
+        for svc in ${all}; do
+            place "${svc}"
+            [ "${svc}" = "dbus.service" ] && break
+        done
+        for svc in ${TRIXIE_FIRST}; do
+            case " $(echo ${ENABLED}) " in *" ${svc} "*) place "${svc}" ;; esac
+        done
+        for svc in ${all}; do
+            place "${svc}"
+        done
+        SERVICES="$(echo ${SERVICES})"
+        ;;
+    esac
+fi
+
+if [ "${MODE}" = "stop" ]; then
+    reversed=""
+    for svc in ${SERVICES}; do
+        reversed="${svc} ${reversed}"
+    done
+    SERVICES="${reversed}"
+fi
+
+if [ "${MODE}" = "list" ]; then
+    for svc in ${SERVICES}; do
+        echo "${svc}"
+    done
+    exit 0
+fi
+
+is_active() { systemctl is-active "$1" >/dev/null 2>&1; }
+
+# wait_until active|inactive NAME
+wait_until()
+{
+    tries=$((TIMEOUT * 2))
+    while [ "${tries}" -gt 0 ]; do
+        if is_active "$2"; then
+            [ "$1" = "active" ] && return 0
+        else
+            [ "$1" = "inactive" ] && return 0
+        fi
+        sleep 0.5
+        tries=$((tries - 1))
+    done
+    return 1
+}
+
+for svc in ${SERVICES}; do
+    if [ "${MODE}" = "start" ]; then
+        if is_active "${svc}"; then
+            echo "[SKIP] Start ${svc%.service}"
+            continue
+        fi
+        systemctl start "${svc}" >/dev/null 2>&1
+        if wait_until active "${svc}"; then
+            echo "[OK] Start ${svc%.service}"
+        else
+            echo "[FAIL] Start ${svc%.service}"
+        fi
+    else
+        if ! is_active "${svc}"; then
+            echo "[SKIP] Stop ${svc%.service}"
+            continue
+        fi
+        systemctl stop "${svc}" >/dev/null 2>&1
+        if wait_until inactive "${svc}"; then
+            echo "[OK] Stop ${svc%.service}"
+        else
+            echo "[FAIL] Stop ${svc%.service}"
+        fi
+    fi
+done
+exit 0

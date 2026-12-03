@@ -4,24 +4,37 @@
     <string name="menu_start">BẮT ĐẦU</string>
     <string name="menu_stop">DỪNG</string>
     <string name="menu_properties">Thuộc tính</string>
-    <string name="nav_settings">Cài đặt</string>
+    <string name="nav_profiles">Hồ sơ</string>
+    <string name="nav_repository">Kho lưu trữ</string>
+    <string name="nav_desktop">Desktop</string>
+    <string name="nav_settings">Thiết lập</string>
     <string name="nav_about">Thông tin</string>
     <string name="nav_exit">Thoát</string>
+    <string name="navigation_drawer_open">Mở ngăn điều hướng</string>
+    <string name="navigation_drawer_close">Đóng ngăn điều hướng</string>
+    <string name="menu_install">Cài đặt</string>
+    <string name="menu_configure">Cấu hình</string>
+    <string name="menu_export">Xuất</string>
     <string name="menu_status">Trạng thái</string>
     <string name="menu_clear">Xoá màn hình</string>
     <string name="menu_add">Mới</string>
     <string name="menu_edit">Sửa</string>
     <string name="menu_delete">Xoá</string>
+    <string name="menu_change_url">Đổi URL</string>
+    <string name="menu_refresh">Làm mới</string>
+    <string name="menu_more">Trình đơn</string>
+    <string name="loading_message">Đang tải dữ liệu...</string>
+    <string name="updating_env_message">Đang cập nhật môi trường điều hành...</string>
+    <string name="removing_env_message">Đang xoá môi trường điều hành...</string>
     <string name="notification_current_profile">Hồ sơ hiện tại</string>
     <string name="title_activity_about">Thông tin</string>
-    <string name="title_activity_settings">Cài đặt</string>
+    <string name="title_activity_settings">Thiết lập</string>
     <string name="title_activity_properties">Các thuộc tính</string>
     <string name="title_activity_profiles">Hồ sơ</string>
     <string name="title_activity_mounts">Gắn kết</string>
-    <string name="confirm_start_title">Bắt đầu</string>
+    <string name="title_activity_repository">Kho lưu trữ</string>
     <string name="confirm_stop_title">Dừng</string>
-    <string name="confirm_start_message">Gắn kết hệ thống GNU/Linux và bắt đầu dịch vụ chứ?</string>
-    <string name="confirm_stop_message">Dừng dịch vụ và huỷ gắn kết hệ thống GNU/Linux chứ?</string>
+    <string name="confirm_stop_message">Dừng các dịch vụ và huỷ gắn kết container chứ?</string>
     <string name="new_profile_title">Tên hồ sơ</string>
     <string name="edit_profile_title">Tên hồ sơ</string>
     <string name="import_profile_title">Nhập hồ sơ</string>
@@ -30,141 +43,238 @@
     <string name="toast_import_profile_error">Có lỗi trong khi nhập hồ sơ!</string>
     <string name="toast_export_profile_success">Xuất hồ sơ thành công.</string>
     <string name="toast_export_profile_error">Có lỗi trong khi xuất hồ sơ!</string>
+    <string name="toast_loading_error">Có lỗi trong khi tải dữ liệu!</string>
+    <string name="toast_updating_env_error">Có lỗi trong khi cập nhật môi trường điều hành!</string>
     <string name="confirm_profile_discard_title">Xoá hồ sơ</string>
     <string name="confirm_profile_discard_message">Xoá hồ sơ đã chọn?</string>
-    <string name="new_mount_title">Điểm gắn kết</string>
-    <string name="edit_mount_title">Điểm gắn kết</string>
-    <string name="confirm_mount_discard_title">Xoá điểm</string>
-    <string name="confirm_mount_discard_message">Xoá điểm đã chọn?</string>
+    <string name="new_mount_title">Điểm gắn kết mới</string>
+    <string name="edit_mount_title">Sửa điểm gắn kết</string>
+    <string name="confirm_mount_discard_title">Xoá điểm gắn kết</string>
+    <string name="confirm_mount_discard_message">Xoá điểm gắn kết đã chọn khỏi danh sách?</string>
+    <string name="repository_import_message">%1$s\n\nKích thước: %2$s MB</string>
+    <string name="repository_import_button">Nhập</string>
+    <string name="repository_purchase_button">Mua</string>
+    <string name="repository_change_url_title">URL kho lưu trữ</string>
+    <string name="repository_default_description">Không có mô tả.</string>
+    <string name="toast_device_unsupported">Thiết bị này không được hỗ trợ.</string>
+    <string name="message_no_scripts">Không có tập lệnh nào để xử lý.</string>
+    <string name="message_requires_root">Cần có quyền siêu người dùng (root).</string>
+    <string name="write_permissions_disallow">Ứng dụng không được phép ghi vào bộ nhớ của bạn</string>
+
+    <!-- APPLICATION -->
     <string name="app_preferences">Ứng dụng</string>
+    <!-- Lock screen -->
     <string name="title_screenlock_preference">Khoá màn hình</string>
     <string name="summary_screenlock_preference">Giữ màn hình sáng khi ứng dụng đang chạy</string>
+    <!-- Lock Wi-Fi -->
     <string name="title_wifilock_preference">Khoá Wi-Fi</string>
     <string name="summary_wifilock_preference">Giữ Wi-Fi hoạt động khi ứng dụng đang chạy</string>
+    <!-- Wake lock -->
+    <string name="title_wakelock_preference">Khoá thức</string>
+    <string name="summary_wakelock_preference">Giữ CPU chạy để làm việc khi màn hình tắt</string>
+    <!-- Language -->
     <string name="title_language_preference">Ngôn ngữ</string>
     <string name="dialog_title_language_preference">Chọn ngôn ngữ</string>
+    <!-- Font size -->
     <string name="title_fontsize_preference">Cỡ chữ</string>
     <string name="dialog_title_fontsize_preference">Cỡ chữ</string>
+    <!-- Scroll size -->
     <string name="title_maxlines_preference">Cuộn (dòng)</string>
     <string name="dialog_title_maxlines_preference">Cuộn (dòng)</string>
+    <!-- Theme -->
     <string name="title_theme_preference">Giao diện</string>
     <string name="dialog_title_theme_preference">Chọn giao diện</string>
-    <string name="title_timestamp_preference">Timestamp</string>
-    <string name="summary_timestamp_preference">Show timestamp</string>
-    <string name="title_appicon_preference">Hiện biểu tượng</string>
-    <string name="summary_appicon_preference">Hiện biểu tượng trên thanh thông báo</string>
+    <!-- Timestamp -->
+    <string name="title_timestamp_preference">Dấu thời gian</string>
+    <string name="summary_timestamp_preference">Hiện dấu thời gian</string>
+    <!-- Show icon -->
+    <!-- Stealth mode -->
+    <string name="title_stealth_preference">Chế độ ẩn</string>
+    <string name="summary_stealth_preference">Ẩn biểu tượng ứng dụng khỏi trình khởi chạy</string>
+    <!-- Autostart -->
     <string name="title_autostart_preference">Tự khởi động</string>
-    <string name="summary_autostart_preference">Tự khởi động GNU/Linux khi mở nguồn</string>
+    <string name="summary_autostart_preference">Tự động chạy container khi Android khởi động</string>
+    <!-- Autostart delay -->
+    <string name="title_autostart_delay_preference">Độ trễ tự khởi động</string>
+    <string name="dialog_title_autostart_delay_preference">Độ trễ (giây)</string>
+    <!-- Network trigger -->
+    <string name="title_nettrack_preference">Theo dõi thay đổi mạng</string>
+    <string name="summary_nettrack_preference">Theo dõi thay đổi mạng và cập nhật container</string>
+    <!-- Power trigger -->
+    <string name="title_powertrack_preference">Theo dõi thay đổi nguồn điện</string>
+    <string name="summary_powertrack_preference">Theo dõi thay đổi nguồn điện và cập nhật container</string>
+
+    <!-- ENVIRONMENT -->
     <string name="env_preferences">Môi trường điều hành</string>
+    <!-- ENV_DIR -->
+    <string name="title_env_dir_preference">Thư mục ENV</string>
+    <string name="dialog_title_env_dir_preference">Thư mục ENV</string>
+    <!-- PATH -->
+    <string name="title_path_preference">Biến PATH</string>
+    <string name="dialog_title_path_preference">Biến PATH</string>
+    <!-- SERVER_URL -->
+    <string name="title_server_url_preference">URL máy chủ</string>
+    <string name="dialog_title_server_url_preference">URL máy chủ</string>
+    <!-- Update ENV -->
     <string name="title_installenv_preference">Cập nhật ENV</string>
     <string name="summary_installenv_preference">Cập nhật môi trường điều hành</string>
     <string name="message_installenv_confirm_dialog">Cập nhật môi trường điều hành chứ?</string>
+    <!-- Remove ENV -->
     <string name="title_removeenv_preference">Xoá ENV</string>
     <string name="summary_removeenv_preference">Xoá môi trường điều hành</string>
-    <string name="message_removeenv_confirm_dialog"> Xoá môi trường điều hành chứ?</string>
+    <string name="message_removeenv_confirm_dialog">Xoá môi trường điều hành chứ?</string>
+
+    <string name="services_preferences">Dịch vụ</string>
+    <!-- TELNET -->
+    <string name="title_is_telnet_preference">TELNET</string>
+    <string name="summary_is_telnet_preference">Bật trình nền telnetd</string>
+    <string name="title_telnet_port_preference">Cổng</string>
+    <string name="dialog_title_telnet_port_preference">Cổng TELNET</string>
+    <string name="title_telnet_localhost_preference">Máy cục bộ</string>
+    <string name="summary_telnet_localhost_preference">Chỉ cho phép kết nối từ máy cục bộ (localhost)</string>
+    <!-- HTTP -->
+    <string name="title_is_http_preference">HTTP</string>
+    <string name="summary_is_http_preference">Bật trình nền httpd</string>
+    <string name="title_http_port_preference">Cổng</string>
+    <string name="dialog_title_http_port_preference">Cổng HTTP</string>
+    <string name="title_http_conf_preference">Giới hạn truy cập</string>
+    <string name="dialog_title_http_conf_preference">Giới hạn truy cập</string>
+
+    <!-- DEBUG -->
     <string name="debug_preferences">Gỡ lỗi</string>
+    <string name="title_debug_mode_preference">Chế độ gỡ lỗi</string>
+    <string name="summary_debug_mode_preference">Hiện thông tin gỡ lỗi</string>
+    <string name="title_trace_mode_preference">Chế độ truy vết</string>
+    <string name="summary_trace_mode_preference">Bật chế độ truy vết</string>
     <string name="title_logger_preference">Nhật kí</string>
     <string name="summary_logger_preference">Lưu nhật kí vào một tệp tin</string>
     <string name="title_logfile_preference">Tệp nhật kí</string>
     <string name="dialog_title_logfile_preference">Tệp nhật kí</string>
+
+    <!-- INSTALL -->
     <string name="title_install_dialog">Cài đặt</string>
-    <string name="message_install_dialog">Bắt đầu cài đặt hệ thống GNU/Linux?</string>
-    <string name="title_configure_dialog">Cấu hình lại</string>
-    <string name="message_configure_dialog">Bắt đầu cấu hình lại hệ thống GNU/Linux?</string>
+    <string name="message_install_dialog">Bắt đầu cài đặt Debian 13 (Trixie)?</string>
+    <!-- CONFIGURE -->
+    <string name="title_configure_dialog">Cấu hình</string>
+    <string name="message_configure_dialog">Bắt đầu cấu hình container?</string>
+    <!-- EXPORT -->
     <string name="title_export_dialog">Xuất</string>
-    <string name="title_suite_preference">Bộ phân phối</string>
-    <string name="dialog_title_suite_preference">Bộ phân phối</string>
-    <string name="title_locale_preference">Vị trí</string>
-    <string name="dialog_title_locale_preference">Vị trí</string>
-    <string name="ssh_preferences">SSH</string>
-    <string name="vnc_preferences">VNC</string>
-    <string name="fb_preferences">Đệm khung</string>
-    <string name="help_text">\n<b>Help</b><![CDATA[\n\nThis application installs the selected GNU/Linux distribution and executes it in a chroot-container.\n\nProcedure:\n1. Get superuser privileges (root).\n2. Check the connection to Internet.\n3. Specify the installation options.\n4. Start the installation (\"Menu => Install\").\n5. Wait until the installation is complete.\n6. Tap \"START\" button to run the container.\n7. Connect to the container through CLI, SSH, VNC, or others.\n\nFor more information, see \"About\".]]></string>
-    <string name="about_text">This application installs the selected GNU/Linux distribution and executes it in a chroot-container.\n\nFor more information see <a href="https://github.com/desktopecho/trixie">project page</a>, <a href="http://4pda.ru/forum/index.php?showtopic=378043">forum</a> or <a href="https://desktopecho.github.io">developer site</a>.\n\n© 2012–2019 Anton Skshidlevsky, GPLv3</string>
-    <string name="menu_configure">Cấu hình lại</string>
-    <string name="menu_install">Cài đặt</string>
-    <string name="summary_debug_mode_preference">Hiện thông tin gỡ lỗi</string>
-    <string name="summary_disk_size_preference">Tự động tính kích thước</string>
-    <string name="summary_gui_properties_preference">Thay đổi cài đặt cho hệ thống đồ hoạ con</string>
-    <string name="title_x11_display_preference">Hiển thị</string>
-    <string name="title_x11_host_preference">Địa chỉ máy chủ X</string>
-    <string name="title_x11_sdl_preference">Máy chủ X XSDL</string>
-    <string name="x11_preferences">X11</string>
-    <string name="title_vnc_args_preference">Tuỳ chọn VNC</string>
-    <string name="title_vnc_depth_preference">Chiều sâu (bits)</string>
-    <string name="title_vnc_display_preference">Hiển thị</string>
-    <string name="title_vnc_dpi_preference">DPI</string>
-    <string name="title_vnc_height_preference">Chiều cao</string>
-    <string name="title_vnc_width_preference">Chiều rộng</string>
-    <string name="title_user_name_preference">Tên người dùng</string>
-    <string name="title_trace_mode_preference">Chế độ dấu vết</string>
-    <string name="title_user_password_preference">Người dùng mật khẩu</string>
-    <string name="title_target_path_preference">Đường dẫn cài đặt</string>
-    <string name="title_target_type_preference">Loại cài đặt</string>
-    <string name="title_debug_mode_preference">Chế độ gỡ lỗi</string>
-    <string name="title_desktop_preference">Môi trường Desktop</string>
-    <string name="title_disk_size_preference">Kíc thước đĩa (MB)</string>
+
+    <!-- BOOTSTRAP -->
+    <string name="bootstrap_preferences">KHỞI TẠO</string>
+    <!-- DISTRIB -->
     <string name="title_distrib_preference">Bản phân phối</string>
-    <string name="title_fb_args_preference">Tuỳ chọn X</string>
-    <string name="title_fb_dev_preference">Thiết bị Video</string>
-    <string name="title_fb_display_preference">Hiển thị</string>
-    <string name="title_fb_dpi_preference">DPI</string>
-    <string name="title_fb_freeze_preference">Đóng băng giao diện người dùng Android</string>
-    <string name="title_fb_input_preference">Thiết bị nhập liệu</string>
-    <string name="title_fs_type_preference">Tệp tin hệ thống</string>
-    <string name="title_graphics_preference">Hệ thống đồ hoạ con</string>
-    <string name="title_gui_properties_preference">Cài đặt GUI</string>
-    <string name="title_mounts_editor_preference">Các điểm gắn kết</string>
-    <string name="title_ssh_port_preference">Cổng</string>
-    <string name="title_ssh_properties_preference">Tuỳ chọn SSH</string>
-    <string name="gui_preferences">GUI</string>
-    <string name="title_arch_preference">Chuẩn nén</string>
-    <string name="title_dns_preference">Máy chủ DNS</string>
-    <string name="title_source_path_preference">Đường dẫn nguồn</string>
-    <string name="summary_x11_sdl_preference">Tự động mở máy chủ X XSDL</string>
-    <string name="summary_trace_mode_preference">Bật chế độ dấu vết</string>
-    <string name="summary_ssh_properties_preference">Thay đổi cài đặt cho máy chủ  SSH</string>
-    <string name="summary_is_ssh_preference">Cho phép khởi động máy chủ SSH</string>
-    <string name="summary_mounts_editor_preference">Chỉnh sửa danh sách điểm gắn kết</string>
-    <string name="summary_dns_preference">Tự động nhận diện</string>
-    <string name="summary_is_mounts_preference">Cho phép gắn kết các tài nguyên Android</string>
-    <string name="dialog_title_x11_display_preference">X11: số hiển thị</string>
-    <string name="dialog_title_x11_host_preference">X11: IP hoặc tên máy chủ</string>
-    <string name="dialog_title_user_name_preference">Tên người dùng</string>
-    <string name="dialog_title_user_password_preference">Người dùng mật khẩu</string>
-    <string name="dialog_title_target_path_preference">Đường dẫn cài đặt</string>
-    <string name="dialog_title_ssh_port_preference">SSH: cổng</string>
-    <string name="dialog_title_fs_type_preference">Tệp tin hệ thống</string>
-    <string name="dialog_title_graphics_preference">Hệ thống đồ hoạ con</string>
-    <string name="dialog_title_source_path_preference">Đường dẫn nguồn</string>
-    <string name="dialog_title_desktop_preference">Môi trường Desktop</string>
     <string name="dialog_title_distrib_preference">Bản phân phối</string>
-    <string name="dialog_title_dns_preference">Địa chỉ máy chủ DNS</string>
-    <string name="dialog_title_fb_args_preference">FB: tuỳ chọn X</string>
-    <string name="dialog_title_fb_dev_preference">FB: đường dẫn thiết bị video</string>
-    <string name="dialog_title_fb_freeze_preference">Đóng băng giao diện người dùng Android</string>
-    <string name="dialog_title_fb_display_preference">FB: hiển thị số</string>
-    <string name="dialog_title_fb_dpi_preference">FB: điểm ảnh trên inch (DPI)</string>
-    <string name="dialog_title_fb_input_preference">FB: đường dẫn thiết bị nhập liệu</string>
-    <string name="dialog_title_disk_size_preference">Kích thước đĩa (MB)</string>
+    <!-- ARCH -->
+    <string name="title_arch_preference">Kiến trúc</string>
+    <string name="dialog_title_arch_preference">Kiến trúc</string>
+    <!-- SUITE -->
+    <string name="title_suite_preference">Phiên bản phân phối</string>
+    <string name="dialog_title_suite_preference">Phiên bản phân phối</string>
+    <!-- SOURCE_PATH -->
+    <string name="title_source_path_preference">Đường dẫn nguồn</string>
+    <string name="dialog_title_source_path_preference">Đường dẫn nguồn</string>
+    <!-- TARGET_TYPE -->
+    <string name="title_target_type_preference">Loại cài đặt</string>
     <string name="dialog_title_target_type_preference">Loại cài đặt</string>
-    <string name="dialog_title_env_dir_preference">Đường dẫn ENV</string>
-    <string name="dialog_title_arch_preference">Chuẩn nén</string>
-    <string name="services_preferences">Sự quản lý</string>
-    <string name="dialog_title_vnc_args_preference">VNC:  tuỳ chọn máy chủ vnc</string>
-    <string name="dialog_title_vnc_depth_preference">VNC: chiều sâu (bits)</string>
-    <string name="dialog_title_vnc_display_preference">VNC: số lượng hiển thị</string>
-    <string name="dialog_title_vnc_dpi_preference">VNC: điểm ảnh trên inch (DPI)</string>
-    <string name="dialog_title_vnc_height_preference">VNC: chiều cao màn hình</string>
-    <string name="dialog_title_vnc_width_preference">VNC: chiều rộng màn hình</string>
-    <string name="title_fb_refresh_preference">Force refresh</string>
-    <string name="summary_fb_refresh_preference">Force refresh framebuffer</string>
-    <string name="title_env_dir_preference">Đường dẫn ENV</string>
-    <string name="menu_export">Xuất</string>
-    <string name="nav_profiles">Hồ sơ</string>
-    <string name="summary_is_gui_preference">Cho phép khởi động môi trường đồ hoạ</string>
-    <string name="summary_is_init_preference">Bật thực thi tập lệnh tuỳ biến</string>
-    <string name="dialog_title_path_preference">PATH</string>
-    <string name="repository_purchase_button">Mua</string>
+    <!-- TARGET_PATH -->
+    <string name="title_target_path_preference">Đường dẫn cài đặt</string>
+    <string name="dialog_title_target_path_preference">Đường dẫn cài đặt</string>
+    <!-- DISK_SIZE -->
+    <string name="title_disk_size_preference">Kích thước ảnh (MB)</string>
+    <string name="dialog_title_disk_size_preference">Kích thước ảnh đĩa (MB)</string>
+    <string name="summary_disk_size_preference">Tự động tính kích thước</string>
+    <!-- FS_TYPE -->
+    <string name="title_fs_type_preference">Hệ thống tệp</string>
+    <string name="dialog_title_fs_type_preference">Hệ thống tệp</string>
+    <!-- USER_NAME -->
+    <string name="title_user_name_preference">Tên người dùng</string>
+    <string name="dialog_title_user_name_preference">Tên người dùng</string>
+    <!-- USER_PASSWORD -->
+    <string name="title_user_password_preference">Mật khẩu người dùng</string>
+    <string name="dialog_title_user_password_preference">Mật khẩu người dùng</string>
+    <!-- PRIVILEGED_USERS -->
+    <string name="title_privileged_users_preference">Người dùng đặc quyền</string>
+    <string name="dialog_title_privileged_users_preference">Người dùng đặc quyền</string>
+    <!-- LOCALE -->
+    <string name="title_locale_preference">Bản địa hoá</string>
+    <string name="dialog_title_locale_preference">Bản địa hoá</string>
+    <!-- DNS -->
+    <string name="title_dns_preference">Máy chủ DNS</string>
+    <string name="dialog_title_dns_preference">Địa chỉ máy chủ DNS</string>
+    <string name="summary_dns_preference">Tự động nhận diện</string>
+    <!-- NET_TRIGGER -->
+    <string name="title_net_trigger_preference">Trình kích hoạt mạng</string>
+    <string name="dialog_title_net_trigger_preference">Đường dẫn tới tập lệnh kích hoạt</string>
+    <!-- POWER_TRIGGER -->
+    <string name="title_power_trigger_preference">Trình kích hoạt nguồn điện</string>
+    <string name="dialog_title_power_trigger_preference">Đường dẫn tới tập lệnh kích hoạt</string>
+
+    <!-- MOUNTS -->
+    <string name="mounts_preferences">GẮN KẾT</string>
+    <string name="title_is_mounts_preference">Bật</string>
+    <string name="summary_is_mounts_preference">Cho phép gắn kết các thư mục Android vào container</string>
+    <string name="title_mounts_editor_preference">Các điểm gắn kết</string>
+    <string name="summary_mounts_editor_preference">Chỉnh sửa danh sách điểm gắn kết</string>
+    <string name="hint_mounts_source">Nguồn</string>
+    <string name="hint_mounts_target">Đích (tuỳ chọn)</string>
+
+    <!-- SSH -->
+    <string name="ssh_preferences">SSH</string>
+    <!-- Enable SSH -->
+    <string name="title_is_ssh_preference">Bật</string>
+    <string name="summary_is_ssh_preference">Cho phép khởi động máy chủ SSH</string>
+    <!-- SSH settings -->
+    <string name="title_ssh_properties_preference">Thiết lập SSH</string>
+    <string name="summary_ssh_properties_preference">Thay đổi thiết lập cho máy chủ SSH</string>
+    <!-- SSH_PORT -->
+    <string name="title_ssh_port_preference">Cổng</string>
+    <string name="dialog_title_ssh_port_preference">SSH: cổng</string>
+    <!-- SSH_OPTIONS -->
+    <string name="title_ssh_options_preference">Tuỳ chọn SSH</string>
+    <string name="dialog_title_ssh_options_preference">SSH: tuỳ chọn sshd</string>
+
+    <!-- PULSE -->
+    <string name="pulse_preferences">PulseAudio</string>
+    <!-- Enable audio output -->
+    <string name="title_is_pulse_preference">Bật</string>
+    <string name="summary_is_pulse_preference">Cho phép sử dụng đầu ra âm thanh</string>
+    <!-- PulseAudio settings -->
+    <string name="title_pulse_properties_preference">Thiết lập âm thanh</string>
+    <string name="summary_pulse_properties_preference">Thay đổi thiết lập cho đầu ra âm thanh</string>
+    <!-- PULSE_HOST -->
+    <string name="title_pulse_host_preference">Máy chủ</string>
+    <string name="dialog_title_pulse_host_preference">PulseAudio: máy chủ</string>
+    <!-- PULSE_PORT -->
+    <string name="title_pulse_port_preference">Cổng</string>
+    <string name="dialog_title_pulse_port_preference">PulseAudio: cổng</string>
+
+
+
+
+    <!-- HELP -->
+    <string name="help_text">
+\n Ứng dụng này cài đặt Debian 13\n (Trixie) trong một container chroot.\n\n\n
+" Để triển khai một bản cài đặt mới:"\n\n
+"  1. Lấy quyền siêu người dùng (root)."\n\n
+"  2. Kiểm tra kết nối Internet."\n\n
+"  3. Bắt đầu cài đặt:"\n
+"     Chạm vào menu tuỳ chọn ở góc trên"\n
+"     bên phải (ba chấm dọc ⋮ ) rồi chọn"\n
+"     \"Cài đặt\"."\n\n
+"  4. Chờ vài phút để quá trình cài đặt"\n
+"     hoàn tất."\n\n
+" Môi trường màn hình nền sẽ tự khởi"\n
+" động sau khi cài đặt xong."\n\n\n
+" Để mở hoặc kết nối lại một phiên"\n
+" màn hình nền:"\n\n
+"  - Chạm vào ngăn điều hướng ở góc trên"\n
+"    bên trái (ba gạch ≡ ) rồi chọn"\n
+"    \"Màn hình nền\""
+    </string>
+    <!-- ABOUT -->
+    <string name="about_text">Ứng dụng này cài đặt Debian 13\ntrong một container chroot.\n\nĐể biết thêm thông tin, hãy truy cập <a href="https://github.com/desktopecho/trixie.apk">trang dự án</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>
+    <string name="service_notification_channel_name">Dịch vụ</string>
+    <string name="service_notification_channel_description">Kênh hiển thị thông báo dịch vụ</string>
 
 </resources>

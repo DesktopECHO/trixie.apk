@@ -1,0 +1,681 @@
+#!/usr/bin/python3
+"""Scale the desktop to the screen's density, so that it looks the same on
+every phone, and on another computer's screen.
+
+The image's settings are made for 280 dpi (the moto e20). At another
+density the sizes the user sees are scaled by density/280: Xfce's DPI, the
+panels and their icons, the Whisker menu's icons, the desktop's icons,
+Thunar's icons, the cursor, the title bars (a scaled copy of the window
+theme, its title bars as high as the panel, whatever its size) and Qt
+programs (QT_SCALE_FACTOR).
+
+On a narrow screen the scale is held down so that the desktop stays at
+least 600 such pixels wide (the screen's short side): dialogs are made for
+that. On a phone it is raised so that the desktop is at most 672 such pixels
+wide, as on a 1080-pixel screen at 450 dpi: phones of one size report
+densities that differ more than their screens do (a 6.5-inch phone may say
+280 dpi at 720 pixels, as the moto e20, or 450 at 1080), and every phone
+then shows the same desktop, not a smaller one with more room. A screen 3.5
+inches or wider across (a tablet) is scaled by its density alone. Android's
+font size (Settings, Display) scales the text alone, as it
+does Android's apps.
+
+GTK draws some things at fixed pixel sizes (the icons of Settings, toolbars,
+scrollbars, borders), which it can scale only by a whole number: Xfce's
+Window Scaling (Gdk/WindowScalingFactor). From 1.5 times the reference
+density on, GTK scales by the nearest whole number, and every size given in
+GTK's pixels is divided by it, so that only what GTK cannot scale otherwise
+comes out larger than in proportion.
+
+The title bars are kept as high as the panel: trixie-screen-fit runs
+"trixie-scale --title-bars" when the panel's size changes, which makes the
+window theme's copy again for the panel's new height.
+
+A GTK program that draws its own title bar (a header bar, as gedit's) gets
+the same height from a style rule, trixie-headerbar.css in ~/.config/gtk-3.0
+and ~/.config/gtk-4.0, which the user's gtk.css there imports and this
+writes for the panel's size. Its title buttons are drawn as the window
+theme's: flat, square, as wide as the bar is high and side by side, with the
+theme's thin glyphs (the trixie-title-*-symbolic icons) and a red close
+button under the pointer. A program reads it when it starts.
+
+Usage: trixie-scale [--live] KIND DENSITY WIDTH FONT-SCALE, as
+trixie-scale-inputs prints them: the phone's screen (/etc/trixie/boot writes
+its density, short side and font size to /run/trixie at every start), or
+another computer's, which an RDP session is scaled for as a desktop at 96
+dpi. Without them it asks trixie-scale-inputs.
+
+/etc/xrdp/startwm.sh runs this as the user before Xfce starts, when the
+inputs differ from those the settings were last scaled for
+(~/.config/trixie/scale-inputs), and writes Xfce's files. trixie-screen-fit
+runs it with --live when they change in a running session, as when the
+session moves between the phone and a computer: Xfce's settings are then in
+xfconfd, which writes its own files, so they are read and set through
+xfconf-query, and Xfce, xfwm4 and GTK programs follow at once. Qt programs
+and GTK's Window Scaling of a program already open follow when it starts
+again.
+
+Runs take turns: one started while another is going, as a --title-bars run
+from trixie-screen-fit during a --live one, waits for it to finish
+(~/.config/trixie/scale.lock) and then starts from what it wrote.
+
+For every setting it keeps the size at 280 dpi (~/.config/trixie/scale.json)
+and writes that size scaled, so scaling there and back gives the same
+values. A setting the user changed since becomes the new size, in
+proportion. It writes ~/.config/trixie/qt.env for startwm.sh to read.
+"""
+
+import fcntl
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+
+REFERENCE_DPI = 280
+# The narrowest desktop, in pixels at 280 dpi: the moto e20's is 720.
+MINIMUM_WIDTH = 600
+# The widest desktop a phone gets, in pixels at 280 dpi, and the widest
+# phone, in inches across (the short side over the density).
+PHONE_WIDTH = 672
+PHONE_INCHES = 3.5
+HOME = os.path.expanduser("~")
+STATE_DIR = os.path.join(HOME, ".config", "trixie")
+INPUTS_FILE = os.path.join(STATE_DIR, "scale-inputs")
+SIZES_FILE = os.path.join(STATE_DIR, "scale.json")
+# Held for a whole run: a run waits for one already going (a --title-bars run
+# from the panel while a --live run rescales), so that two never write the
+# same files at once, and the later one reads what the earlier one wrote.
+LOCK_FILE = os.path.join(STATE_DIR, "scale.lock")
+QT_ENV = os.path.join(STATE_DIR, "qt.env")
+XFCONF = os.path.join(HOME, ".config", "xfce4", "xfconf", "xfce-perchannel-xml")
+# The image's window theme, the Trixie.apk theme's xfwm4 folder, and the
+# name of each user's scaled copy.
+THEME = "Trixie.apk"
+SCALED_THEME = "Trixie.apk-scaled"
+THEME_SOURCE = "/usr/share/themes/%s/xfwm4" % THEME
+THEME_DIR = os.path.join(HOME, ".local", "share", "themes", SCALED_THEME, "xfwm4")
+# The title bars are as high as the panel: the theme's copy is scaled from
+# the height of its title images to the panel's, buttons and borders with
+# them. This is the height at 280 dpi when there is no panel to go by: the
+# panel's in /etc/skel's xfce4-panel.xml.
+TITLE_HEIGHT = 67
+# The style rule for GTK's header bars, which the user's gtk.css imports,
+# for GTK 3 and GTK 4: the folder, and the border the theme draws below the
+# bar, which adds to its height in GTK 3 (1 pixel) and not in GTK 4. The
+# themes' own header bars are 46 and 47 pixels at least.
+HEADERBAR_CSS = "trixie-headerbar.css"
+HEADERBARS = (("gtk-3.0", 1, 46), ("gtk-4.0", 0, 47))
+
+# Sizes that some settings store as steps rather than in pixels.
+WHISKER_SIZES = [16, 24, 32, 48, 64, 96, 128]       # stored as 0..6
+THUNAR_ZOOM = [(25, 16), (38, 24), (50, 32), (75, 48), (100, 64), (150, 96),
+               (200, 128), (250, 160), (300, 192), (400, 256), (800, 512),
+               (1600, 1024)]                         # percent, pixels
+THUNAR_ICON_SIZES = [16, 24, 32, 48, 64, 96, 128, 160, 192, 256, 512, 1024]
+# Pixel values in an xfwm4 themerc.
+THEMERC_PIXELS = {
+    "button_offset", "button_spacing", "title_horizontal_offset",
+    "title_vertical_offset_active", "title_vertical_offset_inactive",
+    "shadow_delta_height", "shadow_delta_width", "shadow_delta_x",
+    "shadow_delta_y", "maximized_offset",
+}
+
+
+def parse_inputs(words):
+    """KIND DENSITY WIDTH FONT-SCALE: the density, the short side and the
+    font scale, each None when out of range; None without a density."""
+    def value(word, low, high, kind):
+        try:
+            v = kind(word)
+        except (TypeError, ValueError):
+            return None
+        return v if low <= v <= high else None
+    if len(words) != 4 or words[0] not in ("phone", "remote"):
+        return None
+    density = value(words[1], 100, 999, int)
+    if density is None:
+        return None
+    return (density, value(words[2], 200, 20000, int),
+            value(words[3], 0.5, 3.0, float) or 1.0)
+
+
+def scale_for(density, width, phone=False):
+    """How much larger than at 280 dpi: density/280, raised on a phone
+    whose desktop would be over 672 pixels wide at 280 dpi, and held down
+    on a screen whose short side would give one under 600."""
+    factor = density / REFERENCE_DPI
+    if width:
+        if phone and width / density < PHONE_INCHES:
+            factor = max(factor, width / PHONE_WIDTH)
+        factor = min(factor, width / MINIMUM_WIDTH)
+    return factor
+
+
+def gtk_scale_for(factor):
+    """GTK's whole-number scale: 1 below 1.5, else the nearest whole number."""
+    return 1 if factor < 1.5 else int(factor + 0.5)
+
+
+def nearest(values, target):
+    """The size nearest to TARGET by ratio, as sizes look: 40 is nearer to
+    48 than to 32."""
+    return min(values, key=lambda v: abs(math.log(v / target)))
+
+
+class Channel:
+    """An xfconf channel file, ~/.config/xfce4/xfconf/xfce-perchannel-xml."""
+
+    def __init__(self, name):
+        self.name = name
+        self.path = os.path.join(XFCONF, name + ".xml")
+        self.changed = False
+        try:
+            self.root = ET.parse(self.path).getroot()
+        except (OSError, ET.ParseError):
+            self.root = None
+
+    def find(self, path, create_type=None):
+        if self.root is None:
+            return None
+        node = self.root
+        names = path.strip("/").split("/")
+        for i, name in enumerate(names):
+            child = None
+            for prop in node.findall("property"):
+                if prop.get("name") == name:
+                    child = prop
+                    break
+            if child is None:
+                if create_type is None:
+                    return None
+                last = i == len(names) - 1
+                child = ET.SubElement(node, "property", name=name,
+                                      type=create_type if last else "empty")
+                if last:
+                    child.set("value", "")
+            node = child
+        return node
+
+    def children(self, path):
+        node = self.find(path)
+        return [] if node is None else [p.get("name") for p in node.findall("property")]
+
+    def get(self, path):
+        node = self.find(path)
+        if node is None or node.get("type") == "empty":
+            return None
+        return node.get("value")
+
+    def set(self, path, value, create_type=None):
+        node = self.find(path, create_type)
+        if node is None or node.get("value") == str(value):
+            return
+        # A property xfconf left "empty" (unset) gets its type.
+        if node.get("type") == "empty" and create_type:
+            node.set("type", create_type)
+        node.set("value", str(value))
+        self.changed = True
+
+    def save(self):
+        if self.root is None or not self.changed:
+            return
+        ET.indent(self.root, space="  ")
+        text = ET.tostring(self.root, encoding="unicode")
+        tmp = self.path + ".new"
+        with open(tmp, "w") as f:
+            f.write('<?xml version="1.1" encoding="UTF-8"?>\n\n' + text + "\n")
+        os.replace(tmp, self.path)
+
+
+class LiveChannel:
+    """An xfconf channel of a running session, through xfconf-query: xfconfd
+    holds the settings and writes its own files."""
+
+    def __init__(self, name):
+        self.name = name
+        self.changed = False
+
+    def query(self, *args):
+        result = subprocess.run(["xfconf-query", "-c", self.name] + list(args),
+                                capture_output=True, text=True)
+        return result.stdout if result.returncode == 0 else None
+
+    def children(self, path):
+        listing = self.query("-l") or ""
+        prefix = path.rstrip("/") + "/"
+        names = []
+        for line in listing.split():
+            if line.startswith(prefix):
+                name = line[len(prefix):].split("/")[0]
+                if name and name not in names:
+                    names.append(name)
+        return names
+
+    def get(self, path):
+        value = self.query("-p", path)
+        return None if value is None else value.strip()
+
+    def set(self, path, value, create_type=None):
+        current = self.get(path)
+        if current == str(value):
+            return
+        if current is not None:
+            self.query("-p", path, "-s", str(value))
+        elif create_type:
+            self.query("-p", path, "-n", "-t", create_type, "-s", str(value))
+        else:
+            return
+        self.changed = True
+
+    def save(self):
+        pass
+
+
+# Channel or LiveChannel: main sets it.
+CHANNEL = Channel
+
+
+# How a setting stores a size: (from the setting to pixels, from pixels to
+# the setting). None when the setting holds something else.
+
+def int_pixels(minimum):
+    def to_pixels(value):
+        try:
+            return float(int(value))
+        except (TypeError, ValueError):
+            return None
+
+    def from_pixels(pixels):
+        return str(max(minimum, int(pixels + 0.5)))
+    return to_pixels, from_pixels
+
+
+def whisker_steps():
+    def to_pixels(value):
+        try:
+            step = int(value)
+        except (TypeError, ValueError):
+            return None
+        return float(WHISKER_SIZES[step]) if 0 <= step < len(WHISKER_SIZES) else None
+
+    def from_pixels(pixels):
+        return str(WHISKER_SIZES.index(nearest(WHISKER_SIZES, pixels)))
+    return to_pixels, from_pixels
+
+
+def thunar_zoom():
+    prefix = "THUNAR_ZOOM_LEVEL_"
+
+    def to_pixels(value):
+        if not value or not value.startswith(prefix):
+            return None
+        try:
+            percent = int(value[len(prefix):].split("_")[0])
+        except ValueError:
+            return None
+        pixels = dict(THUNAR_ZOOM).get(percent)
+        return None if pixels is None else float(pixels)
+
+    def from_pixels(pixels):
+        target = nearest([p for _, p in THUNAR_ZOOM], pixels)
+        level = [z for z, p in THUNAR_ZOOM if p == target][0]
+        return "%s%d_PERCENT" % (prefix, level)
+    return to_pixels, from_pixels
+
+
+def thunar_icon_size():
+    prefix = "THUNAR_ICON_SIZE_"
+
+    def to_pixels(value):
+        if not value or not value.startswith(prefix):
+            return None
+        try:
+            return float(int(value[len(prefix):]))
+        except ValueError:
+            return None
+
+    def from_pixels(pixels):
+        return "%s%d" % (prefix, nearest(THUNAR_ICON_SIZES, pixels))
+    return to_pixels, from_pixels
+
+
+def sized_settings(channels):
+    """Every setting that holds a size the user sees, in GTK's pixels:
+    (channel, path, (to_pixels, from_pixels), value when unset, type when
+    created, smallest size at 280 dpi, whether it is the text's)."""
+    xsettings, panel, desktop, thunar = channels
+    found = [
+        (xsettings, "/Xft/DPI", int_pixels(48), None, None, 0, True),
+        (xsettings, "/Xfce/LastCustomDPI", int_pixels(48), None, None, 0, True),
+        # Below 24 the cursor theme draws 24 pixels anyway.
+        (xsettings, "/Gtk/CursorThemeSize", int_pixels(16), None, None, 24, False),
+        # xfdesktop's icons are 48 pixels until set.
+        (desktop, "/desktop-icons/icon-size", int_pixels(16), "48", "uint", 0, False),
+    ]
+    for name in panel.children("/panels"):
+        if name.startswith("panel-"):
+            found.append((panel, "/panels/%s/size" % name, int_pixels(16),
+                          None, None, 0, False))
+            found.append((panel, "/panels/%s/icon-size" % name, int_pixels(1),
+                          None, None, 0, False))
+    for name in panel.children("/plugins"):
+        for key in ("launcher-icon-size", "category-icon-size"):
+            found.append((panel, "/plugins/%s/%s" % (name, key), whisker_steps(),
+                          None, None, 0, False))
+    for key in ("last-icon-view-zoom-level", "last-details-view-zoom-level",
+                "last-compact-view-zoom-level"):
+        found.append((thunar, "/" + key, thunar_zoom(), None, None, 0, False))
+    for key in ("shortcuts-icon-size", "tree-icon-size"):
+        found.append((thunar, "/" + key, thunar_icon_size(), None, None, 0, False))
+    return found
+
+
+def read_sizes():
+    """What the settings were last scaled for, and each one's size at 280
+    dpi; the image's settings are for 280 dpi, at scale 1."""
+    try:
+        with open(SIZES_FILE) as f:
+            state = json.load(f)
+        return (float(state["factor"]), int(state["gtk_scale"]),
+                float(state["font_scale"]), dict(state["sizes"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return 1.0, 1, 1.0, {}
+
+
+def scale_settings(factor, gtk_scale, font_scale):
+    previous_factor, previous_gtk_scale, previous_font_scale, sizes = read_sizes()
+    channels = [CHANNEL(n) for n in ("xsettings", "xfce4-panel", "xfce4-desktop", "thunar")]
+    channels[0].set("/Gdk/WindowScalingFactor", gtk_scale, create_type="int")
+    kept = {}
+    for channel, path, (to_pixels, from_pixels), unset, create_type, floor, text in \
+            sized_settings(channels):
+        key = channel.name + ":" + path
+        value = channel.get(path)
+        if value is None:
+            if unset is None:
+                continue
+            value = unset
+        known = sizes.get(key)
+        if known and known.get("written") == value:
+            # As last written: its size at 280 dpi, exactly.
+            reference = known["reference"]
+        else:
+            # New, or changed by the user: its size now, back to 280 dpi.
+            pixels = to_pixels(value)
+            if pixels is None:
+                continue
+            pixels *= previous_gtk_scale / previous_factor
+            if text:
+                pixels /= previous_font_scale
+            reference = max(floor, pixels)
+        pixels = reference * factor / gtk_scale
+        if text:
+            pixels *= font_scale
+        written = from_pixels(pixels)
+        channel.set(path, written, create_type)
+        kept[key] = {"reference": reference, "written": written}
+    for channel in channels:
+        channel.save()
+    state = {"factor": factor, "gtk_scale": gtk_scale, "font_scale": font_scale,
+             "sizes": kept}
+    with open(SIZES_FILE + ".new", "w") as f:
+        json.dump(state, f, indent=1)
+    os.replace(SIZES_FILE + ".new", SIZES_FILE)
+
+
+def make_theme(factor):
+    """A copy of the window theme with its images and offsets scaled by
+    FACTOR, for title bars and borders in proportion. xfwm4 draws them in
+    the screen's pixels, whatever GTK's scale. "made" when the copy is new,
+    "kept" when it was there already, None when there is none."""
+    if not os.path.isdir(THEME_SOURCE):
+        return False
+    # The scale and the theme's own date: a copy of an older theme is made
+    # again, as after an upgrade of the image.
+    stamp = os.path.join(THEME_DIR, ".scale")
+    made_for = "%.4f %d" % (factor, max(
+        os.stat(os.path.join(THEME_SOURCE, name)).st_mtime
+        for name in os.listdir(THEME_SOURCE) + ["."]))
+    try:
+        with open(stamp) as f:
+            if f.read().strip() == made_for:
+                return "kept"
+    except OSError:
+        pass
+    try:
+        import gi
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
+    except (ImportError, ValueError):
+        return False
+    shutil.rmtree(THEME_DIR, ignore_errors=True)
+    os.makedirs(THEME_DIR)
+    for name in os.listdir(THEME_SOURCE):
+        source = os.path.join(THEME_SOURCE, name)
+        target = os.path.join(THEME_DIR, name)
+        if name.endswith(".png"):
+            image = GdkPixbuf.Pixbuf.new_from_file(source)
+            width = max(1, round(image.get_width() * factor))
+            height = max(1, round(image.get_height() * factor))
+            image.scale_simple(width, height, GdkPixbuf.InterpType.HYPER).savev(
+                target, "png", [], [])
+        elif name == "themerc":
+            lines = []
+            with open(source) as f:
+                for line in f:
+                    key, sep, value = line.rstrip("\n").partition("=")
+                    if sep and key.strip() in THEMERC_PIXELS:
+                        try:
+                            line = "%s=%d\n" % (key, round(int(value) * factor))
+                        except ValueError:
+                            pass
+                    lines.append(line)
+            with open(target, "w") as f:
+                f.writelines(lines)
+        elif os.path.isfile(source):
+            shutil.copy(source, target)
+    with open(stamp, "w") as f:
+        f.write(made_for + "\n")
+    return "made"
+
+
+def theme_height():
+    """The window theme's title bar height: that of its title images (the
+    height in a PNG's header). None when they cannot be read."""
+    try:
+        with open(os.path.join(THEME_SOURCE, "title-1-active.png"), "rb") as f:
+            header = f.read(24)
+    except OSError:
+        return None
+    if len(header) < 24 or header[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    height = int.from_bytes(header[20:24], "big")
+    return height or None
+
+
+def panel_height(factor, gtk_scale):
+    """The height the title bars are to have, in the screen's pixels: the
+    first panel's size (in GTK's pixels, times GTK's scale), or TITLE_HEIGHT
+    scaled when there is no panel."""
+    panel = CHANNEL("xfce4-panel")
+    for name in panel.children("/panels"):
+        if name.startswith("panel-"):
+            try:
+                return int(panel.get("/panels/%s/size" % name)) * gtk_scale
+            except (TypeError, ValueError):
+                pass
+    return round(TITLE_HEIGHT * factor)
+
+
+def choose_theme(factor, gtk_scale):
+    height = theme_height()
+    target = panel_height(factor, gtk_scale)
+    if height:
+        # the copy's title images come out exactly as high as the panel
+        factor = target / height
+    xfwm4 = CHANNEL("xfwm4")
+    theme = xfwm4.get("/general/theme")
+    # Only the image's own theme: a theme the user chose stays.
+    if theme not in (THEME, SCALED_THEME):
+        return
+    if (target == height) if height else abs(factor - 1) < 0.05:
+        xfwm4.set("/general/theme", THEME)
+    else:
+        made = make_theme(factor)
+        if made == "made" and theme == SCALED_THEME and CHANNEL is LiveChannel:
+            # The same name, new images: a running xfwm4 reads a theme again
+            # only when its name changes.
+            xfwm4.set("/general/theme", THEME)
+        if made:
+            xfwm4.set("/general/theme", SCALED_THEME)
+    xfwm4.save()
+
+
+def title_buttons(gtk, height):
+    """Style rules for GTK 3 (GTK 4 when GTK is 4) that draw a header bar's
+    title buttons as the window theme's: square, HEIGHT pixels, with no gaps
+    or rounding, a faint fill under the pointer and a red one for close, and
+    the theme's glyphs. The bar is flat, as the window theme's title bars."""
+    glyph = round(height * 10 / 32)
+    if gtk == 3:
+        buttons = ["headerbar button.titlebutton", ".titlebar button.titlebutton"]
+        # The glyph replaces the icon only in GTK's own title buttons, in a
+        # box in the header bar. Chromium, with its own title bar, draws its
+        # buttons from these rules too (straight in the header bar), with its
+        # own icon on top.
+        glyphs, image = ["headerbar box > button.titlebutton"], " image"
+    else:
+        buttons = glyphs = ["windowcontrols > button"]
+        image = " > image"
+
+    def sel(selectors, suffix=""):
+        return ", ".join(s + suffix for s in selectors)
+
+    out = ["/* The title buttons, as the window theme's. */\n",
+           "headerbar, .titlebar { border-bottom: none; box-shadow: none; background-image: none; }\n"]
+    if gtk == 3:
+        out.append("headerbar, .titlebar:not(headerbar) { padding-right: 0; }\n")
+    else:
+        out.append("windowcontrols { border-spacing: 0; margin: 0; }\n"
+                   "headerbar { padding-top: 0; padding-bottom: 0; padding-right: 0; margin-right: 0; }\n"
+                   "headerbar > windowhandle > box { padding-top: 0; padding-bottom: 0; padding-right: 0; }\n"
+                   "headerbar > windowhandle > box > box.end,"
+                   " headerbar > windowhandle > box > widget > box.end { margin-right: 0; }\n")
+    out.append("%s {\n  min-width: %dpx; min-height: %dpx; padding: 0; margin: 0;\n"
+               "  border: none; border-radius: 0; box-shadow: none; outline: none;\n"
+               "  background-color: transparent; background-repeat: no-repeat;\n"
+               "  background-position: center; background-size: %dpx %dpx;\n"
+               "  transition: none; -gtk-icon-shadow: none; }\n"
+               % (sel(buttons), height, height, glyph, glyph))
+    if gtk == 3:
+        # GTK 3 puts 6 pixels between its title buttons; an inactive window's
+        # glyphs are white at 50%, as GTK 4's and the window theme's.
+        out.append("%s { margin-left: -6px; }\n"
+                   % sel([b + " + button.titlebutton" for b in buttons]))
+        out.append("%s { color: #919193; }\n" % sel(buttons, ":backdrop"))
+    out.append("%s { opacity: 0; }\n" % sel(glyphs, image))
+    out.append("%s { background-color: alpha(currentColor, 0.0605); }\n" % sel(buttons, ":hover"))
+    out.append("%s { background-color: alpha(currentColor, 0.0419); }\n" % sel(buttons, ":active"))
+    for name in ("minimize", "maximize", "close"):
+        out.append('%s { background-image: -gtk-icontheme("trixie-title-%s-symbolic"); }\n'
+                   % (sel([b + "." + name for b in glyphs]), name))
+    out.append('%s { background-image: -gtk-icontheme("trixie-title-restore-symbolic"); }\n'
+               % sel(["window.maximized " + b + ".maximize" for b in glyphs]))
+    close = [b + ".close" for b in buttons]
+    out.append("%s { color: white; background-color: #c42b1c; }\n" % sel(close, ":hover"))
+    out.append("%s { color: alpha(white, 0.7); background-color: alpha(#c42b1c, 0.9); }\n"
+               % sel(close, ":active"))
+    # the window's rounded corner, which the close button fills
+    out.append("%s { border-top-right-radius: %s; }\n" % (
+        sel(["window.csd:not(.maximized):not(.tiled):not(.fullscreen) " + c for c in close]),
+        "15px" if gtk == 3 else "12px"))
+    # A maximized window shows no title, as the window theme's title bars.
+    out.append("window.maximized headerbar .title,"
+               " window.maximized headerbar .subtitle { color: transparent; }\n")
+    return "".join(out)
+
+
+def write_headerbar(factor, gtk_scale):
+    """The header bar a GTK program draws as its own title bar is as high as
+    the panel too, and its buttons are the window theme's. A style sheet's
+    pixels are GTK's, as the panel's size is."""
+    height = round(panel_height(factor, gtk_scale) / gtk_scale)
+    for folder, border, minimum in HEADERBARS:
+        path = os.path.join(HOME, ".config", folder, HEADERBAR_CSS)
+        text = ("/* Written by trixie-scale: header bars as high as the panel. */\n"
+                "headerbar { min-height: %dpx; }\n" % max(minimum, height - border)
+                + "\n" + title_buttons(int(folder[4]), height))
+        try:
+            with open(path) as f:
+                if f.read() == text:
+                    continue
+        except OSError:
+            pass
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".new", "w") as f:
+            f.write(text)
+        os.replace(path + ".new", path)
+
+
+def write_qt_env(factor, font_scale):
+    """Qt programs (QTerminal) scale by QT_SCALE_FACTOR, with their fonts at
+    the DPI they have at 280 dpi, times Android's font size. Xfce's DPI is
+    divided by GTK's scale, which Qt does not apply."""
+    dpi = read_sizes()[3].get("xsettings:/Xft/DPI", {}).get("reference")
+    lines = []
+    if abs(factor - 1) >= 0.05:
+        lines.append("export QT_SCALE_FACTOR=%.3f\n" % factor)
+    if dpi and (lines or abs(font_scale - 1) >= 0.05):
+        lines.append("export QT_FONT_DPI=%d\n" % round(dpi * font_scale))
+    with open(QT_ENV, "w") as f:
+        f.writelines(lines)
+
+
+def main():
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(LOCK_FILE, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return run(sys.argv[1:])
+
+
+def run(args):
+    global CHANNEL
+    if args[:1] == ["--title-bars"]:
+        # The panel's size changed in a running session: the title bars
+        # follow it, for the screen the settings were last scaled for.
+        CHANNEL = LiveChannel
+        factor, gtk_scale = read_sizes()[:2]
+        choose_theme(factor, gtk_scale)
+        write_headerbar(factor, gtk_scale)
+        return 0
+    if args[:1] == ["--live"]:
+        CHANNEL = LiveChannel
+        args = args[1:]
+    if not args:
+        args = subprocess.run(["/usr/local/bin/trixie-scale-inputs"],
+                              capture_output=True, text=True).stdout.split()
+    inputs = parse_inputs(args)
+    if inputs is None:
+        return 0
+    density, width, font_scale = inputs
+    factor = scale_for(density, width, args[0] == "phone")
+    gtk_scale = gtk_scale_for(factor)
+    previous_factor, previous_gtk_scale, previous_font_scale, sizes = read_sizes()
+    if (round(factor, 4), gtk_scale, font_scale) != \
+            (round(previous_factor, 4), previous_gtk_scale, previous_font_scale) or not sizes:
+        scale_settings(factor, gtk_scale, font_scale)
+    choose_theme(factor, gtk_scale)
+    write_headerbar(factor, gtk_scale)
+    write_qt_env(factor, font_scale)
+    # What startwm.sh and trixie-screen-fit compare trixie-scale-inputs
+    # with, to run this only on a change.
+    with open(INPUTS_FILE, "w") as f:
+        f.write(" ".join(args) + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,96 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          rc.local
+# Required-Start:    $all
+# Required-Stop:     $all
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 6
+# Short-Description: Run /etc/rc.local if it exist
+### END INIT INFO
+
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+. /lib/init/vars.sh
+. /lib/lsb/init-functions
+
+do_start() {
+        rm -f /var/run/xrdp/*.pid
+        echo " " ; /usr/local/bin/pihole status ; echo " "
+
+        # The checkbox beside "Desktop" in the app's menu, which the app writes to its
+        # cli.conf; it is on unless the file says it was switched off.
+        desktop="$(unchroot sh -c 'grep -q "^DESKTOP_AUTOSTART=.false." /data/data/com.desktopecho.trixie/files/cli.conf 2>/dev/null || echo 1')"
+        if [ "$desktop" = "1" ]; then
+          # Open the desktop in the app's own client, which logs in by
+          # itself, once xrdp takes connections (5 seconds at most).
+          n=0
+          while [ "$n" -lt 50 ] && ! awk '$2 ~ /:0D3D$/ && $4 == "0A" { found = 1 } END { exit !found }' /proc/net/tcp /proc/net/tcp6 2>/dev/null; do
+            sleep 0.1
+            n=$((n + 1))
+          done
+          unchroot sh -c "am start -n com.desktopecho.trixie/.activity.DesktopActivity" >/dev/null 2>&1
+        else
+          echo "  GUI does not start with the container.\n  Open the menu and tap \"Desktop\" for a\n  graphical environment, or tick the\n  checkbox to open automatically at\n  startup." ;  echo " "
+        fi
+
+        if [ -f /var/tmp/p4a ] ; then
+           P4A=`cat /var/tmp/p4a`
+           rm /var/tmp/p4a
+           echo '_______________________________________________'
+           echo " "
+           echo " IMPORTANT: RDP/SSH/Pi-hole admin password is"
+           echo "            shown below ONCE, record it now!"
+           echo " "
+           echo "            --> $P4A <--"
+           echo '_______________________________________________'
+           echo " "
+           P4A=" "
+        fi
+
+	if [ -x /etc/rc.local ]; then
+	        [ "$VERBOSE" != no ] && log_begin_msg "Running local boot scripts (/etc/rc.local)"
+		/etc/rc.local
+		ES=$?
+		[ "$VERBOSE" != no ] && log_end_msg $ES
+		return $ES
+	fi
+}
+
+do_stop() {
+	# A stop runs this first, before the services stop, so the banner comes
+	# right after the app's ">>> stop".
+	echo '_______________________________________________'
+	echo '                                               '
+	echo '    *** Container shutdown in progress ***     '
+	echo '_______________________________________________'
+	echo ' '
+	if [ -x /etc/rc.shutdown ]; then
+	        [ "$VERBOSE" != no ] && log_begin_msg "Running local shutdown scripts (/etc/rc.shutdown)"
+		/etc/rc.shutdown
+		ES=$?
+		[ "$VERBOSE" != no ] && log_end_msg $ES
+		return $ES
+	fi
+}
+
+case "$1" in
+    start)
+	do_start
+        ;;
+    restart|reload|force-reload)
+        echo "Error: argument '$1' not supported" >&2
+        exit 3
+        ;;
+    status)
+        # No-op
+        exit 0
+        ;;
+    stop)
+	do_stop
+        exit 0
+        ;;
+    *)
+        echo "Usage: $0 start|stop" >&2
+        exit 3
+        ;;
+esac

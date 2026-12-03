@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- FreeRDP's session screen, as Trixie uses it: no bookmarks, no home
+     screen. Trixie starts SessionActivity with the connection to its desktop. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+
+    <application>
+        <activity
+            android:exported="false"
+            android:name="com.freerdp.freerdpcore.presentation.ApplicationSettingsActivity"
+            android:label="@string/title_application_settings"
+            android:theme="@style/Theme.Main"
+            android:windowSoftInputMode="stateHidden" />
+        <activity
+            android:exported="false"
+            android:name="com.freerdp.freerdpcore.presentation.SessionActivity"
+            android:theme="@style/Theme.Main.Session"
+            android:configChanges="orientation|keyboard|keyboardHidden|screenSize|smallestScreenSize|density|screenLayout|navigation"
+            android:windowSoftInputMode="adjustResize"
+            android:launchMode="singleTask"
+            android:resizeableActivity="true" />
+
+        <provider
+            android:name="com.freerdp.freerdpcore.utils.ClipboardImageProvider"
+            android:authorities="${applicationId}.freerdp.clipboard"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+    </application>
+
+</manifest>

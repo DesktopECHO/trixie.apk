@@ -1,0 +1,8 @@
+[Desktop Entry]
+Version=1.0
+Name=Fit to the screen
+Comment=Keep the menu and Chromium fitted to the screen as it turns
+Exec=/usr/local/bin/trixie-screen-fit
+Terminal=false
+Type=Application
+NoDisplay=true

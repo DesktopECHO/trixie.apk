@@ -58,11 +58,6 @@
             android:summary="@string/summary_timestamp_preference"
             android:title="@string/title_timestamp_preference" />
         <CheckBoxPreference
-            android:defaultValue="@string/appicon"
-            android:key="appicon"
-            android:summary="@string/summary_appicon_preference"
-            android:title="@string/title_appicon_preference" />
-        <CheckBoxPreference
             android:defaultValue="@string/stealth"
             android:key="stealth"
             android:summary="@string/summary_stealth_preference"

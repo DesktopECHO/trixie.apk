@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Name=PulseAudio xrdp modules
+Comment=Load PulseAudio Modules for xrdp
+# Loads xrdp's modules, which give the session the client's microphone, and
+# keeps Trixie.apk's sound on the output "android": see the script.
+Exec=/usr/local/bin/trixie-session-sound
+Terminal=false
+Type=Application
+Categories=
+GenericName=

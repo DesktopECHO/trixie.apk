@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<menu xmlns:android="http://schemas.android.com/apk/res/android">
+<menu xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
 
     <group android:id="@+id/menu_top">
         <item
             android:id="@+id/nav_terminal"
             android:icon="@drawable/ic_exit_to_app_24dp"
-            android:title="Desktop" />
+            android:title="@string/nav_desktop"
+            app:actionLayout="@layout/nav_desktop_autostart" />
     </group>
 
     <group android:id="@+id/menu_bottom">

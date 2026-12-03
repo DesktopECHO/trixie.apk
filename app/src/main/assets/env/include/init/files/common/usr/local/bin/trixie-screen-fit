@@ -1,0 +1,141 @@
+#!/bin/sh
+# Keeps the desktop fitted to the screen as it changes, as when the device
+# turns. Run at the start of a desktop session
+# (/etc/xdg/autostart/trixie-screen-fit.desktop).
+#
+# - The Whisker menu is kept at its largest visible size: the desktop's work
+#   area (the screen, less any panel that reserves room), in GTK's pixels,
+#   as Whisker counts its size. It is set back when the menu's size changes,
+#   as when it is resized by a drag. Xfce keeps its settings in xfconfd,
+#   which writes its own files, so they are set through xfconf-query.
+#   While Android's keyboard is open, the menu ends at it:
+#   trixie-text-focus writes the height that leaves the menu to
+#   $XDG_RUNTIME_DIR/trixie-keyboard-room and runs
+#   "trixie-screen-fit --menu", which fits the menu once and ends.
+#   A menu open when the screen's size changes, as when the device turns, is
+#   closed: Whisker does not resize a menu while it is open, and it kept the
+#   size of the screen before. It opens at the new size.
+# - Chromium's windows are fitted to the screen again when it changes
+#   (chromium-fs --fit):
+#   Chromium is moved to fit, not maximized, so it does not follow the
+#   screen by itself. Other windows are maximized and do.
+# - Dialogs to open or save a file are fitted to the screen again
+#   (trixie-fit-dialog --all): one too wide to be maximized does not follow
+#   the screen by itself either.
+#
+# - The title bars are kept as high as the panel: when the panel's size
+#   changes, "trixie-scale --title-bars" makes the window theme's copy again
+#   for its new height, once the size has rested for a second (a drag of the
+#   size in the panel's preferences changes it at every step).
+# - The desktop is scaled again when the session moves to another screen,
+#   from the phone to a computer through RDP or back (trixie-scale --live,
+#   when trixie-scale-inputs gives something else than the settings were
+#   scaled for), before the menu is fitted to it, and its sound is moved to
+#   that screen (trixie-session-sound --move).
+#
+# This ends with the session, when the X server and xfconfd go away.
+
+KEYBOARD_ROOM="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/trixie-keyboard-room"
+TITLE_BARS="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/trixie-title-bars"
+
+rescale() {
+	inputs=$(/usr/local/bin/trixie-scale-inputs)
+	[ -n "${inputs}" ] || return
+	[ "${inputs}" = "$(cat "${HOME}/.config/trixie/scale-inputs" 2>/dev/null)" ] && return
+	/usr/local/bin/trixie-scale --live ${inputs}
+	# The session's sound to the new screen too.
+	/usr/local/bin/trixie-session-sound --move
+}
+
+fit_menu() {
+	# _NET_WORKAREA(CARDINAL) = x, y, width, height[, ... for more desktops]
+	set -- $(xprop -root _NET_WORKAREA 2>/dev/null | sed 's/^.*= //; s/,/ /g')
+	[ $# -ge 4 ] || return
+	scale=$(xfconf-query -c xsettings -p /Gdk/WindowScalingFactor 2>/dev/null)
+	[ "${scale:-0}" -ge 1 ] 2>/dev/null || scale=1
+	height=$4
+	# while the keyboard is open: the height that reaches the keyboard,
+	# whatever room trixie-text-focus keeps for it at the foot of the work
+	# area (the menu's foot goes behind the keyboard)
+	room=$(cat "${KEYBOARD_ROOM}" 2>/dev/null)
+	if [ "${room:-0}" -gt 0 ] 2>/dev/null
+	then
+		height=${room}
+	fi
+	width=$(( $3 / scale ))
+	height=$(( height / scale ))
+
+	xfconf-query -c xfce4-panel -p /plugins -l -v 2>/dev/null |
+	while read -r plugin type rest
+	do
+		[ "${type}" = "whiskermenu" ] || continue
+		for setting in "menu-width ${width}" "menu-height ${height}"
+		do
+			set -- ${setting}
+			[ "$(xfconf-query -c xfce4-panel -p "${plugin}/$1" 2>/dev/null)" = "$2" ] ||
+				xfconf-query -c xfce4-panel -p "${plugin}/$1" -n -t int -s "$2"
+		done
+	done
+}
+
+menu_open() {
+	xwininfo -name "Whisker Menu" 2>/dev/null | grep -q IsViewable
+}
+
+# The screen's size changed: an open menu is closed
+# (xfce4-popup-whiskermenu opens a closed menu and closes an open one).
+close_menu() {
+	menu_open && xfce4-popup-whiskermenu
+}
+
+# The title bars to the panel's height, a second after its last change.
+title_bars() {
+	n=$(( $(cat "${TITLE_BARS}" 2>/dev/null || echo 0) + 1 ))
+	echo "${n}" > "${TITLE_BARS}"
+	(
+		sleep 1
+		[ "$(cat "${TITLE_BARS}" 2>/dev/null)" = "${n}" ] &&
+			/usr/local/bin/trixie-scale --title-bars
+	) &
+}
+
+if [ "$1" = --menu ]
+then
+	fit_menu
+	exit 0
+fi
+
+# xprop prints the work area now and again at each change. The work area
+# changes with the screen, and also while Android's keyboard is open, as
+# trixie-text-focus keeps room for it at the foot of the desktop: only the
+# menu is fitted to that. Chromium's windows and dialogs are fitted to the
+# screen, and only when the screen changes, or a maximized Chromium in front
+# was taken out of being maximized and sized to the whole screen again,
+# behind the keyboard, as the keyboard opened.
+xprop -root -spy _NET_WORKAREA 2>/dev/null |
+while read -r line
+do
+	size=$(xprop -root _NET_DESKTOP_GEOMETRY 2>/dev/null)
+	if [ "${size}" = "${last_size:-}" ]
+	then
+		fit_menu
+		continue
+	fi
+	# not at the start, when there is no size before it
+	[ -n "${last_size:-}" ] && changed=1 || changed=
+	last_size=${size}
+	[ -z "${changed}" ] || close_menu
+	rescale
+	fit_menu
+	/usr/local/bin/chromium-fs --fit
+	/usr/local/bin/trixie-fit-dialog --all
+done &
+
+xfconf-query -c xfce4-panel -m 2>/dev/null |
+while read -r line
+do
+	case "${line}" in
+	*/menu-width|*/menu-height|*/plugins) fit_menu ;;
+	*/panels/panel-*/size) title_bars ;;
+	esac
+done

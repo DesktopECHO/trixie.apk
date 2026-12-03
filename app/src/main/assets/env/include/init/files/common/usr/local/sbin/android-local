@@ -1,0 +1,18 @@
+#!/bin/sh
+# Run by pam_exec first in /etc/pam.d/xrdp-sesman: a login as the desktop
+# user (uid 1100) from the phone itself, 127.0.0.1 or ::1, needs no
+# password. That is the app's own client. Any other login goes on to the
+# password.
+
+[ "${PAM_USER}" = "$(id -nu 1100 2>/dev/null)" ] || exit 1
+
+rhost="${PAM_RHOST}"
+# An IPv4 address in IPv6 form, ::ffff:127.0.0.1
+case "${rhost}" in
+*::ffff:*) rhost="${rhost##*::ffff:}" ;;
+esac
+
+case "${rhost}" in
+127.0.0.1|::1) exit 0 ;;
+*) exit 1 ;;
+esac

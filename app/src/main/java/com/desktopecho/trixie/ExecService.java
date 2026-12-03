@@ -39,10 +39,9 @@ public class ExecService extends JobIntentService {
                     break;
                 case "deploy":
                     PrefStore.showNotification(getBaseContext(), null);
-                    if (EnvUtils.cli(getApplicationContext(), cmd, args)) {
-                        // After successful deployment, start the debian instance
-                        EnvUtils.cli(getApplicationContext(), "start", "-m");
-                    }
+                    // After successful deployment, start the debian instance,
+                    // in the same root shell
+                    EnvUtils.cli(getApplicationContext(), cmd, args, "start", "-m");
                     break;
                 default:
                     PrefStore.showNotification(getBaseContext(), null);

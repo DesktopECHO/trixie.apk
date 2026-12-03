@@ -24,15 +24,18 @@ public class PropertiesFragment extends PreferenceFragmentCompat implements
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
         getPreferenceManager().setSharedPreferencesName(PrefStore.getPropertiesSharedName());
 
+        // The screen's default comes from properties.xml, the same on every
+        // device; the Source path depends on the architecture, so a device
+        // that has none yet gets its own first.
+        SharedPreferences prefs = getPreferenceManager().getSharedPreferences();
+        if (!prefs.contains("source_path")) {
+            prefs.edit().putString("source_path",
+                    PrefStore.getPropertyDefault(getContext(), "source_path")).apply();
+        }
+
         Intent i = getActivity().getIntent();
         if (i != null) {
             switch (i.getIntExtra("pref", 0)) {
-                case 1:
-                    setPreferencesFromResource(R.xml.properties_ssh, rootKey);
-                    break;
-                case 2:
-                    setPreferencesFromResource(R.xml.properties_vnc, rootKey);
-                    break;
                 case 7:
                     setPreferencesFromResource(R.xml.properties_pulse, rootKey);
                     break;
@@ -59,25 +62,6 @@ public class PropertiesFragment extends PreferenceFragmentCompat implements
     @Override
     public boolean onPreferenceClick(Preference preference) {
         switch (preference.getKey()) {
-            case "ssh_properties": {
-                Intent intent = new Intent(getContext(), PropertiesActivity.class);
-                intent.putExtra("pref", 1);
-                startActivity(intent);
-                break;
-            }
-            case "gui_properties": {
-                Intent intent = new Intent(getContext(), PropertiesActivity.class);
-
-                ListPreference graphics = findPreference("graphics");
-                switch (graphics.getValue()) {
-                    case "vnc":
-                        intent.putExtra("pref", 2);
-                        break;
-                }
-
-                startActivity(intent);
-                break;
-            }
             case "pulse_properties": {
                 Intent intent = new Intent(getContext(), PropertiesActivity.class);
                 intent.putExtra("pref", 7);

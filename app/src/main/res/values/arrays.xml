@@ -23,7 +23,7 @@
         <item>Bahasa Indonesia</item>
         <item>Italiano</item>
         <item>한국어</item>
-        <item>Polish</item>
+        <item>Polski</item>
         <item>Português</item>
         <item>Русский</item>
         <item>Slovenský</item>
@@ -208,26 +208,6 @@
         <item>zh_TW.UTF-8</item>
         <item>zu_ZA.UTF-8</item>
     </string-array>
-    <string-array name="vnc_depth_values" translatable="false">
-        <item>8</item>
-        <item>15</item>
-        <item>16</item>
-        <item>24</item>
-    </string-array>
-    <string-array name="desktop_values" translatable="false">
-        <item>xterm</item>
-        <item>lxde</item>
-        <item>xfce</item>
-        <item>mate</item>
-        <item>other</item>
-    </string-array>
-    <string-array name="desktop_entries">
-        <item>XTerm</item>
-        <item>LXDE</item>
-        <item>Xfce</item>
-        <item>MATE</item>
-        <item>Other</item>
-    </string-array>
     <string-array name="distrib_values" translatable="false">
         <item>alpine</item>
         <item>archlinux</item>
@@ -251,28 +231,6 @@
         <item>Ubuntu</item>
         <item>Docker</item>
         <item>rootfs.tar</item>
-    </string-array>
-    <string-array name="init_values" translatable="false">
-        <item>run-parts</item>
-        <item>sysv</item>
-    </string-array>
-    <string-array name="graphics_values" translatable="false">
-        <item>vnc</item>
-        <item>fb</item>
-    </string-array>
-    <string-array name="graphics_entries" translatable="false">
-        <item>VNC</item>
-        <item>Framebuffer</item>
-    </string-array>
-    <string-array name="fb_freeze_values" translatable="false">
-        <item>none</item>
-        <item>pause</item>
-        <item>stop</item>
-    </string-array>
-    <string-array name="fb_freeze_entries">
-        <item>Don\'t freeze</item>
-        <item>Pause</item>
-        <item>Stop</item>
     </string-array>
 
 

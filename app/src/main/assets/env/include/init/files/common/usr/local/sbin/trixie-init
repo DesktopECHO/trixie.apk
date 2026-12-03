@@ -1,0 +1,195 @@
+#!/bin/sh
+# trixie-init start|stop|status
+#
+# Starts and stops the container's init system. Trixie.apk runs it when the
+# container starts and stops; nothing else should.
+#
+#   start   starts android-default-route, runs /etc/trixie/boot start,
+#           starts initd, starts every enabled unit (xrdp's first, and the
+#           desktop session with no client, when DESKTOP_AUTOSTART is not
+#           "false"), then runs /etc/trixie/local start
+#   stop    runs /etc/trixie/local stop, stops every enabled unit, runs
+#           /etc/trixie/boot stop, then ends initd and android-default-route
+#
+# The two hooks are optional. Their output is shown in the app; a unit's
+# output goes to "systemctl status NAME" and /var/log/initd.log.
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+
+INITD=/usr/local/bin/initd
+SOCKET=/run/initd.sock
+# The folder that tells programs systemd is the init system: Debian's package
+# scripts, "service" and "invoke-rc.d" look for it, and then start and stop
+# services with systemctl, so through initd, and not with the scripts in
+# /etc/init.d, which would run a second copy beside initd's. It is there only
+# while initd runs.
+BOOTED=/run/systemd/system
+LOG=/var/log/initd.log
+HOOKS=/etc/trixie
+ROUTE=/usr/local/sbin/android-default-route
+
+# The container shares the device's process list, so look only at processes
+# whose root is this container.
+initd_pids()
+{
+    for dir in /proc/[0-9]*; do
+        [ "$(cat "${dir}/comm" 2>/dev/null)" = "initd" ] || continue
+        [ "$(readlink "${dir}/root" 2>/dev/null)" = "/" ] || continue
+        echo "${dir#/proc/}"
+    done
+}
+
+# Copies Android's default route into the main table, where programs look
+# for the device's address (the script says why). It needs iproute2's ip.
+route_pids()
+{
+    for dir in /proc/[0-9]*; do
+        tr '\0' ' ' < "${dir}/cmdline" 2>/dev/null | grep -q " ${ROUTE} *$" || continue
+        [ "$(readlink "${dir}/root" 2>/dev/null)" = "/" ] || continue
+        echo "${dir#/proc/}"
+    done
+}
+
+route_end()
+{
+    pids="$(route_pids)"
+    [ -z "${pids}" ] || kill ${pids} 2>/dev/null
+}
+
+route_start()
+{
+    route_end
+    command -v ip >/dev/null 2>&1 || return 0
+    setsid "${ROUTE}" >/dev/null 2>&1 </dev/null &
+}
+
+initd_end()
+{
+    pids="$(initd_pids)"
+    [ -z "${pids}" ] || kill -9 ${pids} 2>/dev/null
+    rm -f "${SOCKET}"
+    rmdir "${BOOTED}" 2>/dev/null
+}
+
+# A start that opens the desktop (the checkbox beside "Desktop" in the app's
+# menu, which the app passes as DESKTOP_AUTOSTART) warms its session up:
+# xrdp and what the session uses (logins, sound) start first, and the
+# desktop user's session, its X server and Xfce, starts then with no client,
+# while the other services (the database, Nextcloud, Pi-hole) start. When
+# they have, /etc/trixie/local opens the desktop as before, and the app's
+# client only joins the session that runs: xrdp gives a user the session
+# they have at the same colour depth, at the client's size.
+DESKTOP_FIRST="android-systemd-logind.service android-pulseaudio.service xrdp.service"
+DESKTOP_UID=1100
+
+desktop_wanted()
+{
+    [ "${DESKTOP_AUTOSTART}" != "false" ] &&
+        systemctl is-enabled xrdp.service >/dev/null 2>&1 &&
+        command -v xrdp-sesrun >/dev/null 2>&1
+}
+
+# Starts the session once xrdp's session manager listens, within a minute,
+# as large as the device's screen.
+desktop_warm()
+{
+    user="$(getent passwd "${DESKTOP_UID}" | cut -d: -f1)"
+    [ -n "${user}" ] || return 0
+    size="$(unchroot sh -c 'wm size' 2>/dev/null | sed -n 's/^Override size: *\([0-9]*x[0-9]*\).*/\1/p')"
+    [ -n "${size}" ] || size="$(unchroot sh -c 'wm size' 2>/dev/null | sed -n 's/^Physical size: *\([0-9]*x[0-9]*\).*/\1/p')"
+    # The manager's socket: /run/xrdp/sockdir/sesman.socket since xrdp
+    # 0.10, /run/xrdp/sesman.socket before.
+    n=0
+    while [ ! -S /run/xrdp/sockdir/sesman.socket ] && [ ! -S /run/xrdp/sesman.socket ]; do
+        [ "${n}" -lt 600 ] || return 0
+        sleep 0.1
+        n=$((n + 1))
+    done
+    runuser -u "${user}" -- xrdp-sesrun ${size:+-g "${size}"} -b 32 -t Xorg
+}
+
+hook()
+{
+    [ -x "${HOOKS}/$1" ] || return 0
+    "${HOOKS}/$1" "$2"
+}
+
+case "$1" in
+start)
+    # An initd left over from a start that did not end cleanly would restart
+    # the services the boot hook clears away.
+    initd_end
+    # /run is empty at every start. Make the folders the image's packages
+    # expect in it, from their own lists in tmpfiles.d, where the image has
+    # the program for that. Without "--boot": the lines marked for a boot
+    # include /run/nologin, which would refuse every login.
+    if command -v systemd-tmpfiles >/dev/null 2>&1; then
+        systemd-tmpfiles --create --prefix=/run >/dev/null 2>&1
+    fi
+    # The own folder of each user with a home in /home, /run/user/UID, which
+    # the login service makes on a system with systemd. A desktop session
+    # keeps its sockets there. (Not by user number: an image for Android has
+    # Android's own users in /etc/passwd, numbered from 1000 as well.)
+    mkdir -p /run/user
+    while IFS=: read -r name _ uid gid _ home _; do
+        case "${home}" in
+        /home/?*) [ -d "${home}" ] || continue ;;
+        *) continue ;;
+        esac
+        mkdir -p "/run/user/${uid}" && chown "${uid}:${gid}" "/run/user/${uid}" &&
+            chmod 700 "/run/user/${uid}"
+    done < /etc/passwd
+    route_start
+    hook boot start
+
+    mkdir -p /run "${LOG%/*}"
+    # initd hands its environment to every service. A service must not get
+    # this shell's HOME or XDG directories: PulseAudio, for one, then looks
+    # for its files in root's home.
+    # initd, and so every service, is kept from the kernel's out-of-memory
+    # killer: when the device runs out of memory Android's own apps go
+    # first, not Pi-hole or xrdp. (A desktop session gives this up again,
+    # in /etc/xrdp/startwm.sh.) Where it is not allowed, without root, the
+    # services start as before.
+    INITD_PATH="${PATH}" INITD_LANG="${LANG:-C.UTF-8}" sh -c '
+        { echo -1000 > /proc/$$/oom_score_adj; } 2>/dev/null
+        exec env -i PATH="${INITD_PATH}" LANG="${INITD_LANG}" setsid "$0" --socket
+    ' "${INITD}" >>"${LOG}" 2>&1 </dev/null &
+    tries=0
+    while [ ! -S "${SOCKET}" ] && [ "${tries}" -lt 20 ]; do
+        sleep 0.5
+        tries=$((tries + 1))
+    done
+    if [ ! -S "${SOCKET}" ]; then
+        echo "initd did not start; see ${LOG}" >&2
+        exit 1
+    fi
+    mkdir -p "${BOOTED}"
+
+    if desktop_wanted; then
+        desktop_warm >/dev/null 2>&1 </dev/null &
+        TRIXIE_FIRST="${DESKTOP_FIRST}" systemd-services start
+    else
+        systemd-services start
+    fi
+    hook local start
+    exit 0
+    ;;
+stop)
+    hook local stop
+    [ ! -S "${SOCKET}" ] || systemd-services stop
+    hook boot stop
+    initd_end
+    route_end
+    ip -4 route flush table main proto 88 2>/dev/null
+    exit 0
+    ;;
+status)
+    [ -S "${SOCKET}" ] && [ -n "$(initd_pids)" ]
+    ;;
+*)
+    echo "Usage: trixie-init start|stop|status" >&2
+    exit 2
+    ;;
+esac

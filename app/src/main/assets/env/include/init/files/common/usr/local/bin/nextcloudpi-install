@@ -1,0 +1,216 @@
+#!/bin/sh
+# nextcloudpi-install: asks before it starts, saying that any Nextcloud data
+# already in the container is deleted, removes the Nextcloud database an
+# earlier install left (NextcloudPi's installer stops at an existing one:
+# "The 'nextcloud' database already exists. Aborting", so an install that
+# failed partway could not be run again) and NextcloudPi's saved settings
+# (its installer keeps their values over its defaults, and one install
+# leaves the admin password empty: the next stopped at "Set an admin
+# password."), unmasks the services it masks at its end and enables
+# smartmontools without starting it, as NextcloudPi disables it as smartd,
+# then installs NextcloudPi with
+# its own installer, its countdown cut to one step and the prefix of
+# Nextcloud's tables oc_ where it reads none, then has its AI workers
+# start after redis, which they use but their unit does not name (a worker
+# that started first stopped with "RedisException: No such file or
+# directory"), and masks the services it brings that a phone's container
+# must not or cannot run: dphys-swapfile, which makes a swap file (swap is
+# the phone's, not the container's); dnsmasq, which would take port 53 from
+# Pi-hole's FTL (its own dnsmasq); the NFS server, which needs the kernel's
+# (/proc/fs/nfsd), with its helpers (nfs-idmapd, nfs-mountd, nfsdcld,
+# nfs-blkmap, rpc-statd, rpc-statd-notify and rpcbind), which ran on without
+# it; and smartmontools, which has no disks to watch. It publishes nextcloudpi.local on mDNS, which
+# NextcloudPi expects from a device named nextcloudpi, while the container is
+# named after the phone (a second phone on the network takes
+# nextcloudpi-2.local), and lets Nextcloud answer for every address of the
+# phone's network (trusted_domains).
+# Pi-hole's web interface is on ports 53080 and 53443 (webserver.port in
+# /etc/pihole/pihole.toml), clear of NextcloudPi's Apache on 80 and 443.
+# On 32-bit ARM it has Apache make its locks as files, as that build's
+# default, System V semaphores, is not in Android's kernel.
+# It turns PHP's System V semaphores (sysvsem) off, which Android's kernel
+# does not have either.
+# It restarts NextcloudPi's push service, which the installer leaves with an
+# old Redis password, and starts Postfix, which cron's mail waits for.
+# It makes fail2ban ready to ban through Android's iptables, and stops it:
+# it is turned on in ncp-config.
+# It ends by restarting Apache, which then serves NextcloudPi's activation
+# page.
+set -e
+echo "NextcloudPi installer for trixie.apk"
+echo "WARNING: continuing deletes any Nextcloud data already in this"
+echo "container: its database, with its users, shares and settings, its"
+echo "web folder, and NextcloudPi's settings."
+printf "Continue? [y/N] "
+read -r answer
+case "$answer" in
+y|Y|yes|YES) ;;
+*) echo "Nothing installed."; exit 1 ;;
+esac
+# The database of an earlier install, finished or not. MariaDB is started
+# for it, as it may be stopped; on a first install it is not there yet.
+if [ -x /usr/sbin/mariadbd ]; then
+    sudo systemctl start mariadb
+    sudo mariadb -e 'DROP DATABASE IF EXISTS nextcloud'
+fi
+# NextcloudPi's settings from an earlier install: its installer keeps their
+# values over its own defaults, and an install leaves the admin password in
+# them empty, so the next one stopped at "Set an admin password."
+sudo rm -rf /usr/local/etc/ncp-config.d
+# The services this masks at its end, which an earlier install masked:
+# NextcloudPi's installer names some of them, and stopped at one it could not
+# find ("unit smartd.service not found"). They are unmasked for it, and
+# smartmontools is enabled without being started, which makes its other name,
+# smartd, that NextcloudPi disables; the end masks them all again.
+MASKED="dphys-swapfile.service dnsmasq.service smartmontools.service
+    nfs-server.service nfs-idmapd.service nfs-mountd.service nfsdcld.service
+    nfs-blkmap.service rpc-statd.service rpc-statd-notify.service
+    rpcbind.service rpcbind.socket"
+sudo systemctl unmask $MASKED >/dev/null 2>&1
+if [ -e /lib/systemd/system/smartmontools.service ]; then
+    sudo systemctl enable smartmontools.service
+fi
+installer=$(mktemp /tmp/nextcloudpi-install.XXXXXX)
+trap 'rm -f "$installer"' EXIT
+curl -sSL https://raw.githubusercontent.com/nextcloud/nextcloudpi/master/install.sh -o "$installer"
+# The installer's countdown before it starts is its last step alone, not all
+# ten: the question above has been answered.
+sed -i 's/^  for i in {1\.\.10}$/  for i in {10..10}/' "$installer"
+# The prefix of Nextcloud's tables is oc_ when NextcloudPi's library cannot
+# read it. The library reads it from Nextcloud's config.php with PHP, and
+# falls back to oc_ only when PHP fails: on an install run again, PHP is
+# there from the first one and config.php may not be, PHP reads nothing
+# without failing, and the prefix was empty, so the installer stopped at
+# "Table 'nextcloud.appconfig' doesn't exist" (Nextcloud's is oc_appconfig).
+sed -i 's|^source etc/library.sh$|&\n[[ -n "${DB_PREFIX}" ]] \|\| export DB_PREFIX=oc_|' "$installer"
+sudo bash "$installer"
+sudo mkdir -p /etc/systemd/system/nextcloud-ai-worker@.service.d
+sudo tee /etc/systemd/system/nextcloud-ai-worker@.service.d/trixie-redis.conf >/dev/null <<'EOF'
+# The AI workers use redis: they start after it is ready (nextcloudpi-install).
+[Unit]
+After=redis-server.service
+Requires=redis-server.service
+EOF
+# nextcloudpi.local, published for the phone's address by avahi-publish (the
+# image's avahi-utils), and again when the address changes. A second phone
+# with NextcloudPi on the network takes nextcloudpi-2.local.
+sudo tee /usr/local/sbin/nextcloudpi-mdns >/dev/null <<'EOF'
+#!/bin/sh
+# Publishes nextcloudpi.local on mDNS for the phone's address, and again
+# when the address changes (nextcloudpi-install). A name on mDNS is one
+# device's: when another has nextcloudpi.local (a second phone with
+# NextcloudPi), this takes nextcloudpi-2.local, -3 and so on up to -9, as
+# avahi does for host names, and has Nextcloud trust the name it took
+# (trusted_domains slot 16). avahi-publish cannot pick another name itself:
+# on a collision it aborts ("Assertion `name' failed").
+addr() { ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p'; }
+trust() {
+    occ="runuser -u www-data -- php /var/www/nextcloud/occ"
+    [ "$($occ config:system:get trusted_domains 16 2>/dev/null)" = "$1" ] ||
+        $occ config:system:set trusted_domains 16 --value="$1" >/dev/null
+}
+pid=""
+trap 'kill $pid 2>/dev/null; exit 0' TERM INT
+while :; do
+    ip=$(addr)
+    if [ -z "$ip" ]; then sleep 10 & wait $!; continue; fi
+    # The first free name: avahi-publish ends within moments on a taken one.
+    n=1
+    while :; do
+        name=nextcloudpi.local
+        [ "$n" -gt 1 ] && name=nextcloudpi-$n.local
+        avahi-publish -a -R "$name" "$ip" >/dev/null 2>&1 &
+        pid=$!
+        sleep 3 & wait $!
+        kill -0 "$pid" 2>/dev/null && break
+        n=$((n + 1))
+        if [ "$n" -gt 9 ]; then n=1; sleep 30 & wait $!; fi
+    done
+    echo "Published $name for $ip."
+    trust "$name"
+    while kill -0 "$pid" 2>/dev/null && [ "$(addr)" = "$ip" ]; do
+        sleep 30 & wait $!
+    done
+    kill "$pid" 2>/dev/null
+    wait "$pid" 2>/dev/null
+done
+EOF
+sudo chmod 755 /usr/local/sbin/nextcloudpi-mdns
+sudo tee /etc/systemd/system/nextcloudpi-mdns.service >/dev/null <<'EOF'
+[Unit]
+Description=Publish nextcloudpi.local on mDNS
+Requires=avahi-daemon.service
+After=avahi-daemon.service
+[Service]
+ExecStart=/usr/local/sbin/nextcloudpi-mdns
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
+EOF
+sudo systemctl daemon-reload
+sudo systemctl enable --now nextcloudpi-mdns.service
+# Every address of the phone's network, as a wildcard (Nextcloud knows no
+# CIDR): 10.73.0.83/24 gives 10.73.0.*, a prefix between octets the wider
+# octet. Slot 15, which NextcloudPi does not use.
+ip=$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p')
+prefix=$(ip -4 -o addr show | awk -v ip="$ip" '{ split($4, a, "/"); if (a[1] == ip) print a[2] }')
+case "$prefix" in
+2[4-9]|3[0-2]) subnet="${ip%.*}.*" ;;
+1[6-9]|2[0-3]) subnet="$(echo "$ip" | cut -d. -f1-2).*" ;;
+*) subnet="${ip%%.*}.*" ;;
+esac
+sudo -u www-data php /var/www/nextcloud/occ config:system:set trusted_domains 15 --value="$subnet"
+sudo systemctl mask --now $MASKED >/dev/null 2>&1
+# Those of the helpers that put themselves in the background while
+# NextcloudPi installed are no longer the units' processes, and the mask's
+# stop does not reach them.
+sudo pkill -x 'blkmapd|rpc\.mountd|rpc\.idmapd|rpc\.statd|nfsdcld|rpcbind' || true
+# dnsmasq may have taken port 53 while NextcloudPi installed, which FTL does
+# not take back by itself.
+sudo systemctl restart pihole-FTL.service
+# On 32-bit ARM, Apache makes its locks as System V semaphores, which
+# Android's kernel does not have: with SSL on, which NextcloudPi turns on,
+# every start ends with "Couldn't create the ssl-cache mutex". Lock files in
+# Apache's own folder work on every kernel.
+if [ "$(dpkg --print-architecture)" = "armhf" ]; then
+    echo 'Mutex file:${APACHE_LOCK_DIR} default' | sudo tee /etc/apache2/conf-available/trixie-mutex.conf >/dev/null
+    sudo a2enconf -q trixie-mutex
+fi
+# Nextcloud limits how many previews it makes at once with System V
+# semaphores, which Android's kernel does not have: each preview logged
+# "sem_get(): Failed for key 0x7ea: Function not implemented" and was made
+# anyway. Without PHP's sysvsem, Nextcloud does not try.
+sudo phpdismod sysvsem
+sudo systemctl restart "php$(php -r 'echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION;')-fpm.service"
+# NextcloudPi's installer starts its push service and then gives Redis a new
+# password, which the running service does not learn: it failed to log in
+# every second, and logged each try. A restart reads the new one.
+sudo systemctl restart notify_push.service
+# Postfix is installed and enabled but was never started, so its queue's
+# folders did not exist, and each mail from cron left a postdrop that tried
+# again every ten seconds for good.
+sudo systemctl start postfix.service
+# fail2ban, which NextcloudPi installs and leaves off until it is turned on
+# in ncp-config, is made ready for a phone; it is not turned on here. Debian's
+# iptables cannot change Android's firewall (its nftables variant finds no
+# nftables in the kernel, its legacy one cannot write back Android's own
+# rules), so the bans go through Android's iptables. And they close every
+# port to a banned address, not the service's ports alone: that needs the
+# kernel's multiport match, which a phone's kernel can lack.
+if [ -d /etc/fail2ban/action.d ]; then
+    printf '%s\n' '[Init]' 'iptables = unchroot iptables <lockingopt>' '' \
+        '[Init?family=inet6]' 'iptables = unchroot ip6tables <lockingopt>' |
+        sudo tee /etc/fail2ban/action.d/iptables.local >/dev/null
+    printf '%s\n' '[Definition]' 'type = allports' |
+        sudo tee /etc/fail2ban/action.d/iptables-multiport.local >/dev/null
+fi
+# Its package starts it while NextcloudPi installs, with a jail for SSH. A
+# stop that fails (its own stop command can, on a busy phone) is no reason to
+# leave the rest of this script undone.
+sudo systemctl stop fail2ban.service || true
+# NextcloudPi's installer turns its activation page on (a2ensite
+# ncp-activation) after Apache's last restart and does not restart it again,
+# so Apache went on serving Nextcloud's login page, with no way to the
+# generated passwords.
+sudo systemctl restart apache2.service

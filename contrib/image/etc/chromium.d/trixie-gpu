@@ -1,0 +1,68 @@
+# Chromium draws with the device's GPU when Trixie.apk's virgl renderer works
+# on this device, and in software (SwiftShader) when it does not.
+#
+# Trixie.apk leaves /run/virgl/ok at each start once a test program has drawn
+# through the renderer; "touch /etc/novirgl" keeps everything in software.
+# This file is read after default-flags, and owns the rendering flags: it
+# takes out any that an earlier file set, then adds the set that fits.
+
+CHROMIUM_FLAGS=$(echo " $CHROMIUM_FLAGS " | sed \
+	-e 's/ --enable-unsafe-swiftshader / /g' \
+	-e 's/ --disable-gpu / /g' \
+	-e 's/ --disable-gpu-compositing / /g' \
+	-e 's/ --enable-gpu-rasterization / /g' \
+	-e 's/ --disable-gpu-rasterization / /g' \
+	-e 's/ --disable-crash-on-webui-js-error / /g' \
+	-e 's/ --ignore-gpu-blocklist / /g' \
+	-e 's/ --disable-gpu-sandbox / /g' \
+	-e 's/ --gpu-rasterization-msaa-sample-count=[^ ]* / /g' \
+	-e 's/ --webgl-msaa-sample-count=[^ ]* / /g' \
+	-e 's/ --webgl-antialiasing-mode=[^ ]* / /g' \
+	-e 's/ --use-gl=[^ ]* / /g' \
+	-e 's/ --use-angle=[^ ]* / /g')
+
+if [ -e /run/virgl/ok ] && [ -S /run/virgl/vtest.sock ] && [ ! -e /etc/novirgl ]; then
+	# Mesa's virpipe driver sends the drawing to the renderer on the
+	# Android side.
+	export LIBGL_ALWAYS_SOFTWARE=1
+	export GALLIUM_DRIVER=virpipe
+	export VTEST_SOCKET_NAME=/run/virgl/vtest.sock
+	# ANGLE over OpenGL ES, which is what a phone's GPU offers. ANGLE over
+	# desktop OpenGL needs version 3.3, and the driver offers 2.1 there:
+	# Chromium then cannot start its GPU process ("Could not create a
+	# backing OpenGL context").
+	# The GPU process cannot reach the renderer's socket from inside its
+	# sandbox, and Chromium does not know this GPU, so it would refuse it.
+	CHROMIUM_FLAGS="$CHROMIUM_FLAGS --use-gl=angle --use-angle=gles --ignore-gpu-blocklist --disable-gpu-sandbox"
+	# No multisampling. Chromium asks for a multisampled framebuffer that
+	# a Mali GPU turns down; the renderer takes that error as the end of
+	# the connection, the GPU process stops, and Chromium is back on
+	# software drawing a minute after it started.
+	CHROMIUM_FLAGS="$CHROMIUM_FLAGS --gpu-rasterization-msaa-sample-count=0 --webgl-msaa-sample-count=0 --webgl-antialiasing-mode=none"
+	# Pages are drawn, and the window put together, on the processor;
+	# WebGL runs on the GPU. Through this renderer the GPU is slower at
+	# the rest: a frame it puts together comes back whole through the
+	# renderer's socket before it goes to the X server, where the
+	# processor redraws only what changed, straight into memory the X
+	# server shares (libtrixie-shm). An animated page in full screen got
+	# 23 frames a second instead of 50 on an N200 (Adreno 619), and 32
+	# instead of 50, with a third more processor time, on a moto e20
+	# (Mali-G57).
+	# Two faults of the GPU's way are known too. Pages drawn by an Adreno
+	# GPU lose every letter. And a window put together by the GPU leaves
+	# full screen a second and a half after going in, as the driver's GPU
+	# timer queries (EXT_disjoint_timer_query, ARB_timer_query) run on
+	# another clock than its timestamps and Chromium takes every frame's
+	# time for a failure (Chromium's bug 561306850, fixed in Chromium 158);
+	# hiding them with MESA_EXTENSION_OVERRIDE avoids that in older ones.
+	CHROMIUM_FLAGS="$CHROMIUM_FLAGS --disable-gpu-rasterization --disable-gpu-compositing"
+else
+	CHROMIUM_FLAGS="$CHROMIUM_FLAGS --enable-unsafe-swiftshader --disable-gpu"
+fi
+
+# Debian's Chromium stops with a fatal error when one of its own pages (the
+# address bar's list is one) reports a JavaScript error. Its 32-bit ARM build
+# of 156 does so at every start: the browser turns down messages from those
+# pages ("rejected by interface omnibox_popup..."). Keep it running.
+CHROMIUM_FLAGS="$CHROMIUM_FLAGS --disable-crash-on-webui-js-error"
+export CHROMIUM_FLAGS

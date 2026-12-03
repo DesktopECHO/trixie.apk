@@ -1,0 +1,29 @@
+#!/bin/sh
+# What systemd-journald needs before it starts, which systemd as process 1
+# would have made (run by systemd-journald.service).
+
+# journald names its folder in /var/log/journal after the machine id, which
+# sysprep removes and /etc/trixie/boot makes again for D-Bus.
+if [ ! -s /etc/machine-id ]; then
+    cp /var/lib/dbus/machine-id /etc/machine-id 2>/dev/null || dbus-uuidgen > /etc/machine-id
+fi
+mkdir -p /run/systemd/journal /var/log/journal
+# With this mark journald writes to /var/log/journal from its start. Without
+# it the journal stays in /run, in memory, until "journalctl --flush".
+touch /run/systemd/journal/flushed
+
+# Where programs look for syslog.
+ln -sf /run/systemd/journal/dev-log /dev/log
+
+# journald asks where it is in the kernel's control groups and exits when
+# nothing is mounted on /sys/fs/cgroup. Android has its own mounts elsewhere,
+# so this one is only looked at. A kernel without the unified hierarchy
+# (before 4.5) gets the older layout with a hierarchy named "systemd".
+if ! mountpoint -q /sys/fs/cgroup; then
+    if ! mount -t cgroup2 cgroup2 /sys/fs/cgroup 2>/dev/null; then
+        mount -t tmpfs -o mode=755 tmpfs /sys/fs/cgroup &&
+            mkdir -p /sys/fs/cgroup/systemd &&
+            mount -t cgroup -o none,name=systemd cgroup /sys/fs/cgroup/systemd
+    fi
+fi
+exit 0

@@ -4,10 +4,8 @@
     <PreferenceCategory android:title="@string/bootstrap_preferences">
 
         <EditTextPreference
-            android:defaultValue="@string/source_path"
             android:dialogTitle="@string/dialog_title_source_path_preference"
             android:key="source_path"
-            android:summary="@string/source_path"
             android:title="@string/title_source_path_preference" />
 
         <ListPreference

@@ -26,3 +26,9 @@ filechooser entry.search { font-size: 50%; }
 .whiskermenu grid > scrolledwindow > scrollbar { padding: 0; margin: 0 6px; border: 0; }
 .whiskermenu grid > scrolledwindow > scrollbar slider { min-width: 20px; margin: 0; border: 0; }
 .whiskermenu .categories .category-button { padding-top: 10px; padding-bottom: 10px; }
+
+/* Trixie: the pane with the menu's categories, beside the list of programs,
+   is 5% of the way from the window's colour to white, so that it stands
+   apart from the list. The menu is opaque (menu-opacity, in the panel's
+   settings): its panes showed the windows behind them. */
+.whiskermenu grid > scrolledwindow { background-color: mix(@window_bg_color, white, 0.05); }

@@ -26,4 +26,10 @@ if ! mountpoint -q /sys/fs/cgroup; then
             mount -t cgroup -o none,name=systemd cgroup /sys/fs/cgroup/systemd
     fi
 fi
+
+# journald 258 and newer take the root of the control groups from process
+# 1's line for the unified hierarchy ("0::PATH" in /proc/1/cgroup), which
+# such a kernel does not write: libtrixie-pidfd.so, which Trixie.apk lists
+# in /etc/ld.so.preload on a kernel before 5.3, shows systemd's programs
+# the "systemd" hierarchy's group as that line (contrib/pidfd).
 exit 0

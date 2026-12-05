@@ -13,6 +13,7 @@ package com.freerdp.freerdpcore.presentation;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Point;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
@@ -23,6 +24,8 @@ import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
+
+import androidx.annotation.NonNull;
 
 import com.freerdp.freerdpcore.services.LibFreeRDP;
 import com.freerdp.freerdpcore.utils.KeyboardMapper;
@@ -83,6 +86,10 @@ public class SessionInputManager
 	private boolean softInputRequested = false;
 	// the IME reported a non-zero inset, i.e. it really is on screen
 	private boolean softInputVisible = false;
+	// Trixie: the IME has gone and the key bar waits to see whether it goes too (imeGoneCheck)
+	private boolean imeGoing = false;
+	// Trixie: the bar's panel has closed for the IME, which is not on screen yet
+	private boolean imeComing = false;
 
 	private final Handler handler;
 
@@ -134,6 +141,28 @@ public class SessionInputManager
 	public boolean isKeyboardShown()
 	{
 		return keyboard.getVisibility() == View.VISIBLE;
+	}
+
+	// Trixie: the IME has gone, and the key bar is about to go with it unless its own panel
+	// took the IME's place: the desktop counts no keyboard meanwhile, so that the windows
+	// fitted above it do not shrink to the key bar for a moment and grow back.
+	public boolean isKeyboardGoing()
+	{
+		return imeGoing && !keyboard.isExpanded();
+	}
+
+	// Trixie: the bar's panel has closed and the IME takes its place, which it has not yet:
+	// the desktop keeps the room it had, as the IME takes the panel's room, so that the
+	// windows fitted above the keyboard do not change size for a moment and back.
+	public boolean isKeyboardComing()
+	{
+		return imeComing;
+	}
+
+	// Trixie: the key bar is on screen with its panel open, in the system keyboard's place
+	public boolean isPanelOpen()
+	{
+		return keyboard.getVisibility() == View.VISIBLE && keyboard.isExpanded();
 	}
 
 	// Shows or hides the key bar together with the system IME.
@@ -194,15 +223,50 @@ public class SessionInputManager
 		if (visible == softInputVisible)
 			return;
 		softInputVisible = visible;
+		scrollView.removeCallbacks(imeGoneCheck);
+		imeGoing = false;
+		if (visible && imeComing)
+		{
+			imeComing = false;
+			relayout();
+		}
+		if (visible && keyboard.getVisibility() != View.VISIBLE && sessionView.hasFocus())
+		{
+			// Trixie: Android showed the IME again by itself, as it does once the device has
+			// turned, after it was gone long enough for the key bar to go: the key bar comes
+			// back with it, so the keyboard counts as open again and the desktop makes room.
+			softInputRequested = true;
+			keyboard.setVisibility(View.VISIBLE);
+			scrollView.requestApplyInsets();
+		}
 		if (!visible)
 		{
-			softInputRequested = false;
 			// The IME went away (its own hide key, back, a rotation): the key bar goes with
-			// it, unless the bar's own panel took the IME's place.
-			hideKeyBarWithoutIme();
+			// it, unless the bar's own panel took the IME's place. Not at once: while the
+			// IME comes up or the window is laid out again, it can be reported gone for a
+			// moment.
+			imeGoing = true;
+			scrollView.postDelayed(imeGoneCheck, IME_GONE_DELAY_MS);
 		}
 		refreshSystemBars();
 	}
+
+	private static final long IME_GONE_DELAY_MS = 400;
+
+	private void relayout()
+	{
+		scrollView.requestLayout();
+	}
+	private final Runnable imeGoneCheck = () -> {
+		imeGoing = false;
+		// the desktop hears the keyboard's room again: the key bar may stay, with its panel
+		relayout();
+		if (softInputVisible)
+			return;
+		softInputRequested = false;
+		hideKeyBarWithoutIme();
+		refreshSystemBars();
+	};
 
 	// Hides the key bar when it is on screen without the IME and without its own panel.
 	private void hideKeyBarWithoutIme()
@@ -218,6 +282,11 @@ public class SessionInputManager
 	// does not stay on screen alone. Long enough for a slow device to bring the IME up.
 	private static final long IME_SHOW_TIMEOUT_MS = 3000;
 	private final Runnable imeShowCheck = () -> {
+		if (imeComing)
+		{
+			imeComing = false;
+			relayout();
+		}
 		if (softInputRequested && !softInputVisible)
 		{
 			softInputRequested = false;
@@ -235,6 +304,9 @@ public class SessionInputManager
 	private void setSoftInputState(boolean state)
 	{
 		softInputRequested = state;
+		scrollView.removeCallbacks(imeGoneCheck);
+		imeGoing = false;
+		imeComing = false;
 		if (!state)
 			softInputVisible = false;
 		InputMethodManager mgr =
@@ -243,16 +315,59 @@ public class SessionInputManager
 		if (state)
 		{
 			sessionView.requestFocus();
-			mgr.showSoftInput(sessionView, InputMethodManager.SHOW_IMPLICIT);
+			if (!imeAtOnce(true))
+				mgr.showSoftInput(sessionView, InputMethodManager.SHOW_IMPLICIT);
 			scrollView.removeCallbacks(imeShowCheck);
 			scrollView.postDelayed(imeShowCheck, IME_SHOW_TIMEOUT_MS);
 		}
-		else
+		else if (!imeAtOnce(false))
 		{
 			mgr.hideSoftInputFromWindow(sessionView.getWindowToken(), 0);
 		}
 		refreshSystemBars();
 		scrollView.requestApplyInsets();
+	}
+
+	// Trixie: the keyboard opens and closes at once, without sliding (Android 11 and newer):
+	// the app takes over the keyboard's animation and ends it straight away. Should Android
+	// refuse it, the keyboard is opened or closed as before. False before Android 11.
+	private boolean imeAtOnce(boolean show)
+	{
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
+			return false;
+		android.view.WindowInsetsController controller = sessionView.getWindowInsetsController();
+		if (controller == null)
+			return false;
+		controller.controlWindowInsetsAnimation(
+		    android.view.WindowInsets.Type.ime(), 0, null, null,
+		    new android.view.WindowInsetsAnimationControlListener() {
+			    @Override
+			    public void onReady(@NonNull android.view.WindowInsetsAnimationController animation,
+			                        int types)
+			    {
+				    animation.finish(show);
+			    }
+
+			    @Override
+			    public void onFinished(@NonNull android.view.WindowInsetsAnimationController animation)
+			    {
+			    }
+
+			    @Override
+			    public void onCancelled(android.view.WindowInsetsAnimationController animation)
+			    {
+				    // not taken over (as when the keyboard is already moving): as before
+				    if (animation != null || softInputRequested != show)
+					    return;
+				    InputMethodManager mgr =
+				        (InputMethodManager)context.getSystemService(Context.INPUT_METHOD_SERVICE);
+				    if (show)
+					    mgr.showSoftInput(sessionView, InputMethodManager.SHOW_IMPLICIT);
+				    else
+					    mgr.hideSoftInputFromWindow(sessionView.getWindowToken(), 0);
+			    }
+		    });
+		return true;
 	}
 
 	// Cancels any pending delayed-move events; called on connection failure / disconnect.
@@ -530,7 +645,7 @@ public class SessionInputManager
 
 	@Override public void onTouchPointerResetScrollZoom()
 	{
-		sessionView.setZoom(1.0f);
+		sessionView.setZoom(sessionView.getBaseZoom());
 		scrollView.scrollTo(0, 0);
 	}
 
@@ -613,7 +728,10 @@ public class SessionInputManager
 	@Override public void onExpandedChanged(boolean expanded)
 	{
 		// the expanded panel replaces the system IME; collapsing brings it back
+		if (context instanceof SessionActivity)
+			((SessionActivity)context).holdKeyboardRoom();
 		setSoftInputState(!expanded);
+		imeComing = !expanded && !softInputVisible;
 	}
 
 	// ****************************************************************************

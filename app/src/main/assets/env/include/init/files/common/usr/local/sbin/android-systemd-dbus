@@ -9,7 +9,8 @@ logged "pam_systemd: Failed to create session". This tells logind each of
 them is done:
 
   - A session's scope: a control group of its own,
-    /user.slice/user-UID.slice/session-N.scope in the cgroup2 tree, as
+    /user.slice/user-UID.slice/session-N.scope in the cgroup2 tree (on a
+    kernel without one, in the older hierarchy named "systemd"), as
     systemd makes it, with the session's first process moved into it; the
     processes it starts follow. logind tells a process's session by that
     group (sd_pid_get_session), so a logout releases its session, and
@@ -46,7 +47,14 @@ MANAGER = "org.freedesktop.systemd1.Manager"
 UNIT = "org.freedesktop.systemd1.Unit"
 PROPS = "org.freedesktop.DBus.Properties"
 NO_SUCH_UNIT = "org.freedesktop.systemd1.NoSuchUnit"
+# The scopes go in the unified cgroup2 tree, or on a kernel without one
+# (before 4.5) in the older hierarchy named "systemd", which
+# trixie-journal-setup mounts there; libtrixie-pidfd.so shows systemd's
+# programs a process's group in it as the cgroup2 line of /proc/PID/cgroup.
 CGROUP = "/sys/fs/cgroup"
+if (not os.path.exists(os.path.join(CGROUP, "cgroup.procs"))
+        and os.path.exists(os.path.join(CGROUP, "systemd", "cgroup.procs"))):
+    CGROUP = "/sys/fs/cgroup/systemd"
 
 IGNORED = {
     "poweroff.target", "reboot.target", "halt.target", "kexec.target",
@@ -56,7 +64,7 @@ IGNORED = {
 # What a caller other than root may ask.
 READING = {"GetUnit", "Get", "GetAll", "Subscribe", "Unsubscribe",
            "GetUnitByPID", "GetUnitByPIDFD", "GetUnitByInvocationID",
-           "GetUnitByControlGroup"}
+           "GetUnitByControlGroup", "GetUnitProcesses"}
 
 units = {}    # name -> "active" | "inactive"
 groups = {}   # scope name -> its folder in the cgroup2 tree
@@ -105,11 +113,19 @@ def slice_folder(name):
 
 
 def pid_of_pidfd(fd):
+    """The process of a pidfd, 0 if it has ended, or None for a file that is
+    not a pidfd the kernel knows (libtrixie-pidfd.so's, on a kernel before
+    5.3)."""
     with open("/proc/self/fdinfo/%d" % fd) as info:
         for line in info:
             if line.startswith("Pid:"):
-                return int(line.split()[1])
-    return 0
+                return max(int(line.split()[1]), 0)
+    return None
+
+
+class NotPidfd(Exception):
+    """A PIDFDs property with a file the kernel does not take as a pidfd:
+    logind asks again with PIDs when told the property is unknown."""
 
 
 def make_scope(msg, name, properties):
@@ -127,9 +143,12 @@ def make_scope(msg, name, properties):
             for index in value:
                 fd = fds.get(index)
                 try:
-                    pids.append(pid_of_pidfd(fd))
+                    pid = pid_of_pidfd(fd)
                 finally:
                     os.close(fd)
+                if pid is None:
+                    raise NotPidfd()
+                pids.append(pid)
     folder = os.path.join(CGROUP, slice_folder(slice_name), name)
     try:
         os.makedirs(folder, exist_ok=True)
@@ -249,6 +268,37 @@ def unit_props(name):
     return props
 
 
+def type_props(name, iface):
+    # loginctl asks a scope's group on its Scope interface.
+    if name in groups and iface in ("org.freedesktop.systemd1.Scope",
+                                    "org.freedesktop.systemd1.Service",
+                                    "org.freedesktop.systemd1.Slice"):
+        return {"ControlGroup": GLib.Variant("s", groups[name][len(CGROUP):])}
+    return {}
+
+
+def unit_processes(name):
+    """GetUnitProcesses: (group, PID, command line) of each process in the
+    unit's group, which loginctl session-status lists."""
+    folder = groups.get(name)
+    out = []
+    if not folder:
+        return out
+    try:
+        with open(os.path.join(folder, "cgroup.procs")) as procs:
+            pids = [int(line) for line in procs if line.strip()]
+    except OSError:
+        return out
+    for pid in pids:
+        try:
+            with open("/proc/%d/cmdline" % pid, "rb") as cmd:
+                text = cmd.read().rstrip(b"\0").replace(b"\0", b" ").decode(errors="replace")
+        except OSError:
+            continue
+        out.append((folder[len(CGROUP):], pid, text))
+    return out
+
+
 def manager_props():
     return {
         "Version": GLib.Variant("s", "android-systemd-dbus"),
@@ -266,7 +316,12 @@ def handle_manager(conn, msg, member, args):
         if name.startswith("user-runtime-dir@"):
             runtime_dir(name)
         if member == "StartTransientUnit" and name.endswith(".scope"):
-            make_scope(msg, name, args[2])
+            try:
+                make_scope(msg, name, args[2])
+            except NotPidfd:
+                error(conn, msg, "org.freedesktop.DBus.Error.UnknownProperty",
+                      "PIDFDs: not a pidfd of this kernel")
+                return True
         job(conn, msg, name, "active")
     elif member == "StopUnit":
         job(conn, msg, args[0], "inactive" if args[0] in units else None)
@@ -279,6 +334,11 @@ def handle_manager(conn, msg, member, args):
     elif member == "AbandonScope":
         set_state(conn, args[0], "inactive")
         reply(conn, msg)
+    elif member == "GetUnitProcesses":
+        if args[0] in units:
+            reply(conn, msg, GLib.Variant("(a(sus))", (unit_processes(args[0]),)))
+        else:
+            error(conn, msg, NO_SUCH_UNIT, "Unit %s not loaded." % args[0])
     elif member in ("GetUnit", "LoadUnit"):
         if member == "LoadUnit" and args[0] not in units:
             units[args[0]] = "inactive"
@@ -341,8 +401,8 @@ def handle(conn, msg):
             if name not in units:
                 error(conn, msg, NO_SUCH_UNIT, "Unit %s not loaded." % name)
             elif iface == PROPS:
-                handle_properties(conn, msg, member, args,
-                                  unit_props(name) if args[0] == UNIT else {})
+                handle_properties(conn, msg, member, args, unit_props(name)
+                                  if args[0] == UNIT else type_props(name, args[0]))
             elif member == "Abandon":
                 set_state(conn, name, "inactive")
                 reply(conn, msg)

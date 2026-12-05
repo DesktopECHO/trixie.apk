@@ -6,10 +6,13 @@ import java.io.IOException;
 import java.io.InputStreamReader;
 
 /**
- * The app's one root shell for short jobs: the look at the container, the
- * install check, the storage grant. Root managers show a message each time
- * su is started, so it is started once and kept while the app runs.
- * One job at a time.
+ * The app's one root shell. Root managers show a message each time su is
+ * started, so it is started once and kept while the app runs, and all that
+ * the app does as root goes through it: the short jobs (the look at the
+ * container, the install check, the storage grant), which it runs one at
+ * a time and waits for; the container's commands (start, stop, install),
+ * which it starts and leaves running (EnvUtils.exec reads what they say
+ * from a pipe of their own); and the desktop's guard of Android's bars.
  */
 public final class RootShell {
 
@@ -38,6 +41,20 @@ public final class RootShell {
      * @return its output (stdout and stderr), or null without root
      */
     public static synchronized String run(String script, long timeoutMs) {
+        return job("(\n" + script + "\n) </dev/null 2>&1", timeoutMs);
+    }
+
+    /**
+     * Run lines in the shell itself, not in a subshell: what they set stays
+     * for the next lines given so, and what they start with "&" goes on.
+     *
+     * @return their output, or null without root
+     */
+    public static synchronized String runHere(String lines, long timeoutMs) {
+        return job(lines, timeoutMs);
+    }
+
+    private static String job(String script, long timeoutMs) {
         if (refusedAt != 0 && android.os.SystemClock.elapsedRealtime() - refusedAt < REFUSED_MS)
             return null;
         // A shell that ended since the last job is opened again, once.
@@ -92,7 +109,7 @@ public final class RootShell {
         guard.setDaemon(true);
         guard.start();
         try {
-            in.writeBytes("(\n" + script + "\n) </dev/null 2>&1; echo " + END + "\n");
+            in.writeBytes(script + "\necho " + END + "\n");
             in.flush();
             StringBuilder result = new StringBuilder();
             String line;

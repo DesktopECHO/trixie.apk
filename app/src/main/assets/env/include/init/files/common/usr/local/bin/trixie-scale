@@ -95,6 +95,11 @@ XFCONF = os.path.join(HOME, ".config", "xfce4", "xfconf", "xfce-perchannel-xml")
 # name of each user's scaled copy.
 THEME = "Trixie.apk"
 SCALED_THEME = "Trixie.apk-scaled"
+# xfwm4's own theme, which is no choice of the user's: Appearance sets it,
+# whatever the theme was, when "Set matching Xfwm4 theme" is turned off.
+# Its title bars are a third of the panel's height on a phone, so it is
+# taken for the image's.
+XFWM4_THEME = "Default"
 THEME_SOURCE = "/usr/share/themes/%s/xfwm4" % THEME
 THEME_DIR = os.path.join(HOME, ".local", "share", "themes", SCALED_THEME, "xfwm4")
 # The title bars are as high as the panel: the theme's copy is scaled from
@@ -518,8 +523,9 @@ def choose_theme(factor, gtk_scale):
         factor = target / height
     xfwm4 = CHANNEL("xfwm4")
     theme = xfwm4.get("/general/theme")
-    # Only the image's own theme: a theme the user chose stays.
-    if theme not in (THEME, SCALED_THEME):
+    # Only the image's own theme, or xfwm4's that Appearance sets by itself:
+    # a theme the user chose stays.
+    if theme not in (THEME, SCALED_THEME, XFWM4_THEME):
         return
     if (target == height) if height else abs(factor - 1) < 0.05:
         xfwm4.set("/general/theme", THEME)
@@ -538,7 +544,8 @@ def title_buttons(gtk, height):
     """Style rules for GTK 3 (GTK 4 when GTK is 4) that draw a header bar's
     title buttons as the window theme's: square, HEIGHT pixels, with no gaps
     or rounding, a faint fill under the pointer and a red one for close, and
-    the theme's glyphs. The bar is flat, as the window theme's title bars."""
+    the theme's glyphs. The bar is flat and the window's corners are square,
+    as the window theme's title bars."""
     glyph = round(height * 10 / 32)
     if gtk == 3:
         buttons = ["headerbar button.titlebutton", ".titlebar button.titlebutton"]
@@ -588,10 +595,16 @@ def title_buttons(gtk, height):
     out.append("%s { color: white; background-color: #c42b1c; }\n" % sel(close, ":hover"))
     out.append("%s { color: alpha(white, 0.7); background-color: alpha(#c42b1c, 0.9); }\n"
                % sel(close, ":active"))
-    # the window's rounded corner, which the close button fills
-    out.append("%s { border-top-right-radius: %s; }\n" % (
-        sel(["window.csd:not(.maximized):not(.tiled):not(.fullscreen) " + c for c in close]),
-        "15px" if gtk == 3 else "12px"))
+    # A window with a header bar has square corners, as the window theme's
+    # title bars have: the theme rounds the top two of one that is not
+    # maximized (all four of a message's, with its buttons).
+    if gtk == 3:
+        out.append("window.csd, window.csd > decoration, window.csd headerbar,"
+                   " window.csd .titlebar, messagedialog .dialog-action-area button"
+                   " { border-radius: 0; }\n")
+    else:
+        out.append("window.csd, window.csd headerbar, window.csd .titlebar,"
+                   " window.csd windowhandle { border-radius: 0; }\n")
     # A maximized window shows no title, as the window theme's title bars.
     out.append("window.maximized headerbar .title,"
                " window.maximized headerbar .subtitle { color: transparent; }\n")

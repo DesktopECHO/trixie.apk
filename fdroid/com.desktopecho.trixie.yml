@@ -10,11 +10,12 @@ AutoName: Trixie
 
 RepoType: git
 Repo: https://github.com/DesktopECHO/trixie.apk.git
+Binaries: https://github.com/DesktopECHO/trixie.apk/releases/download/%v/trixie.apk
 
 Builds:
-  - versionName: 1.2.0
-    versionCode: 120
-    commit: 1.2.0
+  - versionName: 1.2.1
+    versionCode: 121
+    commit: 1.2.1
     subdir: app
     sudo:
       - apt-get update
@@ -35,7 +36,9 @@ Builds:
       - ../contrib/build-all.sh $$NDK$$ $$FreeRDP$$ ../build-contrib
     ndk: r28c
 
+AllowedAPKSigningKeys: 9a76c340fcd4eea56c6a47c274cb1de7cb5ea63be865c2859678bcca4fbc4121
+
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: 1.2.0
-CurrentVersionCode: 120
+CurrentVersion: 1.2.1
+CurrentVersionCode: 121

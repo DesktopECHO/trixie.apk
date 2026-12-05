@@ -1,0 +1,108 @@
+#!/bin/sh
+# Fits a window whose smallest size is larger than the screen, which the
+# window manager will not maximize. The side that fits fills the desktop;
+# the other is as small as the window allows, centred, so it overflows
+# equally on both sides. A window fitted like this that fits again after the
+# screen changes (the device turns) is maximized again. So is a new window
+# that fits but whose program took it out of being maximized as it opened.
+#
+# Run by trixie-screen-fit for each new window, and with --all when the
+# screen changes.
+#
+#   trixie-fit-window WINDOW-ID
+#   trixie-fit-window --all
+
+fit() {
+	win="$1"
+	case "$(xprop -id "${win}" _NET_WM_WINDOW_TYPE 2>/dev/null)" in
+	*_NET_WM_WINDOW_TYPE_NORMAL*) ;;
+	*) return 1 ;;
+	esac
+	# Chromium is fitted by chromium-fs; trixie-text-focus owns a window
+	# while it keeps it above the keyboard.
+	case "$(xprop -id "${win}" WM_CLASS 2>/dev/null)" in
+	*[Cc]hromium*) return 1 ;;
+	esac
+	xprop -id "${win}" _TRIXIE_KEYBOARD_FITTED 2>/dev/null | grep -q "= 1" && return 0
+
+	# smallest size the program allows
+	set -- $(xprop -id "${win}" WM_NORMAL_HINTS 2>/dev/null |
+		sed -n 's/^.*minimum size: \([0-9]*\) by \([0-9]*\).*/\1 \2/p')
+	min_w=${1:-0} min_h=${2:-0}
+	# less the shadow a program draws around its own window (GTK's with a
+	# header bar), which it leaves out once maximized: left, right, top, bottom
+	set -- $(xprop -id "${win}" _GTK_FRAME_EXTENTS 2>/dev/null | sed -n 's/^.*= //p' | sed 's/,/ /g')
+	sl=${1:-0} sr=${2:-0} st=${3:-0} sb=${4:-0}
+	min_w=$(( min_w - sl - sr ))
+	min_h=$(( min_h - st - sb ))
+	# desktop less the panels: x, y, width, height
+	set -- $(xprop -root _NET_WORKAREA 2>/dev/null | sed -n 's/^.*= //p' | sed 's/,/ /g')
+	[ $# -ge 4 ] || return 0
+	x=$1 y=$2 work_w=$3 work_h=$4
+	# frame: left, right, top, bottom
+	set -- $(xprop -id "${win}" _NET_FRAME_EXTENTS 2>/dev/null | sed -n 's/^.*= //p' | sed 's/,/ /g')
+	fl=${1:-0} fr=${2:-0} ft=${3:-0} fb=${4:-0}
+	room_w=$(( work_w - fl - fr ))
+	room_h=$(( work_h - ft - fb ))
+
+	if [ "${min_w}" -le "${room_w}" ] && [ "${min_h}" -le "${room_h}" ]
+	then
+		# fits: one fitted before goes back to maximized
+		if xprop -id "${win}" _TRIXIE_OVERSIZED 2>/dev/null | grep -q "= 1"
+		then
+			xprop -id "${win}" -remove _TRIXIE_OVERSIZED
+			wmctrl -i -r "${win}" -b add,maximized_vert,maximized_horz
+		elif [ -n "${opening}" ] && ! xprop -id "${win}" _NET_WM_STATE 2>/dev/null |
+			grep -q _NET_WM_STATE_MAXIMIZED_VERT
+		then
+			# Maximized as it opened (maximize_all.lua), then taken out of it by
+			# the program itself, setting the size it saved last, as Volume
+			# Control does: maximized again. Settings is not maximized.
+			case "$(xprop -id "${win}" WM_CLASS 2>/dev/null)" in
+			*[Xx]fce4-settings-manager*) ;;
+			*) wmctrl -i -r "${win}" -b add,maximized_vert,maximized_horz ;;
+			esac
+		fi
+		return 0
+	fi
+
+	xprop -id "${win}" -f _TRIXIE_OVERSIZED 32c -set _TRIXIE_OVERSIZED 1
+	# what is seen of it: the desktop, or as small as it goes, centred;
+	# its shadow goes around that
+	w=${room_w} h=${room_h}
+	if [ "${min_w}" -gt "${room_w}" ]; then
+		w=${min_w}
+		x=$(( x + (work_w - w - fl - fr) / 2 ))
+	fi
+	if [ "${min_h}" -gt "${room_h}" ]; then
+		h=${min_h}
+		y=$(( y + (work_h - h - ft - fb) / 2 ))
+	fi
+	x=$(( x - sl )) y=$(( y - st ))
+	w=$(( w + sl + sr )) h=$(( h + st + sb ))
+	# wmctrl reads -1 as "leave as it is"
+	[ "${x}" -eq -1 ] && x=-2
+	[ "${y}" -eq -1 ] && y=-2
+	wmctrl -i -r "${win}" -b remove,maximized_vert,maximized_horz
+	wmctrl -i -r "${win}" -e "0,${x},${y},${w},${h}"
+	return 0
+}
+
+if [ "$1" = --all ]
+then
+	wmctrl -l 2>/dev/null | while read -r win rest
+	do
+		"$0" "${win}" &
+	done
+	exit 0
+fi
+
+[ -n "$1" ] || exit 1
+# Programs size their window again just after it is shown.
+opening=1
+for wait in 0 0.4 0.8 1.5
+do
+	sleep "${wait}"
+	fit "$1" || exit 0
+done
+exit 0

@@ -4,7 +4,12 @@
 #
 # - phone: the session is on the phone's own screen, through Trixie.apk's
 #   client: the density, short side and font size Android has, as
-#   /etc/trixie/boot writes them to /run/trixie.
+#   /etc/trixie/boot writes them to /run/trixie. The app can show a desktop
+#   of fewer pixels than the screen has, enlarged to it (Settings, Display
+#   scale: a percentage, which the app writes to /etc/trixie/display-scale
+#   as it opens the desktop). A pixel of the desktop is then that much
+#   larger on the screen, so the density and the width count for that much
+#   less: at 50, a 560 dpi screen 1440 pixels wide is a 280 dpi one of 720.
 # - remote: the session is on another computer's screen, through an RDP
 #   client there. Its density and display scaling do not reach the session
 #   (xrdp passes neither), so it is scaled as a desktop at 96 dpi: 224 dpi
@@ -30,6 +35,22 @@ short=$1
 [ "$2" -lt "${short}" ] && short=$2
 
 phone_width=$(cat /run/trixie/width 2>/dev/null)
+scale=$(cat /etc/trixie/display-scale 2>/dev/null)
+case "${scale}" in
+''|*[!0-9]*) scale=100 ;;
+esac
+{ [ "${scale}" -ge 25 ] && [ "${scale}" -le 100 ]; } || scale=100
+# the short side of the phone's own desktop, give or take the rounding
+scaled_width=
+case "${phone_width}" in
+''|*[!0-9]*) ;;
+*) scaled_width=$(( (phone_width * scale + 50) / 100 )) ;;
+esac
+own_size=0
+if [ -n "${scaled_width}" ] && [ "${short}" -ge $((scaled_width - 2)) ] &&
+   [ "${short}" -le $((scaled_width + 2)) ]; then
+	own_size=1
+fi
 here=0
 away=0
 for peer in $(ss -tnH state established '( sport = :3389 )' 2>/dev/null | awk '{ print $4 }'); do
@@ -39,7 +60,7 @@ for peer in $(ss -tnH state established '( sport = :3389 )' 2>/dev/null | awk '{
 	esac
 done
 kind=phone
-if [ "${away}" = 1 ] && { [ "${here}" = 0 ] || [ "${short}" != "${phone_width}" ]; }; then
+if [ "${away}" = 1 ] && { [ "${here}" = 0 ] || [ "${own_size}" = 0 ]; }; then
 	kind=remote
 fi
 
@@ -47,7 +68,11 @@ if [ "${kind}" = phone ]; then
 	density=$(cat /run/trixie/density 2>/dev/null)
 	[ -n "${density}" ] || exit 0
 	font=$(cat /run/trixie/font-scale 2>/dev/null)
-	echo "phone ${density} ${phone_width:-${short}} ${font:-1.0}"
+	case "${density}" in
+	*[!0-9]*) ;;
+	*) density=$(( (density * scale + 50) / 100 )) ;;
+	esac
+	echo "phone ${density} ${scaled_width:-${short}} ${font:-1.0}"
 else
 	echo "remote ${REMOTE_DPI} ${short} 1.0"
 fi

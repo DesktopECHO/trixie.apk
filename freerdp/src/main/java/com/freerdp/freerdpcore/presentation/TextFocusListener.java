@@ -18,6 +18,13 @@
    above the keyboard; on Android 11 and newer, 0 is sent as the keyboard
    starts to slide away. The last one is sent again whenever the script
    connects.
+
+   "panelshown" says that the desktop's panel is on the screen: sent once
+   for each connection, as soon as it is.
+
+   This also sends "size W H", the desktop's size the client asked xrdp
+   for, at each connection: the script opens the session's first menu once
+   the desktop has that size.
 */
 
 package com.freerdp.freerdpcore.presentation;
@@ -50,6 +57,14 @@ final class TextFocusListener
 		void onTextField(Rect field, boolean pan);
 		// the desktop keeps the window in front above the keyboard, or no longer does
 		void onWindowFitted(boolean fitted);
+		// the desktop's menu (Whisker) opened, and the first of its category buttons is
+		// there on the desktop, with an icon of that many pixels in its middle; or,
+		// with null, it closed
+		void onMenu(Rect button, int icon);
+		// the desktop's panel is that many of its pixels high
+		void onPanel(int height);
+		// the desktop's panel is on the screen
+		void onPanelShown();
 	}
 
 	private static final String TAG = "TextFocusListener";
@@ -64,6 +79,10 @@ final class TextFocusListener
 	private final ExecutorService writer = Executors.newSingleThreadExecutor();
 	// the last line for the script, sent again on each connection
 	private volatile String toScript;
+	// where the toolbar's button is, sent on each connection too
+	private volatile String buttonLine;
+	// the desktop's size the client asked for, sent on each connection too
+	private volatile String sizeLine;
 
 	TextFocusListener(Callback callback)
 	{
@@ -91,6 +110,33 @@ final class TextFocusListener
 	void send(String line)
 	{
 		toScript = line;
+		Socket c = client;
+		if (c != null)
+			writer.execute(() -> write(c, line));
+	}
+
+	// Tells the script where the toolbar's button is, as send() does the keyboard's room.
+	void sendButton(String line)
+	{
+		buttonLine = line;
+		Socket c = client;
+		if (c != null)
+			writer.execute(() -> write(c, line));
+	}
+
+	// Tells the script the desktop's size the client asked for, as sendButton() does.
+	void sendSize(int width, int height)
+	{
+		String line = "size " + width + " " + height;
+		sizeLine = line;
+		Socket c = client;
+		if (c != null)
+			writer.execute(() -> write(c, line));
+	}
+
+	// Sends the script a line that is about this moment only: not kept for later.
+	void sendOnce(String line)
+	{
 		Socket c = client;
 		if (c != null)
 			writer.execute(() -> write(c, line));
@@ -128,6 +174,12 @@ final class TextFocusListener
 					String line0 = toScript;
 					if (line0 != null)
 						writer.execute(() -> write(c, line0));
+					String line1 = buttonLine;
+					if (line1 != null)
+						writer.execute(() -> write(c, line1));
+					String line2 = sizeLine;
+					if (line2 != null)
+						writer.execute(() -> write(c, line2));
 					String line;
 					while (thread == self && (line = in.readLine()) != null)
 						handle(line.trim());
@@ -137,6 +189,8 @@ final class TextFocusListener
 					// the session script went away, or stop() closed the socket
 				}
 				client = null;
+				// nothing says when the menu closes now
+				ui.post(() -> callback.onMenu(null, 0));
 			}
 		}
 		catch (IOException e)
@@ -151,6 +205,47 @@ final class TextFocusListener
 		if (line.equals("hide"))
 		{
 			ui.post(callback::onTextFocusLost);
+			return;
+		}
+		if (line.startsWith("panel "))
+		{
+			try
+			{
+				final int height = Integer.parseInt(line.substring(6).trim());
+				ui.post(() -> callback.onPanel(height));
+			}
+			catch (NumberFormatException e)
+			{
+				// not a height
+			}
+			return;
+		}
+		if (line.equals("panelshown"))
+		{
+			ui.post(callback::onPanelShown);
+			return;
+		}
+		if (line.equals("nomenu"))
+		{
+			ui.post(() -> callback.onMenu(null, 0));
+			return;
+		}
+		if (line.startsWith("menu "))
+		{
+			final String[] word = line.split("\\s+");
+			final Rect button = rect(java.util.Arrays.copyOf(word, Math.min(word.length, 5)));
+			int size = 0;
+			try
+			{
+				size = word.length > 5 ? Integer.parseInt(word[5]) : 0;
+			}
+			catch (NumberFormatException e)
+			{
+				// no icon
+			}
+			final int icon = size;
+			if (button != null)
+				ui.post(() -> callback.onMenu(button, icon));
 			return;
 		}
 		if (line.equals("fitted") || line.equals("unfitted"))

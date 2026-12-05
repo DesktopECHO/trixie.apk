@@ -125,6 +125,107 @@ public class Logger {
     }
 
     /**
+     * Append what a command started by the root shell says to the protocol,
+     * up to its end mark: a line of its own, the mark and the command's exit
+     * status. What comes after (the container's services keep the pipe) is
+     * appended too, by a thread of its own.
+     *
+     * @param c      context
+     * @param stream the command's pipe
+     * @param mark   the end mark
+     * @return the exit status, or -1 when the pipe ended without the mark
+     */
+    static int logJob(final Context c, final InputStream stream, String mark) {
+        final String start = "\n" + mark + " ";
+        FileWriter writer = null;
+        boolean handedOver = false;
+        try {
+            final BufferedReader reader = new BufferedReader(new InputStreamReader(stream));
+            if (PrefStore.isLogger(c)) {
+                writer = new FileWriter(PrefStore.getLogFile(c));
+            }
+            // a line break before the first line, for a mark that is the first
+            StringBuilder pending = new StringBuilder("\n");
+            boolean first = true;
+            int n;
+            char[] buffer = new char[1024];
+            while ((n = reader.read(buffer)) != -1) {
+                pending.append(buffer, 0, n);
+                int at = pending.indexOf(start);
+                int end = at < 0 ? -1 : pending.indexOf("\n", at + start.length());
+                int keep;
+                if (at >= 0) {
+                    keep = pending.length() - at;
+                } else {
+                    // the end of what has come may be the mark's beginning
+                    keep = 0;
+                    for (int k = Math.min(pending.length(), start.length() - 1); k > 0; k--) {
+                        if (start.startsWith(pending.substring(pending.length() - k))) {
+                            keep = k;
+                            break;
+                        }
+                    }
+                }
+                String msg = pending.substring(first ? 1 : 0, pending.length() - keep);
+                if (first && pending.length() - keep >= 1) first = false;
+                else if (first) msg = "";
+                if (!msg.isEmpty()) {
+                    appendMessage(c, msg);
+                    if (writer != null) writer.write(msg);
+                }
+                if (first) {
+                    // only the line break put in front is held back so far
+                    if (end < 0) continue;
+                } else {
+                    pending.delete(0, pending.length() - keep);
+                }
+                if (end < 0) continue;
+                int status;
+                try {
+                    status = Integer.parseInt(pending.substring(
+                            pending.indexOf(start) + start.length(), pending.indexOf("\n",
+                                    pending.indexOf(start) + start.length())).trim());
+                } catch (NumberFormatException e) {
+                    status = 1;
+                }
+                if (writer != null) writer.flush();
+                final FileWriter rest = writer;
+                Thread after = new Thread() {
+                    @Override
+                    public void run() {
+                        try {
+                            int m;
+                            char[] more = new char[1024];
+                            while ((m = reader.read(more)) != -1) {
+                                String text = String.valueOf(more, 0, m);
+                                appendMessage(c, text);
+                                if (rest != null) rest.write(text);
+                            }
+                        } catch (IOException e) {
+                            // the pipe is gone
+                        } finally {
+                            close(rest);
+                            close(stream);
+                        }
+                    }
+                };
+                after.setDaemon(true);
+                after.start();
+                handedOver = true;
+                return status;
+            }
+            return -1;
+        } catch (IOException e) {
+            return -1;
+        } finally {
+            if (!handedOver) {
+                close(writer);
+                close(stream);
+            }
+        }
+    }
+
+    /**
      * Append stream messages to protocol
      *
      * @param c      context

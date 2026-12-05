@@ -185,11 +185,13 @@ sed -i -e 's/\(name="inactive_opacity" type="int" value="\)[0-9]*"/\1100"/' \
        -e 's/\(name="move_opacity" type="int" value="\)[0-9]*"/\1100"/' \
        -e 's/\(name="resize_opacity" type="int" value="\)[0-9]*"/\1100"/' \
        /etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml
-# Session entries nothing needs: a compositor that is not installed (xfwm4
-# composites), and the two that started the AirPlay receiver with the desktop
-# session and stopped it as the session ended. shairport-sync is a service
-# now (below), with or without a desktop session.
-rm -f /etc/xdg/autostart/fastcompmgr.desktop /etc/xdg/autostart/shairport.desktop \
+# A second compositor and its session entry: xfwm4 composites, and on a
+# tablet fastcompmgr drew video slower than xfwm4 does. Then the two entries
+# that started the AirPlay receiver with the desktop session and stopped it
+# as the session ended: shairport-sync is a service now (below), with or
+# without a desktop session.
+rm -f /usr/local/bin/fastcompmgr /etc/xdg/autostart/fastcompmgr.desktop
+rm -f /etc/xdg/autostart/shairport.desktop \
       "/etc/skel/.config/autostart/Shairport Exit.desktop" /usr/local/bin/shs
 rm -f /usr/local/bin/xfce4-about /etc/skel/.config/devilspie2/xfce4_about.lua
 # What differed between the arm64 and the armhf image, set to one state.
@@ -295,7 +297,11 @@ for cfg in /etc/skel/.config /root/.config; do
     sed -i -e 's/value="Segoe UI Bold \([0-9]*\)"/value="Selawik Bold \1"/' "${xml}/xfwm4.xml"
     sed -i -e 's/^fixed="Consolas,/fixed="Cascadia Mono,/' \
            -e 's/^general="Segoe UI,/general="Selawik,/' "${cfg}/qt6ct/qt6ct.conf"
-    sed -i -e 's/^fontFamily=Consolas$/fontFamily=Cascadia Mono/' "${cfg}/qterminal.org/qterminal.ini"
+    # and no frame in the accent colour around the terminal that has the
+    # focus: one terminal fills the window
+    sed -i -e 's/^fontFamily=Consolas$/fontFamily=Cascadia Mono/' \
+           -e 's/^highlightCurrentTerminal=.*/highlightCurrentTerminal=false/' \
+        "${cfg}/qterminal.org/qterminal.ini"
 done
 # A new user's text is at 12, not 11: GTK's and Qt's general font. The GNOME
 # programs (the text editor for one) keep their fonts in a database of their
@@ -545,7 +551,7 @@ if [ ! -x /usr/bin/systemd-sysusers ]; then
 fi
 # The window theme is the Trixie.apk theme's too, in
 # /usr/share/themes/Trixie.apk/xfwm4: flat title bars in the GTK theme's
-# header bar grey, with square buttons and thin glyphs. trixie-scale makes
+# header bar grey, with square corners, square buttons and thin glyphs. trixie-scale makes
 # each user a copy at the panel's height (Trixie.apk-scaled), and again when
 # these files are newer than the copy. The images had it as
 # /usr/local/share/themes/Default/xfwm4, under the name of xfwm4's own

@@ -7,6 +7,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 class PropertiesStore extends ParamUtils {
 
@@ -15,8 +17,30 @@ class PropertiesStore extends ParamUtils {
             "target_type", "target_path", "disk_size", "fs_type", "user_name", "user_password",
             "privileged_users", "locale", "dns", "net_trigger", "power_trigger", "pulse_host", "pulse_port", "mounts", "include"};
 
+    // An image of one of our releases (older versions saved these)
+    private static final Pattern RELEASE_IMAGE = Pattern.compile(
+            "^https://github\\.com/DesktopECHO/trixie\\.apk/releases/(latest/download|download/[^/]+)/(trixie|trixie32)\\.tar\\.xz$");
+
     PropertiesStore() {
         super(name, params);
+    }
+
+    /**
+     * Swaps an older release's image for this release's; other paths are kept.
+     */
+    static String currentSourcePath(Context c, String value) {
+        if (value == null) return null;
+        Matcher m = RELEASE_IMAGE.matcher(value.trim());
+        if (!m.matches()) return value;
+        return releaseImage(c, m.group(2).equals("trixie32"));
+    }
+
+    /**
+     * This release's image: trixie.tar.xz, or trixie32.tar.xz for 32-bit ARM.
+     */
+    static String releaseImage(Context c, boolean arm32) {
+        return c.getString(R.string.release_download) + BuildConfig.VERSION_NAME
+                + (arm32 ? "/trixie32.tar.xz" : "/trixie.tar.xz");
     }
 
     @Override
@@ -24,6 +48,9 @@ class PropertiesStore extends ParamUtils {
         switch (key) {
             case "user_password":
                 if (value.isEmpty()) value = PrefStore.generatePassword();
+                break;
+            case "source_path":
+                value = currentSourcePath(c, value);
                 break;
             case "mounts":
                 if (!get(c, "is_mounts").equals("true")) value = "";
@@ -47,6 +74,9 @@ class PropertiesStore extends ParamUtils {
     public String fixInputParam(Context c, String key, String value) {
         if (value != null) {
             switch (key) {
+                case "source_path":
+                    value = currentSourcePath(c, value);
+                    break;
                 case "mounts":
                     if (!value.isEmpty()) set(c, "is_mounts", "true");
                     break;

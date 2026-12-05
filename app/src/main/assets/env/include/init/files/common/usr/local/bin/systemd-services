@@ -8,7 +8,7 @@
 # comes after the enabled services its unit names in Requires= or After=,
 # and before those it names in Before=, so each one is started here by name
 # and not as a side effect of one that needs it.
-# TRIXIE_FIRST names services to start right after the system bus (above).
+# TRIXIE_FIRST names services to start first, before all the others.
 # They stop in the reverse order.
 
 MODE="$1"
@@ -152,30 +152,20 @@ case " ${SERVICES} " in
     ;;
 esac
 
-# TRIXIE_FIRST, from trixie-init when a start opens the desktop: these
-# services, and the enabled services they come after, start right after the
-# system bus and before the rest, so the desktop session starts alongside
-# the others. Those up to the system bus keep their place, the rest their
-# order. A name that is not enabled is left out.
+# TRIXIE_FIRST, from trixie-init: these services, and the enabled services
+# they come after, start first, in that order, and the rest keep theirs.
+# A name that is not enabled is left out.
 if [ "${MODE}" != "stop" ] && [ -n "${TRIXIE_FIRST}" ]; then
-    case " ${SERVICES} " in
-    *" dbus.service "*)
-        all="${SERVICES}"
-        SERVICES=""
-        VISITING=""
-        for svc in ${all}; do
-            place "${svc}"
-            [ "${svc}" = "dbus.service" ] && break
-        done
-        for svc in ${TRIXIE_FIRST}; do
-            case " $(echo ${ENABLED}) " in *" ${svc} "*) place "${svc}" ;; esac
-        done
-        for svc in ${all}; do
-            place "${svc}"
-        done
-        SERVICES="$(echo ${SERVICES})"
-        ;;
-    esac
+    all="${SERVICES}"
+    SERVICES=""
+    VISITING=""
+    for svc in ${TRIXIE_FIRST}; do
+        case " $(echo ${ENABLED}) " in *" ${svc} "*) place "${svc}" ;; esac
+    done
+    for svc in ${all}; do
+        place "${svc}"
+    done
+    SERVICES="$(echo ${SERVICES})"
 fi
 
 if [ "${MODE}" = "stop" ]; then

@@ -25,6 +25,14 @@
 # Forky's systemd needs, from a kernel older than 5.8, the mount IDs that
 # Trixie.apk's libtrixie-statx.so gives (contrib/statx), which Trixie.apk
 # puts in the container at every start on such a kernel.
+#
+# On a kernel without cgroup v2 (before 4.5), forky's libsystemd-shared
+# refuses to be installed while /run/systemd/system is there, as systemd 258
+# and newer need cgroup v2 as process 1. initd is process 1 here, so the
+# script unpacks that package by itself first, with the folder set aside
+# only while dpkg unpacks it. forky's journald and logind run there, and
+# on any kernel before 5.3, with Trixie.apk's libtrixie-pidfd.so
+# (contrib/pidfd).
 
 set -e
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -137,5 +145,39 @@ if [ "${changed}" = 0 ]; then
 fi
 
 apt-get update
+
+# Forky's libsystemd-shared refuses an upgrade from systemd 257 or older on a
+# kernel without the unified cgroup v2 hierarchy (before 4.5) when
+# /run/systemd/system is there, as systemd itself would need it. Here initd
+# is process 1, not systemd, and the folder only marks it. So on such a
+# kernel that one package is unpacked first, with the folder set aside for
+# as long as dpkg unpacks it; the upgrade below sets it up with the rest.
+MARK=/run/systemd/system
+ASIDE=/run/systemd/system.apt-forky
+put_mark_back() {
+    if [ -d "${ASIDE}" ] && [ ! -e "${MARK}" ]; then
+        mv "${ASIDE}" "${MARK}"
+    fi
+}
+put_mark_back
+if ! grep -qw cgroup2 /proc/filesystems; then
+    old=$(dpkg-query -W -f='${Version}' libsystemd-shared 2>/dev/null) || old=
+    new=$(apt-cache policy libsystemd-shared | sed -n 's/^ *Candidate: //p')
+    if [ -n "${old}" ] && [ -n "${new}" ] && [ "${new}" != "(none)" ] &&
+        dpkg --compare-versions "${old}" lt 258~rc1-1~ &&
+        dpkg --compare-versions "${new}" ge 258~rc1-1~; then
+        echo "Unpacking libsystemd-shared ${new} first (this kernel has no cgroup v2)."
+        debs=$(mktemp -d)
+        (cd "${debs}" && apt-get -o APT::Sandbox::User=root download libsystemd-shared)
+        trap 'put_mark_back' EXIT
+        trap 'put_mark_back; exit 130' INT TERM
+        [ ! -d "${MARK}" ] || mv "${MARK}" "${ASIDE}"
+        dpkg --unpack "${debs}"/libsystemd-shared_*.deb
+        put_mark_back
+        trap - EXIT INT TERM
+        rm -rf "${debs}"
+    fi
+fi
+
 apt-get -fy ${KEEP} dist-upgrade --no-install-recommends
 systemd-sysusers

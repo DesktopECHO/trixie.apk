@@ -81,6 +81,11 @@ public class ExtendedKeyboardView extends LinearLayout
 	private int insetLeft = 0;
 	private int insetRight = 0;
 	private int insetBottom = 0;
+	// Trixie: where the key bar's foot was on screen while the system keyboard was up under
+	// it, in each orientation, and how much the panel's rows have been grown (or shrunk) by,
+	// so that the expanded panel takes the keyboard's place and the bar does not move
+	private final int[] barFootWithIme = { -1, -1 };
+	private int rowsExtra = 0;
 
 	public ExtendedKeyboardView(Context context)
 	{
@@ -364,6 +369,76 @@ public class ExtendedKeyboardView extends LinearLayout
 			pages[i].setVisibility(i == index ? VISIBLE : GONE);
 	}
 
+	private int orientation()
+	{
+		return getResources().getConfiguration().orientation ==
+		        android.content.res.Configuration.ORIENTATION_LANDSCAPE ? 1 : 0;
+	}
+
+	// Trixie: collapsed above the system keyboard, notes where the bar is; expanded, sizes the
+	// panel's rows so that the bar is in that same place, the panel filling the keyboard's room
+	@Override protected void onLayout(boolean changed, int l, int t, int r, int b)
+	{
+		super.onLayout(changed, l, t, r, b);
+		if (getVisibility() != VISIBLE || bar == null)
+			return;
+		if (!(getLayoutParams() instanceof android.view.ViewGroup.MarginLayoutParams))
+			return;
+		int lifted = ((android.view.ViewGroup.MarginLayoutParams)getLayoutParams()).bottomMargin;
+		int[] at = new int[2];
+		bar.getLocationOnScreen(at);
+		int foot = at[1] + bar.getHeight();
+		int o = orientation();
+		if (!expanded)
+		{
+			// the system keyboard lifts the bar by its height
+			if (lifted > 0)
+				barFootWithIme[o] = foot;
+			return;
+		}
+		// the system keyboard is still going: the bar is not where it ends up yet
+		if (lifted > 0 || barFootWithIme[o] < 0)
+			return;
+		int extra = rowsExtra + foot - barFootWithIme[o];
+		// keys no less than half their usual height
+		int least = -4 * (px(R.dimen.kbd_key_height) / 2);
+		extra = Math.max(extra, least);
+		if (extra != rowsExtra)
+		{
+			rowsExtra = extra;
+			sizeRows();
+			post(this::requestLayout);
+		}
+	}
+
+	// Gives each of the panel's rows its share of rowsExtra.
+	private void sizeRows()
+	{
+		int key = px(R.dimen.kbd_key_height);
+		for (View page : pages)
+		{
+			if (!(page instanceof LinearLayout))
+				continue;
+			LinearLayout rows = (LinearLayout)page;
+			int n = rows.getChildCount();
+			for (int i = 0; i < n; i++)
+			{
+				// the first rows take what does not divide evenly
+				int share = rowsExtra / n + (i < Math.abs(rowsExtra % n) ? Integer.signum(rowsExtra) : 0);
+				View row = rows.getChildAt(i);
+				if (!(row instanceof LinearLayout))
+					continue;
+				LinearLayout keys = (LinearLayout)row;
+				for (int k = 0; k < keys.getChildCount(); k++)
+				{
+					View v = keys.getChildAt(k);
+					v.getLayoutParams().height = key + share;
+					v.setLayoutParams(v.getLayoutParams());
+				}
+			}
+		}
+	}
+
 	public void setInsets(int left, int right, int bottom)
 	{
 		this.insetLeft = left;
@@ -432,6 +507,8 @@ public class ExtendedKeyboardView extends LinearLayout
 		modifierKeys.clear();
 		build();
 
+		// the rows are built at their usual height
+		rowsExtra = 0;
 		// build() starts out collapsed: without clearing the flag setExpanded() sees no change
 		// and leaves the freshly built panel hidden
 		expanded = false;

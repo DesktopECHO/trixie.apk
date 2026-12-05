@@ -9,31 +9,97 @@
 # dialog is fitted now and looked at again for three seconds.
 #
 # It is maximized. The window manager maximizes no window whose smallest
-# size is larger than the screen (the text editor's "Open Files" is 744
-# pixels at its narrowest, an upright phone 720): such a dialog is put in the
-# screen's top left corner at the size of the screen, and comes out as small
-# as it goes.
+# size is larger than the screen (the text editor's "Open Files" is 700 of
+# GTK's pixels at its narrowest, an upright phone 540): such a dialog is as
+# high as the desktop and as narrow as it goes, centred, so it overflows
+# equally on both sides. One maximized before the screen turned keeps its
+# old size when it no longer fits: it is fitted again.
 #
-# A dialog that trixie-text-focus keeps above Android's keyboard is not
-# touched: that fits it as the maximized dialog it should be, and maximizes it
-# when the keyboard closes.
+# A dialog that trixie-text-focus has taken out of being maximized to keep it
+# above Android's keyboard is not touched: that fits it as the maximized
+# dialog it should be, and maximizes it when the keyboard closes.
 #
 #   trixie-fit-dialog WINDOW-ID
 #   trixie-fit-dialog --all
 
 
+# A GTK 3 program's dialog is not drawn until it is fitted
+# (libtrixie-dialogs.so): it is drawn again after the first look, and
+# however this ends.
+# WINDOW WIDTH HEIGHT: the smallest size the window says it allows
+# (WM_NORMAL_HINTS), as if the program had set it
+least() {
+	python3 -c '
+import ctypes, sys
+x = ctypes.CDLL("libX11.so.6")
+vp, ul = ctypes.c_void_p, ctypes.c_ulong
+x.XOpenDisplay.restype = vp
+x.XOpenDisplay.argtypes = [ctypes.c_char_p]
+x.XGetWindowProperty.argtypes = [vp, ul, ul, ctypes.c_long, ctypes.c_long, ctypes.c_int, ul,
+                                 vp, vp, vp, vp, vp]
+x.XChangeProperty.argtypes = [vp, ul, ul, ul, ctypes.c_int, ctypes.c_int, vp, ctypes.c_int]
+x.XSync.argtypes = [vp, ctypes.c_int]
+dpy = x.XOpenDisplay(None)
+win, hints, size_hints = int(sys.argv[1], 0), 40, 41
+kind, fmt, count, after, data = ul(), ctypes.c_int(), ul(), ul(), vp()
+if not dpy or x.XGetWindowProperty(dpy, win, hints, 0, 18, 0, size_hints, ctypes.byref(kind),
+        ctypes.byref(fmt), ctypes.byref(count), ctypes.byref(after), ctypes.byref(data)) != 0 \
+        or count.value < 7:
+    sys.exit(1)
+values = list(ctypes.cast(data, ctypes.POINTER(ctypes.c_long))[:count.value])
+# flags (PMinSize), then x, y, width, height, then the smallest width and height
+values[0] |= 1 << 4
+values[5], values[6] = int(sys.argv[2]), int(sys.argv[3])
+x.XChangeProperty(dpy, win, hints, size_hints, 32, 0, (ctypes.c_long * len(values))(*values),
+                  len(values))
+x.XSync(dpy, 0)
+' "$@" 2>/dev/null
+}
+
+shown=
+show() {
+	[ -n "${shown}" ] || xprop -id "$1" -remove _NET_WM_WINDOW_OPACITY 2>/dev/null
+	shown=1
+}
+
 fit() {
 	win="$1"
 	state=$(xprop -id "${win}" _NET_WM_STATE 2>/dev/null) || return 1
-	# trixie-text-focus keeps this window above Android's keyboard just now:
-	# it took it out of being maximized to do so, and maximizes it again
-	# when the keyboard closes. It is left alone until then.
-	xprop -id "${win}" _TRIXIE_KEYBOARD_FITTED 2>/dev/null | grep -q "= 1" && return 0
 	case "${state}" in
-	*_NET_WM_STATE_MAXIMIZED_HORZ*_NET_WM_STATE_MAXIMIZED_VERT*) return 0 ;;
-	*_NET_WM_STATE_MAXIMIZED_VERT*_NET_WM_STATE_MAXIMIZED_HORZ*) return 0 ;;
+	*_NET_WM_STATE_MAXIMIZED_HORZ*_NET_WM_STATE_MAXIMIZED_VERT*|\
+	*_NET_WM_STATE_MAXIMIZED_VERT*_NET_WM_STATE_MAXIMIZED_HORZ*)
+		# maximized, and as large as the desktop: done. Larger, it was
+		# maximized on a wider screen and is too wide for this one.
+		set -- $(xprop -root _NET_WORKAREA 2>/dev/null | sed 's/^.*= //; s/,/ /g')
+		[ $# -ge 4 ] || return 0
+		[ "$(xwininfo -id "${win}" 2>/dev/null | awk '/^ *Width:/ { print $NF }')" -gt "$3" ] 2>/dev/null ||
+			return 0
+		# The window manager neither maximizes nor gives its size back to
+		# a window whose smallest size is larger than the desktop: for a
+		# moment it allows any size, is maximized again, on this screen,
+		# and taken out of it.
+		set -- $(xprop -id "${win}" WM_NORMAL_HINTS 2>/dev/null |
+			sed -n 's/^.*minimum size: \([0-9]*\) by \([0-9]*\).*/\1 \2/p')
+		[ $# -eq 2 ] || return 0
+		least "${win}" 1 1 || return 0
+		sleep 0.2
+		wmctrl -i -r "${win}" -b toggle,maximized_vert,maximized_horz
+		sleep 0.3
+		wmctrl -i -r "${win}" -b remove,maximized_vert
+		sleep 0.3
+		least "${win}" "$1" "$2"
+		sleep 0.2
+		;;
+	*)
+		# trixie-text-focus keeps this window above Android's keyboard just
+		# now: it took it out of being maximized to do so, and maximizes it
+		# again when the keyboard closes. It is left alone until then. One
+		# kept maximized above the keyboard is fitted as any other.
+		xprop -id "${win}" _TRIXIE_KEYBOARD_FITTED 2>/dev/null | grep -q "= 1" && return 0
+		;;
 	esac
 	wmctrl -i -r "${win}" -b add,maximized_vert,maximized_horz
+	show "${win}"
 	sleep 0.3
 	state=$(xprop -id "${win}" _NET_WM_STATE 2>/dev/null) || return 1
 	case "${state}" in
@@ -53,11 +119,22 @@ fit() {
 		/Relative upper-left X:/ { rx = $NF } /Relative upper-left Y:/ { ry = $NF }
 		/^ *Width:/ { w = $NF } /^ *Height:/ { h = $NF }
 		END { print ax - rx, ay - ry, w, h }')
+	# as narrow as it goes, found at the first try: centred
+	[ "${narrowest:-0}" -gt "${width}" ] && x=$(( x - (narrowest - width) / 2 ))
 	# the same already, or as small as it goes after one try: leave it
 	[ "$1 $2 $4" = "${x} ${y} ${height}" ] && [ "$3" -ge "${width}" ] && [ "$3" = "${narrowest}" ] && return 0
+	# wmctrl reads -1 as "leave as it is"
+	[ "${x}" -eq -1 ] && x=-2
 	wmctrl -i -r "${win}" -e "0,${x},${y},${width},${height}"
 	sleep 0.3
 	narrowest=$(xwininfo -id "${win}" 2>/dev/null | awk '/^ *Width:/ { print $NF }')
+	# too wide: centred at once
+	if [ "${narrowest:-0}" -gt "${width}" ]
+	then
+		x=$(( x - (narrowest - width) / 2 ))
+		[ "${x}" -eq -1 ] && x=-2
+		wmctrl -i -r "${win}" -e "0,${x},${y},${narrowest},${height}"
+	fi
 	return 0
 }
 
@@ -73,10 +150,12 @@ then
 fi
 
 [ -n "$1" ] || exit 1
+trap 'show "$1"' EXIT
 narrowest=
 for wait in 0 0.4 0.8 1.5
 do
 	sleep "${wait}"
 	fit "$1" || exit 0
+	show "$1"
 done
 exit 0

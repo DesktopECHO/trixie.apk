@@ -25,10 +25,38 @@ go.dev's 1.27.3, checked the same way.
 
 A new version needs its tag, `versionCode` and `versionName` in
 `app/build.gradle`, `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`,
-and a new entry under `Builds` here (F-Droid adds it by itself once the app
-is listed: `UpdateCheckMode: Tags`).
+a new entry under `Builds` here (F-Droid adds it by itself once the app
+is listed: `UpdateCheckMode: Tags`), and its release APK made as "The
+release APK" below says.
 
-The recipe has been built with `fdroid build` in F-Droid's own build image
-(`registry.gitlab.com/fdroid/fdroidserver:buildserver`, Debian 13), with
-the NDK installed by fdroidserver's `install_ndk` and the `sudo:` lines run
-as F-Droid's build server runs them: the scanner passed and every part built.
+The recipe has been built with `fdroid build --on-server --test` in F-Droid's
+own build image (`registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie`,
+Debian 13), as fdroiddata's CI job runs it, with the NDK installed by
+fdroidserver and the `sudo:` lines run as F-Droid's build server runs them:
+the scanner passed and every part built.
+
+The release APK
+---------------
+
+F-Droid publishes the release's own `trixie.apk`, signed with the project's
+key, when its build of the same commit is the same APK apart from the
+signature (the recipe's `Binaries:` and `AllowedAPKSigningKeys:`). So the
+`trixie.apk` of every release is the APK that F-Droid's build makes, signed:
+
+1. Build the release's commit with `fdroid build --on-server --test` in
+   `registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie`, as above.
+   The unsigned APK is `tmp/com.desktopecho.trixie_<versionCode>.apk`. Do not
+   build it with an NDK for macOS or Windows, or from programs built
+   elsewhere: the NDK's clang for Linux makes other code (each library's
+   `.comment` says `+bolt, +mlgo` there), and the build's folders end up in
+   FreeRDP's libraries, so such an APK never matches.
+2. Sign it with `apksigner sign --alignment-preserved`, and nothing else:
+   no `zipalign`, as Gradle's APK is aligned already. Without
+   `--alignment-preserved`, apksigner aligns the entries again (it moved 852
+   of them by 8 to 16 bytes in 1.2.1), and F-Droid's check, which copies the
+   signature onto its own unsigned build, fails.
+3. Before uploading, check it as F-Droid will: fdroidserver's
+   `common.verify_apks(signed_apk, unsigned_apk, tmp_dir)` must return
+   `None`, and `apksigner verify --print-certs` must give the certificate
+   digest in `AllowedAPKSigningKeys:`.
+4. Upload it to the release as `trixie.apk`.

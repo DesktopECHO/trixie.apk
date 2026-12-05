@@ -19,6 +19,7 @@ import androidx.preference.PreferenceFragmentCompat;
 import androidx.preference.PreferenceGroup;
 import androidx.preference.PreferenceScreen;
 
+import com.desktopecho.trixie.Battery;
 import com.desktopecho.trixie.EnvUtils;
 import com.desktopecho.trixie.PrefStore;
 import com.desktopecho.trixie.R;
@@ -35,6 +36,41 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
         getPreferenceManager().setSharedPreferencesName(PrefStore.getSettingsSharedName());
         setPreferencesFromResource(R.xml.settings, rootKey);
         initSummaries(getPreferenceScreen());
+        // AndroidX ignores the XML's inputType: digits only, set here
+        EditTextPreference batteryMax = findPreference("battery_max");
+        if (batteryMax != null)
+            batteryMax.setOnBindEditTextListener(edit ->
+                    edit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER));
+        // A device without a battery (a TV box, a board) has no charge limit.
+        if (!Battery.present(getContext())) {
+            Preference max = findPreference("battery_max");
+            if (max != null) {
+                max.setEnabled(false);
+                max.setSummary(R.string.summary_battery_none);
+            }
+        }
+    }
+
+    private static int number(String text, int fallback) {
+        try {
+            return Integer.parseInt(text.trim());
+        } catch (NumberFormatException | NullPointerException e) {
+            return fallback;
+        }
+    }
+
+    /**
+     * Keeps the maximum charge 20 to 100%, which trixie-battery reads from
+     * cli.conf; 100 turns battery protection off.
+     */
+    private void fixBatteryMax() {
+        EditTextPreference maxPref = findPreference("battery_max");
+        if (maxPref == null) return;
+        String max = String.valueOf(Math.max(20, Math.min(100, number(maxPref.getText(), 60))));
+        if (!max.equals(maxPref.getText())) maxPref.setText(max);
+        PrefStore.dumpSettings(getContext());
+        // on again: started (off, it ends by itself)
+        Battery.start(getContext());
     }
 
     @Override
@@ -72,6 +108,9 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
         Preference pref = findPreference(key);
         setSummary(pref, true);
         switch (key) {
+            case "battery_max":
+                fixBatteryMax();
+                break;
             case "theme":
                 // the desktop viewer follows it before Android 10
                 ApplicationSettingsActivity.applyNightMode(getContext());
@@ -150,6 +189,12 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
                         editPref.setText(PrefStore.getHttpConf(getContext()));
                         pref.setSummary(editPref.getText());
                     }
+                    break;
+                case "battery_max":
+                    if ("100".equals(editPref.getText()))
+                        pref.setSummary(R.string.summary_battery_max_off);
+                    else
+                        pref.setSummary(getString(R.string.summary_battery_max, editPref.getText()));
                     break;
                 case "logfile":
                     if (!init) {

@@ -18,6 +18,13 @@
 #                     fitted there, or was that small already): the client
 #                     lets the desktop be moved up and down no longer
 #     unfitted        no window is kept above the keyboard
+#     menu X Y W H S  the Whisker menu has opened, and the first of its
+#                     category buttons (Favorites) is there, with an icon of
+#                     S pixels in its middle: the client puts its own button
+#                     over it, where a tap closes the menu
+#     nomenu          the Whisker menu has closed
+#     panel H         the panel is H pixels high: the client's button is as
+#                     high. Sent as a connection opens and when it changes
 #
 # Programs' windows are fitted above the keyboard instead of the desktop
 # moving to their text cursor: they get "field X Y W H fixed" and a bare
@@ -39,6 +46,17 @@
 # Chromium reports to the bus only with its accessibility switched on, which
 # /etc/chromium.d/trixie-keyboard does for its pages' form fields.
 #
+# The Whisker menu is opened once as a desktop session starts (FirstMenu),
+# so that what is on the desktop is in view at once.
+#
+# The client also sends "button EDGE X Y": its button is at that edge of the
+# screen (left, top, right or bottom), with its left and top there. The
+# panel goes to the same place, so its menu button, which is as large, is
+# below the client's; where the screen has no room for the panel to the
+# button's right, the panel's row ends at the button (PanelFollow).
+# Before that it sends "dragging" as its button starts to be moved: the
+# panel fades out, and fades in again where the button is put down.
+#
 # The client answers on the same connection with "keyboard H": how much of
 # the desktop, from its top, Android's keyboard leaves in view, or 0 when it
 # closes. This writes the height the Whisker menu may then have to
@@ -56,8 +74,10 @@
 import ctypes
 import os
 import socket
+import struct
 import subprocess
 import time
+import zlib
 
 import gi
 
@@ -88,6 +108,9 @@ MOVE_INTERVAL = 0.25
 # the client tells it twice as the keyboard opens, its row of keys first and
 # then Android's keyboard, about a tenth of a second apart.
 ROOM_SETTLE = 150
+# Above the keyboard, the menu reaches this far behind it (pixels), so that
+# none of the desktop shows between them.
+MENU_OVERLAP = 3
 # Whisker does not open its menu again within 250 ms of closing it (s).
 WHISKER_REOPEN = 0.3
 SHADOW_CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or
@@ -95,11 +118,19 @@ SHADOW_CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or
                             "trixie", "window-shadows")
 KEYBOARD_ROOM = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid(),
                              "trixie-keyboard-room")
+# While the screen turns, this closes and opens the menu: trixie-screen-fit
+# leaves it alone.
+MENU_TURNING = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid(),
+                            "trixie-menu-turning")
 
 LOG = os.environ.get("TRIXIE_TEXT_FOCUS_LOG")
 
 sock = None
 last_sent = None
+# the desktop's size the client asked for ("size W H"), None until it says
+client_size = None
+# the Whisker menu's first category button, once it has been found
+menu_button = None
 last_move = 0.0
 focused = None
 received = b""
@@ -114,6 +145,8 @@ fit_focused = False
 menu_search = None
 # When the menu was closed for the keyboard, to be opened again (monotonic).
 menu_closed_at = 0.0
+# The menu was closed for the screen turning, and opens again once it has.
+menu_turning = False
 # When this last closed the menu, as Whisker's wait to open it again counts.
 whisker_closed_at = 0.0
 
@@ -135,6 +168,141 @@ def describe(obj):
         return app
 
 
+def connect():
+    """Opens the connection to the client, which first hears how high the
+    panel is: it may have started since the last one."""
+    global sock, last_menu
+    sock = socket.create_connection(ADDRESS, timeout=0.5)
+    last_menu = None
+    GLib.io_add_watch(sock.fileno(), GLib.PRIORITY_DEFAULT,
+                      GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, on_reply, sock)
+    height = panel_height()
+    if height:
+        log("send panel %d" % height)
+        sock.sendall(("panel %d\n" % height).encode())
+    menu_icon(True)
+    # a menu open already (the session's first, FirstMenu) is told too
+    if menu_window.mapped:
+        GLib.idle_add(menu_place)
+    # and when the panel is on the screen: a client that opens a new login
+    # keeps its button out of sight until then
+    GLib.timeout_add(250, look_panel, sock, [0])
+
+
+def look_panel(connection, looks):
+    """Says "panelshown" once the panel is on the screen, for this connection
+    only: looked at every quarter second, for 30 seconds at most (this
+    starts before the panel does)."""
+    if connection is not sock:
+        return False
+    looks[0] += 1
+    if panel_shown():
+        log("send panelshown")
+        try:
+            connection.sendall(b"panelshown\n")
+        except OSError:
+            pass
+        return False
+    return looks[0] < 120
+
+
+def panel_shown():
+    """Whether a window of the panel's, larger than its hidden helper
+    window, is viewable."""
+    try:
+        tree = subprocess.run(["xwininfo", "-root", "-tree"], capture_output=True,
+                              text=True, timeout=5).stdout
+        for line in tree.splitlines():
+            word = line.split()
+            if not word or not word[0].startswith("0x") or '"xfce4-panel":' not in line:
+                continue
+            info = subprocess.run(["xwininfo", "-id", word[0]], capture_output=True,
+                                  text=True, timeout=5).stdout
+            sizes = dict(l.strip().split(":", 1) for l in info.splitlines()
+                         if l.strip().startswith(("Width:", "Height:")))
+            if "IsViewable" in info and int(sizes.get("Width", 0)) > 10 and \
+               int(sizes.get("Height", 0)) > 10:
+                return True
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    return False
+
+
+# Whether the panel's menu button has been left without its icon, None
+# until this has seen to it once.
+icon_blank = None
+CACHE = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+# a picture of nothing, and the icons the menu buttons had
+BLANK_ICON = os.path.join(CACHE, "trixie-blank.png")
+MENU_ICONS = os.path.join(CACHE, "trixie-menu-icons")
+
+
+def blank_png():
+    """Writes a picture of one clear pixel."""
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+    os.makedirs(CACHE, exist_ok=True)
+    with open(BLANK_ICON, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0)) +
+                chunk(b"IDAT", zlib.compress(b"\0\0\0\0\0")) + chunk(b"IEND", b""))
+
+
+def menu_icon(blank):
+    """While the app's own client shows the desktop, its button is the menu's
+    button: the panel's has no icon. With any other client, or none, the
+    panel's button has the icon it had."""
+    global icon_blank
+    if blank == icon_blank:
+        return
+    try:
+        plugins = xfconf("GetAllProperties", GLib.Variant("(ss)", ("xfce4-panel", "/plugins")),
+                         "(a{sv})")[0]
+        try:
+            with open(MENU_ICONS) as f:
+                had = dict(line.rstrip("\n").split("\t", 1) for line in f if "\t" in line)
+        except OSError:
+            had = {}
+        if blank:
+            blank_png()
+        for name, kind in plugins.items():
+            if kind != "whiskermenu":
+                continue
+            now = plugins.get(name + "/button-icon", "org.xfce.panel.whiskermenu")
+            if blank and now != BLANK_ICON:
+                had[name] = now
+                icon = BLANK_ICON
+            elif not blank and now == BLANK_ICON:
+                icon = had.get(name, "trixie")
+            else:
+                continue
+            xfconf("SetProperty", GLib.Variant("(ssv)", ("xfce4-panel", name + "/button-icon",
+                                                         GLib.Variant("s", icon))), None)
+        if blank:
+            with open(MENU_ICONS, "w") as f:
+                f.write("".join("%s\t%s\n" % item for item in had.items()))
+        icon_blank = blank
+        log("menu icon blank: %s" % blank)
+    except (GLib.Error, OSError, TypeError, ValueError) as e:
+        log("cannot set the menu's icon: %s" % e)
+
+
+def look_for_client():
+    """Without a connection, asks now and then whether the app's client is
+    there: it may show the desktop again while nothing here has a line to
+    send, and the panel's menu button follows who shows it."""
+    global sock
+    if sock is None:
+        try:
+            connect()
+        except OSError:
+            if sock is not None:
+                sock.close()
+            sock = None
+            menu_icon(False)
+    return True
+
+
 def send(line):
     """Sends one line to the client; drops it when the client is not listening."""
     global sock, last_sent
@@ -144,9 +312,7 @@ def send(line):
     for _ in range(2):
         try:
             if sock is None:
-                sock = socket.create_connection(ADDRESS, timeout=0.5)
-                GLib.io_add_watch(sock.fileno(), GLib.PRIORITY_DEFAULT,
-                                  GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, on_reply, sock)
+                connect()
             sock.sendall((line + "\n").encode())
             last_sent = line
             return
@@ -155,11 +321,104 @@ def send(line):
                 sock.close()
             sock = None
     last_sent = None
+    menu_icon(False)
+
+
+# the last line about the menu: the same place is not sent twice
+last_menu = None
+
+
+def send_menu(line):
+    """Sends the client a line about the Whisker menu. Apart from send(),
+    which drops a line it sent last: these come between the lines about text
+    and must not have one of those sent twice."""
+    global sock, last_menu
+    if line == last_menu and line.startswith("menu "):
+        return
+    last_menu = line
+    log("send " + line)
+    for _ in range(2):
+        try:
+            if sock is None:
+                connect()
+            sock.sendall((line + "\n").encode())
+            return
+        except OSError:
+            if sock is not None:
+                sock.close()
+            sock = None
+    menu_icon(False)
+
+
+def first_category(obj, depth=0):
+    """The first radio button under obj: the menu's categories are those,
+    Favorites first. Lists of programs are not looked into."""
+    if depth > 14:
+        return None
+    for i in range(obj.get_child_count()):
+        child = obj.get_child_at_index(i)
+        if child is None:
+            continue
+        role = child.get_role_name()
+        if role == "radio button":
+            return child
+        if role not in ("table", "tree table", "list", "icon"):
+            found = first_category(child, depth + 1)
+            if found is not None:
+                return found
+    return None
+
+
+def category_icon():
+    """How large the Whisker menu draws its categories' icons, before the
+    desktop's scale: its setting counts through these sizes."""
+    sizes = (16, 24, 32, 48, 64, 96, 128)
+    try:
+        plugins = xfconf("GetAllProperties", GLib.Variant("(ss)", ("xfce4-panel", "/plugins")),
+                         "(a{sv})")[0]
+        for name, value in plugins.items():
+            if name.endswith("/category-icon-size"):
+                return sizes[int(value)]
+    except (GLib.Error, TypeError, ValueError, IndexError):
+        pass
+    return sizes[1]
+
+
+def menu_place(tries=10):
+    """Tells the client where the open menu's first category button is. The
+    menu is still being laid out as it opens: it is asked again."""
+    global menu_button
+    if not menu_window.mapped:
+        return False
+    try:
+        if menu_button is None:
+            desktop = Atspi.get_desktop(0)
+            for i in range(desktop.get_child_count()):
+                app = desktop.get_child_at_index(i)
+                for j in range(app.get_child_count() if app is not None else 0):
+                    frame = app.get_child_at_index(j)
+                    if frame is not None and frame.get_name() == "Whisker Menu":
+                        menu_button = first_category(frame)
+        if menu_button is not None:
+            r = menu_button.get_extents(Atspi.CoordType.SCREEN)
+            # from the top of the menu, which is at the top of the screen or
+            # about to be moved there (MenuWindow)
+            top = menu_button.get_extents(Atspi.CoordType.WINDOW).y
+            if r.width > 0 and r.height > 0 and r.x > -10000 and 0 <= top < 10000:
+                k = scale_of(menu_button)
+                send_menu("menu %d %d %d %d %d" % (r.x * k, top * k, r.width * k,
+                                                   r.height * k, category_icon() * k))
+                return False
+    except GLib.Error:
+        menu_button = None
+    if tries > 1:
+        GLib.timeout_add(100, menu_place, tries - 1)
+    return False
 
 
 def on_reply(fd, condition, s):
     """Reads the client's lines; the connection ending means no keyboard."""
-    global sock, received
+    global sock, received, client_size
     if s is not sock:
         return False
     try:
@@ -170,6 +429,8 @@ def on_reply(fd, condition, s):
         s.close()
         sock = None
         received = b""
+        client_size = None
+        menu_icon(False)
         room_changed(0)
         return False
     received += data
@@ -178,29 +439,130 @@ def on_reply(fd, condition, s):
         words = line.decode(errors="replace").split()
         if len(words) == 2 and words[0] == "keyboard" and words[1].isdigit():
             room_changed(int(words[1]))
+        elif len(words) == 4 and words[0] == "button" and words[2].isdigit() and \
+                words[3].isdigit():
+            panel_follow.to(words[1], int(words[2]), int(words[3]))
+        elif words == ["dragging"]:
+            panel_follow.fade(0.0)
+        elif len(words) == 3 and words[0] == "size" and words[1].isdigit() and \
+                words[2].isdigit():
+            size = (int(words[1]), int(words[2]))
+            if size != client_size:
+                window_fit.screen_turns(size)
+            if size != client_size and menu_window.mapped and \
+                    menu_window.root_size() not in (None, size, desktop_size(size)):
+                turning(size)
+            client_size = size
+            keep_size(*client_size)
     return True
 
 
+def desktop_size(size):
+    """The size the desktop gets when the client asks for SIZE: RDP makes
+    its width even, so an odd one is a pixel less."""
+    return (size[0] - size[0] % 2, size[1])
+
+
+def turning(size):
+    """The screen is about to turn. The app shows nothing until the desktop
+    has its new size, so the menu is closed now, unseen, and the desktop
+    dimmed; the menu opens again at the new size once the desktop has it,
+    and fades in over the dimmed desktop. None of it is seen at the size of
+    the screen before."""
+    global menu_closed_at, menu_turning
+    log("the screen turns to %dx%d" % size)
+    try:
+        open(MENU_TURNING, "w").close()
+    except OSError:
+        pass
+    if menu_window.mapped:
+        log("close the menu for the new screen")
+        menu_window.cover(True, picture=False)
+        menu_closed_at = time.monotonic()
+        menu_turning = True
+        close_menu()
+        set_menu_size(*desktop_size(size))
+    menu_window.await_size(size, turned)
+
+
+def turned(size):
+    if menu_closed_at:
+        # Whisker does not open it again just after it closed, and it fits
+        # the menu to the screen as the panel knows it, which the panel
+        # learns a moment after the desktop has its new size
+        wait = max(whisker_closed_at + WHISKER_REOPEN - time.monotonic(), WHISKER_REOPEN)
+        GLib.timeout_add(int(wait * 1000), reopen_turned)
+    else:
+        done_turning()
+
+
+def reopen_turned():
+    """The keyboard, open as the screen turns, takes a new height for it: the
+    menu then opens again once that has settled, above the keyboard
+    (fit_menu)."""
+    if menu_turning and not room_timer:
+        if keyboard_room > 0:
+            set_menu_height(keyboard_room)
+        reopen_menu()
+    done_turning()
+    return False
+
+
+def done_turning():
+    try:
+        os.remove(MENU_TURNING)
+    except OSError:
+        pass
+
+
+def keep_size(width, height):
+    """Keeps the size the client asked for, for each way the screen can be
+    turned: a session started ahead of the client (trixie-desktop-warm)
+    starts at it, so nothing is laid out again as the client joins."""
+    turn = "landscape" if width > height else "portrait"
+    path = os.path.join(CACHE, "trixie", "desktop-size-" + turn)
+    line = "%dx%d\n" % (width, height)
+    try:
+        with open(path) as f:
+            if f.read() == line:
+                return
+    except OSError:
+        pass
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".new", "w") as f:
+            f.write(line)
+        os.replace(path + ".new", path)
+    except OSError:
+        pass
+
+
 def room_changed(room):
-    """As the keyboard starts to open, an open menu is closed at once; it is
-    fitted above the keyboard and opened again once the keyboard has
-    settled. Whisker takes a new size only as it opens. When the keyboard
-    is dismissed, the menu is closed."""
+    """As the keyboard starts to open, or changes height while open, an
+    open menu is closed at once; it is fitted above the keyboard and opened
+    again once the keyboard has settled. Whisker takes a new size only as it
+    opens. When the keyboard is dismissed, the menu is closed."""
     global room_timer, menu_closed_at, reopening_until
     log("keyboard room %d" % room)
-    if room > 0 and keyboard_room == 0 and not menu_closed_at and menu_open():
+    if room > 0 and room != keyboard_room and not menu_closed_at and menu_open():
         log("close the menu")
+        menu_window.cover(True)
         menu_closed_at = time.monotonic()
         reopening_until = menu_closed_at + 5
         close_menu()
     elif room == 0 and (keyboard_room > 0 or menu_closed_at):
         # The keyboard was dismissed: the window fitted above it grows back
         # at once, as the keyboard slides away, and the menu goes with it.
-        # The focus going back to the window below opens no keyboard.
+        # The focus going back to the window below opens no keyboard. As the
+        # screen turns, the keyboard goes for a moment, and the menu closed
+        # for the turn opens again all the same.
         window_fit.fit(0)
         reopening_until = time.monotonic() + 1
-        if menu_closed_at:
+        if menu_turning:
+            pass
+        elif menu_closed_at:
             menu_closed_at = 0.0
+            menu_window.cover(False)
         elif menu_open():
             log("close the menu with the keyboard")
             close_menu()
@@ -290,12 +652,17 @@ def fit_menu(room):
                 subprocess.run(["/usr/local/bin/trixie-screen-fit", "--menu"], timeout=20)
         except (OSError, subprocess.SubprocessError) as e:
             log("cannot fit the menu: %s" % e)
+        # a menu shown at the height from before is opened again
+        if room > 0 and menu_window.mapped and menu_window.level >= 1.0:
+            menu_window.wrong_size()
         window_fit.fit(room if fit_focused else 0)
         # The menu is fitted above the keyboard as well, and nothing of it is
         # behind the keyboard: the desktop stays in place for it too.
         if room > 0 and not fit_focused and (menu_closed_at or menu_open()):
             tell_fitted(True)
-    if menu_closed_at:
+    # not while the screen is turning: the menu then opens once the desktop
+    # has its new size (reopen_turned)
+    if menu_closed_at and not menu_window.await_timer:
         wait = int((whisker_closed_at + WHISKER_REOPEN - time.monotonic()) * 1000)
         GLib.timeout_add(max(wait, 0), reopen_menu)
     return False
@@ -309,6 +676,51 @@ def xfconf(method, args, reply):
         None).unpack()
 
 
+def set_menu_size(width, height):
+    """Sets the Whisker menu's size for a screen of WIDTH and HEIGHT pixels,
+    as trixie-screen-fit does: false when xfconfd cannot be asked."""
+    try:
+        scale = xfconf("GetProperty", GLib.Variant("(ss)", ("xsettings",
+                                                            "/Gdk/WindowScalingFactor")),
+                       "(v)")[0]
+        scale = max(int(scale), 1)
+        plugins = xfconf("GetAllProperties", GLib.Variant("(ss)", ("xfce4-panel", "/plugins")),
+                         "(a{sv})")[0]
+        for name, kind in plugins.items():
+            if kind == "whiskermenu":
+                for key, value in (("menu-width", width), ("menu-height", height)):
+                    xfconf("SetProperty", GLib.Variant("(ssv)", ("xfce4-panel",
+                                                                 name + "/" + key,
+                                                                 GLib.Variant("i",
+                                                                              value // scale))),
+                           None)
+    except (GLib.Error, TypeError, ValueError) as e:
+        log("cannot set the menu's size: %s" % e)
+        return False
+    return True
+
+
+def menu_size():
+    """The size the Whisker menu is set to, in the screen's pixels; None
+    when xfconfd cannot be asked."""
+    try:
+        scale = xfconf("GetProperty", GLib.Variant("(ss)", ("xsettings",
+                                                            "/Gdk/WindowScalingFactor")),
+                       "(v)")[0]
+        scale = max(int(scale), 1)
+        plugins = xfconf("GetAllProperties", GLib.Variant("(ss)", ("xfce4-panel", "/plugins")),
+                         "(a{sv})")[0]
+        for name, kind in plugins.items():
+            if kind == "whiskermenu":
+                return tuple(int(xfconf("GetProperty",
+                                        GLib.Variant("(ss)", ("xfce4-panel", name + "/" + key)),
+                                        "(v)")[0]) * scale
+                             for key in ("menu-width", "menu-height"))
+    except (GLib.Error, TypeError, ValueError):
+        pass
+    return None
+
+
 def set_menu_height(room):
     """Sets the Whisker menu's height for ROOM, in GTK's pixels, as
     trixie-screen-fit --menu does: false when xfconfd cannot be asked."""
@@ -319,7 +731,7 @@ def set_menu_height(room):
         scale = max(int(scale), 1)
         plugins = xfconf("GetAllProperties", GLib.Variant("(ss)", ("xfce4-panel", "/plugins")),
                          "(a{sv})")[0]
-        height = room // scale
+        height = -(-(room + MENU_OVERLAP) // scale)
         for name, kind in plugins.items():
             if kind == "whiskermenu":
                 xfconf("SetProperty", GLib.Variant("(ssv)", ("xfce4-panel", name + "/menu-height",
@@ -328,6 +740,34 @@ def set_menu_height(room):
         log("cannot set the menu's height: %s" % e)
         return False
     return True
+
+
+def panel_height():
+    """How high the first panel is, in the screen's pixels; 0 when xfconfd
+    cannot be asked or there is none."""
+    try:
+        scale = max(int(xfconf("GetProperty",
+                               GLib.Variant("(ss)", ("xsettings", "/Gdk/WindowScalingFactor")),
+                               "(v)")[0]), 1)
+        panels = xfconf("GetAllProperties", GLib.Variant("(ss)", ("xfce4-panel", "/panels")),
+                        "(a{sv})")[0]
+        sizes = sorted(name for name in panels if name.endswith("/size"))
+        if not sizes:
+            return 0
+        rows = panels.get(sizes[0][:-len("size")] + "nrows", 1)
+        return int(panels[sizes[0]]) * max(int(rows), 1) * scale
+    except (GLib.Error, TypeError, ValueError):
+        return 0
+
+
+def on_setting(connection, sender, path, interface, signal, parameters):
+    """A setting changed: the client hears the panel's new height."""
+    channel, name = parameters.unpack()[:2]
+    if (channel == "xfce4-panel" and name.startswith("/panels/")) or \
+       (channel == "xsettings" and name == "/Gdk/WindowScalingFactor"):
+        height = panel_height()
+        if height:
+            send_menu("panel %d" % height)
 
 
 def close_menu():
@@ -341,12 +781,14 @@ def close_menu():
 
 
 def reopen_menu():
-    global menu_closed_at, reopening_until
+    global menu_closed_at, reopening_until, menu_turning
     menu_closed_at = 0.0
+    menu_turning = False
     reopening_until = time.monotonic() + 1
     if menu_open():
         # opened meanwhile: it is shown, not closed by the toggle
         log("the menu is open already")
+        menu_window.cover(False)
     else:
         log("reopen the menu")
         popup()
@@ -361,6 +803,255 @@ def popup():
     return False
 
 
+class FirstMenu:
+    """Opens the Whisker menu once as a desktop session starts, when the
+    panel's menu is ready and the app's client shows the session, unless it
+    is open already. Not again in the same session when this starts again:
+    the session is its xfce4-session, named by its process id and start
+    time, which is kept in the cache. This starts before xfce4-session does
+    (/etc/X11/Xsession.d/96trixie-early), so it looks for it first.
+
+    A session started ahead of the client (trixie-desktop-warm) has another
+    size than the client's: Whisker takes its size as it opens, and a menu
+    opened then kept the size of the screen before the client joined, or
+    closed as the screen changed. So it waits until the desktop has the size
+    the client asked for (it says "size W H") and trixie-screen-fit has
+    given the menu that width, and the work area's height (or the room
+    above an open keyboard); then for the menu's plugin; and asks Whisker
+    to open the menu, again every ASK_AGAIN seconds until it is open. A
+    client that does not say its size gets SETTLED seconds instead. One that
+    stays at another width all the same (WRONG_FOR seconds: as it opens,
+    Whisker lays it out at other sizes first) is closed and opened again,
+    once. The panel's other plugins start for seconds after the menu's, and
+    the menu closes as one does, just before the panel grows, or as the panel
+    is moved to the client's button again: the open menu is watched until the
+    panel has stayed as it is for PANEL_STILL seconds, and one that closed
+    with the panel changing within CLOSE_CAUSE seconds is opened again."""
+
+    MARK = os.path.join(CACHE, "trixie-session-menu")
+    LOOK_MS = 250
+    # seconds xfce4-session is looked for; how long the client is waited for
+    SESSION_WAIT, CLIENT_WAIT = 30, 1800
+    # seconds with a client that does not say its size
+    SETTLED = 2.0
+    # seconds the desktop's and the menu's size are waited for; how long after
+    # the client this gives up
+    FIT_WAIT, GIVE_UP = 30, 60
+    ASK_AGAIN, WRONG_FOR = 2.0, 0.6
+    # seconds the open menu is watched after the panel last changed
+    PANEL_STILL = 3.0
+    # seconds after the menu closed in which a change of the panel's says why
+    CLOSE_CAUSE = 1.0
+
+    def __init__(self):
+        self.session = None
+        self.asked_at = 0.0
+        self.client_since = None
+        self.reopened = False
+        self.wrong_since = None
+        # the panel's place and size when the menu was seen open, and since when
+        self.open_panel = None
+        self.open_since = 0.0
+        self.closed_at = None
+        self.fitted_at = 0.0
+        self.started = time.monotonic()
+        GLib.timeout_add(self.LOOK_MS, self.look)
+
+    @staticmethod
+    def panel():
+        """The panel's place and size, and how many times it was moved."""
+        if not panel_follow.window:
+            panel_follow.find()
+        return panel_follow.place(), panel_follow.moves
+
+    def find_session(self):
+        """The session, and whether its menu was opened already."""
+        self.session = self.session_of()
+        if self.session is None:
+            return False
+        try:
+            with open(self.MARK) as f:
+                return f.read().strip() == self.session
+        except OSError:
+            return False
+
+    @staticmethod
+    def root_size():
+        try:
+            out = subprocess.run(["xwininfo", "-root"], capture_output=True, text=True,
+                                 timeout=5).stdout
+            sizes = dict(line.strip().split(":", 1) for line in out.splitlines()
+                         if line.strip().startswith(("Width:", "Height:")))
+            return int(sizes["Width"]), int(sizes["Height"])
+        except (OSError, subprocess.SubprocessError, KeyError, ValueError):
+            return None
+
+    @staticmethod
+    def session_of():
+        uid = os.getuid()
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            try:
+                if os.stat("/proc/" + pid).st_uid != uid:
+                    continue
+                with open("/proc/%s/comm" % pid) as f:
+                    if f.read().strip() != "xfce4-session":
+                        continue
+                with open("/proc/%s/stat" % pid) as f:
+                    started = f.read().rsplit(")", 1)[1].split()[19]
+            except (OSError, IndexError):
+                continue
+            return "%s %s" % (pid, started)
+        return None
+
+    @staticmethod
+    def plugin_up():
+        try:
+            return subprocess.run(["pgrep", "-u", str(os.getuid()), "-f", "libwhiskermenu"],
+                                  capture_output=True, timeout=5).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    @staticmethod
+    def widths():
+        """The work area's width, the width the panel's settings give the
+        menu and the open menu's width (0 when it is not open), all in the
+        screen's pixels, and whether the settings give the menu the height it
+        should have: the work area's, or the room above an open keyboard.
+        None when they cannot be told. (A session that ended with the
+        keyboard open kept the menu at the height above it: Xfce saves it.)"""
+        try:
+            out = subprocess.run(["xprop", "-root", "_NET_WORKAREA"], capture_output=True,
+                                 text=True, timeout=5).stdout
+            area = [int(n) for n in out.split("=", 1)[1].split(",")[2:4]]
+            scale = max(int(xfconf("GetProperty", GLib.Variant("(ss)", (
+                "xsettings", "/Gdk/WindowScalingFactor")), "(v)")[0]), 1)
+            plugins = xfconf("GetAllProperties", GLib.Variant("(ss)", ("xfce4-panel", "/plugins")),
+                             "(a{sv})")[0]
+            menus = [name for name, kind in plugins.items() if kind == "whiskermenu"]
+            menu = min(int(plugins[name + "/menu-width"]) for name in menus) * scale
+            high = (keyboard_room or area[1]) // scale
+            tall = all(int(plugins.get(name + "/menu-height", 0)) == high for name in menus)
+            out = subprocess.run(["xwininfo", "-name", "Whisker Menu"], capture_output=True,
+                                 text=True, timeout=5).stdout
+        except (GLib.Error, OSError, subprocess.SubprocessError, IndexError, KeyError,
+                TypeError, ValueError):
+            return None
+        shown = 0
+        if "IsViewable" in out:
+            for line in out.splitlines():
+                if line.strip().startswith("Width:"):
+                    shown = int(line.split(":")[1])
+        return area[0], menu, shown, tall
+
+    def done(self):
+        try:
+            os.makedirs(CACHE, exist_ok=True)
+            with open(self.MARK, "w") as f:
+                f.write(self.session + "\n")
+        except OSError:
+            pass
+
+    def look(self):
+        """Every LOOK_MS: the session, the client, the desktop's size, the
+        menu's width and its plugin are waited for in turn, the cheapest
+        first, then the menu is opened and looked at until it is open."""
+        now = time.monotonic()
+        if self.session is None:
+            if self.find_session():
+                return False
+            if self.session is None:
+                return now - self.started < self.SESSION_WAIT
+        if sock is None:
+            self.client_since = None
+            if now - self.started > self.CLIENT_WAIT:
+                log("no client showed the session's menu")
+                self.done()
+                return False
+            return True
+        if self.client_since is None:
+            self.client_since = now
+        waited = now - self.client_since
+        if waited > self.GIVE_UP:
+            log("the session's menu did not open")
+            self.done()
+            return False
+        if client_size is None:
+            if waited < self.SETTLED:
+                return True
+        elif waited < self.FIT_WAIT:
+            size = self.root_size()
+            if size is None or abs(size[0] - client_size[0]) > 8 or \
+               abs(size[1] - client_size[1]) > 8:
+                return True
+        sizes = self.widths()
+        if sizes and (sizes[0] != sizes[1] or not sizes[3]) and waited < self.FIT_WAIT:
+            # trixie-screen-fit gives the menu its size as the work area
+            # changes: asked here too, now and then, for a menu it missed
+            if now - self.fitted_at >= self.ASK_AGAIN:
+                self.fitted_at = now
+                subprocess.Popen(["/usr/local/bin/trixie-screen-fit", "--menu"],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+        if menu_window.mapped or menu_open():
+            if sizes and sizes[2] and abs(sizes[2] - sizes[1]) > 2 and not self.reopened:
+                if self.wrong_since is None:
+                    self.wrong_since = now
+                if now - self.wrong_since < self.WRONG_FOR:
+                    return True
+                log("the session's menu opened %d wide, not %d: open it again" % sizes[2:0:-1])
+                self.reopened = True
+                close_menu()
+                self.asked_at = now
+                return True
+            panel = self.panel()
+            self.closed_at = None
+            if self.open_panel is None:
+                log("the session's menu is open, %.1f s after the client" % waited)
+            if panel != self.open_panel:
+                self.open_panel, self.open_since = panel, now
+            elif now - self.open_since >= self.PANEL_STILL:
+                self.done()
+                return False
+            return True
+        self.wrong_since = None
+        if self.open_panel is not None:
+            # it closed: as a plugin started on the panel, which then changes
+            # (within CLOSE_CAUSE seconds), or by the user
+            if self.closed_at is None:
+                self.closed_at = now
+            if self.panel() != self.open_panel:
+                log("the session's menu closed as the panel changed: open it again")
+                self.open_panel = None
+                self.closed_at = None
+                self.asked_at = now
+                popup()
+                return True
+            if now - self.closed_at < self.CLOSE_CAUSE:
+                return True
+            log("the session's menu was closed")
+            self.done()
+            return False
+        # a toggle: asked again only after it has had time to open
+        if now - self.asked_at >= self.ASK_AGAIN and self.plugin_up():
+            self.asked_at = now
+            log("open the session's menu")
+            popup()
+        return True
+
+
+class XSetWindowAttributes(ctypes.Structure):
+    _fields_ = [("background_pixmap", ctypes.c_ulong), ("background_pixel", ctypes.c_ulong),
+                ("border_pixmap", ctypes.c_ulong), ("border_pixel", ctypes.c_ulong),
+                ("bit_gravity", ctypes.c_int), ("win_gravity", ctypes.c_int),
+                ("backing_store", ctypes.c_int), ("backing_planes", ctypes.c_ulong),
+                ("backing_pixel", ctypes.c_ulong), ("save_under", ctypes.c_int),
+                ("event_mask", ctypes.c_long), ("do_not_propagate_mask", ctypes.c_long),
+                ("override_redirect", ctypes.c_int), ("colormap", ctypes.c_ulong),
+                ("cursor", ctypes.c_ulong)]
+
+
 class MenuWindow:
     """Puts the Whisker menu at the top of the screen, over the panel, as it
     opens, with Xlib itself. Whisker opens its menu below its button, on a
@@ -372,12 +1063,27 @@ class MenuWindow:
     applies), so that it is not seen jumping up."""
 
     MAP_NOTIFY, UNMAP_NOTIFY, DESTROY_NOTIFY, CONFIGURE_NOTIFY = 19, 18, 17, 22
+    CREATE_NOTIFY = 16
     STRUCTURE_NOTIFY_MASK = 1 << 17
+    SUBSTRUCTURE_NOTIFY_MASK = 1 << 19
     XA_CARDINAL = 6
 
     def __init__(self):
         self.window = 0
         self.level = 1.0
+        self.settling = 0
+        self.mapped_at = 0.0
+        self.refits = 0
+        self.await_timer = 0
+        self.awaited = None
+        self.fade_in_timer = 0
+        self.fade_in_from = 0.0
+        self.cover_window = 0
+        self.picture_window = 0
+        self.covered = False
+        self.cover_timer = 0
+        self.fade_timer = 0
+        self.fade_from = 0.0
         x = ctypes.CDLL("libX11.so.6")
         vp, ul = ctypes.c_void_p, ctypes.c_ulong
         x.XOpenDisplay.restype = vp
@@ -395,6 +1101,35 @@ class MenuWindow:
         x.XDefaultRootWindow.argtypes = [vp]
         x.XTranslateCoordinates.argtypes = [vp, ul, ul, ctypes.c_int, ctypes.c_int, vp, vp, vp]
         x.XMoveWindow.argtypes = [vp, ul, ctypes.c_int, ctypes.c_int]
+        x.XFetchName.argtypes = [vp, ul, ctypes.POINTER(ctypes.c_char_p)]
+        x.XFree.argtypes = [vp]
+        x.XGetGeometry.argtypes = [vp, ul] + [vp] * 7
+        x.XDefaultScreen.argtypes = [vp]
+        x.XBlackPixel.restype = ul
+        x.XBlackPixel.argtypes = [vp, ctypes.c_int]
+        x.XCreateWindow.restype = ul
+        x.XCreateWindow.argtypes = [vp, ul, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+                                    ctypes.c_uint, ctypes.c_uint, ctypes.c_int, ctypes.c_uint,
+                                    vp, ul, vp]
+        x.XStoreName.argtypes = [vp, ul, ctypes.c_char_p]
+        x.XMoveResizeWindow.argtypes = [vp, ul, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+                                        ctypes.c_uint]
+        x.XMapRaised.argtypes = [vp, ul]
+        x.XUnmapWindow.argtypes = [vp, ul]
+        x.XDefaultDepth.argtypes = [vp, ctypes.c_int]
+        x.XCreatePixmap.restype = ul
+        x.XCreatePixmap.argtypes = [vp, ul, ctypes.c_uint, ctypes.c_uint, ctypes.c_uint]
+        x.XFreePixmap.argtypes = [vp, ul]
+        x.XCreateGC.restype = vp
+        x.XCreateGC.argtypes = [vp, ul, ul, vp]
+        x.XFreeGC.argtypes = [vp, vp]
+        x.XSetSubwindowMode.argtypes = [vp, vp, ctypes.c_int]
+        x.XCopyArea.argtypes = [vp, ul, ul, vp, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+                                ctypes.c_uint, ctypes.c_int, ctypes.c_int]
+        x.XSetWindowBackgroundPixmap.argtypes = [vp, ul, ul]
+        x.XClearWindow.argtypes = [vp, ul]
+        x.XQueryTree.argtypes = [vp, ul, vp, vp, vp, vp]
+        x.XRestackWindows.argtypes = [vp, vp, ctypes.c_int]
         self.mapped = False
         # A window gone by the time a request reaches it is no reason to end.
         self.on_error = ctypes.CFUNCTYPE(ctypes.c_int, vp, vp)(lambda d, e: 0)
@@ -404,13 +1139,45 @@ class MenuWindow:
         self.root = x.XDefaultRootWindow(self.dpy)
         self.atom = x.XInternAtom(self.dpy, b"_NET_WM_WINDOW_OPACITY", 0)
         self.event = (ctypes.c_long * 24)()
+        self.watching = False
         GLib.io_add_watch(x.XConnectionNumber(self.dpy), GLib.PRIORITY_DEFAULT,
                           GLib.IO_IN, self.on_events)
         self.find()
 
+    def watch(self, on):
+        """Whisker makes its menu's window the first time the menu opens, not
+        before: until it is known, every new window is looked at as it is
+        shown, and the menu's is taken as it opens. It was found only by
+        looking every few seconds, after the first opening, which was not
+        moved, kept from sight or told to the client."""
+        if on == self.watching:
+            return
+        self.watching = on
+        self.x.XSelectInput(self.dpy, self.root, self.SUBSTRUCTURE_NOTIFY_MASK if on else 0)
+        self.x.XFlush(self.dpy)
+
+    def name_of(self, window):
+        name = ctypes.c_char_p()
+        if not self.x.XFetchName(self.dpy, window, ctypes.byref(name)) or not name.value:
+            return None
+        value = name.value
+        self.x.XFree(ctypes.cast(name, ctypes.c_void_p))
+        return value.decode("utf-8", "replace")
+
     def find(self):
         """Finds the menu's window, which the panel makes once; again when
         the panel starts again."""
+        if self.window:
+            return False
+        self.watch(True)
+        if not self.look_up():
+            GLib.timeout_add_seconds(5, self.find)
+        return False
+
+    def look_up(self):
+        """Looks for the menu's window by its name; true when found. A menu
+        found open is taken as one that has just opened: it is moved, and
+        the client hears of it."""
         try:
             out = subprocess.run(["xwininfo", "-name", "Whisker Menu"], capture_output=True,
                                  text=True, timeout=5).stdout
@@ -421,12 +1188,20 @@ class MenuWindow:
                 self.window = int(word, 16)
                 break
         else:
-            GLib.timeout_add_seconds(5, self.find)
             return False
+        self.watch(False)
         log("menu window 0x%x" % self.window)
         self.x.XSelectInput(self.dpy, self.window, self.STRUCTURE_NOTIFY_MASK)
-        self.set("IsViewable" in out and 1.0 or 0.0)
-        return False
+        self.x.XFlush(self.dpy)
+        if "IsViewable" in out:
+            self.mapped = True
+            self.mapped_at = time.monotonic()
+            self.level = 1.0
+            self.to_top()
+            self.settle()
+        else:
+            self.set(0.0)
+        return True
 
     def set(self, level):
         self.level = level
@@ -440,6 +1215,10 @@ class MenuWindow:
             self.x.XChangeProperty(self.dpy, self.window, self.atom, self.XA_CARDINAL, 32, 0,
                                    ctypes.byref(value), 1)
         self.x.XFlush(self.dpy)
+        # Xlib reads what has come in as it writes, which leaves events queued
+        # where the connection's watch does not see them: the menu's move
+        # below the panel, as it opens, was not heard of. They are read now.
+        GLib.idle_add(self.read_events)
 
     def to_top(self):
         """Moves the menu to the top of the screen; true when it was not
@@ -457,33 +1236,491 @@ class MenuWindow:
         self.x.XFlush(self.dpy)
         return True
 
+    def read_events(self):
+        self.on_events(None, None)
+        return False
+
     def on_events(self, fd, condition):
         while self.x.XPending(self.dpy):
             self.x.XNextEvent(self.dpy, self.event)
             kind = ctypes.cast(self.event, ctypes.POINTER(ctypes.c_int))[0]
+            # the window the event is of, and the one it was reported to: in
+            # each of these, after the type, serial, send_event and display
+            told, window = self.event[4] & 0xffffffff, self.event[5] & 0xffffffff
+            if kind == self.CREATE_NOTIFY:
+                if not self.window:
+                    # its name is set before it is shown
+                    self.x.XSelectInput(self.dpy, window, self.STRUCTURE_NOTIFY_MASK)
+                continue
+            if not self.window and kind == self.MAP_NOTIFY and told == window \
+                    and self.name_of(window) == "Whisker Menu":
+                self.window = window
+                self.watch(False)
+                log("menu window 0x%x, as it opens" % window)
+                # not seen until it has been moved and laid out, as below
+                self.set(0.0)
+            if not self.window and kind == self.MAP_NOTIFY and told == self.root:
+                # A window, or the frame the window manager put one in, has
+                # been shown at the top: the menu's own showing may have been
+                # missed, while this was busy as the session started.
+                self.look_up()
+                continue
+            if window != self.window:
+                if kind == self.MAP_NOTIFY and told == window:
+                    # not the menu: nothing more of it
+                    self.x.XSelectInput(self.dpy, window, 0)
+                continue
+            if told != window:
+                # the same, as reported to its parent while new windows were
+                # looked at
+                continue
             if kind == self.MAP_NOTIFY:
+                self.end_fade()
                 self.mapped = True
-                if self.to_top():
-                    # once the window manager has moved it
-                    GLib.timeout_add(40, self.show)
-                else:
-                    self.show()
+                self.mapped_at = time.monotonic()
+                self.to_top()
+                self.settle()
             elif kind == self.CONFIGURE_NOTIFY:
                 # Whisker places its menu again as it is resized
                 if self.mapped:
                     self.to_top()
+                    if self.level < 1.0:
+                        self.settle()
+                    else:
+                        GLib.timeout_add(60, menu_place, 1)
             elif kind == self.UNMAP_NOTIFY:
                 self.mapped = False
+                if self.fade_in_timer:
+                    GLib.source_remove(self.fade_in_timer)
+                    self.fade_in_timer = 0
+                if self.settling:
+                    GLib.source_remove(self.settling)
+                    self.settling = 0
+                send_menu("nomenu")
                 self.set(0.0)
             elif kind == self.DESTROY_NOTIFY:
                 self.window = 0
-                GLib.timeout_add_seconds(5, self.find)
+                self.find()
         return True
 
+    # The menu is shown once it has been still for this long (ms), and at the
+    # latest this long after it opened (s).
+    SETTLE, SETTLE_AT_MOST = 120, 0.5
+
+    def settle(self):
+        """Whisker lays its menu out more than once as it opens, and the
+        window manager moves it: it is kept invisible until that has ended,
+        so that none of it is seen. The client hears where the menu's first
+        button is as the menu shows, not before."""
+        if self.settling:
+            GLib.source_remove(self.settling)
+            self.settling = 0
+        if time.monotonic() - self.mapped_at >= self.SETTLE_AT_MOST:
+            self.show()
+        else:
+            self.settling = GLib.timeout_add(self.SETTLE, self.show)
+
     def show(self):
+        self.settling = 0
+        # what has come in meanwhile: a move or a new size puts this off again
+        self.on_events(None, None)
+        if self.settling:
+            return False
+        if self.mapped and self.wrong_size():
+            return False
         if self.mapped:
-            self.set(1.0)
+            self.refits = 0
+            menu_place()
+            if self.covered:
+                # it fades in over the dimmed desktop, which then lights up
+                self.under_menu()
+                self.fade_in_from = time.monotonic()
+                self.fade_in_timer = GLib.timeout_add(self.FADE_STEP, self.fade_in)
+            else:
+                self.set(1.0)
         return False
+
+    def await_size(self, size, then):
+        """Calls THEN with the screen's size once it has SIZE (its width
+        made even, as RDP makes it), or with None if it has not in 3
+        seconds."""
+        self.awaited = (size, then, time.monotonic() + 3)
+        if not self.await_timer:
+            self.await_timer = GLib.timeout_add(20, self.check_size)
+
+    def check_size(self):
+        size, then, until = self.awaited
+        now = self.root_size()
+        if now in (size, desktop_size(size)):
+            self.await_timer = 0
+            then(now)
+            return False
+        if time.monotonic() > until:
+            self.await_timer = 0
+            then(None)
+            return False
+        return True
+
+    # The new menu fades in over this long (ms).
+    FADE_IN = 100
+
+    def fade_in(self):
+        level = (time.monotonic() - self.fade_in_from) * 1000 / self.FADE_IN
+        if not self.mapped:
+            self.fade_in_timer = 0
+            return False
+        if level < 1.0:
+            self.set(level)
+            return True
+        self.fade_in_timer = 0
+        self.set(1.0)
+        self.cover(False)
+        return False
+
+    def under_menu(self):
+        """Puts the cover, the picture on the black, just under the menu,
+        which the window manager keeps in a frame of its own."""
+        window, root, parent = self.window, ctypes.c_ulong(), ctypes.c_ulong()
+        children, n = ctypes.c_void_p(), ctypes.c_uint()
+        while True:
+            if not self.x.XQueryTree(self.dpy, window, ctypes.byref(root), ctypes.byref(parent),
+                                     ctypes.byref(children), ctypes.byref(n)):
+                return
+            if children.value:
+                self.x.XFree(children)
+            if not parent.value or parent.value == self.root:
+                break
+            window = parent.value
+        order = (ctypes.c_ulong * 3)(window, self.picture_window, self.cover_window)
+        self.x.XRestackWindows(self.dpy, order, 3)
+        self.x.XFlush(self.dpy)
+
+    # A menu of the wrong size is opened again this many times at most, each
+    # time WHISKER_REOPEN longer after it closed than the time before.
+    REFITS = 4
+
+    def wrong_size(self):
+        """A menu can open at a size from before: Whisker keeps it to the
+        screen as its panel last saw it, which, just after the screen turned,
+        is the screen before; and one opened as the keyboard changed height
+        can have the height from before. Such a menu is closed, unseen, and
+        opened again, until it has the size it is set to, the screen's at
+        most."""
+        global menu_closed_at
+        if menu_closed_at or self.refits >= self.REFITS:
+            return False
+        wanted = menu_size()
+        screen = self.root_size()
+        width, height = ctypes.c_uint(), ctypes.c_uint()
+        other, n = ctypes.c_uint(), ctypes.c_int()
+        win = ctypes.c_ulong()
+        if not wanted or not screen or \
+                not self.x.XGetGeometry(self.dpy, self.window, ctypes.byref(win),
+                                        ctypes.byref(n), ctypes.byref(n), ctypes.byref(width),
+                                        ctypes.byref(height), ctypes.byref(other),
+                                        ctypes.byref(other)):
+            return False
+        wanted = (min(wanted[0], screen[0]), min(wanted[1], screen[1]))
+        size = (width.value, height.value)
+        if all(abs(a - b) <= desktop_scale() for a, b in zip(size, wanted)):
+            return False
+        log("the menu is %dx%d, for %dx%d: open it again" % (size + wanted))
+        self.refits += 1
+        if not self.covered:
+            self.cover(True)
+        menu_closed_at = time.monotonic()
+        close_menu()
+        GLib.timeout_add(int(WHISKER_REOPEN * 1000 * self.refits), reopen_menu)
+        return True
+
+    # The cover is taken away this long after it was put up at the latest (ms).
+    COVER_AT_MOST = 3000
+
+    def root_size(self):
+        width, height = ctypes.c_uint(), ctypes.c_uint()
+        other, n = ctypes.c_uint(), ctypes.c_int()
+        win = ctypes.c_ulong()
+        if not self.x.XGetGeometry(self.dpy, self.root, ctypes.byref(win), ctypes.byref(n),
+                                   ctypes.byref(n), ctypes.byref(width), ctypes.byref(height),
+                                   ctypes.byref(other), ctypes.byref(other)):
+            return None
+        return width.value, height.value
+
+    def override_window(self, width, height):
+        """A black window the window manager leaves alone."""
+        attributes = XSetWindowAttributes()
+        attributes.background_pixel = self.x.XBlackPixel(self.dpy,
+                                                         self.x.XDefaultScreen(self.dpy))
+        attributes.override_redirect = 1
+        # CWBackPixel, CWOverrideRedirect
+        return self.x.XCreateWindow(self.dpy, self.root, 0, 0, width, height, 0, 0, 1, None,
+                                    (1 << 1) | (1 << 9), ctypes.byref(attributes))
+
+    # The picture fades out over this long (ms), a step every FADE_STEP, to
+    # the desktop under a cover DIM black. It stops as the menu opens again:
+    # each step repaints the whole screen.
+    FADE, FADE_STEP, DIM = 250, 40, 0.9
+
+    def cover(self, on, picture=True):
+        """Covers the desktop with a picture of it as it is, the menu and
+        all, which fades out to the desktop dimmed; or takes the cover away.
+        Without PICTURE the desktop is only dimmed."""
+        for timer in ("cover_timer", "fade_timer"):
+            if getattr(self, timer):
+                GLib.source_remove(getattr(self, timer))
+                setattr(self, timer, 0)
+        if not on:
+            if self.covered:
+                self.covered = False
+                self.x.XUnmapWindow(self.dpy, self.picture_window)
+                self.x.XUnmapWindow(self.dpy, self.cover_window)
+                self.x.XFlush(self.dpy)
+            return False
+        size = self.root_size()
+        if not size:
+            return False
+        width, height = size
+        # square: the black still covers the screen once the device has turned
+        side = max(size)
+        if not self.cover_window:
+            self.cover_window = self.override_window(side, side)
+            self.x.XStoreName(self.dpy, self.cover_window, b"trixie-menu-cover")
+            self.picture_window = self.override_window(width, height)
+            self.x.XStoreName(self.dpy, self.picture_window, b"trixie-menu-picture")
+        self.covered = True
+        self.cover_timer = GLib.timeout_add(self.COVER_AT_MOST, self.cover, False)
+        if not picture:
+            self.opacity(self.cover_window, self.DIM)
+            self.x.XMoveResizeWindow(self.dpy, self.cover_window, 0, 0, side, side)
+            self.x.XMapRaised(self.dpy, self.cover_window)
+            self.x.XFlush(self.dpy)
+            return False
+        # the screen as it is, windows and all (IncludeInferiors)
+        picture = self.x.XCreatePixmap(self.dpy, self.root, width, height,
+                                       self.x.XDefaultDepth(self.dpy,
+                                                            self.x.XDefaultScreen(self.dpy)))
+        gc = self.x.XCreateGC(self.dpy, self.root, 0, None)
+        self.x.XSetSubwindowMode(self.dpy, gc, 1)
+        self.x.XCopyArea(self.dpy, self.root, picture, gc, 0, 0, width, height, 0, 0)
+        self.x.XFreeGC(self.dpy, gc)
+        self.x.XSetWindowBackgroundPixmap(self.dpy, self.picture_window, picture)
+        self.x.XFreePixmap(self.dpy, picture)
+        # Not quite opaque: xfwm4 takes an opaque window over the whole screen
+        # out of compositing, and its opacity would then do nothing.
+        self.opacity(self.cover_window, self.DIM)
+        self.opacity(self.picture_window, 1.0)
+        self.x.XMoveResizeWindow(self.dpy, self.cover_window, 0, 0, side, side)
+        self.x.XMoveResizeWindow(self.dpy, self.picture_window, 0, 0, width, height)
+        self.x.XMapRaised(self.dpy, self.cover_window)
+        self.x.XMapRaised(self.dpy, self.picture_window)
+        self.x.XClearWindow(self.dpy, self.picture_window)
+        self.x.XFlush(self.dpy)
+        self.fade_from = time.monotonic()
+        self.fade_timer = GLib.timeout_add(self.FADE_STEP, self.fade)
+        return False
+
+    def end_fade(self):
+        if self.fade_timer:
+            GLib.source_remove(self.fade_timer)
+            self.fade_timer = 0
+            self.x.XUnmapWindow(self.dpy, self.picture_window)
+            self.x.XFlush(self.dpy)
+
+    def fade(self):
+        level = 1.0 - (time.monotonic() - self.fade_from) * 1000 / self.FADE
+        if level <= 0.0:
+            self.fade_timer = 0
+            self.x.XUnmapWindow(self.dpy, self.picture_window)
+            self.x.XFlush(self.dpy)
+            return False
+        self.opacity(self.picture_window, level)
+        self.x.XFlush(self.dpy)
+        return True
+
+    def opacity(self, window, level):
+        value = ctypes.c_ulong(int(level * 0xfffffffe))
+        self.x.XChangeProperty(self.dpy, window, self.atom, self.XA_CARDINAL, 32, 0,
+                               ctypes.byref(value), 1)
+
+
+class PanelFollow:
+    """Keeps the first panel where the client's button is. Xfce places a
+    panel that is on no edge by its middle, and the panel is as long as what
+    is on it: its place is set again when its size changes."""
+
+    def __init__(self):
+        x = ctypes.CDLL("libX11.so.6")
+        vp, ul = ctypes.c_void_p, ctypes.c_ulong
+        x.XOpenDisplay.restype = vp
+        x.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x.XDefaultRootWindow.restype = ul
+        x.XDefaultRootWindow.argtypes = [vp]
+        x.XGetGeometry.argtypes = [vp, ul] + [vp] * 7
+        x.XTranslateCoordinates.argtypes = [vp, ul, ul, ctypes.c_int, ctypes.c_int, vp, vp, vp]
+        self.x = x
+        # a connection of its own: no events of the menu's are read here
+        self.dpy = x.XOpenDisplay(None)
+        self.root = x.XDefaultRootWindow(self.dpy)
+        self.window = 0
+        self.target = None
+        self.applied = None
+        self.timer = 0
+        # how many times it has moved the panel
+        self.moves = 0
+        x.XInternAtom.restype = ul
+        x.XInternAtom.argtypes = [vp, ctypes.c_char_p, ctypes.c_int]
+        x.XChangeProperty.argtypes = [vp, ul, ul, ul, ctypes.c_int, ctypes.c_int, vp, ctypes.c_int]
+        x.XDeleteProperty.argtypes = [vp, ul, ul]
+        x.XFlush.argtypes = [vp]
+        self.atom = x.XInternAtom(self.dpy, b"_NET_WM_WINDOW_OPACITY", 0)
+        # how much of the panel shows, where that is going, and the timers
+        self.level = 1.0
+        self.goal = 1.0
+        self.fading = 0
+        self.shown_again = 0
+
+    FADE_STEP, FADE_INTERVAL = 0.125, 25
+
+    def fade(self, goal):
+        """Fades the panel out (0.0) or in (1.0), through the opacity Xfce's
+        compositor applies to a window, which has no fade of its own."""
+        self.goal = goal
+        if self.shown_again:
+            GLib.source_remove(self.shown_again)
+            self.shown_again = 0
+        if goal < 1.0:
+            # never left out: a client that went away mid-drag says no more
+            self.shown_again = GLib.timeout_add_seconds(30, self.fade_in)
+        if not self.fading:
+            self.fading = GLib.timeout_add(self.FADE_INTERVAL, self.fade_step)
+
+    def fade_in(self):
+        self.shown_again = 0
+        self.fade(1.0)
+        return False
+
+    def fade_step(self):
+        if not self.window:
+            self.find()
+        if self.level < self.goal:
+            self.level = min(self.level + self.FADE_STEP, self.goal)
+        else:
+            self.level = max(self.level - self.FADE_STEP, self.goal)
+        if self.window:
+            if self.level >= 1.0:
+                self.x.XDeleteProperty(self.dpy, self.window, self.atom)
+            else:
+                value = ctypes.c_ulong(int(self.level * 0xffffffff))
+                self.x.XChangeProperty(self.dpy, self.window, self.atom, 6, 32, 0,
+                                       ctypes.byref(value), 1)
+            self.x.XFlush(self.dpy)
+        if self.level == self.goal:
+            self.fading = 0
+            return False
+        return True
+
+    def to(self, edge, left, top):
+        if edge not in ("left", "top", "right", "bottom"):
+            return
+        target = (edge, left, top)
+        if target == self.target:
+            # put down where it was
+            self.fade(1.0)
+            return
+        log("panel to %s %d %d" % target)
+        self.target = target
+        self.follow()
+        if not self.timer:
+            self.timer = GLib.timeout_add_seconds(1, self.follow)
+
+    def find(self):
+        try:
+            out = subprocess.run(["xwininfo", "-root", "-tree"], capture_output=True, text=True,
+                                 timeout=5).stdout
+        except (OSError, subprocess.SubprocessError):
+            return
+        best = 0
+        for line in out.splitlines():
+            word = line.split()
+            if '("xfce4-panel" "Xfce4-panel")' not in line or not word[0].startswith("0x"):
+                continue
+            try:
+                width, height = word[-2].split("+")[0].split("x")
+                area = int(width) * int(height)
+            except (ValueError, IndexError):
+                continue
+            # the panel's other windows are small and not shown
+            if area > max(best, 400):
+                best = area
+                self.window = int(word[0], 16)
+
+    def place(self, window=0):
+        """The left, top, width and height on the screen of the panel, or of
+        WINDOW; None when there is none."""
+        window = window or self.window
+        if not window:
+            return None
+        root, child = ctypes.c_ulong(), ctypes.c_ulong()
+        x, y, sx, sy = ctypes.c_int(), ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
+        w, h, border, depth = (ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint(),
+                               ctypes.c_uint())
+        r = ctypes.byref
+        if not self.x.XGetGeometry(self.dpy, window, r(root), r(x), r(y), r(w), r(h),
+                                   r(border), r(depth)) or \
+           not self.x.XTranslateCoordinates(self.dpy, window, self.root, 0, 0, r(sx), r(sy),
+                                            r(child)):
+            return None
+        return sx.value, sy.value, w.value, h.value
+
+    def follow(self):
+        if self.target is None or sock is None:
+            # no client of the app's: the panel stays where it is
+            self.fade(1.0)
+            self.timer = 0
+            self.target = None
+            self.applied = None
+            return False
+        at = self.place()
+        if at is None:
+            self.find()
+            at = self.place()
+        if at is None:
+            return True
+        edge, left, top = self.target
+        want = (self.target, at[2], at[3])
+        if want == self.applied:
+            if self.goal < 1.0 and not self.shown_again:
+                self.fade(1.0)
+            return True
+        try:
+            scale = max(int(xfconf("GetProperty",
+                                   GLib.Variant("(ss)", ("xsettings",
+                                                         "/Gdk/WindowScalingFactor")),
+                                   "(v)")[0]), 1)
+            panels = xfconf("GetAllProperties", GLib.Variant("(ss)", ("xfce4-panel", "/panels")),
+                            "(a{sv})")[0]
+            sizes = sorted(name for name in panels if name.endswith("/size"))
+            if not sizes:
+                return True
+            name = sizes[0][:-len("/size")]
+            screen = self.place(self.root)
+            if edge == "right" or (screen and left + at[2] > screen[2]):
+                # no room to the button's right: the row ends at the button
+                left = max(left - at[2], 0)
+            position = "p=0;x=%d;y=%d" % ((left + at[2] // 2) // scale,
+                                          (top + at[3] // 2) // scale)
+            if panels.get(name + "/position") != position:
+                log("panel position " + position)
+                xfconf("SetProperty", GLib.Variant("(ssv)", ("xfce4-panel", name + "/position",
+                                                             GLib.Variant("s", position))), None)
+                self.moves += 1
+            self.applied = want
+            if self.goal < 1.0:
+                # once the panel has been moved there
+                GLib.timeout_add(150, self.fade_in)
+        except (GLib.Error, TypeError, ValueError) as e:
+            log("cannot place the panel: %s" % e)
+        return True
 
 
 def app_name(obj):
@@ -556,6 +1793,8 @@ class WindowFit:
         self.FITTED_MARK = atom("_TRIXIE_KEYBOARD_FITTED")
         self.ROLE = atom("WM_WINDOW_ROLE")
         self.DIALOG = atom("_NET_WM_WINDOW_TYPE_DIALOG")
+        # WM_NORMAL_HINTS, a predefined atom: the smallest size a window allows
+        self.NORMAL_HINTS = 40
         self.load_shadows()
         self.MOVERESIZE = atom("_NET_MOVERESIZE_WINDOW")
         self.TYPE = atom("_NET_WM_WINDOW_TYPE")
@@ -572,7 +1811,14 @@ class WindowFit:
         x.XStoreName.argtypes = [vp, ul, ctypes.c_char_p]
         self.strut_window = 0
         self.strut_height = 0
+        self.strut_screen = None
         self.by_strut = False
+        self.screen_wait = None
+        self.screen_timer = 0
+        # the screen's size when the window fitted was saved, and for each
+        # window given its size back, the screen its place was for
+        self.saved_screen = None
+        self.screens = {}
         x.XCreateSimpleWindow.restype = ul
         x.XCreateSimpleWindow.argtypes = [vp, ul, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
                                           ctypes.c_uint, ctypes.c_uint, ul, ul]
@@ -702,18 +1948,20 @@ class WindowFit:
         # its scale 1 pixel too high, which cut off its header bar's top.
         if height > 0:
             height += -height % desktop_scale()
-        if height == self.strut_height:
+        size = self.longs(self.root, self.DESKTOP_GEOMETRY)
+        screen_size = tuple(size[:2]) if len(size) >= 2 else None
+        if height == self.strut_height and (height <= 0 or screen_size == self.strut_screen):
             return
         self.strut_height = height
+        self.strut_screen = screen_size
         if height <= 0:
             if self.strut_window:
                 self.x.XUnmapWindow(self.dpy, self.strut_window)
                 self.x.XFlush(self.dpy)
             return
-        size = self.longs(self.root, self.DESKTOP_GEOMETRY)
-        if len(size) < 2:
+        if not screen_size:
             return
-        width, screen = size[0], size[1]
+        width, screen = screen_size
         if not self.strut_window:
             # one pixel in the corner, behind the keyboard while it is there
             self.strut_window = self.x.XCreateSimpleWindow(self.dpy, self.root, 0, screen - 1,
@@ -733,11 +1981,36 @@ class WindowFit:
         self.x.XMapWindow(self.dpy, self.strut_window)
         self.x.XFlush(self.dpy)
 
+    def screen_turns(self, size):
+        """The screen is about to have SIZE, as when the device turns. The
+        keyboard's new room can come before the screen has its new size: the
+        room at the foot of the desktop, the screen's height less the room
+        above the keyboard, is kept again once it has it."""
+        self.screen_wait = (tuple(size), time.monotonic() + 3)
+        if not self.screen_timer:
+            self.screen_timer = GLib.timeout_add(20, self.screen_turned)
+
+    def screen_turned(self):
+        size, until = self.screen_wait
+        now = self.longs(self.root, self.DESKTOP_GEOMETRY)
+        if tuple(now[:2]) != size and time.monotonic() < until:
+            return True
+        self.screen_timer = 0
+        if self.by_strut and self.room > 0 and len(now) >= 2:
+            log("the screen is %dx%d: keep the room for the keyboard again" % tuple(now[:2]))
+            self.keep_room(max(now[1] - self.room, 0))
+        elif self.window and self.room > 0:
+            # a dialog is placed on the new screen, above the keyboard
+            self.fit(self.room)
+        return False
+
     def fit(self, room):
         if room <= 0:
             self.restore()
             tell_fitted(False)
             return
+        # the keyboard's room now, which a turn of the screen fits to again
+        self.room = room
         active = self.longs(self.root, self.ACTIVE)
         window = active[0] if active else 0
         if not window:
@@ -792,6 +2065,11 @@ class WindowFit:
                           left - frame[0], top - frame[2], width, height)
             self.visible = (left + shadow[0], top + shadow[2],
                             width - shadow[0] - shadow[1], height - shadow[2] - shadow[3])
+            # given its size back before the device turned, it may not have
+            # been placed on the new screen yet
+            size = tuple(self.longs(self.root, self.DESKTOP_GEOMETRY)[:2])
+            self.saved_screen = self.screens.pop(window, size)
+        moved = self.follow_screen(window, types)
         vert, horz = self.saved[0], self.saved[1]
         seen_top, seen_height = self.visible[1], self.visible[3]
         now = self.longs(window, self.STATE)
@@ -808,6 +2086,9 @@ class WindowFit:
                 tell_fitted(True)
                 return
         if not vert and seen_top + seen_height <= room:
+            if moved:
+                self.mark(window, False)
+                self.move(window, *self.saved[2:])
             tell_fitted(True)
             return
         log("fit the window 0x%x above the keyboard" % window)
@@ -826,6 +2107,36 @@ class WindowFit:
         for delay in (300, 1000):
             GLib.timeout_add(delay, self.place_seen_again, window, room)
 
+    def follow_screen(self, window, types):
+        """The screen has changed since the window was fitted, as when the
+        device turned: a dialog that is not maximized is placed as
+        fit_dialogs.lua places it as it opens, centred across the desktop and
+        high up, and goes back there when the keyboard closes. True if it was
+        placed so."""
+        size = tuple(self.longs(self.root, self.DESKTOP_GEOMETRY)[:2])
+        if len(size) < 2 or size == self.saved_screen:
+            return False
+        self.saved_screen = size
+        vert, horz, _, _, width, height = self.saved
+        area = self.longs(self.root, self.WORKAREA)
+        if vert or horz or self.DIALOG not in types or len(area) < 4:
+            return False
+        frame = self.longs(window, self.FRAME) or [0, 0, 0, 0]
+        left = area[0] + (area[2] - width - frame[0] - frame[1]) // 2
+        top = area[1] + max(area[3] - height - frame[2] - frame[3], 0) * 15 // 100
+        log("the screen is %dx%d: the dialog 0x%x is placed on it" % (size + (window,)))
+        self.saved = (vert, horz, left, top, width, height)
+        shadow = self.shadow
+        self.visible = (left + frame[0] + shadow[0], top + frame[2] + shadow[2],
+                        self.visible[2], self.visible[3])
+        return True
+
+    def least_height(self, window):
+        """The smallest height the window allows, 0 if it says none."""
+        hints = self.longs(window, self.NORMAL_HINTS)
+        # flags, then x, y, width, height, then the smallest width and height
+        return hints[6] if len(hints) >= 7 and hints[0] & (1 << 4) else 0
+
     def belongs_maximized(self, window, types, width, height):
         """A dialog to open or save a file, or any dialog larger than the
         desktop: what fit_dialogs.lua has trixie-fit-dialog maximize."""
@@ -843,7 +2154,16 @@ class WindowFit:
         frame = self.longs(window, self.FRAME) or [0, 0, 0, 0]
         shadow = self.shadow
         seen_left, seen_top, seen_width, _ = self.visible
-        height = max(self.room - seen_top - frame[3], 100) + shadow[2] + shadow[3]
+        seen_height = self.room - seen_top - frame[3]
+        # One that does not get as small, as a dialog of a fixed size, is
+        # moved up to end at the keyboard, as far as the top of the desktop.
+        least = self.least_height(window) - shadow[2] - shadow[3]
+        if seen_height < least:
+            area = self.longs(self.root, self.WORKAREA)
+            highest = (area[1] if len(area) >= 4 else 0) + frame[2]
+            seen_top = max(self.room - frame[3] - least, highest)
+            seen_height = self.room - seen_top - frame[3]
+        height = max(seen_height, 100) + shadow[2] + shadow[3]
         self.move(window, seen_left - shadow[0] - frame[0], seen_top - shadow[2] - frame[2],
                   seen_width + shadow[0] + shadow[1], height)
 
@@ -873,10 +2193,20 @@ class WindowFit:
     def restore(self):
         if not self.window:
             return
+        # The keyboard closes for a moment as the device turns: a dialog goes
+        # back to its place on the new screen, not the old one.
+        if not self.by_strut:
+            self.follow_screen(self.window, self.longs(self.window, self.TYPE))
         window, (vert, horz, frame_left, frame_top, width, height) = self.window, self.saved
+        if len(self.screens) > 50:
+            self.screens.clear()
+        self.screens[window] = self.saved_screen
         self.window, self.saved = 0, None
         log("give the window 0x%x its size back" % window)
         self.mark(window, False)
+        # one too large to maximize is fitted (trixie-fit-window)
+        subprocess.Popen(["/usr/local/bin/trixie-fit-window", "0x%x" % window],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if self.by_strut:
             # still maximized: it takes the room back by itself
             self.by_strut = False
@@ -1033,7 +2363,20 @@ else:
         pass
 
 menu_window = MenuWindow()
+panel_follow = PanelFollow()
 window_fit = WindowFit(menu_window)
+first_menu = FirstMenu()
+try:
+    Gio.bus_get_sync(Gio.BusType.SESSION, None).signal_subscribe(
+        "org.xfce.Xfconf", "org.xfce.Xfconf", "PropertyChanged", "/org/xfce/Xfconf", None,
+        Gio.DBusSignalFlags.NONE, on_setting)
+except GLib.Error:
+    pass
+GLib.idle_add(lambda: send_menu("panel %d" % panel_height()) and False)
+# the client is looked for at once and then every half second: the
+# session's first menu waits for it
+GLib.idle_add(lambda: look_for_client() and False)
+GLib.timeout_add(500, look_for_client)
 Atspi.init()
 focus_listener = Atspi.EventListener.new(on_focus)
 focus_listener.register("object:state-changed:focused")

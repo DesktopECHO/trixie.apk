@@ -50,6 +50,10 @@ export GTK_OVERLAY_SCROLLING=0
 # (/usr/share/themes/Trixie.apk, in adw-gtk3-dark's colours).
 export GTK_THEME=Trixie.apk
 export ADW_DISABLE_PORTAL=1
+# A GTK 3 program's dialog is not drawn until the session's rule for dialogs
+# has it where it stays (contrib/dialogs).
+[ -r /usr/local/lib/libtrixie-dialogs.so ] &&
+        export GTK_MODULES="/usr/local/lib/libtrixie-dialogs.so${GTK_MODULES:+:${GTK_MODULES}}"
 export RUNLEVEL=3
 export PULSE_SERVER=127.0.0.1
 export QT_QPA_PLATFORMTHEME=qt6ct
@@ -83,5 +87,21 @@ if [ -e /run/virgl/ok ] && [ -S /run/virgl/vtest.sock ] && [ ! -e /etc/novirgl ]
         export VTEST_SOCKET_NAME=/run/virgl/vtest.sock
 fi
 
-# Default config:
-exec /bin/sh /etc/X11/Xsession
+# The desktop's picture goes to Trixie.apk's own client through shared
+# memory when that client is on the screen (trixie-fb says how); to any
+# other client xrdp sends it, as it does when /etc/nofb is there.
+[ -x /usr/local/bin/trixie-fb ] && [ ! -e /etc/nofb ] &&
+        /usr/local/bin/trixie-fb >/dev/null 2>&1 &
+
+# Default config. Not exec'd: once the session ends, as when the user logs
+# out, a spare one starts for the next time the desktop is opened
+# (trixie-desktop-warm), at this one's size, when the container's start
+# opened the desktop and there is the memory for it.
+/bin/sh /etc/X11/Xsession
+status=$?
+size="$(xwininfo -root 2>/dev/null | sed -n 's/^ *Width: *\([0-9]*\)$/\1/p; s/^ *Height: *\([0-9]*\)$/x\1/p' | tr -d '\n')"
+[ -x /usr/local/sbin/trixie-desktop-warm ] && [ -e /run/trixie/desktop-warm ] &&
+        setsid env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+                HOME="${HOME}" /usr/local/sbin/trixie-desktop-warm --ended ${size:+--size "${size}"} \
+                >/dev/null 2>&1 </dev/null &
+exit "${status}"

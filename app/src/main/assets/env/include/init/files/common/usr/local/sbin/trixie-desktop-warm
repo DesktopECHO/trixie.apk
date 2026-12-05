@@ -1,0 +1,137 @@
+#!/bin/sh
+# Starts the desktop user's session ahead of the app's client, so that
+# opening the desktop joins a session that runs (a second or two) instead of
+# starting one (about ten seconds): xrdp gives a user the session they have
+# at the same colour depth, at the client's size.
+#
+#   trixie-desktop-warm --start             at a container start
+#                                           (trixie-init, once xrdp's
+#                                           session manager listens)
+#   trixie-desktop-warm --ended [--size WxH] after a session ended
+#                                           (/etc/xrdp/startwm.sh), once it
+#                                           has gone
+#   trixie-desktop-warm --spare             when the app comes to the front
+#                                           (the app, through chroot)
+#
+# Only while /run/trixie/desktop-warm is there: trixie-init makes it at a
+# start that opens the desktop (the checkbox beside "Desktop" in the app's
+# menu, DESKTOP_AUTOSTART) and takes it away first at a stop, so no session
+# starts while the container stops. Nothing starts when the user has a
+# session already. A spare session is started only while Android has
+# MIN_FREE_KB of memory available besides: an idle session takes about
+# 150 to 250 MB, which a device with 1 GB cannot spare. It runs as root or
+# as the desktop user.
+#
+# The session starts at the size the client will ask for, so nothing on the
+# desktop (the wallpaper, the panel) is laid out again as the client joins:
+# the size the client last asked for with the screen turned as it is now
+# (trixie-text-focus keeps it in ~/.cache/trixie/desktop-size-landscape and
+# -portrait), or else the screen's own size, turned as it is now. At a
+# session's end, the size it had then.
+
+FLAG=/run/trixie/desktop-warm
+DESKTOP_UID=1100
+MIN_FREE_KB=400000
+
+mode="$1"
+size=
+[ "$2" = --size ] && size="$3"
+
+[ -e "${FLAG}" ] || exit 0
+command -v xrdp-sesrun >/dev/null 2>&1 || exit 0
+user="$(getent passwd "${DESKTOP_UID}" | cut -d: -f1)"
+[ -n "${user}" ] || exit 0
+uid="$(id -u)"
+[ "${uid}" = 0 ] || [ "${uid}" = "${DESKTOP_UID}" ] || exit 0
+
+# The user's session: its X server or its Xfce.
+has_session()
+{
+	pgrep -u "${DESKTOP_UID}" -x Xorg >/dev/null 2>&1 ||
+		pgrep -u "${DESKTOP_UID}" -x xfce4-session >/dev/null 2>&1
+}
+
+# The screen's size as it is turned now, from Android (as root): its
+# display's size in the input service's view of it, or else its size
+# ("wm size") turned by its rotation there.
+screen_size()
+{
+	command -v unchroot >/dev/null 2>&1 || return 0
+	view="$(unchroot sh -c 'dumpsys input' 2>/dev/null | grep -m1 'Viewport INTERNAL')"
+	s="$(echo "${view}" | sed -n 's/.*deviceSize=\[\([0-9]*\), *\([0-9]*\)\].*/\1x\2/p')"
+	if [ -z "${s}" ]; then
+		wm="$(unchroot sh -c 'wm size' 2>/dev/null)"
+		s="$(echo "${wm}" | sed -n 's/^Override size: *\([0-9]*x[0-9]*\).*/\1/p')"
+		[ -n "${s}" ] || s="$(echo "${wm}" | sed -n 's/^Physical size: *\([0-9]*x[0-9]*\).*/\1/p')"
+		case "$(echo "${view}" | sed -n 's/.*orientation=\([0-9]\).*/\1/p')" in
+		1|3) s="${s#*x}x${s%x*}" ;;
+		esac
+	fi
+	echo "${s}"
+}
+
+# The size the client last asked for, turned as the screen is now.
+kept_size()
+{
+	home="$(getent passwd "${DESKTOP_UID}" | cut -d: -f6)"
+	w="${1%x*}"
+	h="${1#*x}"
+	[ "${w}" -gt "${h}" ] 2>/dev/null && turn=landscape || turn=portrait
+	cat "${home}/.cache/trixie/desktop-size-${turn}" 2>/dev/null
+}
+
+case "${size}" in
+[1-9]*x[1-9]*) ;;
+*)
+	if [ "${uid}" = 0 ]; then
+		size="$(screen_size)"
+		kept="$(kept_size "${size}")"
+		case "${kept}" in [1-9]*x[1-9]*) size="${kept}" ;; esac
+	fi
+	;;
+esac
+case "${size}" in [1-9]*x[1-9]*) ;; *) size= ;; esac
+
+case "${mode}" in
+--start) ;;
+--spare|--ended)
+	# A session that just ended goes first: its X server, then its Xfce,
+	# within half a minute. One that runs otherwise is the user's.
+	n=0
+	while has_session; do
+		[ "${mode}" = --ended ] && [ "${n}" -lt 60 ] || exit 0
+		sleep 0.5
+		n=$((n + 1))
+	done
+	[ -e "${FLAG}" ] || exit 0
+	free_kb="$(sed -n 's/^MemAvailable: *\([0-9]*\) kB$/\1/p' /proc/meminfo)"
+	[ "${free_kb:-0}" -ge "${MIN_FREE_KB}" ] || exit 0
+	;;
+*)
+	echo "usage: $0 --start | --ended [--size WxH] | --spare" >&2
+	exit 2
+	;;
+esac
+
+# One at a time: the app and a session's end can ask at once. The lock is
+# the user's own folder, which root and the user can both open. It is held
+# until the session has started (below).
+exec 9<"/run/user/${DESKTOP_UID}" 2>/dev/null || exit 0
+flock -n 9 || exit 0
+has_session && exit 0
+
+if [ "${uid}" = 0 ]; then
+	runuser -u "${user}" -- xrdp-sesrun ${size:+-g "${size}"} -b 32 -t Xorg
+else
+	xrdp-sesrun ${size:+-g "${size}"} -b 32 -t Xorg
+fi
+
+# The lock is kept until the session's Xfce runs. xrdp joins a client to a
+# session only once it has started: a client that logs in before makes a
+# second session. The app waits for the lock before its client logs in
+# (DesktopClient). At most 15 seconds.
+n=0
+while ! pgrep -u "${DESKTOP_UID}" -x xfce4-session >/dev/null 2>&1 && [ "${n}" -lt 150 ]; do
+	sleep 0.1
+	n=$((n + 1))
+done

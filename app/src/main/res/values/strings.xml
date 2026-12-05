@@ -26,6 +26,7 @@
     <string name="menu_refresh">Refresh</string>
     <string name="menu_more">Menu</string>
     <string name="loading_message">Loading data...</string>
+    <string name="waiting_for_root">Waiting for root...</string>
     <string name="updating_env_message">Updating operating environment...</string>
     <string name="removing_env_message">Removing operating environment...</string>
     <string name="notification_current_profile">Current profile</string>
@@ -81,6 +82,10 @@
     <!-- Font size -->
     <string name="title_fontsize_preference">Font size</string>
     <string name="dialog_title_fontsize_preference">Font size</string>
+    <string name="title_displayscale_preference">Display scale</string>
+    <string name="title_locknavigation_preference">Lock Home and Recents</string>
+    <string name="summary_locknavigation_preference">Home and Recents do nothing while the desktop is in front. Back twice, or a long press on the keyboard button, leaves it.</string>
+    <string name="dialog_title_displayscale_preference">Display scale, 25 to 100 (100 is the display\'s own resolution)</string>
     <!-- Scroll size -->
     <string name="title_maxlines_preference">Scroll size</string>
     <string name="dialog_title_maxlines_preference">Scroll size</string>
@@ -127,6 +132,12 @@
     <string name="summary_removeenv_preference">Remove the operating environment</string>
     <string name="message_removeenv_confirm_dialog">Remove the operating environment?</string>
 
+    <string name="title_battery_max_preference">Battery protection</string>
+    <string name="dialog_title_battery_max_preference">Maximum charge (%)</string>
+    <string name="summary_battery_max">Maximum charge %1$s%%</string>
+    <string name="summary_battery_max_off">Off</string>
+    <string name="summary_battery_none">This device has no battery</string>
+
     <string name="services_preferences">Services</string>
     <!-- TELNET -->
     <string name="title_is_telnet_preference">TELNET</string>
@@ -157,6 +168,7 @@
     <!-- INSTALL -->
     <string name="title_install_dialog">Install</string>
     <string name="message_install_dialog">Start Debian 13 (Trixie) install?</string>
+    <string name="install_desktop_autostart">Start graphical user interface automatically</string>
     <!-- CONFIGURE -->
     <string name="title_configure_dialog">Configure</string>
     <string name="message_configure_dialog">Start configuration of the container?</string>
@@ -265,9 +277,9 @@
 "     Tap the options menu, top right"\n
 "     (three vertical dots ⋮ ) and \"Install\"."\n\n
 "  4. Wait a few minutes for the"\n
-"     installation to complete."\n\n
+"     installation to complete."\n\n\n
 " The desktop environment will start up"\n
-" automatically after install is finished."\n\n\n
+" automatically after install is finished."\n\n
 " To open or reconnect a desktop session:"\n\n
 "  - Tap the navigation drawer, top left"\n
 "    (three lines ≡ ) and \"Desktop\""

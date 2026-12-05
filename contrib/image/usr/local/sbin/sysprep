@@ -47,6 +47,9 @@ rm -rf /var/swap
 # OpenSSH's host keys: the first start on a device makes new ones.
 rm -rf /etc/ssh/ssh_host_*
 rm -f /etc/trixie/first-run-done
+# What the app wrote for this device, and writes again on another: its own
+# uid, and the desktop's display scale.
+rm -f /etc/trixie/app-uid /etc/trixie/display-scale
 rm -rf /var/lib/trixie/airplay
 rm -rf /var/lib/pulse/*
 rm -rf /etc/xrdp/*.pem

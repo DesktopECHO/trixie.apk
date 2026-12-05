@@ -65,9 +65,8 @@
       <property name="position-commands-alternate" type="bool" value="false"/>
       <property name="view-mode" type="int" value="0"/>
       <property name="position-search-alternate" type="bool" value="true"/>
-      <property name="menu-opacity" type="int" value="80"/>
+      <property name="menu-opacity" type="int" value="100"/>
       <property name="favorites" type="array">
-        <value type="string" value="show.desktop"/>
         <value type="string" value="chromium3.desktop"/>
         <value type="string" value="chromium2.desktop"/>
         <value type="string" value="qterminal.desktop"/>

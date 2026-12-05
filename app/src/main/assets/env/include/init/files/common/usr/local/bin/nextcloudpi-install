@@ -83,6 +83,22 @@ sed -i 's/^  for i in {1\.\.10}$/  for i in {10..10}/' "$installer"
 # without failing, and the prefix was empty, so the installer stopped at
 # "Table 'nextcloud.appconfig' doesn't exist" (Nextcloud's is oc_appconfig).
 sed -i 's|^source etc/library.sh$|&\n[[ -n "${DB_PREFIX}" ]] \|\| export DB_PREFIX=oc_|' "$installer"
+# Redis leaves at its start when it finds a fault of older ARM64 kernels
+# (many phones have one: 4.9, 4.14) that can spoil the data it writes to disk
+# from a copy of itself, and NextcloudPi's installer, which only has redis
+# look past it on Armbian, stopped there: "redis-server.service failed".
+# Nextcloud keeps a cache and its file locks in redis, nothing that has to
+# last, so redis is started without writing to disk (which is where the fault
+# is), and told to look past it.
+sudo mkdir -p /etc/systemd/system/redis-server.service.d
+sudo tee /etc/systemd/system/redis-server.service.d/trixie-kernel.conf >/dev/null <<'EOF'
+# Redis starts on an ARM64 kernel with the copy-on-write fault, and writes
+# nothing to disk (nextcloudpi-install).
+[Service]
+ExecStart=
+ExecStart=/usr/bin/redis-server /etc/redis/redis.conf --supervised systemd --daemonize no --ignore-warnings ARM64-COW-BUG --save "" --appendonly no
+EOF
+sudo systemctl daemon-reload
 sudo bash "$installer"
 sudo mkdir -p /etc/systemd/system/nextcloud-ai-worker@.service.d
 sudo tee /etc/systemd/system/nextcloud-ai-worker@.service.d/trixie-redis.conf >/dev/null <<'EOF'

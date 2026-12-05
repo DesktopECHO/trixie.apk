@@ -58,6 +58,14 @@ class ParamUtils {
         }
     }
 
+    boolean isSet(Context c, String key) {
+        return c.getSharedPreferences(this.name, Context.MODE_PRIVATE).contains(key);
+    }
+
+    String fromConf(File confFile, String key) {
+        return confFile.exists() ? readConf(confFile).get(key) : null;
+    }
+
     public String fixOutputParam(Context c, String key, String value) {
         return value;
     }
@@ -72,6 +80,9 @@ class ParamUtils {
      * @return its default
      */
     public static String defaultValue(Context c, String key) {
+        // this release's image for the device
+        if (key.equals("source_path"))
+            return PropertiesStore.releaseImage(c, PrefStore.getArch().equals("arm"));
         int resourceId = PrefStore.getResourceId(c, key + "_" + PrefStore.getArch(), "string");
         if (resourceId <= 0) resourceId = PrefStore.getResourceId(c, key, "string");
         return resourceId > 0 ? c.getString(resourceId) : "";

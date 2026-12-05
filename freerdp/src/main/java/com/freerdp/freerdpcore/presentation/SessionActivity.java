@@ -26,6 +26,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
+import android.os.SystemClock;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
@@ -63,11 +64,44 @@ public class SessionActivity extends AppCompatActivity
 	/** The connection to open, a BookmarkBase. */
 	public static final String PARAM_BOOKMARK = "bookmark";
 	public static final String PARAM_INSTANCE = "instance";
+	// Trixie: the desktop's size as a percentage of the screen's, 25 to 100
+	public static final String PARAM_DISPLAY_SCALE = "display_scale";
+	// true: Home and Recents do nothing while the desktop is in front
+	public static final String PARAM_LOCK_NAVIGATION = "lock_navigation";
+	// Trixie: at a new login the toolbar's button keeps out of sight until the
+	// desktop's panel is on the screen (the desktop says "panelshown"), at
+	// most BUTTON_WAIT_MS from the client's start. The app finds out whether
+	// it is a new login as the client opens, not before (nothing waits for
+	// it): the button keeps out of sight until it is known (showButton).
+	private static final long BUTTON_WAIT_MS = 10000;
+	private static boolean buttonWaits;
+	private static java.lang.ref.WeakReference<SessionActivity> awaitingButton;
+
+	/** The app is about to open the client, and looks whether it is a new login. */
+	public static void buttonWaits()
+	{
+		new Handler(Looper.getMainLooper()).post(() -> buttonWaits = true);
+	}
+
+	/** Not a new login, or the desktop's panel is on the screen: the button shows. */
+	public static void showButton()
+	{
+		new Handler(Looper.getMainLooper()).post(() -> {
+			buttonWaits = false;
+			SessionActivity a = awaitingButton == null ? null : awaitingButton.get();
+			awaitingButton = null;
+			if (a != null && a.floatingToolbar != null)
+				a.floatingToolbar.hideFor(0);
+		});
+	}
+	private boolean lockNavigation = false;
 	private static final String TAG = "FreeRDP.SessionActivity";
 	static volatile SessionActivity activeSession;
 	private Bitmap bitmap;
 	private SessionState session;
 	private SessionView sessionView;
+	// Trixie: the desktop's picture straight from the container, when it offers it
+	private DirectDisplay directDisplay;
 	private TouchPointerView touchPointerView;
 
 	private static final int REFRESH_SESSIONVIEW = 1;
@@ -86,7 +120,13 @@ public class SessionActivity extends AppCompatActivity
 				case GRAPHICS_CHANGED:
 				{
 					sessionView.onSurfaceChange(session);
+					applyDisplayZoom();
 					scrollView.requestLayout();
+					// a desktop of a new size: xrdp forgot that it was to send no picture
+					applyDirectDisplay();
+					// the views take the desktop's new size from this
+					turnLaidOut = true;
+					uncoverTurn();
 					break;
 				}
 				case REFRESH_SESSIONVIEW:
@@ -165,6 +205,11 @@ public class SessionActivity extends AppCompatActivity
 	// Trixie: the desktop has fitted the window in front above the keyboard, so nothing of it
 	// is behind the keyboard and the desktop stays in place
 	private boolean windowFitted = false;
+	// the desktop's menu (Whisker) is open
+	private boolean menuOpen = false;
+	// the open menu's button in the desktop's pixels, and its icon's size
+	private android.graphics.Rect menuButton;
+	private int menuIcon;
 	// a keyboard, Android's or the key bar, covers part of the desktop
 	private boolean keyboardCovers = false;
 	// where the desktop's text cursor is, in desktop pixels, to keep in view
@@ -176,6 +221,118 @@ public class SessionActivity extends AppCompatActivity
 	private SessionDialogs dialogs;
 
 	private FloatingToolbar floatingToolbar;
+
+	// Trixie: this device shows the status bar while the keyboard is open unless
+	// the window is full screen. Such a window is not told the keyboard's
+	// height: it is read off what the keyboard leaves in view (keyboardInView).
+	private static boolean keyboardShowsStatusBar;
+	// the system shows the status bar although it is to be hidden
+	private boolean statusBarShown;
+
+	// Kept, so that the bar is seen only the first time the keyboard opens.
+	private static final String SHOWS_STATUS_BAR = "trixie.keyboard_brings_status_bar";
+	private boolean suspected;
+
+	// The status bar shows although it is to be hidden. Where it only came in
+	// for a moment, as after a swipe from the screen's edge, hiding it again
+	// works and the system says so. It is this device's way with the keyboard
+	// only if, a moment later, the bar still shows and the keyboard is open.
+	private void suspectKeyboardShowsStatusBar()
+	{
+		if (suspected || keyboardShowsStatusBar)
+			return;
+		suspected = true;
+		getWindow().getDecorView().postDelayed(() -> {
+			suspected = false;
+			if (!statusBarShown || lastImeBottom <= 0 || keyboardShowsStatusBar)
+				return;
+			rememberKeyboardShowsStatusBar();
+			hideSystemBars();
+		}, 700);
+	}
+
+	private void rememberKeyboardShowsStatusBar()
+	{
+		keyboardShowsStatusBar = true;
+		androidx.preference.PreferenceManager.getDefaultSharedPreferences(this)
+		    .edit()
+		    .putBoolean(SHOWS_STATUS_BAR, true)
+		    .apply();
+	}
+
+	// A full screen window is not always laid out again as the keyboard opens
+	// or closes, so its height is looked at now and then while the desktop is
+	// in front; only on a device that needs the window full screen.
+	private boolean watchingKeyboard;
+	private final Runnable keyboardWatch = new Runnable() {
+		@Override public void run()
+		{
+			if (!watchingKeyboard)
+				return;
+			View root = findViewById(R.id.session_root_view);
+			if (keyboardShowsStatusBar && root != null && lastInsets != null &&
+			    keyboardInView() != lastImeBottom)
+				onWindowInsetsChanged(root, lastInsets);
+			getWindow().getDecorView().postDelayed(this, 250);
+		}
+	};
+
+	// How much of the window's foot the keyboard covers. The input method
+	// service says how high the keyboard's window is (a call Android has
+	// had since 5, though not among those it lists for apps); a full screen
+	// window is told nothing itself until it is laid out for another reason.
+	// Without that call, by what the keyboard leaves of the window in view.
+	private java.lang.reflect.Method keyboardHeight;
+	private boolean keyboardHeightSought;
+	// the service has told a keyboard's height on this device: its 0 is taken as the keyboard
+	// gone, though the insets last given still count it, as after the device turned with it open
+	private boolean keyboardHeightTold;
+	private int keyboardInView()
+	{
+		android.view.inputmethod.InputMethodManager manager =
+		    (android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE);
+		if (!keyboardHeightSought)
+		{
+			keyboardHeightSought = true;
+			try
+			{
+				keyboardHeight = android.view.inputmethod.InputMethodManager.class.getMethod(
+				    "getInputMethodWindowVisibleHeight");
+			}
+			catch (Exception e)
+			{
+				keyboardHeight = null;
+			}
+		}
+		View decor = getWindow().getDecorView();
+		android.graphics.Rect inView = new android.graphics.Rect();
+		decor.getWindowVisibleDisplayFrame(inView);
+		int height = decor.getHeight();
+		int covered = height - inView.bottom;
+		// less than that is the navigation bar
+		if (height <= 0 || covered <= height / 6)
+			covered = 0;
+		if (keyboardHeight != null && manager != null)
+		{
+			try
+			{
+				int keyboard = (Integer)keyboardHeight.invoke(manager);
+				if (keyboard <= 0)
+					return 0;
+				keyboardHeightTold = true;
+				// the service's height ends at the navigation bar, the window's at the
+				// foot of the screen
+				int bar = lastInsets == null ? 0 :
+				    lastInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom;
+				return Math.max(covered, keyboard + bar);
+			}
+			catch (Exception e)
+			{
+				keyboardHeight = null;
+			}
+		}
+		return covered;
+	}
 
 	void hideSystemBars()
 	{
@@ -262,6 +419,10 @@ public class SessionActivity extends AppCompatActivity
 				flags |= View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
 
 			getWindow().getDecorView().setSystemUiVisibility(flags);
+			if (hideStatusBar && keyboardShowsStatusBar)
+				getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+			else
+				getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
 		}
 	}
 
@@ -269,9 +430,33 @@ public class SessionActivity extends AppCompatActivity
 	{
 		super.onCreate(savedInstanceState);
 
+		keyboardShowsStatusBar =
+		    androidx.preference.PreferenceManager.getDefaultSharedPreferences(this).getBoolean(
+		        SHOWS_STATUS_BAR, false);
 		hideSystemBars();
+		// Before Android 11 some releases put the status bar back over the top
+		// of the desktop for as long as the keyboard is open, whatever the
+		// view asks for. Where that is seen, the window itself is made full
+		// screen, which those releases do keep to (hideSystemBars).
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
+		{
+			final View decor = getWindow().getDecorView();
+			decor.setOnSystemUiVisibilityChangeListener(visibility -> {
+				statusBarShown = (visibility & View.SYSTEM_UI_FLAG_FULLSCREEN) == 0 &&
+				                 ApplicationSettingsActivity.getHideStatusBar(this);
+				if (!statusBarShown)
+					return;
+				decor.post(this::hideSystemBars);
+				suspectKeyboardShowsStatusBar();
+			});
+		}
 
 		this.setContentView(R.layout.session);
+		// Trixie: as the device turns, the old screen fades into the turn's cover (black), and
+		// the desktop fades in as the cover goes, instead of Android turning a picture of it.
+		WindowManager.LayoutParams attributes = getWindow().getAttributes();
+		attributes.rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE;
+		getWindow().setAttributes(attributes);
 		config_width_dp = getResources().getConfiguration().screenWidthDp;
 		config_height_dp = getResources().getConfiguration().screenHeightDp;
 
@@ -288,6 +473,14 @@ public class SessionActivity extends AppCompatActivity
 		activityRootView.setFitsSystemWindows(false);
 		ViewCompat.setOnApplyWindowInsetsListener(activityRootView,
 		                                          (v, insets) -> onWindowInsetsChanged(v, insets));
+		// Trixie: a full screen window (keyboardShowsStatusBar) hears of the keyboard by
+		// being laid out again
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
+			activityRootView.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+				if (keyboardShowsStatusBar && lastInsets != null &&
+				    keyboardInView() != lastImeBottom)
+					onWindowInsetsChanged(activityRootView, lastInsets);
+			});
 		// Trixie: the desktop hears that the keyboard is closing as it starts to slide away,
 		// so the window fitted above it grows back meanwhile. Android 11 and newer only:
 		// before, AndroidX stands in for these calls by taking over the listener above.
@@ -305,7 +498,9 @@ public class SessionActivity extends AppCompatActivity
 					        !now.isVisible(WindowInsets.Type.ime()))
 					    {
 						    keyboardClosing = true;
-						    if (keyboardRoom != 0 && textFocus != null)
+						    // not when the bar's panel takes the keyboard's place, in the same room
+						    if (keyboardRoom != 0 && textFocus != null &&
+						        !(inputManager != null && inputManager.isPanelOpen()))
 						    {
 							    keyboardRoom = 0;
 							    textFocus.send("keyboard 0");
@@ -357,14 +552,49 @@ public class SessionActivity extends AppCompatActivity
 
 		sessionView = findViewById(R.id.sessionView);
 		sessionView.requestFocus();
+		// the desktop is shown elsewhere after a turn or a zoom: the toolbar
+		// follows the open menu's button there
+		sessionView.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+			if (menuButton != null)
+				sessionView.post(this::placeMenuButton);
+		});
+
+		DirectView directView = findViewById(R.id.directView);
+		directView.setSessionView(sessionView);
+		directDisplay = new DirectDisplay(directView, shown -> applyDirectDisplay());
+		directDisplay.setOnSized(() -> {
+			turnDrawn = true;
+			uncoverTurn();
+		});
+		turnCover = findViewById(R.id.turnCover);
 
 		touchPointerView = findViewById(R.id.touchPointerView);
 
 		floatingToolbar = new FloatingToolbar(this, new FloatingToolbar.Listener() {
-			@Override public void onToggleTouchPointer()
+			// Trixie: the desktop's panel fades out while the button is moved
+			@Override public void onDrag()
 			{
-				if (inputManager != null)
-					inputManager.toggleTouchPointer();
+				if (textFocus != null)
+					textFocus.sendOnce("dragging");
+			}
+			// Trixie: the desktop's panel goes where the button is
+			@Override public void onPlace(String edge, float x, float y)
+			{
+				if (sessionView == null || textFocus == null)
+					return;
+				float zoom = sessionView.getZoom();
+				if (zoom <= 0)
+					return;
+				// on the desktop where it shows with nothing moved for the keyboard: from
+				// where the view that holds the desktop starts, not the desktop itself
+				int[] view = new int[2], root = new int[2];
+				scrollView.getLocationInWindow(view);
+				findViewById(R.id.session_root_view).getLocationInWindow(root);
+				view[0] += scrollView.getPaddingLeft();
+				view[1] += scrollView.getPaddingTop();
+				textFocus.sendButton("button " + edge + " " +
+				                     Math.max(0, Math.round((x + root[0] - view[0]) / zoom)) + " " +
+				                     Math.max(0, Math.round((y + root[1] - view[1]) / zoom)));
 			}
 			@Override public void onToggleKeyboard()
 			{
@@ -372,9 +602,27 @@ public class SessionActivity extends AppCompatActivity
 				if (inputManager != null)
 					inputManager.toggleKeyboard();
 			}
+			@Override public void onMenu()
+			{
+				// Trixie: Super+Space, which the desktop session binds to its menu
+				// (trixie-screen-fit): the Whisker menu opens, or closes if it is open.
+				// The toolbar's button sends it when it is tapped.
+				long instance = session.getInstance();
+				LibFreeRDP.sendKeyEvent(instance, 0x5B | 0x100, true);
+				LibFreeRDP.sendKeyEvent(instance, 0x20, true);
+				LibFreeRDP.sendKeyEvent(instance, 0x20, false);
+				LibFreeRDP.sendKeyEvent(instance, 0x5B | 0x100, false);
+			}
 		});
+		if (savedInstanceState == null && buttonWaits)
+		{
+			awaitingButton = new java.lang.ref.WeakReference<>(this);
+			floatingToolbar.hideFor(BUTTON_WAIT_MS);
+		}
 
 		ExtendedKeyboardView keyboard = findViewById(R.id.extended_keyboard);
+		// its row of keys comes, goes and is laid out apart from the insets
+		keyboard.getViewTreeObserver().addOnGlobalLayoutListener(this::liftToolbar);
 
 		scrollView = findViewById(R.id.sessionScrollView);
 		scrollView.setScrollViewListener(null);
@@ -397,6 +645,49 @@ public class SessionActivity extends AppCompatActivity
 					textCaret = new android.graphics.Rect(field);
 					scrollView.post(SessionActivity.this::scrollToTextCaret);
 				}
+			}
+			// the panel's height on the desktop, 0 until the desktop has said
+			private int panel;
+			@Override public void onPanelShown()
+			{
+				if (awaitingButton != null && awaitingButton.get() == SessionActivity.this)
+					showButton();
+			}
+			@Override public void onPanel(int height)
+			{
+				panel = height;
+				if (floatingToolbar != null && sessionView != null)
+				{
+					floatingToolbar.setPanel(Math.round(panel * sessionView.getZoom()));
+					// the desktop may not have heard where the button is
+					floatingToolbar.reportPlace();
+				}
+			}
+			@Override public void onMenu(android.graphics.Rect button, int icon)
+			{
+				// the menu stays where it opened: the desktop does not move under it
+				boolean open = button != null;
+				if (open != menuOpen)
+				{
+					menuOpen = open;
+					applyVerticalPan();
+					if (!open && scrollView != null)
+						scrollView.post(SessionActivity.this::scrollToTextCaret);
+				}
+				if (floatingToolbar == null)
+					return;
+				// the desktop may be shown at another size since the panel's height came
+				if (panel > 0 && sessionView != null)
+					floatingToolbar.setPanel(Math.round(panel * sessionView.getZoom()));
+				if (button == null || sessionView == null)
+				{
+					menuButton = null;
+					floatingToolbar.setMenuButton(null, 0);
+					return;
+				}
+				menuButton = new android.graphics.Rect(button);
+				menuIcon = icon;
+				placeMenuButton();
 			}
 			@Override public void onWindowFitted(boolean fitted)
 			{
@@ -450,6 +741,7 @@ public class SessionActivity extends AppCompatActivity
 	{
 		super.onStart();
 		Log.v(TAG, "Session.onStart");
+		directDisplay.start();
 		if (session != null)
 			LibFreeRDP.setForeground(session.getInstance(), true);
 	}
@@ -464,14 +756,21 @@ public class SessionActivity extends AppCompatActivity
 	{
 		super.onResume();
 		Log.v(TAG, "Session.onResume");
+		watchingKeyboard = true;
+		getWindow().getDecorView().postDelayed(keyboardWatch, 250);
 		activeSession = this;
 		textFocus.start();
+		// Android's quick settings and notifications stay off the desktop
+		BarGuard.set(this, true, lockNavigation);
 	}
 
 	@Override protected void onPause()
 	{
 		super.onPause();
 		Log.v(TAG, "Session.onPause");
+		watchingKeyboard = false;
+		getWindow().getDecorView().removeCallbacks(keyboardWatch);
+		BarGuard.set(this, false, false);
 		if (activeSession == this)
 			activeSession = null;
 		// the keyboard closes with the session: the script sets the menu back to its
@@ -491,6 +790,7 @@ public class SessionActivity extends AppCompatActivity
 	{
 		super.onStop();
 		Log.v(TAG, "Session.onStop");
+		directDisplay.stop();
 		if (session != null)
 			LibFreeRDP.setForeground(session.getInstance(), false);
 	}
@@ -541,6 +841,7 @@ public class SessionActivity extends AppCompatActivity
 		// that has not come within five seconds is given up.
 		boolean resized = newConfig.screenWidthDp != config_width_dp ||
 		                  newConfig.screenHeightDp != config_height_dp;
+		final int old_width_dp = config_width_dp;
 		config_width_dp = newConfig.screenWidthDp;
 		config_height_dp = newConfig.screenHeightDp;
 		if (resized && session != null && session.getBookmark() != null &&
@@ -551,12 +852,70 @@ public class SessionActivity extends AppCompatActivity
 			resize_to_width =
 			    Math.round(newConfig.screenWidthDp * getResources().getDisplayMetrics().density);
 			final int wait = ++resize_wait;
+			int old_width = Math.round(old_width_dp * getResources().getDisplayMetrics().density);
+			// a turn of the device: another width. A change of the height alone (a
+			// split screen, a bar of the system's) shows nothing worth covering.
+			final boolean turned = Math.abs(old_width - resize_to_width) > resize_to_width / 7;
+			if (turned)
+				coverTurn();
+			// The layout at the new size can come before this does (on a Fire HD 8, in one
+			// start of three or so): no later layout differs from it then, and the desktop
+			// kept its size. Known by a view that has the new configuration's width when the
+			// old one's was another.
+			if (Math.abs(screen_width - resize_to_width) <= resize_to_width / 7 && turned)
+			{
+				Log.i(TAG, "the session view had its new size before the configuration came");
+				resize_from_width = resize_from_height = 0;
+				sendPendingResize();
+			}
 			scrollView.requestLayout();
 			scrollView.postDelayed(() -> {
 				if (wait == resize_wait)
 					resize_from_width = -1;
 			}, 5000);
 		}
+	}
+
+	// Trixie: from a turn of the device until the desktop has its new size, the desktop is
+	// covered. It would show at its old size in a corner of the turned screen, and then every
+	// step the desktop takes to its new one: the screen's size, the panel, the windows. The
+	// cover goes shortly after two things have happened, when those steps are mostly done, and
+	// after two and a half seconds without them: xrdp said the desktop has its new size, from
+	// which the views take theirs (until then a picture of the new size is drawn squeezed into
+	// a view of the old one), and, when the container sends the picture itself, the first of
+	// the new size is on its surface.
+	private static final int TURN_SETTLE_MS = 150;
+	private static final int TURN_FADE_MS = 100;
+	private static final int TURN_GIVE_UP_MS = 2500;
+	private View turnCover;
+	private boolean turnLaidOut;
+	private boolean turnDrawn;
+	private final Runnable turnUncover = () ->
+	{
+		if (turnCover.getVisibility() != View.VISIBLE)
+			return;
+		turnCover.animate().alpha(0f).setDuration(TURN_FADE_MS).withEndAction(
+		    () -> turnCover.setVisibility(View.GONE));
+	};
+
+	private void coverTurn()
+	{
+		uiHandler.removeCallbacks(turnUncover);
+		turnCover.animate().cancel();
+		turnCover.setAlpha(1f);
+		turnCover.setVisibility(View.VISIBLE);
+		turnLaidOut = turnDrawn = false;
+		uiHandler.postDelayed(turnUncover, TURN_GIVE_UP_MS);
+	}
+
+	private void uncoverTurn()
+	{
+		if (turnCover == null || turnCover.getVisibility() != View.VISIBLE)
+			return;
+		if (!turnLaidOut || (directDisplay != null && directDisplay.isConnected() && !turnDrawn))
+			return;
+		uiHandler.removeCallbacks(turnUncover);
+		uiHandler.postDelayed(turnUncover, TURN_SETTLE_MS);
 	}
 
 	// Trixie: tells the desktop the session view's size after a change of configuration, once the
@@ -574,7 +933,8 @@ public class SessionActivity extends AppCompatActivity
 		if (Math.abs(screen_width - resize_to_width) > resize_to_width / 7)
 			return;
 		resize_from_width = -1;
-		LibFreeRDP.sendMonitorLayout(session.getInstance(), screen_width, heightWithoutKeyboard());
+		sendDesktopSize(desktopWidth(screen_width),
+		                desktopHeight(screen_width, heightWithoutKeyboard()));
 	}
 
 	// The session view's height as it is with no keyboard open: from the top of the root view's
@@ -610,8 +970,12 @@ public class SessionActivity extends AppCompatActivity
 		                       ? Insets.NONE
 		                       : windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars());
 		if (floatingToolbar != null)
-			floatingToolbar.setInsets(navInsets.left, hideStatusBar ? 0 : insetsTop,
-			                          navInsets.right, navInsets.bottom);
+			// Trixie: never inside the bands left free for a display cutout: the root view
+			// clips what is drawn there, so a button dragged to that edge was not seen
+			floatingToolbar.setInsets(Math.max(navInsets.left, cutout.left),
+			                          hideStatusBar ? cutout.top : insetsTop,
+			                          Math.max(navInsets.right, cutout.right),
+			                          Math.max(navInsets.bottom, cutout.bottom));
 
 		int safeLeft = 0, safeTop = 0, safeRight = 0, safeBottom = 0;
 		if (fitSafeArea && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
@@ -641,6 +1005,17 @@ public class SessionActivity extends AppCompatActivity
 		}
 
 		int imeBottom = windowInsets.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+		lastInsets = windowInsets;
+		if (imeBottom > 0 && statusBarShown)
+			suspectKeyboardShowsStatusBar();
+		if (keyboardShowsStatusBar && Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
+		{
+			int inView = keyboardInView();
+			imeBottom = (inView == 0 && keyboardHeightTold && keyboardHeight != null)
+			                ? 0 : Math.max(imeBottom, inView);
+		}
+		lastImeBottom = imeBottom;
+		liftToolbar();
 
 		// the only reliable account of whether the IME is really on screen: it lets the input
 		// manager tell an external dismissal from a show request that has not animated in yet
@@ -687,6 +1062,25 @@ public class SessionActivity extends AppCompatActivity
 			scrollView.post(this::scrollToTextCaret);
 
 		return WindowInsetsCompat.CONSUMED;
+	}
+
+	// Trixie: the toolbar's button stays above Android's keyboard, and above the row of
+	// keys this app puts over it.
+	private int lastImeBottom = 0;
+	private WindowInsetsCompat lastInsets;
+
+	private void liftToolbar()
+	{
+		if (floatingToolbar == null)
+			return;
+		int covered = lastImeBottom;
+		View row = findViewById(R.id.extended_keyboard);
+		if (row != null && row.getVisibility() == View.VISIBLE && row.getHeight() > 0)
+		{
+			ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams)row.getLayoutParams();
+			covered = Math.max(covered, lp.bottomMargin + row.getHeight());
+		}
+		floatingToolbar.setKeyboard(covered);
 	}
 
 	// Trixie: the desktop has focused something that takes text (TextFocusListener). Opens
@@ -746,12 +1140,30 @@ public class SessionActivity extends AppCompatActivity
 
 	// Tells the desktop how much of it, from its top, the keyboard leaves in view, in desktop
 	// pixels, or 0 with no keyboard open: it fits the panel's menu above the keyboard.
+	// Trixie: the bar's panel and the system keyboard take each other's place, and the
+	// window is laid out a few times meanwhile, the room it leaves wrong for a moment: the
+	// desktop hears the room once they have, if it changed at all.
+	private long keyboardRoomHeldUntil;
+	private static final long KEYBOARD_SWAP_MS = 600;
+	private final Runnable reportHeldRoom = this::reportKeyboardRoom;
+
+	void holdKeyboardRoom()
+	{
+		keyboardRoomHeldUntil = android.os.SystemClock.uptimeMillis() + KEYBOARD_SWAP_MS;
+		scrollView.removeCallbacks(reportHeldRoom);
+		scrollView.postDelayed(reportHeldRoom, KEYBOARD_SWAP_MS);
+	}
+
 	private void reportKeyboardRoom()
 	{
-		if (textFocus == null || sessionView == null || inputManager == null || keyboardClosing)
+		if (textFocus == null || sessionView == null || inputManager == null || keyboardClosing ||
+		    inputManager.isKeyboardComing())
+			return;
+		if (android.os.SystemClock.uptimeMillis() < keyboardRoomHeldUntil)
 			return;
 		float zoom = sessionView.getZoom();
-		int room = (inputManager.isKeyboardShown() && zoom > 0 && screen_height > 0)
+		int room = (inputManager.isKeyboardShown() && !inputManager.isKeyboardGoing() && zoom > 0 &&
+		            screen_height > 0)
 		               ? (int)(screen_height / zoom)
 		               : 0;
 		if (room == keyboardRoom)
@@ -770,17 +1182,36 @@ public class SessionActivity extends AppCompatActivity
 	// The desktop can be moved up and down while a keyboard covers part of it, to get at what
 	// is behind the keyboard. Not once the desktop has fitted the window in front above the
 	// keyboard: all of the window is in view then, and moving the desktop would only push
-	// part of it off the screen. The desktop goes back in place.
+	// part of it off the screen. Nor while the desktop's menu is open: the menu's button is
+	// drawn over it, and the menu is to stay where it opened. The desktop goes back in place.
 	private void applyVerticalPan()
 	{
 		if (scrollView != null)
-			scrollView.setVerticalPanAllowed(keyboardCovers && !windowFitted);
+			scrollView.setVerticalPanAllowed(keyboardCovers && !windowFitted && !menuOpen);
 	}
 
 	// Scrolls the session so the desktop's text cursor is above the keyboard, with a margin.
+	/** Puts the toolbar over the open menu's button, from the desktop's pixels to its parent's. */
+	private void placeMenuButton()
+	{
+		if (menuButton == null || floatingToolbar == null || sessionView == null)
+			return;
+		float zoom = sessionView.getZoom();
+		int[] view = new int[2], root = new int[2];
+		sessionView.getLocationInWindow(view);
+		findViewById(R.id.session_root_view).getLocationInWindow(root);
+		int left = view[0] - root[0] + Math.round(menuButton.left * zoom);
+		int top = view[1] - root[1] + Math.round(menuButton.top * zoom);
+		floatingToolbar.setMenuButton(
+		    new android.graphics.Rect(left, top, left + Math.round(menuButton.width() * zoom),
+		                              top + Math.round(menuButton.height() * zoom)),
+		    Math.round(menuIcon * zoom));
+	}
+
 	private void scrollToTextCaret()
 	{
-		if (textCaret == null || scrollView == null || sessionView == null || windowFitted)
+		if (textCaret == null || scrollView == null || sessionView == null || windowFitted ||
+		    menuOpen)
 			return;
 		if (inputManager != null && !inputManager.isKeyboardShown())
 		{
@@ -807,10 +1238,45 @@ public class SessionActivity extends AppCompatActivity
 		return (corner != null) ? corner.getRadius() : 0;
 	}
 
+	// Trixie: the desktop can have fewer pixels than the screen (Display scale in the app's
+	// settings): the container then draws less, and the picture is enlarged to the screen,
+	// xrdp's by the session view's zoom and the container's own by the display hardware.
+	// The desktop's width is the screen's times the scale; its height is what fills the
+	// screen at the zoom that makes that width the screen's, rounded down, so the picture
+	// is never higher than the screen and never scrolls.
+	private float displayScale = 1.0f;
+
+	private int desktopWidth(int width)
+	{
+		return displayScale >= 1.0f ? width : Math.max(1, Math.round(width * displayScale));
+	}
+
+	private int desktopHeight(int width, int height)
+	{
+		if (displayScale >= 1.0f || width <= 0)
+			return height;
+		return Math.max(1, (int)((long)height * desktopWidth(width) / width));
+	}
+
+	// The zoom at which the desktop the client has now fills the screen.
+	private void applyDisplayZoom()
+	{
+		float zoom = 1.0f;
+		if (displayScale < 1.0f && bitmap != null && bitmap.getWidth() > 0 && screen_width > 0)
+			zoom = screen_width / (float)bitmap.getWidth();
+		sessionView.setBaseZoom(zoom);
+	}
+
 	private void processIntent(Intent intent)
 	{
 		// get either session instance or create one from a bookmark/uri
 		Bundle bundle = intent.getExtras();
+		if (bundle != null)
+		{
+			int percent = bundle.getInt(PARAM_DISPLAY_SCALE, 100);
+			displayScale = (percent >= 25 && percent < 100) ? percent / 100.0f : 1.0f;
+			lockNavigation = bundle.getBoolean(PARAM_LOCK_NAVIGATION, false);
+		}
 		Uri openUri = intent.getData();
 		if (openUri != null)
 		{
@@ -856,9 +1322,12 @@ public class SessionActivity extends AppCompatActivity
 		}
 		if (screenSettings.isFitScreen())
 		{
-			screenSettings.setHeight(screen_height);
-			screenSettings.setWidth(screen_width);
+			screenSettings.setHeight(desktopHeight(screen_width, screen_height));
+			screenSettings.setWidth(desktopWidth(screen_width));
 		}
+		// Trixie: the desktop hears the size it is to have
+		if (textFocus != null)
+			textFocus.sendSize(screenSettings.getWidth(), screenSettings.getHeight());
 
 		// RECORD_AUDIO / CAMERA: only if the matching redirect is enabled.
 		java.util.ArrayList<String> needed = new java.util.ArrayList<>();
@@ -931,6 +1400,60 @@ public class SessionActivity extends AppCompatActivity
 		connectThread.start();
 	}
 
+	// Trixie: while the container's own frames reach the screen, the session view draws
+	// nothing over them and xrdp sends no picture; otherwise xrdp's picture is shown.
+	private void applyDirectDisplay()
+	{
+		boolean shown = directDisplay != null && directDisplay.isShown();
+		directShown = shown;
+		sessionView.setDirect(shown);
+		// "send it again" only after "send none": it makes xrdp send the whole screen
+		if (session == null || session.getInstance() == 0 || (!shown && !pictureSuppressed))
+			return;
+		long now = SystemClock.uptimeMillis();
+		if (shown && now < pictureWantedUntil)
+		{
+			// the desktop is changing size, which xrdp does only while it sends its picture
+			uiHandler.removeCallbacks(directDisplayApply);
+			uiHandler.postDelayed(directDisplayApply, pictureWantedUntil - now);
+			return;
+		}
+		if (LibFreeRDP.sendSuppressOutput(session.getInstance(), !shown))
+		{
+			pictureSuppressed = shown;
+			pictureSuppressedAt = now;
+		}
+	}
+	private final Runnable directDisplayApply = this::applyDirectDisplay;
+	private boolean pictureSuppressed = false;
+	private volatile boolean directShown = false;
+	private volatile long pictureSuppressedAt = 0;
+	private volatile long pictureWantedUntil = 0;
+
+	// Trixie: asks xrdp for a desktop of a new size. xrdp turns that down while it was told
+	// to send no picture, so it is told to send it again first, and to stop once the desktop
+	// has its new size.
+	private void sendDesktopSize(final int width, final int height)
+	{
+		final long instance = session.getInstance();
+		if (textFocus != null)
+			textFocus.sendSize(width, height);
+		if (!pictureSuppressed)
+		{
+			LibFreeRDP.sendMonitorLayout(instance, width, height);
+			return;
+		}
+		LibFreeRDP.sendSuppressOutput(instance, true);
+		pictureSuppressed = false;
+		pictureWantedUntil = SystemClock.uptimeMillis() + 3000;
+		uiHandler.postDelayed(() -> {
+			if (session != null && session.getInstance() == instance)
+				LibFreeRDP.sendMonitorLayout(instance, width, height);
+		}, 300);
+		uiHandler.removeCallbacks(directDisplayApply);
+		uiHandler.postDelayed(directDisplayApply, 3000);
+	}
+
 	// binds the current session to the activity by wiring it up with the
 	// sessionView and updating all internal objects accordingly
 	private void bindSession()
@@ -942,6 +1465,8 @@ public class SessionActivity extends AppCompatActivity
 
 		Bitmap surface = session.getSurface() != null ? session.getSurface().getBitmap() : null;
 		inputManager.attachSession(session.getInstance(), surface);
+		applyDirectDisplay();
+		applyDisplayZoom();
 		inputManager.setScreenSize(screen_width, screen_height);
 		hideSystemBars();
 		View rootView = findViewById(R.id.session_root_view);
@@ -1076,6 +1601,20 @@ public class SessionActivity extends AppCompatActivity
 
 	@Override public void OnGraphicsUpdate(int x, int y, int width, int height)
 	{
+		// Trixie: xrdp sends its picture although the container's own is on the screen. It
+		// was asked to stop before the desktop's X server was connected to it, and so asked
+		// nobody; it takes "send none" only after a "send it again". Once a second at most.
+		if (directShown)
+		{
+			long now = SystemClock.uptimeMillis();
+			if (now - pictureSuppressedAt > 1000 && now >= pictureWantedUntil)
+			{
+				pictureSuppressedAt = now;
+				LibFreeRDP.sendSuppressOutput(session.getInstance(), true);
+				LibFreeRDP.sendSuppressOutput(session.getInstance(), false);
+			}
+		}
+
 		LibFreeRDP.updateGraphics(session.getInstance(), bitmap, x, y, width, height);
 
 		sessionView.addInvalidRegion(new Rect(x, y, x + width, y + height));

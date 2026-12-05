@@ -9,6 +9,7 @@ built for Android 5.0 (API 21) and newer.
     app/src/main/jniLibs/<ABI>/    FreeRDP's native libraries, from build.sh
     app/.../DesktopClient.java     opens the desktop and logs in
     app/.../DesktopActivity.java   what /etc/trixie/local starts
+    freerdp/.../presentation/BarGuard.java   keeps Android's quick settings and notifications off the desktop (a helper run as root)
 
 Building the native libraries
 -----------------------------
@@ -33,6 +34,10 @@ What is built:
 - Sound and microphone through OpenSL ES, which every Android version has.
   AAudio, which Android 8 brought, is left out: built for API 21, FreeRDP
   finds no AAudio.
+- A call that has the server stop sending the screen, and send it again
+  (`0002-android-suppress-output.patch`: RDP's Suppress Output, which
+  FreeRDP's Android library does not offer). The session uses it while the
+  desktop's picture comes through shared memory (contrib/fb).
 - No camera channel (`0001-android-camera-channel-optional.patch` makes it
   optional upstream's build): it needs the NDK's Camera2 library, Android 7.
 - No FFmpeg, Opus, PNG, WebP or JPEG: xrdp sends sound as PCM and the screen
@@ -48,6 +53,10 @@ Android 6), the home, bookmark, shortcut, help and about screens, printing,
 the keyboard accessibility service and the external display picker. The
 changes to the rest:
 
+- `DirectDisplay` and `DirectView` show the desktop's picture from shared
+  memory on a surface under `SessionView`, which then draws nothing, and
+  `SessionActivity` has xrdp send no picture meanwhile (contrib/fb says
+  how, and what it does about xrdp's two quirks).
 - `SessionActivity` takes its connection as a `BookmarkBase` in the extra
   `PARAM_BOOKMARK`, and listens to the connection's events itself, without a
   ViewModel.

@@ -11,10 +11,35 @@
 #       The window's own size, centred across the screen and high up: the
 #       room above it is 15% of the height the window leaves free (centred
 #       would be 50%), so a dialog sits clear of Android's keyboard
-#       (fit_dialogs.lua).
+#       (fit_dialogs.lua). The rule has put it there already, not drawn:
+#       this has it drawn again.
+#   trixie-place-window --all
+#       Each such dialog placed so again, as the screen has changed (the
+#       device turned): run by trixie-screen-fit. Not one that is maximized,
+#       fitted to the screen (trixie-fit-dialog, trixie-fit-window) or kept
+#       above Android's keyboard (trixie-text-focus).
+if [ "$1" = --all ]; then
+	wmctrl -l 2>/dev/null | while read -r win rest; do
+		case "$(xprop -id "${win}" _NET_WM_WINDOW_TYPE 2>/dev/null)" in
+		*_NET_WM_WINDOW_TYPE_DIALOG*) ;;
+		*) continue ;;
+		esac
+		case "$(xprop -id "${win}" WM_WINDOW_ROLE WM_CLASS _NET_WM_STATE \
+		        _TRIXIE_OVERSIZED _TRIXIE_KEYBOARD_FITTED 2>/dev/null)" in
+		*[Ff]ile[Cc]hooser*|*[Xx]fce4-settings-manager*|*MAXIMIZED*|*"= 1"*) continue ;;
+		esac
+		"$0" --raised --again "${win}" &
+	done
+	exit 0
+fi
 raised=
 if [ "$1" = --raised ]; then
 	raised=1
+	shift
+fi
+again=
+if [ "$1" = --again ]; then
+	again=1
 	shift
 fi
 win="$1"
@@ -59,9 +84,20 @@ geometry() {
 		"$(echo "${own}" | awk '/^ *Height:/ { print $2 }')"
 }
 
-sleep 0.5
+# The rule (fit_dialogs.lua) moved a raised window as it opened, and left it
+# not drawn until this has it where it stays: it is drawn again after the
+# first look, and however this ends.
+shown=
+show() {
+	[ -n "${shown}" ] || xprop -id "${win}" -remove _NET_WM_WINDOW_OPACITY 2>/dev/null
+	shown=1
+}
+[ -n "${again}" ] || trap show EXIT
+[ -n "${raised}" ] || sleep 0.5
 steady=0
 for _ in $(seq 20); do
+	# trixie-text-focus keeps it above Android's keyboard just now
+	xprop -id "${win}" _TRIXIE_KEYBOARD_FITTED 2>/dev/null | grep -q "= 1" && exit 0
 	want=$(target) || exit 0
 	if [ "$(geometry)" = "${want}" ]; then
 		steady=$(( steady + 1 ))
@@ -72,5 +108,6 @@ for _ in $(seq 20); do
 		[ -n "${raised}" ] || wmctrl -i -r "${win}" -b remove,maximized_vert,maximized_horz
 		wmctrl -i -r "${win}" -e "0,$1,$2,$3,$4"
 	fi
+	[ -n "${again}" ] || show
 	sleep 0.25
 done

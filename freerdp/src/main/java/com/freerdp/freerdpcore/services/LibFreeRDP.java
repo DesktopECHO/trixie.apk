@@ -197,6 +197,9 @@ public class LibFreeRDP
 
 	private static native boolean freerdp_send_cursor_event(long inst, int x, int y, int flags);
 
+	// Trixie (contrib/freerdp, 0002): the server stops sending the screen, or sends it again
+	private static native boolean freerdp_send_suppress_output(long inst, boolean allow);
+
 	private static native boolean freerdp_send_key_event(long inst, int keycode, boolean down);
 
 	private static native boolean freerdp_send_unicodekey_event(long inst, int keycode,
@@ -609,6 +612,20 @@ public class LibFreeRDP
 	public static boolean sendCursorEvent(long inst, int x, int y, int flags)
 	{
 		return freerdp_send_cursor_event(inst, x, y, flags);
+	}
+
+	// Trixie: allow false has the server send no picture until allow true, which has
+	// it send the whole screen first. False from a library built without the call.
+	public static boolean sendSuppressOutput(long inst, boolean allow)
+	{
+		try
+		{
+			return freerdp_send_suppress_output(inst, allow);
+		}
+		catch (UnsatisfiedLinkError e)
+		{
+			return false;
+		}
 	}
 
 	public static boolean sendKeyEvent(long inst, int keycode, boolean down)

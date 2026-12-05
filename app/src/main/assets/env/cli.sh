@@ -157,17 +157,40 @@ release_asset()
         END { if (url != "" && digest ~ /^[0-9a-f]+$/ && length(digest) == 64) print url, digest, size + 0 }'
 }
 
-# trusted_digest URL: the SHA-256 of an image this Trixie.apk sets as the
-# Source path by itself (source_path and source_path_arm in
-# app/src/main/res/values/preferences.xml), or nothing for any other
-# address. A new release's images need their SHA-256 here.
+# release_image [32]: this release's image (versionName from ${ENV_DIR}/version).
+release_image()
+{
+    local version
+    version=$(cut -d- -f1 "${ENV_DIR}/version" 2>/dev/null)
+    [ -n "${version}" ] || return 1
+    echo "https://github.com/DesktopECHO/trixie.apk/releases/download/${version}/trixie$1.tar.xz"
+}
+
+# trusted_digest URL: SHA-256 of this release's images. Update both for each
+# release; a stale one makes the install fail.
 trusted_digest()
 {
     case "$1" in
-    https://github.com/DesktopECHO/trixie.apk/releases/download/1.2.0/trixie.tar.xz)
-        echo b254e383455874d8ed52525e08f48722f1ff239c20ba32534416ac39c0a2f1f6 ;;
-    https://github.com/DesktopECHO/trixie.apk/releases/download/1.2.0/trixie32.tar.xz)
-        echo b1d9d86072b94a67498c7cca66412f68943ad4c991ede0575191bcedc3eaefec ;;
+    "$(release_image)")
+        echo 6670e03e6175e6be6d87b3a45ca2cd5b72dd41abd6d698d67bd53860938e2c44 ;;
+    "$(release_image 32)")
+        echo 6ff9717c92602fdb6ec87864b6b59d8ff635ad4f71638d1cbf2dd82656174701 ;;
+    esac
+}
+
+# current_image URL: an older release's image becomes this release's; other
+# paths are kept.
+current_image()
+{
+    case "$1" in
+    https://github.com/DesktopECHO/trixie.apk/releases/latest/download/trixie.tar.xz|\
+    https://github.com/DesktopECHO/trixie.apk/releases/download/*/trixie.tar.xz)
+        release_image || echo "$1" ;;
+    https://github.com/DesktopECHO/trixie.apk/releases/latest/download/trixie32.tar.xz|\
+    https://github.com/DesktopECHO/trixie.apk/releases/download/*/trixie32.tar.xz)
+        release_image 32 || echo "$1" ;;
+    *)
+        echo "$1" ;;
     esac
 }
 
@@ -392,16 +415,6 @@ is_stopped()
 {
     is_started $*
     test $? -ne 0
-}
-
-kill_pids()
-{
-    local pids=$(get_pids $*)
-    if [ -n "${pids}" ]; then
-        kill -9 ${pids}
-        return $?
-    fi
-    return 0
 }
 
 remove_files()
@@ -1016,7 +1029,35 @@ container_umount()
     else
         local pids=$(lsof | grep "${CHROOT_DIR%/}" | awk '{print $2}' | uniq)
     fi
-    kill_pids ${pids}; is_ok "fail" "done"
+    pids=$(get_pids ${pids})
+    if [ -n "${pids}" ]; then
+        kill -9 ${pids} 2>/dev/null
+    fi
+    # kill fails for a process that ended by itself after lsof listed it, as
+    # the services do while the container stops: only a process that is still
+    # running a moment after the kill is a failure. A killed process waiting
+    # for its parent to collect it (state Z) has ended.
+    local pid state alive=""
+    for i in 1 2 3
+    do
+        alive=""
+        for pid in ${pids}
+        do
+            state=$(sed 's/.*) //' "/proc/${pid}/stat" 2>/dev/null | cut -c1)
+            [ -n "${state}" ] && [ "${state}" != "Z" ] && alive="${alive} ${pid}"
+        done
+        [ -z "${alive}" ] && break
+        sleep 1
+    done
+    if [ -z "${alive}" ]; then
+        msg "done"
+    else
+        msg "fail"
+        for pid in ${alive}
+        do
+            msg "    still running: ${pid} $(cat /proc/${pid}/comm 2>/dev/null)"
+        done
+    fi
 
     msg "Unmounting partitions: "
     local is_mnt=0
@@ -1123,7 +1164,8 @@ container_shell()
 
 rootfs_import()
 {
-    local rootfs_file="$1" unpacked
+    local rootfs_file unpacked
+    rootfs_file=$(current_image "$1")
     [ -n "${rootfs_file}" ] || return 1
 
     container_mounted || container_mount root || return 1

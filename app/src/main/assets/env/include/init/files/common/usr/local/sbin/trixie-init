@@ -5,7 +5,7 @@
 # container starts and stops; nothing else should.
 #
 #   start   starts android-default-route, runs /etc/trixie/boot start,
-#           starts initd, starts every enabled unit (xrdp's first, and the
+#           starts initd, starts every enabled unit, xrdp's first (and the
 #           desktop session with no client, when DESKTOP_AUTOSTART is not
 #           "false"), then runs /etc/trixie/local start
 #   stop    runs /etc/trixie/local stop, stops every enabled unit, runs
@@ -72,15 +72,21 @@ initd_end()
     rmdir "${BOOTED}" 2>/dev/null
 }
 
-# A start that opens the desktop (the checkbox beside "Desktop" in the app's
-# menu, which the app passes as DESKTOP_AUTOSTART) warms its session up:
-# xrdp and what the session uses (logins, sound) start first, and the
-# desktop user's session, its X server and Xfce, starts then with no client,
-# while the other services (the database, Nextcloud, Pi-hole) start. When
-# they have, /etc/trixie/local opens the desktop as before, and the app's
-# client only joins the session that runs: xrdp gives a user the session
-# they have at the same colour depth, at the client's size.
-DESKTOP_FIRST="android-systemd-logind.service android-pulseaudio.service xrdp.service"
+# xrdp's two services start first at every start, so the desktop can be
+# opened as soon as possible. A start that opens the desktop (the checkbox
+# beside "Desktop" in the app's menu, which the app passes as
+# DESKTOP_AUTOSTART) also warms its session up: what the session uses
+# (logins, sound) starts next, and the desktop user's session, its X server
+# and Xfce, starts then with no client, while the other services (the
+# database, Nextcloud, Pi-hole) start. When they have, /etc/trixie/local
+# opens the desktop as before, and the app's client only joins the session
+# that runs: xrdp gives a user the session they have at the same colour
+# depth, at the client's size. Such a start also lets trixie-desktop-warm
+# start a spare session later, after the user logs out and when the app
+# comes to the front without one (/run/trixie/desktop-warm, taken away
+# first at a stop).
+XRDP_FIRST="xrdp-sesman.service xrdp.service"
+SESSION_NEEDS="android-systemd-logind.service android-pulseaudio.service"
 DESKTOP_UID=1100
 
 desktop_wanted()
@@ -90,14 +96,10 @@ desktop_wanted()
         command -v xrdp-sesrun >/dev/null 2>&1
 }
 
-# Starts the session once xrdp's session manager listens, within a minute,
-# as large as the device's screen.
+# Starts the session once xrdp's session manager listens and the services
+# the session uses run, within a minute (trixie-desktop-warm).
 desktop_warm()
 {
-    user="$(getent passwd "${DESKTOP_UID}" | cut -d: -f1)"
-    [ -n "${user}" ] || return 0
-    size="$(unchroot sh -c 'wm size' 2>/dev/null | sed -n 's/^Override size: *\([0-9]*x[0-9]*\).*/\1/p')"
-    [ -n "${size}" ] || size="$(unchroot sh -c 'wm size' 2>/dev/null | sed -n 's/^Physical size: *\([0-9]*x[0-9]*\).*/\1/p')"
     # The manager's socket: /run/xrdp/sockdir/sesman.socket since xrdp
     # 0.10, /run/xrdp/sesman.socket before.
     n=0
@@ -106,7 +108,15 @@ desktop_warm()
         sleep 0.1
         n=$((n + 1))
     done
-    runuser -u "${user}" -- xrdp-sesrun ${size:+-g "${size}"} -b 32 -t Xorg
+    for svc in ${SESSION_NEEDS}; do
+        systemctl is-enabled "${svc}" >/dev/null 2>&1 || continue
+        while ! systemctl is-active "${svc}" >/dev/null 2>&1; do
+            [ "${n}" -lt 600 ] || return 0
+            sleep 0.1
+            n=$((n + 1))
+        done
+    done
+    /usr/local/sbin/trixie-desktop-warm --start
 }
 
 hook()
@@ -168,15 +178,18 @@ start)
     mkdir -p "${BOOTED}"
 
     if desktop_wanted; then
+        mkdir -p /run/trixie && touch /run/trixie/desktop-warm
         desktop_warm >/dev/null 2>&1 </dev/null &
-        TRIXIE_FIRST="${DESKTOP_FIRST}" systemd-services start
+        TRIXIE_FIRST="${XRDP_FIRST} ${SESSION_NEEDS}" systemd-services start
     else
-        systemd-services start
+        TRIXIE_FIRST="${XRDP_FIRST}" systemd-services start
     fi
     hook local start
     exit 0
     ;;
 stop)
+    # no session starts ahead any more while the container stops
+    rm -f /run/trixie/desktop-warm
     hook local stop
     [ ! -S "${SOCKET}" ] || systemd-services stop
     hook boot stop

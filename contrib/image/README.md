@@ -20,16 +20,21 @@ The app brings these files at every start (its `init` component, from
     /etc/xrdp/startwm.sh              (the desktop session)
     /usr/local/bin/trixie-scale, trixie-scale-inputs, trixie-screen-fit,
         trixie-text-focus, trixie-fit-dialog, trixie-place-window,
-        trixie-qt, trixie-session-sound, chromium-fs, chromium-mfs
+        trixie-qt, trixie-session-sound, trixie-fb, chromium-fs,
+        chromium-mfs
                                       (the desktop session's scripts)
     /usr/local/bin/qterminal, qt6ct, x-terminal-emulator (links to trixie-qt)
     /etc/trixie/boot                  (the hook run before initd starts)
     /etc/trixie/local                 (the hook run once every unit is up)
     /usr/lib/systemd/system/pihole-FTL.service.d/trixie-unbound.conf
     /usr/lib/systemd/system/ssh.service.d/trixie-early.conf
+    /etc/chromium/policies/recommended/trixie.json (Memory Saver, below)
     /usr/local/lib/libtrixie-uname.so (32-bit images only)
     /usr/local/lib/libtrixie-statx.so (kernels older than 5.8 only: the
                                        mount IDs forky's systemd needs)
+    /usr/local/lib/libtrixie-pidfd.so (kernels older than 5.3 only: the
+                                       pidfds and cgroup v2 lines forky's
+                                       systemd needs)
 
 Everything else is the image's. This folder holds what Trixie's Debian image
 adds, at the paths it has in the image.
@@ -49,8 +54,9 @@ app makes it again from there), sets the frame timing in `xrdp.ini` and
 `gfx.toml`, takes the two `@reboot` loops out of `/etc/crontab`, makes
 unfocused windows and windows being moved or resized opaque (xfwm4's
 `inactive_opacity`, `move_opacity` and `resize_opacity` in `/etc/skel`),
-removes the session entries `fastcompmgr.desktop` (a compositor that is not
-installed) and `Shairport Exit.desktop` and the translations, installs
+removes `fastcompmgr` (a second compositor: xfwm4 composites) with its
+session entry, the session entry `Shairport Exit.desktop` and the
+translations, installs
 Pi-hole's unit, removes the `/dev/null` masks of the five services the init
 scripts used to start, enables the ten services, masks OpenSSH's
 `sshd-keygen.service` (the first start makes the host keys), purges the removed SysV
@@ -82,9 +88,14 @@ First start
 -----------
 
 `/etc/trixie/boot` sets a new image up at its first start: SSH host keys,
-xrdp's certificate, the user's password (shown once in the app). When that is through it writes
+xrdp's certificate, the user's password (shown once in the app, and put on
+Android's clipboard: `/etc/trixie/local` leaves it in a file of the app's
+that only root reads, and the app takes it from there and removes it). When that is through it writes
 `/etc/trixie/first-run-done`, and it does the set-up only while that file is
-missing. `sysprep` takes the file away.
+missing. `sysprep` takes the file away. The set-up also leaves
+`/var/tmp/pihole-update`, and `/etc/trixie/local` then updates Pi-hole once
+every service runs, before the desktop opens, printing only "Pi-hole update,
+this will take a moment..." (the updater's output goes to `/tmp/p4a.log`).
 
 The line in `/etc/hosts` that gives the host name the device's address is
 written at every start, as the address can change.
@@ -94,7 +105,8 @@ archived: it stops the services when the container runs, removes the user
 with uid 1100 and its home, the host keys, certificates, machine id, logs and
 apt's files, root's PulseAudio cookie (a secret made for each install) and
 what programs run as root left in `/root/.dbus` and `/root/.gvfs`, and the
-mark of the first start. The user comes back with
+mark of the first start, and what the app wrote for the device
+(`/etc/trixie/app-uid`, `/etc/trixie/display-scale`). The user comes back with
 Install or Configure in Trixie.apk, so a start on the same device needs one
 of the two first.
 
@@ -196,7 +208,13 @@ and which waits for sockets only systemd as process 1 hands over. Before
 journald starts, `/usr/local/sbin/trixie-journal-setup` makes what
 it needs: `/etc/machine-id`, the link `/dev/log`, the mark that has it write
 to `/var/log/journal` at once, and a mount on `/sys/fs/cgroup`, without which
-journald exits. The journal holds what programs write to syslog, what is
+journald exits; on a kernel without cgroup v2 (before 4.5) that is the
+older hierarchy named "systemd", at `/sys/fs/cgroup/systemd`. journald 258
+and newer take the root of the control groups from the cgroup v2 line of
+`/proc/1/cgroup` (`0::PATH`), which such a kernel does not write; there
+`libtrixie-pidfd.so` adds it for systemd's programs, from the "systemd"
+hierarchy (`contrib/pidfd`).
+The journal holds what programs write to syslog, what is
 piped into `systemd-cat -t NAME`, and what each service prints, which initd
 passes on with the unit's name: `journalctl -u xrdp`. Trixie.apk starts the
 journal before the other services and stops it last. A line shows initd's
@@ -220,7 +238,8 @@ a scope for each login and the user's units; `/usr/local/sbin/android-systemd-db
 its place:
 
 - A session's scope is a control group of its own,
-  `/user.slice/user-UID.slice/session-N.scope` in the cgroup2 tree, which
+  `/user.slice/user-UID.slice/session-N.scope` in the cgroup2 tree (on a
+  kernel without one, in the "systemd" hierarchy), which
   takes the session's first process and so everything it starts; logind
   tells a process's session by it. The group sets no limits, and is removed
   once the session is over and its processes are gone. Android's own groups
@@ -236,6 +255,8 @@ Only root may start or stop anything through it. A unit that was never
 started is "no such unit", which logind takes as not running; after a
 restart it takes back the scopes that still hold processes, so open sessions
 stay.
+On a kernel older than 5.3 forky's logind and `pam_systemd` get the pidfds
+they need from `libtrixie-pidfd.so` (`contrib/pidfd`).
 `etc/systemd/logind.conf.d/trixie.conf` leaves the screen, keys, lid, virtual
 terminals and idling to Android, and keeps a user's processes and shared
 memory when their last session closes (`KillUserProcesses=no`,
@@ -334,6 +355,14 @@ from there. A user can turn it off, but not remove it. Debian's
 extension, which Chromium no longer runs. With a policy set, Chromium's menu
 says it is managed by an organization.
 
+`/etc/chromium/policies/recommended/trixie.json`, which the app brings at
+every start (above), turns on Chromium's Memory Saver at its Maximum savings
+(`HighEfficiencyModeEnabled`, `MemorySaverModeSavings` 2, as recommended
+policies): tabs left in the background give up their memory soonest, and
+reload when they are opened again, which leaves more of a phone's memory to
+Android and the desktop. Being recommended, not mandatory, the user can still
+turn it off, or choose Moderate or Balanced, in Settings > Performance.
+
 Shared memory
 -------------
 
@@ -378,11 +407,24 @@ captures the next frame only once xrdp has encoded the last.
 Frame rate
 ----------
 
-The app's own client takes the desktop as RemoteFX, in xrdp's graphics
-pipeline: the device draws, encodes and decodes on the same cores, and xrdp's
-RemoteFX encoder takes about half the time of its H.264 one there, for as
-many frames. RemoteFX keeps xrdp's own timing, `rfx_frame_interval=32` in
-`/etc/xrdp/xrdp.ini`, at most about 30 frames a second.
+The app's own client gets the desktop's picture through shared memory, not
+through xrdp: nothing is encoded or decoded on the way. `startwm.sh` starts
+`/usr/local/bin/trixie-fb`, which copies the rows of the screen that change
+(DAMAGE and MIT-SHM) into memory the client made, and the client draws them
+on a surface under its session view (`contrib/fb`). While frames arrive that
+way the client has xrdp send no picture (RDP's Suppress Output); the
+keyboard, the pointer, sound and the clipboard stay with xrdp. An animation
+that xrdp brought to the screen 8 to 9 times a second shows 58 to 59 times
+on a Fire 7 and a Fire HD 8, and a full-screen video in Chromium on a Razer
+Phone 2 (2560x1440) 18 times instead of 5 to 8, where Chromium's own
+drawing is then the limit. `touch /etc/nofb` keeps the picture with xrdp.
+
+When `trixie-fb` is not there or stops, the client shows xrdp's picture, as
+RemoteFX in xrdp's graphics pipeline: the device draws, encodes and decodes
+on the same cores, and xrdp's RemoteFX encoder takes about half the time of
+its H.264 one there, for as many frames. RemoteFX keeps xrdp's own timing,
+`rfx_frame_interval=32` in `/etc/xrdp/xrdp.ini`, at most about 30 frames a
+second.
 
 A computer that connects through RDP gets H.264, which xrdp prefers
 (`/etc/xrdp/gfx.toml`). `h264_frame_interval` is the least time between two
@@ -424,7 +466,7 @@ thin glyphs and a red close button under the pointer.
 
 - The window manager's title bars (Thunar, Chromium, Qt programs) are the
   Trixie.apk theme's window theme, `usr/share/themes/Trixie.apk/xfwm4`:
-  flat, with no highlight along the top, drawn at twice the size of the
+  flat, with square corners and no highlight along the top, drawn at twice the size of the
   title bars of a 280-dpi screen, so that `trixie-scale`'s copy for a
   phone's panel is scaled down, not up, and its lines stay sharp.
   `to-initd.sh` puts it in the image.
@@ -432,21 +474,28 @@ thin glyphs and a red close button under the pointer.
   draw its buttons from `trixie-headerbar.css`, which `trixie-scale` writes
   for the panel's height (see "Hooks"), with the glyphs from
   `usr/local/share/icons/hicolor/scalable/actions/trixie-title-*-symbolic.svg`,
-  and their header bar has no line below it. The GTK theme and the window theme are one
+  and their header bar has no line below it; their windows have square
+  corners, as the window theme's, where the GTK theme rounds those of a
+  window that is not maximized. The GTK theme and the window theme are one
   folder, `/usr/share/themes/Trixie.apk`, so Appearance lists it once;
   `/usr/share/themes/Default` keeps only xfwm4's own window theme, the
   package's (GTK 4 has a built-in theme called `Default` that it would take
   before one of that name). `etc/skel/.config/gtk-4.0/settings.ini` asks for its dark
   variant, and "Set matching Xfwm4 theme" (`SyncThemes`) is off in
   `/etc/skel`'s xsettings, so choosing a style never changes the window
-  theme that `trixie-scale` sizes for the panel.
+  theme that `trixie-scale` sizes for the panel. Turning that switch off
+  sets xfwm4's own theme, `Default`, whatever the window theme was; its
+  title bars are not scaled to the screen, so `trixie-scale` takes `Default`
+  for the image's theme and `trixie-screen-fit` puts the scaled copy back,
+  in a running session and at the start of one.
 - Qt programs (QTerminal, qt6ct) are drawn by Fusion with the theme's
   palette (`usr/local/share/qt6ct/colors/trixie-adw.conf`) and a style sheet
   that draws their buttons, lists, tabs, check boxes and fields as GTK's,
   flat and rounded, with sizes in em so that they follow the font
   (`usr/local/share/qt6ct/qss/trixie-adw.qss`, its marks and arrows as PNGs
   in `trixie-adw/`: Qt here has no SVG image plugin). A dialog's buttons
-  have no icons, and OK is as wide as Cancel. `to-initd.sh` sets these in
+  have no icons, and OK is as wide as Cancel. QTerminal draws no frame
+  around the terminal that has the focus. `to-initd.sh` sets these in
   qt6ct's settings in `/etc/skel` and `/root`.
 - The panel is in the title bars' grey, at the top left of the screen and
   locked there (`etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml`).
@@ -567,7 +616,10 @@ shows them as icons without names, close to its icons: GTK keeps room beside
 the list for a scrollbar even while it shows none, and there that scrollbar
 is 20 pixels wide, not a touch-size 30, with 6 pixels on each side so that
 it does not touch the icons or the divider when it shows. The icons there have 10 pixels of room
-above and below them, not a button's 4.
+above and below them, not a button's 4. The menu is opaque (`menu-opacity` 100 in the panel's settings in
+`/etc/skel`), and the pane with its categories is 5% of the way from
+the window's colour to white (`mix(@window_bg_color, white, 0.05)` in the
+same `gtk.css`), so it stands apart from the list of programs.
 
 The desktop looks the same on every phone: the image's settings are made for
 the moto e20's 280 dpi, and on another screen every size is scaled by
@@ -671,7 +723,12 @@ had when it was last closed. The rule `fit_dialogs.lua` has
 font chooser or Thunar's Rename, with `--raised`: at its own size, centred across the
 screen and high up, the room above it 15% of the height it leaves free, so
 it stays clear of Android's keyboard (Xfce's window manager centres a dialog
-on its window, which fills the screen). The menu's Chromium entries run
+on its window, which fills the screen). The rule moves the dialog itself as
+it opens. A GTK 3 program's dialog is not drawn until then, so it is not
+seen in the middle of the screen first: `libtrixie-dialogs.so`, a GTK module
+the session names in `GTK_MODULES` (`contrib/dialogs`), has it transparent
+before it is shown, and the rule has it drawn again once it has moved it
+(`trixie-fit-dialog`, once it has maximized it). The menu's Chromium entries run
 `/usr/local/bin/chromium-fs` (and `chromium-mfs`, with a phone's user agent),
 which maximizes its window when it can be: when it has the window manager's
 title bar (see "Look") and its smallest width fits the screen, which on

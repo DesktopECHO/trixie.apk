@@ -52,6 +52,14 @@ public class PrefStore {
      * Get the installation path of the current profile, as it is set
      */
     public static String getTargetPath(Context c) {
+        // Not set here: an install's profile keeps its folder, whatever the default now is.
+        if (!PROPERTIES.isSet(c, "target_path")) {
+            String saved = PROPERTIES.fromConf(getPropertiesConfFile(c), "TARGET_PATH");
+            if (saved != null && !saved.isEmpty()) {
+                PROPERTIES.set(c, "target_path", saved);
+                return saved;
+            }
+        }
         return PROPERTIES.get(c, "target_path");
     }
 
@@ -221,6 +229,38 @@ public class PrefStore {
      * @param c context
      * @return font size
      */
+    /**
+     * Whether Home and Recents do nothing while the desktop is in front.
+     *
+     * @param c context
+     * @return true if they are locked
+     */
+    public static boolean isLockNavigation(Context c) {
+        return "true".equals(SETTINGS.get(c, "locknavigation"));
+    }
+
+    /**
+     * The desktop's size as a percentage of the display's own resolution:
+     * 100 is every pixel, 50 half as many each way, drawn by the container
+     * and enlarged by the display. 25 to 100; anything else is 100.
+     *
+     * @param c context
+     * @return the percentage
+     */
+    public static int getDisplayScale(Context c) {
+        int scale;
+        try {
+            scale = Integer.parseInt(SETTINGS.get(c, "displayscale").trim());
+        } catch (Exception e) {
+            scale = 100;
+        }
+        if (scale < 25 || scale > 100) {
+            scale = 100;
+            SETTINGS.set(c, "displayscale", "100");
+        }
+        return scale;
+    }
+
     public static int getFontSize(Context c) {
         int fontSizeInt;
         String fontSize = SETTINGS.get(c, "fontsize");
@@ -353,6 +393,16 @@ public class PrefStore {
     public static void setDesktopAutostart(Context c, boolean on) {
         SETTINGS.set(c, "desktop_autostart", on ? "true" : "false");
         dumpSettings(c);
+    }
+
+    /**
+     * Battery protection's maximum charge, as set
+     *
+     * @param c context
+     * @return percent; 100 is off
+     */
+    public static String getBatteryMax(Context c) {
+        return SETTINGS.get(c, "battery_max");
     }
 
     /**
@@ -675,6 +725,13 @@ public class PrefStore {
      */
     public static String getPropertyDefault(Context c, String key) {
         return ParamUtils.defaultValue(c, key);
+    }
+
+    /**
+     * See PropertiesStore.currentSourcePath.
+     */
+    public static String getCurrentSourcePath(Context c, String value) {
+        return PropertiesStore.currentSourcePath(c, value);
     }
 
     /**

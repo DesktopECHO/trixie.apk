@@ -1,10 +1,13 @@
 <resources>
 
     <string name="desktop_autostart" translatable="false">true</string>
+    <string name="battery_max" translatable="false">60</string>
     <string name="screenlock" translatable="false">true</string>
     <string name="wifilock" translatable="false">true</string>
     <string name="wakelock" translatable="false">true</string>
     <string name="fontsize" translatable="false">12</string>
+    <string name="displayscale" translatable="false">100</string>
+    <string name="locknavigation" translatable="false">false</string>
     <string name="maxlines" translatable="false">500</string>
     <string name="language" translatable="false"></string>
     <string name="theme" translatable="false">dark</string>
@@ -33,16 +36,12 @@
     <string name="distrib" translatable="false">rootfs</string>
     <string name="suite" translatable="false">@string/debian_suite</string>
     <string name="arch" translatable="false">@string/arm_debian_arch</string>
-    <!-- Source path: the release's Debian image for the device, 64-bit
-         (source_path) or 32-bit ARM (source_path_arm); ParamUtils takes the
-         one named for the device's architecture where there is one. Each
-         image's SHA-256 is in trusted_digest in assets/env/cli.sh: an
-         install of either stops if the download does not match it. -->
-    <string name="source_path" translatable="false">https://github.com/DesktopECHO/trixie.apk/releases/download/1.2.0/trixie.tar.xz</string>
-    <string name="source_path_arm" translatable="false">https://github.com/DesktopECHO/trixie.apk/releases/download/1.2.0/trixie32.tar.xz</string>
+    <!-- Default Source path: this + versionName + /trixie(32).tar.xz.
+         Checksums: trusted_digest in assets/env/cli.sh. -->
+    <string name="release_download" translatable="false">https://github.com/DesktopECHO/trixie.apk/releases/download/</string>
     <string name="target_type" translatable="false">directory</string>
     <string name="target_path" translatable="false">@string/target_path_directory</string>
-    <string name="target_path_directory" translatable="false">trixie</string>
+    <string name="target_path_directory" translatable="false">debian</string>
     <string name="target_path_file" translatable="false">${EXTERNAL_STORAGE}/trixie.img</string>
     <string name="target_path_partition" translatable="false">/dev/block/mmcblkXpY</string>
     <string name="target_path_ram" translatable="false">/data/local/ram</string>

@@ -17,6 +17,17 @@ do_start() {
         rm -f /var/run/xrdp/*.pid
         echo " " ; /usr/local/bin/pihole status ; echo " "
 
+        # A new container's first start (/etc/trixie/boot) updates Pi-hole
+        # once every service runs, before the desktop opens. Its updater
+        # prints its every step: only this is shown, and its output goes to
+        # /tmp/p4a.log. Once, whatever comes of it; a stop before it ends
+        # leaves it for the next start.
+        if [ -f /var/tmp/pihole-update ] ; then
+           echo "Pi-hole update, this will take a moment..." ; echo " "
+           /usr/local/bin/pihole updatePihole >>/tmp/p4a.log 2>&1 </dev/null
+           rm -f /var/tmp/pihole-update
+        fi
+
         # The checkbox beside "Desktop" in the app's menu, which the app writes to its
         # cli.conf; it is on unless the file says it was switched off.
         desktop="$(unchroot sh -c 'grep -q "^DESKTOP_AUTOSTART=.false." /data/data/com.desktopecho.trixie/files/cli.conf 2>/dev/null || echo 1')"
@@ -36,6 +47,10 @@ do_start() {
         if [ -f /var/tmp/p4a ] ; then
            P4A=`cat /var/tmp/p4a`
            rm /var/tmp/p4a
+           # On Android's clipboard too: the app takes it from a file only
+           # root can read, and removes it (receiver/ActionReceiver.java), so
+           # it is in no command line and no broadcast.
+           printf '%s' "$P4A" | unchroot sh -c 'umask 077; cat > /data/data/com.desktopecho.trixie/files/.password && am broadcast -n com.desktopecho.trixie/.receiver.ActionReceiver -a com.desktopecho.trixie.BROADCAST_ACTION --ez password true' >/dev/null 2>&1
            echo '_______________________________________________'
            echo " "
            echo " IMPORTANT: RDP/SSH/Pi-hole admin password is"

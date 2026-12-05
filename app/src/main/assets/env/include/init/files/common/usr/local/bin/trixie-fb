@@ -1,0 +1,687 @@
+#!/usr/bin/python3
+# Hands the desktop's picture to Trixie.apk's desktop client through shared
+# memory, so the client shows it without xrdp encoding it and the client
+# decoding it. Run at the start of a desktop session (/etc/xrdp/startwm.sh).
+#
+# The client listens on the abstract Unix socket "trixie-fb" while its
+# session is on the screen. This connects to it, once a second until it
+# answers, and checks that the listener is Trixie.apk: the app's user ID is
+# in /etc/trixie/app-uid, which the app writes at each start. Then, in
+# messages of six 32-bit numbers (magic, type and four values):
+#
+#     to the client     HELLO W H      the desktop's size, at the start and
+#                                      when it changes, with the file
+#                                      descriptor of memory for a W x H
+#                                      picture of 32-bit pixels, when this
+#                                      could make it
+#                       FRAME X Y W H  that part of the memory is new
+#                       PING           every two seconds when nothing else
+#                                      is sent, so the client knows this
+#                                      is alive
+#     from the client   MAPPED         in answer to HELLO: it reads the
+#                                      memory that came with it
+#                       MEM SIZE       in answer to HELLO, when none came
+#                                      or the client could not map it: the
+#                                      file descriptor of memory it made
+#                       ACK            the FRAME is on the screen
+#
+# The X server tells which part of the screen changed (DAMAGE) and copies
+# the rows that changed into shared memory (MIT-SHM). That memory is a file
+# in memory this makes (memfd, or a file without a name in /dev/shm on a
+# kernel before 3.17), which the X server and the client both map: the X
+# server writes the rows where the client reads them. Where that cannot be,
+# the X server writes them to a segment of its own, and this copies them to
+# memory the client made. The next FRAME is sent only after the ACK
+# of the one before, so the client never reads rows that are being written,
+# and what changes meanwhile goes in one FRAME. The pixels stay as X has
+# them (blue, green, red, unused); the client reorders them as it draws.
+#
+# A picture that changed over half the screen 40 times or more in the last
+# second, with no key, button, pointer or touch in that second, is sent 30
+# times a second from then on: a 60-frame video or an animation, which costs
+# the X server, this and the client half as much, and is back at its full
+# rate at the first touch. A key, a button or a finger held down counts as
+# input for as long as it is held, as in a game.
+#
+# While frames arrive this way the client asks xrdp to send it no picture
+# (RDP's Suppress Output); the keyboard, the pointer, sound and the
+# clipboard stay with xrdp. When nothing listens, as when the desktop is
+# used from another computer, this does nothing but try to connect.
+# "touch /etc/nofb" keeps the picture with xrdp.
+
+import ctypes
+import mmap
+import os
+import select
+import socket
+import collections
+import struct
+import tempfile
+import time
+
+NAME = "\0trixie-fb"
+APP_UID = "/etc/trixie/app-uid"
+OFF = "/etc/nofb"
+
+MAGIC = 0x31424654  # "TFB1"
+MSG = struct.Struct("<6I")
+HELLO, FRAME, PING = 1, 2, 3
+MEM, ACK, MAPPED = 1, 2, 3
+
+RETRY = 1.0         # seconds between tries to connect
+PING_EVERY = 2.0    # seconds without a message to the client
+ACK_WAIT = 5.0      # seconds the client may take to show a frame
+
+# the slower rate
+FAST = 40           # large frames in a second that make a fast picture
+STEADY = 20         # and those that keep it one when capped
+CAPPED = 1 / 30     # seconds between frames when capped
+SETTLE = 1.0        # seconds without input before a fast picture is capped
+
+# Xlib's numbers
+ZPIXMAP = 2
+ALL_PLANES = ctypes.c_ulong(-1).value
+STRUCTURE_NOTIFY_MASK = 1 << 17
+CONFIGURE_NOTIFY = 22
+GENERIC_EVENT = 35
+XI_ALL_MASTER_DEVICES = 1
+# XInput 2's raw key, button, motion and touch events
+XI_RAW_EVENTS = (13, 14, 15, 16, 17, 22, 23, 24)
+# those that begin and end a key, a button and a touch being held
+XI_RAW_DOWN = {13: "key", 15: "button", 22: "touch"}
+XI_RAW_UP = {14: "key", 16: "button", 24: "touch"}
+DAMAGE_REPORT_NON_EMPTY = 3
+IPC_PRIVATE, IPC_CREAT, IPC_RMID = 0, 0o1000, 0
+
+
+class XImage(ctypes.Structure):
+    # the start of Xlib's XImage: what is read and set here
+    _fields_ = [("width", ctypes.c_int), ("height", ctypes.c_int),
+                ("xoffset", ctypes.c_int), ("format", ctypes.c_int),
+                ("data", ctypes.c_void_p), ("byte_order", ctypes.c_int),
+                ("bitmap_unit", ctypes.c_int),
+                ("bitmap_bit_order", ctypes.c_int),
+                ("bitmap_pad", ctypes.c_int), ("depth", ctypes.c_int),
+                ("bytes_per_line", ctypes.c_int),
+                ("bits_per_pixel", ctypes.c_int)]
+
+
+class XShmSegmentInfo(ctypes.Structure):
+    _fields_ = [("shmseg", ctypes.c_ulong), ("shmid", ctypes.c_int),
+                ("shmaddr", ctypes.c_void_p), ("readOnly", ctypes.c_int)]
+
+
+class XGenericEventCookie(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong),
+                ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+                ("extension", ctypes.c_int), ("evtype", ctypes.c_int),
+                ("cookie", ctypes.c_uint), ("data", ctypes.c_void_p)]
+
+
+class XIRawEvent(ctypes.Structure):
+    # the start of XInput 2's XIRawEvent
+    _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong),
+                ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+                ("extension", ctypes.c_int), ("evtype", ctypes.c_int),
+                ("time", ctypes.c_ulong), ("deviceid", ctypes.c_int),
+                ("sourceid", ctypes.c_int), ("detail", ctypes.c_int)]
+
+
+class XIEventMask(ctypes.Structure):
+    _fields_ = [("deviceid", ctypes.c_int), ("mask_len", ctypes.c_int),
+                ("mask", ctypes.c_char_p)]
+
+
+class XRectangle(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_short), ("y", ctypes.c_short),
+                ("width", ctypes.c_ushort), ("height", ctypes.c_ushort)]
+
+
+def libraries():
+    c_int, c_uint, c_long, c_ulong = (ctypes.c_int, ctypes.c_uint,
+                                      ctypes.c_long, ctypes.c_ulong)
+    ptr, pint, puint = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_int),
+                        ctypes.POINTER(ctypes.c_uint))
+    x11 = ctypes.CDLL("libX11.so.6")
+    xext = ctypes.CDLL("libXext.so.6")
+    xdamage = ctypes.CDLL("libXdamage.so.1")
+    xfixes = ctypes.CDLL("libXfixes.so.3")
+    # the C library's, or libtrixie-shm's on a kernel without System V
+    # shared memory (/etc/ld.so.preload)
+    libc = ctypes.CDLL(None, use_errno=True)
+
+    def sig(lib, name, restype, *argtypes):
+        f = getattr(lib, name)
+        f.restype = restype
+        f.argtypes = list(argtypes)
+
+    sig(x11, "XOpenDisplay", ptr, ctypes.c_char_p)
+    sig(x11, "XDefaultScreen", c_int, ptr)
+    sig(x11, "XRootWindow", c_ulong, ptr, c_int)
+    sig(x11, "XDefaultVisual", ptr, ptr, c_int)
+    sig(x11, "XDefaultDepth", c_int, ptr, c_int)
+    sig(x11, "XConnectionNumber", c_int, ptr)
+    sig(x11, "XGetGeometry", c_int, ptr, c_ulong, ctypes.POINTER(c_ulong),
+        pint, pint, puint, puint, puint, puint)
+    sig(x11, "XSelectInput", c_int, ptr, c_ulong, c_long)
+    sig(x11, "XPending", c_int, ptr)
+    sig(x11, "XNextEvent", c_int, ptr, ptr)
+    sig(x11, "XSync", c_int, ptr, c_int)
+    sig(x11, "XFlush", c_int, ptr)
+    sig(x11, "XFree", c_int, ptr)
+    sig(x11, "XSetErrorHandler", ptr, ptr)
+    sig(x11, "XGetEventData", c_int, ptr, ptr)
+    sig(x11, "XFreeEventData", None, ptr, ptr)
+    sig(xext, "XShmQueryExtension", c_int, ptr)
+    sig(xext, "XShmCreateImage", ctypes.POINTER(XImage), ptr, ptr, c_uint,
+        c_int, ptr, ctypes.POINTER(XShmSegmentInfo), c_uint, c_uint)
+    sig(xext, "XShmAttach", c_int, ptr, ctypes.POINTER(XShmSegmentInfo))
+    sig(xext, "XShmDetach", c_int, ptr, ctypes.POINTER(XShmSegmentInfo))
+    sig(xext, "XShmGetImage", c_int, ptr, c_ulong, ctypes.POINTER(XImage),
+        c_int, c_int, c_ulong)
+    sig(xdamage, "XDamageQueryExtension", c_int, ptr, pint, pint)
+    sig(xdamage, "XDamageCreate", c_ulong, ptr, c_ulong, c_int)
+    sig(xdamage, "XDamageDestroy", None, ptr, c_ulong)
+    sig(xdamage, "XDamageSubtract", None, ptr, c_ulong, c_ulong, c_ulong)
+    sig(xfixes, "XFixesCreateRegion", c_ulong, ptr, ptr, c_int)
+    sig(xfixes, "XFixesFetchRegionAndBounds", ptr, ptr, c_ulong, pint,
+        ctypes.POINTER(XRectangle))
+    sig(libc, "shmget", c_int, c_int, ctypes.c_size_t, c_int)
+    sig(libc, "shmat", ptr, c_int, ptr, c_int)
+    sig(libc, "shmdt", c_int, ptr)
+    sig(libc, "shmctl", c_int, c_int, c_int, ptr)
+    return x11, xext, xdamage, xfixes, libc
+
+
+class Gone(Exception):
+    """The client closed the connection, or went silent."""
+
+
+class Grabber:
+    def __init__(self):
+        (self.x11, self.xext, self.xdamage, self.xfixes,
+         self.libc) = libraries()
+        self.dpy = self.x11.XOpenDisplay(None)
+        if not self.dpy:
+            raise SystemExit("trixie-fb: no X display")
+        self.screen = self.x11.XDefaultScreen(self.dpy)
+        self.root = self.x11.XRootWindow(self.dpy, self.screen)
+        self.xfd = self.x11.XConnectionNumber(self.dpy)
+        base, error = ctypes.c_int(), ctypes.c_int()
+        if (not self.xext.XShmQueryExtension(self.dpy) or
+                not self.xdamage.XDamageQueryExtension(
+                    self.dpy, ctypes.byref(base), ctypes.byref(error))):
+            raise SystemExit("trixie-fb: the X server lacks MIT-SHM or DAMAGE")
+        self.damage_event = base.value
+        # An X error (a picture asked for as the screen's size changes)
+        # would end the program: note it instead.
+        self.x_error = False
+        self.handler = ctypes.CFUNCTYPE(
+            ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(self.on_x_error)
+        self.x11.XSetErrorHandler(ctypes.cast(self.handler, ctypes.c_void_p))
+        self.region = self.xfixes.XFixesCreateRegion(self.dpy, None, 0)
+        self.event = ctypes.create_string_buffer(256)
+        self.image = None
+        self.segment = None
+        self.shared = None      # memory the X server and the client map
+        self.shared_fd = -1
+        self.xcb = self.xcb_libraries()
+        self.last_input = time.monotonic()
+        self.held = set()       # the keys, buttons and touches held down
+        self.sees_input = self.select_input()
+
+    def xcb_libraries(self):
+        """What attaching memory by its file descriptor takes, or None."""
+        try:
+            x11xcb = ctypes.CDLL("libX11-xcb.so.1")
+            xcb = ctypes.CDLL("libxcb.so.1")
+            shm = ctypes.CDLL("libxcb-shm.so.0")
+            x11xcb.XGetXCBConnection.restype = ctypes.c_void_p
+            x11xcb.XGetXCBConnection.argtypes = [ctypes.c_void_p]
+            xcb.xcb_generate_id.restype = ctypes.c_uint32
+            xcb.xcb_generate_id.argtypes = [ctypes.c_void_p]
+            xcb.xcb_flush.argtypes = [ctypes.c_void_p]
+            # returns its cookie, a structure of one number
+            shm.xcb_shm_attach_fd.restype = ctypes.c_uint
+            shm.xcb_shm_attach_fd.argtypes = [ctypes.c_void_p, ctypes.c_uint32,
+                                              ctypes.c_int32, ctypes.c_uint8]
+            connection = x11xcb.XGetXCBConnection(self.dpy)
+        except (OSError, AttributeError):
+            return None
+        return (xcb, shm, connection) if connection else None
+
+    def select_input(self):
+        """Asks for the keys, buttons, motion and touches of every device
+        (XInput 2's raw events): when the user last did something."""
+        try:
+            xi = ctypes.CDLL("libXi.so.6")
+            xi.XIQueryVersion.argtypes = [
+                ctypes.c_void_p, ctypes.POINTER(ctypes.c_int),
+                ctypes.POINTER(ctypes.c_int)]
+            xi.XISelectEvents.argtypes = [
+                ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(XIEventMask),
+                ctypes.c_int]
+        except (OSError, AttributeError):
+            return False
+        major, minor = ctypes.c_int(2), ctypes.c_int(2)
+        if xi.XIQueryVersion(self.dpy, ctypes.byref(major),
+                             ctypes.byref(minor)) != 0:
+            return False
+        bits = bytearray(4)
+        for event in XI_RAW_EVENTS:
+            bits[event >> 3] |= 1 << (event & 7)
+        mask = XIEventMask(XI_ALL_MASTER_DEVICES, len(bits), bytes(bits))
+        self.x_error = False
+        xi.XISelectEvents(self.dpy, self.root, ctypes.byref(mask), 1)
+        self.x11.XSync(self.dpy, 0)
+        return not self.x_error
+
+    def note_held(self):
+        """Keeps the keys, buttons and touches that are down, from the raw
+        event just read. A key the client repeats comes down again without
+        coming up, so they are kept by what they are, not counted."""
+        cookie = XGenericEventCookie.from_buffer(self.event)
+        down, up = XI_RAW_DOWN.get(cookie.evtype), XI_RAW_UP.get(cookie.evtype)
+        if down is None and up is None:
+            return
+        if not self.x11.XGetEventData(self.dpy, ctypes.byref(cookie)):
+            return
+        detail = ctypes.cast(cookie.data,
+                             ctypes.POINTER(XIRawEvent)).contents.detail
+        self.x11.XFreeEventData(self.dpy, ctypes.byref(cookie))
+        if down is not None:
+            self.held.add((down, detail))
+        else:
+            self.held.discard((up, detail))
+
+    def input_age(self, now):
+        """Seconds since the user did something: none while something is
+        held down."""
+        return 0.0 if self.held else now - self.last_input
+
+    def share(self, width, height):
+        """Memory for the picture that the X server writes and the client
+        reads: its file descriptor, or -1 where that cannot be."""
+        self.unshare()
+        if self.xcb is None:
+            return -1
+        xcb, shm, connection = self.xcb
+        size = width * height * 4
+        fd = memory_file(size)
+        if fd < 0:
+            return -1
+        segment = XShmSegmentInfo()
+        image = self.xext.XShmCreateImage(
+            self.dpy, self.x11.XDefaultVisual(self.dpy, self.screen),
+            self.x11.XDefaultDepth(self.dpy, self.screen), ZPIXMAP, None,
+            ctypes.byref(segment), width, height)
+        if (not image or image.contents.bits_per_pixel != 32 or
+                image.contents.bytes_per_line != width * 4):
+            raise SystemExit("trixie-fb: the screen is not 32 bits a pixel")
+        try:
+            memory = mmap.mmap(fd, size, mmap.MAP_SHARED,
+                               mmap.PROT_READ | mmap.PROT_WRITE)
+        except (OSError, ValueError):
+            os.close(fd)
+            self.x11.XFree(image)
+            return -1
+        self.x11.XSync(self.dpy, 0)
+        self.x_error = False
+        segment.shmseg = xcb.xcb_generate_id(connection)
+        # the call closes the descriptor it is given
+        shm.xcb_shm_attach_fd(connection, segment.shmseg, os.dup(fd), 0)
+        xcb.xcb_flush(connection)
+        self.x11.XSync(self.dpy, 0)
+        if self.x_error:
+            memory.close()
+            os.close(fd)
+            self.x11.XFree(image)
+            return -1
+        segment.shmid = -1
+        segment.shmaddr = ctypes.addressof(ctypes.c_char.from_buffer(memory))
+        segment.readOnly = 0
+        image.contents.data = segment.shmaddr
+        self.shared = (image, segment, memory)
+        self.shared_fd = fd
+        return fd
+
+    def unshare(self):
+        if self.shared is None:
+            return
+        image, segment, memory = self.shared
+        self.shared = None
+        self.xext.XShmDetach(self.dpy, ctypes.byref(segment))
+        self.x11.XSync(self.dpy, 0)
+        self.x11.XFree(image)
+        del segment
+        try:
+            memory.close()
+        except BufferError:
+            pass
+        os.close(self.shared_fd)
+        self.shared_fd = -1
+
+    def on_x_error(self, _display, _event):
+        self.x_error = True
+        return 0
+
+    def size(self):
+        root = ctypes.c_ulong()
+        x, y = ctypes.c_int(), ctypes.c_int()
+        w, h, border, depth = (ctypes.c_uint(), ctypes.c_uint(),
+                               ctypes.c_uint(), ctypes.c_uint())
+        self.x11.XGetGeometry(self.dpy, self.root, ctypes.byref(root),
+                              ctypes.byref(x), ctypes.byref(y),
+                              ctypes.byref(w), ctypes.byref(h),
+                              ctypes.byref(border), ctypes.byref(depth))
+        return w.value, h.value
+
+    def attach(self, width, height):
+        """The segment the X server copies rows into."""
+        self.detach()
+        segment = XShmSegmentInfo()
+        image = self.xext.XShmCreateImage(
+            self.dpy, self.x11.XDefaultVisual(self.dpy, self.screen),
+            self.x11.XDefaultDepth(self.dpy, self.screen), ZPIXMAP, None,
+            ctypes.byref(segment), width, height)
+        if (not image or image.contents.bits_per_pixel != 32 or
+                image.contents.bytes_per_line != width * 4):
+            raise SystemExit("trixie-fb: the screen is not 32 bits a pixel")
+        size = width * height * 4
+        segment.shmid = self.libc.shmget(IPC_PRIVATE, size, IPC_CREAT | 0o600)
+        if segment.shmid < 0:
+            raise SystemExit("trixie-fb: no shared memory")
+        segment.shmaddr = self.libc.shmat(segment.shmid, None, 0)
+        segment.readOnly = 0
+        image.contents.data = segment.shmaddr
+        self.xext.XShmAttach(self.dpy, ctypes.byref(segment))
+        self.x11.XSync(self.dpy, 0)
+        # gone with the last of the two that have it attached
+        self.libc.shmctl(segment.shmid, IPC_RMID, None)
+        self.image, self.segment = image, segment
+
+    def detach(self):
+        if self.segment is None:
+            return
+        self.xext.XShmDetach(self.dpy, ctypes.byref(self.segment))
+        self.x11.XSync(self.dpy, 0)
+        self.libc.shmdt(self.segment.shmaddr)
+        self.x11.XFree(self.image)
+        self.image = self.segment = None
+
+    def events(self):
+        """Reads what the X server sent: (something changed, a new size?)."""
+        changed = resized = False
+        while self.x11.XPending(self.dpy):
+            self.x11.XNextEvent(self.dpy, self.event)
+            kind = struct.unpack_from("i", self.event)[0]
+            if kind == self.damage_event:
+                changed = True
+            elif kind == GENERIC_EVENT:
+                self.last_input = time.monotonic()
+                self.note_held()
+            elif kind == CONFIGURE_NOTIFY:
+                resized = True
+        return changed, resized
+
+    def serve(self, sock):
+        """Sends the picture until the client goes, or the X server does."""
+        damage = self.xdamage.XDamageCreate(self.dpy, self.root,
+                                            DAMAGE_REPORT_NON_EMPTY)
+        self.x11.XSelectInput(self.dpy, self.root, STRUCTURE_NOTIFY_MASK)
+        try:
+            while True:
+                self.serve_size(sock, damage)
+        except (Gone, OSError):
+            pass
+        finally:
+            self.x11.XSelectInput(self.dpy, self.root, 0)
+            self.xdamage.XDamageDestroy(self.dpy, damage)
+            self.detach()
+            self.unshare()
+            self.x11.XSync(self.dpy, 0)
+            self.events()
+
+    def serve_size(self, sock, damage):
+        """Sends the picture for as long as the screen keeps its size."""
+        width, height = self.size()
+        row = width * 4
+        self.detach()
+        fd = self.share(width, height)
+        send(sock, HELLO, width, height, fd=fd)
+        memory = receive_memory(sock, row * height, fd >= 0)
+        if memory is None:
+            # the client reads what the X server writes
+            ximage, segment = self.shared[0], self.shared[1]
+            target = None
+        else:
+            self.unshare()
+            self.attach(width, height)
+            ximage, segment = self.image, self.segment
+            target = ctypes.addressof(ctypes.c_char.from_buffer(memory))
+        image = ximage.contents
+        base = segment.shmaddr
+        bounds, count = XRectangle(), ctypes.c_int()
+        try:
+            whole = True        # all of the screen goes in the next frame
+            changed = False
+            waiting = None      # when the frame the client has yet to show was sent
+            sent = time.monotonic()
+            large = collections.deque()  # when the last second's large frames were sent
+            not_before = 0.0    # the next frame's time, when capped
+            while True:
+                more, resized = self.events()
+                changed = changed or more
+                if resized and self.size() != (width, height):
+                    return
+                now = time.monotonic()
+                if self.input_age(now) < SETTLE:
+                    not_before = 0.0
+                if (waiting is None and (whole or changed) and
+                        now >= not_before):
+                    if whole:
+                        self.xdamage.XDamageSubtract(self.dpy, damage, 0, 0)
+                        x, y, w, h = 0, 0, width, height
+                    else:
+                        self.xdamage.XDamageSubtract(self.dpy, damage, 0,
+                                                     self.region)
+                        rects = self.xfixes.XFixesFetchRegionAndBounds(
+                            self.dpy, self.region, ctypes.byref(count),
+                            ctypes.byref(bounds))
+                        if rects:
+                            self.x11.XFree(rects)
+                        x, y = max(bounds.x, 0), max(bounds.y, 0)
+                        w = min(bounds.x + bounds.width, width) - x
+                        h = min(bounds.y + bounds.height, height) - y
+                    whole = changed = False
+                    if w > 0 and h > 0:
+                        # The rows that changed, at the screen's full width:
+                        # they are one piece of memory here and there.
+                        image.height = h
+                        if target is None:
+                            image.data = base + y * row
+                        self.x_error = False
+                        self.xext.XShmGetImage(self.dpy, self.root,
+                                               ximage, 0, y, ALL_PLANES)
+                        if self.x_error:
+                            # the screen changed size under it
+                            return
+                        if target is not None:
+                            ctypes.memmove(target + y * row, image.data,
+                                           h * row)
+                        send(sock, FRAME, x, y, w, h)
+                        sent = waiting = time.monotonic()
+                        # a fast picture: over half the screen, many times
+                        # in the last second
+                        if w * h * 2 >= width * height:
+                            large.append(sent)
+                        while large and sent - large[0] > 1:
+                            large.popleft()
+                        capped = not_before > 0
+                        if (self.sees_input and
+                                len(large) >= (STEADY if capped else FAST) and
+                                self.input_age(sent) >= SETTLE):
+                            # from when this frame was begun
+                            not_before = now + CAPPED
+                        else:
+                            not_before = 0.0
+                    continue
+                if waiting is not None and now - waiting > ACK_WAIT:
+                    raise Gone
+                if waiting is None and now - sent >= PING_EVERY:
+                    send(sock, PING)
+                    sent = now
+                self.x11.XFlush(self.dpy)
+                if self.x11.XPending(self.dpy):
+                    readable = [sock] if waiting is not None else []
+                    readable = select.select(readable, [], [], 0)[0]
+                elif waiting is None and changed:
+                    # held back for the slower rate; input ends that
+                    readable = select.select([self.xfd, sock], [], [],
+                                             max(not_before - now, 0))[0]
+                else:
+                    readable = select.select([self.xfd, sock], [], [],
+                                             PING_EVERY / 2)[0]
+                if sock in readable:
+                    kind = receive(sock)[1]
+                    if kind == ACK:
+                        waiting = None
+        finally:
+            if memory is not None:
+                memory.close()
+
+
+def memory_file(size):
+    """A file in memory of that size: its descriptor, or -1."""
+    try:
+        fd = os.memfd_create("trixie-fb")
+    except (OSError, AttributeError):
+        # a kernel before 3.17: a file without a name, where files are
+        # kept in memory
+        try:
+            with tempfile.TemporaryFile(dir="/dev/shm") as f:
+                if not in_memory("/dev/shm"):
+                    return -1
+                fd = os.dup(f.fileno())
+        except OSError:
+            return -1
+    try:
+        os.ftruncate(fd, size)
+    except OSError:
+        os.close(fd)
+        return -1
+    return fd
+
+
+def in_memory(folder):
+    try:
+        with open("/proc/mounts") as f:
+            kinds = [line.split()[2] for line in f
+                     if line.split()[1] == folder]
+    except (OSError, IndexError):
+        return False
+    return bool(kinds) and kinds[-1] == "tmpfs"
+
+
+def send(sock, kind, a=0, b=0, c=0, d=0, fd=-1):
+    message = MSG.pack(MAGIC, kind, a, b, c, d)
+    if fd >= 0:
+        socket.send_fds(sock, [message], [fd])
+    else:
+        sock.sendall(message)
+
+
+def receive(sock):
+    data = b""
+    while len(data) < MSG.size:
+        more = sock.recv(MSG.size - len(data))
+        if not more:
+            raise Gone
+        data += more
+    message = MSG.unpack(data)
+    if message[0] != MAGIC:
+        raise Gone
+    return message
+
+
+def receive_memory(sock, size, offered):
+    """The client's answer to HELLO: memory it made for the picture, or
+    None when it reads the memory that came with HELLO."""
+    sock.settimeout(ACK_WAIT)
+    fds = []
+    try:
+        while True:
+            data, fds, _flags, _address = socket.recv_fds(sock, MSG.size, 1)
+            while data and len(data) < MSG.size:
+                data += sock.recv(MSG.size - len(data))
+            if len(data) < MSG.size:
+                raise Gone
+            message = MSG.unpack(data)
+            if message[0] == MAGIC and message[1] == ACK and not fds:
+                # of a frame sent before the screen changed size
+                continue
+            if (message[0] == MAGIC and message[1] == MAPPED and offered and
+                    not fds):
+                return None
+            if (message[0] != MAGIC or message[1] != MEM or
+                    message[2] != size or len(fds) != 1):
+                raise Gone
+            return mmap.mmap(fds[0], size, mmap.MAP_SHARED,
+                             mmap.PROT_READ | mmap.PROT_WRITE)
+    except socket.timeout:
+        raise Gone
+    finally:
+        sock.settimeout(None)
+        for fd in fds:
+            os.close(fd)
+
+
+def app_uid():
+    try:
+        with open(APP_UID) as f:
+            return int(f.read().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def connect():
+    """The client's socket, if it listens and is Trixie.apk."""
+    uid = app_uid()
+    if uid is None or os.path.exists(OFF):
+        return None
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.connect(NAME)
+        _pid, peer, _gid = struct.unpack("3i", sock.getsockopt(
+            socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+        if peer == uid:
+            return sock
+    except OSError:
+        pass
+    sock.close()
+    return None
+
+
+def main():
+    # One copy per desktop.
+    display = os.environ.get("DISPLAY", "")
+    lock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        lock.bind("\0trixie-fb-%d-%s" % (os.getuid(), display))
+    except OSError:
+        raise SystemExit(0)
+    grabber = Grabber()
+    while True:
+        # ends with the X server: Xlib stops the program when it is gone
+        grabber.events()
+        sock = connect()
+        if sock is None:
+            time.sleep(RETRY)
+            continue
+        with sock:
+            grabber.serve(sock)
+        time.sleep(RETRY)
+
+
+if __name__ == "__main__":
+    main()

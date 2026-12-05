@@ -24,13 +24,14 @@ public class PropertiesFragment extends PreferenceFragmentCompat implements
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
         getPreferenceManager().setSharedPreferencesName(PrefStore.getPropertiesSharedName());
 
-        // The screen's default comes from properties.xml, the same on every
-        // device; the Source path depends on the architecture, so a device
-        // that has none yet gets its own first.
+        // Set the Source path for this device, or update an older release's.
         SharedPreferences prefs = getPreferenceManager().getSharedPreferences();
-        if (!prefs.contains("source_path")) {
-            prefs.edit().putString("source_path",
-                    PrefStore.getPropertyDefault(getContext(), "source_path")).apply();
+        String source = prefs.getString("source_path", null);
+        String current = source == null
+                ? PrefStore.getPropertyDefault(getContext(), "source_path")
+                : PrefStore.getCurrentSourcePath(getContext(), source);
+        if (!current.equals(source)) {
+            prefs.edit().putString("source_path", current).apply();
         }
 
         Intent i = getActivity().getIntent();

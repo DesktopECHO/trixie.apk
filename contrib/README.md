@@ -29,7 +29,10 @@ mke2fs and e2fsck (e2fsprogs): https://e2fsprogs.sourceforge.net (built by contr
 
 libtrixie-uname.so: Trixie.apk's own (built by contrib/uname/build.sh)
 libtrixie-statx.so: Trixie.apk's own (built by contrib/statx/build.sh)
+libtrixie-settings.so: Trixie.apk's own (built by contrib/settings/build.sh)
+libtrixie-dialogs.so: Trixie.apk's own (built by contrib/dialogs/build.sh)
 libtrixie-shm.so: Trixie.apk's own, in the image (built by contrib/shm/build.sh)
+libtrixie-fb.so: Trixie.apk's own (built by contrib/fb/build.sh)
 
 initd: https://github.com/EdwardLab/initd (built by tools/initd/build.sh with tools/initd/initd-trixie.patch)
 

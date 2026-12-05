@@ -194,15 +194,26 @@ public class SessionInputManager
 		if (visible == softInputVisible)
 			return;
 		softInputVisible = visible;
+		scrollView.removeCallbacks(imeGoneCheck);
 		if (!visible)
 		{
-			softInputRequested = false;
 			// The IME went away (its own hide key, back, a rotation): the key bar goes with
-			// it, unless the bar's own panel took the IME's place.
-			hideKeyBarWithoutIme();
+			// it, unless the bar's own panel took the IME's place. Not at once: while the
+			// IME comes up or the window is laid out again, it can be reported gone for a
+			// moment.
+			scrollView.postDelayed(imeGoneCheck, IME_GONE_DELAY_MS);
 		}
 		refreshSystemBars();
 	}
+
+	private static final long IME_GONE_DELAY_MS = 400;
+	private final Runnable imeGoneCheck = () -> {
+		if (softInputVisible)
+			return;
+		softInputRequested = false;
+		hideKeyBarWithoutIme();
+		refreshSystemBars();
+	};
 
 	// Hides the key bar when it is on screen without the IME and without its own panel.
 	private void hideKeyBarWithoutIme()
@@ -235,6 +246,7 @@ public class SessionInputManager
 	private void setSoftInputState(boolean state)
 	{
 		softInputRequested = state;
+		scrollView.removeCallbacks(imeGoneCheck);
 		if (!state)
 			softInputVisible = false;
 		InputMethodManager mgr =
@@ -530,7 +542,7 @@ public class SessionInputManager
 
 	@Override public void onTouchPointerResetScrollZoom()
 	{
-		sessionView.setZoom(1.0f);
+		sessionView.setZoom(sessionView.getBaseZoom());
 		scrollView.scrollTo(0, 0);
 	}
 

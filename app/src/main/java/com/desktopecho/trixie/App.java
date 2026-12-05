@@ -18,6 +18,11 @@ public class App extends Application {
         // Create notification channels for Oreo and newer
         createNotificationChannels();
 
+        // The desktop's guard of Android's bars asks the app's one root
+        // shell: no su, and no message of the root manager, of its own.
+        com.freerdp.freerdpcore.presentation.BarGuard.root =
+                lines -> RootShell.runHere(lines, 10000) != null;
+
         // The desktop viewer's theme, light or dark
         ApplicationSettingsActivity.applyNightMode(this);
     }

@@ -181,6 +181,11 @@ public class EnvUtils {
             return false;
         }
 
+        if ("su".equals(shell)) {
+            Boolean done = execAsRoot(c, params);
+            if (done != null) return done;
+        }
+
         // No separate look for root first: root managers show a message
         // for each su, and su that cannot start says the same.
         try {
@@ -218,6 +223,57 @@ public class EnvUtils {
         } catch (IOException | InterruptedException e) {
             if ("su".equals(shell))
                 Logger.log(c, c.getString(R.string.message_requires_root) + "\n");
+            return false;
+        }
+    }
+
+    private static final java.util.concurrent.atomic.AtomicInteger jobs =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private static final String JOB_END = "__trixie_job_end__";
+
+    /**
+     * Run commands as root in the app's one root shell (RootShell), which
+     * starts them and does not wait: they write to a pipe (a FIFO in the
+     * app's files) that is read here, up to the line that gives their exit
+     * status. So a start, a stop and an install show no message of the
+     * root manager of their own.
+     *
+     * @return true if they succeeded, false if not or without root, and
+     * null when no pipe can be made (the caller then starts su itself)
+     */
+    private static Boolean execAsRoot(final Context c, final List<String> params) {
+        File pipe = new File(c.getFilesDir(), ".job-" + android.os.Process.myPid() + "-"
+                + jobs.incrementAndGet());
+        try {
+            //noinspection ResultOfMethodCallIgnored
+            pipe.delete();
+            android.system.Os.mkfifo(pipe.getAbsolutePath(), 0600);
+        } catch (Exception e) {
+            return null;
+        }
+        StringBuilder script = new StringBuilder();
+        script.append("(\nexec >'").append(pipe.getAbsolutePath()).append("' ")
+                .append(PrefStore.isDebugMode(c) ? "2>&1" : "2>/dev/null").append(" </dev/null\n")
+                .append("(\ncd '").append(PrefStore.getEnvDir(c)).append("' || exit 1\n");
+        if (PrefStore.isTraceMode(c)) script.append("set -x\n");
+        script.append("PATH=").append(PrefStore.getBinDir(c)).append(":$PATH\n");
+        for (String cmd : params) script.append(cmd).append("\n");
+        script.append("exit $?\n)\necho; echo \"").append(JOB_END).append(" $?\"\n) &");
+        if (RootShell.runHere(script.toString(), 10000) == null) {
+            //noinspection ResultOfMethodCallIgnored
+            pipe.delete();
+            Logger.log(c, c.getString(R.string.message_requires_root) + "\n");
+            return false;
+        }
+        try {
+            // waits for the commands to open their end
+            InputStream stream = new java.io.FileInputStream(pipe);
+            //noinspection ResultOfMethodCallIgnored
+            pipe.delete();
+            return Logger.logJob(c, stream, JOB_END) == 0;
+        } catch (IOException e) {
+            //noinspection ResultOfMethodCallIgnored
+            pipe.delete();
             return false;
         }
     }

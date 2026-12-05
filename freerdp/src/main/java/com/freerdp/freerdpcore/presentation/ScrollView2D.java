@@ -226,6 +226,9 @@ public class ScrollView2D extends FrameLayout
 		mScroller = new Scroller(getContext());
 		setFocusable(true);
 		setDescendantFocusability(FOCUS_AFTER_DESCENDANTS);
+		// Trixie: no veil over the desktop while this has the focus (see SessionView)
+		if (android.os.Build.VERSION.SDK_INT >= 26)
+			setDefaultFocusHighlightEnabled(false);
 		setWillNotDraw(false);
 		final ViewConfiguration configuration = ViewConfiguration.get(getContext());
 		mTouchSlop = configuration.getScaledTouchSlop();

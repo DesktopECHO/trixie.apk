@@ -40,6 +40,8 @@ public class UpdateEnvTask extends AsyncTask<String, Void, Boolean> {
             if (!success) {
                 Toast.makeText(context, R.string.toast_updating_env_error, Toast.LENGTH_SHORT).show();
             } else if (context instanceof com.desktopecho.trixie.activity.MainActivity) {
+                // a new trixie-battery: the one that runs ends with the old app
+                Battery.start(context);
                 ((com.desktopecho.trixie.activity.MainActivity) context).installIfMissing();
             }
         }

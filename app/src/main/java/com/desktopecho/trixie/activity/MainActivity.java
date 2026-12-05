@@ -122,22 +122,21 @@ public class MainActivity extends AppCompatActivity implements
      * only while it does: the one that would do nothing is grey. The
      * container runs while its init (initd) or its xrdp-sesman does, which
      * the look for the desktop reports as well. While that is not known (no
-     * answer yet, or no root), both can be pressed. A button just pressed
-     * stays grey for a while: starting and stopping take time, and the
-     * container's init is not there from the first moment.
+     * answer yet, or no root), both can be pressed. While the container is
+     * being started, stopped or installed (ExecService), both are grey, and
+     * stay so until a look taken after that has answered: the last one is
+     * of the container as it was.
      */
     private boolean containerKnown = false;
     private boolean containerUp = false;
-    private static final long PRESSED_MS = 20000;
-    private long startPressed = -PRESSED_MS;
-    private long stopPressed = -PRESSED_MS;
+    private boolean changingAtLook = false;
 
     private void showButtons() {
-        long now = android.os.SystemClock.elapsedRealtime();
-        boolean start = !(containerKnown && containerUp) && now - startPressed > PRESSED_MS;
-        boolean stop = !(containerKnown && !containerUp) && now - stopPressed > PRESSED_MS;
-        showButton(R.id.startButton, start);
-        showButton(R.id.stopButton, stop);
+        boolean changing = com.desktopecho.trixie.ExecService.isChanging();
+        if (changing) changingAtLook = true;
+        boolean busy = changing || changingAtLook;
+        showButton(R.id.startButton, !busy && !(containerKnown && containerUp));
+        showButton(R.id.stopButton, !busy && !(containerKnown && !containerUp));
     }
 
     private void showButton(int id, boolean enabled) {
@@ -184,6 +183,7 @@ public class MainActivity extends AppCompatActivity implements
             public void run() {
                 boolean up = false;
                 boolean answered = false;
+                final boolean changingBefore = com.desktopecho.trixie.ExecService.isChanging();
                 try {
                     up = desktopIsUp();
                     answered = true;
@@ -201,6 +201,7 @@ public class MainActivity extends AppCompatActivity implements
                         showDesktopItem(enabled);
                         containerKnown = known;
                         containerUp = running;
+                        changingAtLook = changingBefore;
                         showButtons();
                     }
                 });
@@ -358,7 +359,18 @@ public class MainActivity extends AppCompatActivity implements
             unregisterReceiver(powerReceiver);
         }
 
+        waitForRoot();
+    }
+
+    /**
+     * What a start of the app does once it has root: the services, and the
+     * operating environment when the app is newer than it.
+     */
+    private void startWithRoot() {
         if (EnvUtils.isLatestVersion(this)) {
+            // battery protection, while the app runs (after an update, once
+            // its files are new: UpdateEnvTask)
+            com.desktopecho.trixie.Battery.start(this);
             // start services
             EnvUtils.execServices(getBaseContext(), new String[]{"telnetd", "httpd"}, "start");
             installIfMissing();
@@ -366,6 +378,83 @@ public class MainActivity extends AppCompatActivity implements
             // Update ENV
             updateEnvWithRequestPermissions();
         }
+    }
+
+    // Everything the app does needs root, so nothing is begun without it: at
+    // its start the app asks its root shell who it is, again every two
+    // seconds until the answer is root, and says so on the console each
+    // time. Until then no touch and no key reaches the screen but Back,
+    // which leaves the app. A root manager's question is another app's
+    // window, and stays answerable. With root the console is cleared and
+    // the start goes on. Once per run of the app: a screen made again, as
+    // when the device turns, does not ask again.
+    private static final long ROOT_CHECK_MS = 2000;
+    private static volatile boolean rootConfirmed = false;
+    // the console's lines while waiting, or null
+    private StringBuilder rootWait;
+
+    private void waitForRoot() {
+        if (rootConfirmed) {
+            startWithRoot();
+            return;
+        }
+        rootWait = new StringBuilder();
+        new Thread() {
+            @Override
+            public void run() {
+                while (!desktopGone) {
+                    runOnUiThread(() -> {
+                        if (rootWait == null) return;
+                        rootWait.append(getString(R.string.waiting_for_root)).append('\n');
+                        // at once, not through showLog(), whose text would come
+                        // after the console was cleared
+                        output.setText(rootWait.toString());
+                    });
+                    // a refusal is not remembered here: every check asks
+                    RootShell.retry();
+                    // "id" alone: Android 5's id knows no -u and answers
+                    // "uid=0(root) gid=0(root) ..." whatever it is asked.
+                    String answer = RootShell.run("id", 5000);
+                    if (answer != null && answer.trim().startsWith("uid=0(")) {
+                        rootConfirmed = true;
+                        runOnUiThread(() -> {
+                            rootWait = null;
+                            if (isFinishing() || desktopGone) return;
+                            if (Logger.size() == 0) output.setText(R.string.help_text);
+                            else Logger.show();
+                            startWithRoot();
+                        });
+                        return;
+                    }
+                    try {
+                        Thread.sleep(ROOT_CHECK_MS);
+                    } catch (InterruptedException e) {
+                        return;
+                    }
+                }
+            }
+        }.start();
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        return !rootConfirmed || super.dispatchTouchEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
+        return !rootConfirmed || super.dispatchGenericMotionEvent(event);
+    }
+
+    @Override
+    public boolean dispatchTrackballEvent(android.view.MotionEvent event) {
+        return !rootConfirmed || super.dispatchTrackballEvent(event);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        if (!rootConfirmed && event.getKeyCode() != android.view.KeyEvent.KEYCODE_BACK) return true;
+        return super.dispatchKeyEvent(event);
     }
 
     @Override
@@ -481,6 +570,10 @@ public class MainActivity extends AppCompatActivity implements
         stateHandler.removeCallbacks(stateLook);
         stateLook.run();
 
+        // A spare desktop session, should none run: opening the desktop
+        // then joins it instead of starting one
+        com.desktopecho.trixie.DesktopClient.warm(this);
+
         // Keep running in the background, with the notification and the
         // wake and Wi-Fi locks of the settings
         PrefStore.showNotification(getBaseContext(), getIntent());
@@ -489,7 +582,8 @@ public class MainActivity extends AppCompatActivity implements
         output.setTextSize(TypedValue.COMPLEX_UNIT_SP, PrefStore.getFontSize(this));
 
         // Restore log
-        if (Logger.size() == 0) output.setText(R.string.help_text);
+        if (rootWait != null) output.setText(rootWait.toString());
+        else if (Logger.size() == 0) output.setText(R.string.help_text);
         else Logger.show();
 
         // Screen lock
@@ -515,7 +609,6 @@ public class MainActivity extends AppCompatActivity implements
      */
     public void containerStart(View view) {
         EnvUtils.execService(getBaseContext(), "start", "-m");
-        startPressed = android.os.SystemClock.elapsedRealtime();
         showButtons();
     }
 
@@ -532,7 +625,6 @@ public class MainActivity extends AppCompatActivity implements
                 .setPositiveButton(android.R.string.yes,
                         (dialog, id) -> {
                             EnvUtils.execService(getBaseContext(), "stop", "-u");
-                            stopPressed = android.os.SystemClock.elapsedRealtime();
                             showButtons();
                         })
                 .setNegativeButton(android.R.string.no,
@@ -564,18 +656,65 @@ public class MainActivity extends AppCompatActivity implements
     }
 
     /**
+     * A deploy starts on an empty console: what it prints is all there is.
+     */
+    private void clearForDeploy() {
+        Logger.clear(this);
+        output.setText("");
+    }
+
+    /**
      * Container deploy action
      */
     private void containerDeploy() {
-        new AlertDialog.Builder(this)
+        // The same setting as the checkbox beside "Desktop" in the menu:
+        // it is kept when the install is confirmed, and the menu's follows.
+        final CheckBox desktop = new CheckBox(this);
+        desktop.setText(R.string.install_desktop_autostart);
+        desktop.setChecked(PrefStore.isDesktopAutostart(this));
+        float density = getResources().getDisplayMetrics().density;
+        // room between the box and its text
+        desktop.setPaddingRelative((int) (12 * density), desktop.getPaddingTop(),
+                desktop.getPaddingEnd(), desktop.getPaddingBottom());
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+        // in line with the dialog's message
+        frame.setPadding((int) (20 * density), (int) (8 * density), (int) (20 * density), 0);
+        frame.addView(desktop);
+        AlertDialog install = new AlertDialog.Builder(this)
                 .setTitle(R.string.title_install_dialog)
                 .setMessage(R.string.message_install_dialog)
+                .setView(frame)
                 .setCancelable(false)
                 .setPositiveButton(android.R.string.yes,
-                        (dialog, id) -> EnvUtils.execService(getApplicationContext(), "deploy", null))
+                        (dialog, id) -> {
+                            boolean on = desktop.isChecked();
+                            View menuBox = desktopItem == null ? null : desktopItem.getActionView();
+                            if (menuBox instanceof CheckBox)
+                                // its listener keeps the setting
+                                ((CheckBox) menuBox).setChecked(on);
+                            if (PrefStore.isDesktopAutostart(this) != on)
+                                PrefStore.setDesktopAutostart(this, on);
+                            clearForDeploy();
+                            EnvUtils.execService(getApplicationContext(), "deploy", null);
+                            showButtons();
+                        })
                 .setNegativeButton(android.R.string.no,
                         (dialog, id) -> dialog.cancel())
                 .show();
+        // The checkbox half as far below the message: the space is the
+        // frame's own and what the message's panel keeps below a short
+        // message, as it is at least 48dp high.
+        View content = install.findViewById(androidx.appcompat.R.id.contentPanel);
+        View message = install.findViewById(androidx.appcompat.R.id.scrollView);
+        if (content != null && message != null) {
+            content.post(() -> {
+                int below = content.getHeight() - message.getBottom();
+                if (below < 0) return;
+                content.setMinimumHeight(0);
+                frame.setPadding(frame.getPaddingLeft(), (below + frame.getPaddingTop()) / 2,
+                        frame.getPaddingRight(), 0);
+            });
+        }
     }
 
     /**
@@ -587,7 +726,10 @@ public class MainActivity extends AppCompatActivity implements
                 .setMessage(R.string.message_configure_dialog)
                 .setCancelable(false)
                 .setPositiveButton(android.R.string.yes,
-                        (dialog, id) -> EnvUtils.execService(getBaseContext(), "deploy", "-m -n bootstrap"))
+                        (dialog, id) -> {
+                            clearForDeploy();
+                            EnvUtils.execService(getBaseContext(), "deploy", "-m -n bootstrap");
+                        })
                 .setNegativeButton(android.R.string.no,
                         (dialog, id) -> dialog.cancel())
                 .show();

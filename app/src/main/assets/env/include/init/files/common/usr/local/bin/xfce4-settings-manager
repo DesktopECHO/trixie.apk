@@ -1,0 +1,14 @@
+#!/bin/sh
+# Starts Xfce's Settings window with larger icons and text, in columns that
+# follow the screen: three on its side, two upright, one if it is narrow. Settings makes a grid of as many
+# columns as fit its window and has no setting for any of it, so
+# libtrixie-settings.so sets it as Settings makes each category's view
+# (contrib/settings). This comes before /usr/bin in the session's PATH, so
+# the menu's entry and every other launcher use it. Without the library,
+# Settings starts as it is.
+library=/usr/local/lib/libtrixie-settings.so
+if [ -r "${library}" ]; then
+    LD_PRELOAD="${library}${LD_PRELOAD:+:${LD_PRELOAD}}"
+    export LD_PRELOAD
+fi
+exec /usr/bin/xfce4-settings-manager "$@"

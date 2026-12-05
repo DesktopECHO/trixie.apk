@@ -22,6 +22,15 @@
 #   trixie-fit-dialog --all
 
 
+# A GTK 3 program's dialog is not drawn until it is fitted
+# (libtrixie-dialogs.so): it is drawn again after the first look, and
+# however this ends.
+shown=
+show() {
+	[ -n "${shown}" ] || xprop -id "$1" -remove _NET_WM_WINDOW_OPACITY 2>/dev/null
+	shown=1
+}
+
 fit() {
 	win="$1"
 	state=$(xprop -id "${win}" _NET_WM_STATE 2>/dev/null) || return 1
@@ -34,6 +43,7 @@ fit() {
 	*_NET_WM_STATE_MAXIMIZED_VERT*_NET_WM_STATE_MAXIMIZED_HORZ*) return 0 ;;
 	esac
 	wmctrl -i -r "${win}" -b add,maximized_vert,maximized_horz
+	show "${win}"
 	sleep 0.3
 	state=$(xprop -id "${win}" _NET_WM_STATE 2>/dev/null) || return 1
 	case "${state}" in
@@ -73,10 +83,12 @@ then
 fi
 
 [ -n "$1" ] || exit 1
+trap 'show "$1"' EXIT
 narrowest=
 for wait in 0 0.4 0.8 1.5
 do
 	sleep "${wait}"
 	fit "$1" || exit 0
+	show "$1"
 done
 exit 0

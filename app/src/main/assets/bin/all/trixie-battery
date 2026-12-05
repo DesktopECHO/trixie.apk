@@ -1,0 +1,818 @@
+#!/system/bin/sh
+# trixie-battery, the app's "Battery protection": keeps the device's battery
+# below the app's "Maximum charge" while the app runs. Charging pauses at that
+# level (60% unless set otherwise) and resumes 10% lower. A battery kept at
+# 50-60% ages and swells far less than one held at 100% on a charger.
+#
+# The app starts it as root, with its busybox (Battery.java), when the app
+# opens and when the setting changes. It ends, and the battery charges again,
+# when the app's process is gone or the setting is 100%.
+#
+#   trixie-battery           run
+#   trixie-battery --stop    stop the running one; the battery charges again
+#   trixie-battery --status  the battery and the switch in use
+#
+# Android has no common way to stop charging: each charger driver has its own
+# file in /sys or /proc, a "charging switch". The list of switches below, and
+# the way one is tried and checked, come from Advanced Charging Controller
+# (ACC) by VR25, https://github.com/VR-25/acc, GPL-3.0-or-later.
+#
+# A switch either leaves the battery idle, the device running on the charger
+# alone (the best for the battery), or makes the device run on its battery
+# as if unplugged. Above the pause level (a device that was at 100%) a
+# discharging switch takes it down to the pause level; there an idle switch
+# holds it. With only a discharging switch the battery goes down to the
+# resume level and charges up to the pause level again, as ACC does.
+#
+# A switch is tried only while the charger is in, by writing its "off" value
+# and watching the battery's status and current for up to 30 seconds;
+# whatever the result, the file gets its first value back if the switch does
+# not work. The switches that work are kept in the app's battery folder, until
+# the kernel changes. A switch being tried when the device or the app stopped
+# is not tried again: it may be what stopped it.
+
+APP=com.desktopecho.trixie
+PS=/sys/class/power_supply
+# the app's files: this is in their bin folder
+BIN=$(cd "${0%/*}" && pwd)
+FILES=${BIN%/*}
+STATE=${FILES}/battery
+RUN=${FILES}/tmp
+PIDFILE=${RUN}/battery.pid
+LOG=${STATE}/log
+CONF=${FILES}/cli.conf
+# deci-degrees Celsius: charging pauses at 50 °C and may resume at 40 °C
+HOT=500
+COOL=400
+# below this, the battery always charges (unless hotter than 55 °C)
+LOW=5
+VERYHOT=550
+
+PATH=${BIN}:/system/bin:/system/xbin
+export PATH
+umask 022
+
+log()
+{
+    echo "$(date '+%F %T') $*" >>"${LOG}"
+}
+
+# Keeps the log short.
+log_trim()
+{
+    [ -f "${LOG}" ] || return 0
+    [ "$(wc -l <"${LOG}")" -gt 400 ] || return 0
+    tail -n 200 "${LOG}" >"${LOG}.new" && mv "${LOG}.new" "${LOG}"
+}
+
+# --- the battery -----------------------------------------------------------
+
+find_battery()
+{
+    BAT=
+    if [ -f "${PS}/battery/capacity" ] && [ -f "${PS}/battery/status" ]; then
+        BAT=${PS}/battery
+        return 0
+    fi
+    for d in "${PS}"/*; do
+        [ -f "${d}/capacity" ] && [ -f "${d}/status" ] || continue
+        case "$(cat "${d}/type" 2>/dev/null)" in
+        Battery) BAT=${d}; return 0 ;;
+        esac
+    done
+    for d in "${PS}"/*; do
+        [ -f "${d}/capacity" ] && [ -f "${d}/status" ] || continue
+        BAT=${d}
+        return 0
+    done
+    return 1
+}
+
+capacity()
+{
+    c=$(cat "${BAT}/capacity" 2>/dev/null)
+    case "${c}" in
+    ''|*[!0-9]*) echo 50 ;;
+    *) echo "${c}" ;;
+    esac
+}
+
+status()
+{
+    cat "${BAT}/status" 2>/dev/null || echo Unknown
+}
+
+# deci-degrees Celsius, whatever unit the driver gives
+temperature()
+{
+    t=
+    for f in "${BAT}/temp" "${BAT}/batt_temp" "${PS}/bms/temp"; do
+        t=$(cat "${f}" 2>/dev/null) && [ -n "${t}" ] && break
+    done
+    case "${t}" in
+    ''|*[!0-9-]*) echo 250; return ;;
+    esac
+    if [ "${t}" -gt 2000 ]; then
+        echo $((t / 100))
+    elif [ "${t}" -lt 100 ] && [ "${t}" -gt -50 ]; then
+        echo $((t * 10))
+    else
+        echo "${t}"
+    fi
+}
+
+# The battery current in mA, its sign the driver's (which differs between
+# drivers); empty when the device has none. current_now is in µA, as Linux
+# says, when the voltage is in µV too (some drivers give mA and mV).
+current()
+{
+    for f in "${BAT}/current_now" "${PS}/bms/current_now" "${BAT}/BatteryAverageCurrent"; do
+        v=$(cat "${f}" 2>/dev/null) || continue
+        case "${v}" in
+        ''|*[!0-9-]*) continue ;;
+        esac
+        case "${f}" in
+        */current_now)
+            mv=$(cat "${BAT}/voltage_now" 2>/dev/null)
+            case "${mv}" in
+            ''|*[!0-9]*) [ "$(abs "${v}")" -lt 16000 ] || v=$((v / 1000)) ;;
+            *) [ "${mv}" -lt 100000 ] || v=$((v / 1000)) ;;
+            esac
+            ;;
+        esac
+        echo "${v}"
+        return
+    done
+}
+
+abs()
+{
+    echo "${1#-}"
+}
+
+sign()
+{
+    case "$1" in
+    -*) echo - ;;
+    *) echo + ;;
+    esac
+}
+
+# A charger is in: a supply other than a battery is online, or the battery
+# charges or is full.
+plugged()
+{
+    case "$(status)" in
+    Charging|Full) return 0 ;;
+    esac
+    for d in "${PS}"/*; do
+        [ -f "${d}/online" ] || continue
+        case "$(cat "${d}/type" 2>/dev/null)" in
+        Battery|BMS|Unknown) continue ;;
+        esac
+        [ "$(cat "${d}/online" 2>/dev/null)" = 1 ] && return 0
+    done
+    return 1
+}
+
+# --- settings --------------------------------------------------------------
+
+# The app's "Maximum charge" (BATTERY_MAX in its cli.conf), 20 to 100%:
+# charging pauses there and resumes 10% lower. 100 is no limit.
+read_settings()
+{
+    conf=$(cat "${CONF}" 2>/dev/null)
+    PAUSE=$(conf_value BATTERY_MAX 60)
+    case "${PAUSE}" in ''|*[!0-9]*) PAUSE=60 ;; esac
+    [ "${PAUSE}" -ge 20 ] || PAUSE=20
+    [ "${PAUSE}" -le 100 ] || PAUSE=100
+    RESUME=$((PAUSE - 10))
+    [ "${RESUME}" -ge "${LOW}" ] || RESUME=${LOW}
+    LIMIT=true
+    [ "${PAUSE}" -lt 100 ] || LIMIT=false
+}
+
+conf_value()
+{
+    v=$(printf '%s\n' "${conf}" | sed -n "s/^$1=[\"']\{0,1\}\([^\"']*\).*/\1/p" | tail -n 1)
+    echo "${v:-$2}"
+}
+
+# --- switches --------------------------------------------------------------
+
+# ACC's list (ctrl-files.sh, ls_ch_switches): "FILE ON OFF [FILE ON OFF ...]",
+# FILE relative to /sys/class/power_supply unless it starts with /, glob
+# patterns allowed; in a value "::" is a space, and a value with a "/" is a
+# file whose content is written. The lines ACC marks as troublesome or turns
+# off are left out.
+switch_list()
+{
+    cat <<'EOF'
+*/*charging_enable* 1 0
+*/*disable_charg* 0 1
+*/charge_disable 0 1
+*/charge_enabled 1 0
+*/charger_control 1 0
+*/charging_state enabled disabled
+*/enable_charg* 1 0
+*/input_suspend 0 1
+battery/batt_slate_mode 0 1
+battery/battery_input_suspend 0 1
+battery/bd_trickle_cnt 0 1
+battery/device/*stop_charging 0 1
+battery/device/Charging_Enable 1 0
+battery/op_disable_charge 0 1
+battery/test_mode 2 1
+battery_ext/smart_charging_interruption 0 1
+idt/pin_enabled 1 0
+battery/siop_level 100 0
+battery/charging_enabled 0 0 battery/op_disable_charge 0 1 battery/charging_enabled 1 1
+battery/input_suspend 0 1 /proc/mtk_battery_cmd/en_power_path 1 1
+/proc/*disable_chrg 0 1
+/sys/class/asuslib/charger_limit_en 0 1
+/sys/class/asuslib/charging_suspend_en 0 1
+/sys/class/battchg_ext/*charge_disable 0 1
+/sys/class/battchg_ext/*input_suspend 0 1
+/sys/class/hw_power/charger/charge_data/enable_charger 1 0
+/sys/class/qcom-battery/charging_enabled 1 0
+/sys/class/qcom-battery/input_suspend 0 1
+/sys/devices/*/*/*/charging_state enabled disabled
+/sys/devices/platform/*/*/*/charging_state enabled disabled
+/sys/devices/platform/charger/bypass_charger 0 1
+/sys/devices/platform/huawei_charger/enable_charger 1 0
+/sys/devices/platform/lge-unified-nodes/charging_completed 0 1
+/sys/devices/platform/lge-unified-nodes/charging_enable 1 0
+/sys/devices/platform/mt-battery/disable_charger 0 1
+/sys/devices/platform/omap/omap_i2c.?/i2c-?/?-00??/charge_enable 1 0
+/sys/devices/platform/soc/soc:google,charger/charge_disable 0 1
+/sys/devices/platform/soc/soc:oplus,chg_intf/oplus_chg/battery/*charging_enable 1 0
+/sys/devices/platform/soc/soc:qcom,pmic_glink/soc:qcom,pmic_glink:qcom,battery_charger/force_charger_suspend 0 1
+/sys/devices/soc/soc:lge,*/lge_power/lge_*/charging_enabled 1 0
+/sys/devices/virtual/oplus_chg/battery/*charging_enable 1 0
+/sys/kernel/debug/google_charger/chg_suspend 0 1
+/sys/kernel/debug/google_charger/input_suspend 0 1
+/sys/kernel/nubia_charge/charger_bypass off on
+/sys/module/pm*_charger/parameters/disabled 0 1
+/proc/driver/charger_limit_enable 0 1 /proc/driver/charger_limit 100 battery/capacity
+/proc/driver/charger_limit_enable 0 1 /proc/driver/charger_limit 100 5
+/proc/mtk_battery_cmd/current_cmd 0::0 0::1
+/proc/mtk_battery_cmd/current_cmd 0::0 0::1 /proc/mtk_battery_cmd/en_power_path 1 0
+/sys/class/qcom-battery/batt_protect_en 0 1
+/sys/class/qcom-battery/night_charging 0 1
+/sys/module/lge_battery/parameters/charge_stop_level 100 battery/capacity battery/input_suspend 0 0
+/sys/module/lge_battery/parameters/charge_stop_level 100 5 battery/input_suspend 0 0
+/sys/class/qcom-battery/cool_mode 0 1
+/sys/class/qcom-battery/wireless_boost_en 0 1
+/sys/devices/platform/google,charger/charge_stop_level 100 5
+/sys/devices/platform/google,charger/charge_stop_level 100 battery/capacity
+/sys/devices/platform/soc/soc:oplus,chg_intf/oplus_chg/battery/chg_enable 1 0
+/sys/devices/platform/soc/soc:oplus,chg_intf/oplus_chg/battery/cool_down 0 1
+/sys/devices/platform/soc/soc:qcom,pmic_glink/soc:qcom,pmic_glink:mmi,qti-glink-charger/force_usb_suspend 0 1
+/sys/kernel/debug/google_charger/chg_mode 0 1
+/sys/kernel/fast_charge/force_fast_charge 1 0
+/sys/module/qpnp_adaptive_charge/parameters/blocking 0 1
+battery/charge_control_limit 0 battery/charge_control_limit_max
+charger/charge_control_limit 0 charger/charge_control_limit_max
+battery/hmt_ta_charge 1 0
+battery/restricted_charging 0 1
+battery/system_temp_in_level 0 battery/num_system_temp_in_levels
+battery/system_temp_level 0 battery/num_system_temp_levels
+bms/temp_cool 0 900
+main/cool_mode 0 1
+maxfg/offmode_charger 0 1
+wireless/restricted_charging 0 1
+wireless/system_temp_in_level 0 wireless/num_system_temp_in_levels
+wireless/system_temp_level 0 wireless/num_system_temp_levels
+EOF
+}
+
+abs_path()
+{
+    case "$1" in
+    /*) echo "$1" ;;
+    *) echo "${PS}/$1" ;;
+    esac
+}
+
+# The switches this device has, one a line, with absolute paths: a line's
+# first file is taken at each of its matches, its other files at their first.
+switches()
+{
+    switch_list | while read -r line; do
+        set -f
+        # shellcheck disable=SC2086
+        set -- ${line}
+        set +f
+        [ $(($# % 3)) -eq 0 ] && [ $# -ge 3 ] || continue
+        first=$(abs_path "$1")
+        on=$2 off=$3
+        shift 3
+        rest=
+        missing=
+        while [ $# -ge 3 ]; do
+            m=
+            # shellcheck disable=SC2086
+            for f in $(abs_path "$1"); do
+                [ -f "${f}" ] && m=${f} && break
+            done
+            [ -n "${m}" ] || { missing=1; break; }
+            rest="${rest} ${m} $2 $3"
+            shift 3
+        done
+        [ -z "${missing}" ] || continue
+        # shellcheck disable=SC2086
+        for f in ${first}; do
+            [ -f "${f}" ] || continue
+            # "*charging_enable*" also finds Qualcomm's step charging, which
+            # stops nothing
+            case "${f##*/}" in
+            step_charging_enable*) continue ;;
+            esac
+            echo "${f} ${on} ${off}${rest}"
+        done
+    done | awk '!seen[$0]++'
+}
+
+# A switch value as it is written: "::" is a space, a path its file's content.
+value()
+{
+    case "$1" in
+    */*) cat "$(abs_path "$1")" 2>/dev/null ;;
+    *) echo "$1" | sed 's/::/ /g' ;;
+    esac
+}
+
+# write FILE VALUE: written a few times, as some drivers take a value only
+# after a moment; a file that reads back something else refuses it.
+write()
+{
+    chmod u+w "$1" 2>/dev/null
+    printf '%s\n' "$2" >"$1" 2>/dev/null || return 1
+    back=$(cat "$1" 2>/dev/null)
+    if [ -n "${back}" ] && [ "${back}" != "$2" ]; then
+        return 1
+    fi
+    for _ in 1 2 3; do
+        sleep 0.2
+        printf '%s\n' "$2" >"$1" 2>/dev/null || return 1
+    done
+    return 0
+}
+
+# Writes the switch's "off" values, first keeping every file's own value in
+# ${STATE}/$2 (FILE VALUE a line) to put back. Fails if a file refuses.
+switch_off()
+{
+    sw=$1 keep=${STATE}/$2
+    : >"${keep}.new"
+    set -f
+    # shellcheck disable=SC2086
+    set -- ${sw}
+    set +f
+    while [ $# -ge 3 ]; do
+        printf '%s\t%s\t%s\n' "$1" "$(cat "$1" 2>/dev/null)" "$(value "$2")" >>"${keep}.new"
+        shift 3
+    done
+    mv "${keep}.new" "${keep}"
+    set -f
+    # shellcheck disable=SC2086
+    set -- ${sw}
+    set +f
+    while [ $# -ge 3 ]; do
+        write "$1" "$(value "$3")" || return 1
+        shift 3
+    done
+    return 0
+}
+
+# Puts back what switch_off kept in ${STATE}/$1: a file's own value, or the
+# switch's "on" value when the file read empty.
+switch_restore()
+{
+    keep=${STATE}/$1
+    [ -f "${keep}" ] || return 0
+    ok=0
+    while IFS="$(printf '\t')" read -r f own on; do
+        [ -f "${f}" ] || continue
+        if [ -n "${own}" ]; then
+            write "${f}" "${own}" || write "${f}" "${on}" || ok=1
+        else
+            write "${f}" "${on}" || ok=1
+        fi
+    done <"${keep}"
+    rm -f "${keep}"
+    return ${ok}
+}
+
+# --- trying a switch ---------------------------------------------------------
+
+# Waits up to 15 seconds for the battery to charge again after a switch was
+# put back.
+wait_charging()
+{
+    n=0
+    while [ ${n} -lt 15 ]; do
+        [ "$(status)" = Charging ] && return 0
+        sleep 1
+        n=$((n + 1))
+    done
+    return 1
+}
+
+# try SWITCH: turns it off and says what it does to the battery, "I" (idle),
+# "D" (discharging) or nothing, after up to 30 seconds. The switch stays off
+# when it works, in ${STATE}/off.
+try_switch()
+{
+    sw=$1
+    if grep -qxF "${sw}" "${STATE}/bad" 2>/dev/null; then
+        return 1
+    fi
+    # The current lags behind the status: after a switch was put back it
+    # still shows the battery discharging for a few seconds.
+    sleep 3
+    st0=$(status)
+    cur0=$(current)
+    # A switch being tried when the device stopped is not tried again.
+    printf '%s\n' "${sw}" >"${STATE}/testing"
+    sync
+    if ! switch_off "${sw}" trying; then
+        switch_restore trying
+        rm -f "${STATE}/testing"
+        return 1
+    fi
+    kind=
+    n=0
+    while [ ${n} -lt 30 ]; do
+        sleep 1
+        n=$((n + 1))
+        st=$(status)
+        cur=$(current)
+        # The current, when the battery charged at 50 mA or more before: a
+        # tenth of that or less is idle, 20 mA or more the other way
+        # discharging.
+        if [ -n "${cur0}" ] && [ -n "${cur}" ] && [ "$(abs "${cur0}")" -ge 50 ] &&
+           [ "${st0}" = Charging ]; then
+            a0=$(abs "${cur0}") a=$(abs "${cur}")
+            if [ $((a * 10)) -le "${a0}" ]; then
+                # It passes through zero on its way to discharging too: idle
+                # if it stays there 5 seconds later.
+                sleep 5
+                n=$((n + 5))
+                cur=$(current)
+                a=$(abs "${cur}")
+                if [ $((a * 10)) -le "${a0}" ]; then
+                    kind=I
+                elif [ "${a}" -ge 20 ] && [ "$(sign "${cur}")" != "$(sign "${cur0}")" ]; then
+                    kind=D
+                fi
+            elif [ "${a}" -ge 20 ] && [ "$(sign "${cur}")" != "$(sign "${cur0}")" ]; then
+                kind=D
+            fi
+        fi
+        case "${st}" in
+        # "Cmd discharging": MediaTek's, after its current_cmd switch. Only
+        # when it was not so before: then the switch is not what did it.
+        *ischarging)
+            case "${st0}" in
+            *ischarging) ;;
+            *) kind=D ;;
+            esac
+            ;;
+        "Not charging")
+            # Only a battery that charged before shows what it means. Some
+            # drivers say it as soon as the charger is cut off: the battery
+            # is idle only if, 10 seconds later, little current flows (a
+            # device on its battery draws 50 mA or more).
+            if [ -z "${kind}" ] && [ "${st0}" = Charging ]; then
+                kind=I
+                sleep 10
+                n=$((n + 10))
+                cur=$(current)
+                if [ "$(status)" = Discharging ] ||
+                   { [ -n "${cur}" ] && [ "$(abs "${cur}")" -ge 50 ]; }; then
+                    kind=D
+                fi
+            fi
+            ;;
+        esac
+        [ -z "${kind}" ] || break
+    done
+    # Some devices put a switch back by themselves within a second or two.
+    if [ -n "${kind}" ]; then
+        sleep 5
+        if ! held "${sw}"; then
+            log "switch put back by the device; not used again: ${sw}"
+            printf '%s\n' "${sw}" >>"${STATE}/bad"
+            kind=
+        fi
+    fi
+    if [ -n "${kind}" ]; then
+        mv "${STATE}/trying" "${STATE}/off"
+        printf '%s %s\n' "${kind}" "${sw}" >"${STATE}/active"
+        rm -f "${STATE}/testing"
+        log "switch ${kind} works after ${n} s: ${sw}"
+        echo "${kind}"
+        return 0
+    fi
+    switch_restore trying
+    rm -f "${STATE}/testing"
+    log "switch does not stop charging: ${sw}"
+    wait_charging
+    return 1
+}
+
+# pause KIND: stops charging, by a switch of that kind (I or D) if the device
+# has one, else of the other. Switches known to work are tried first.
+pause()
+{
+    # Not charging already (another setting, as MediaTek's discharging
+    # command, has the charger off): nothing to pause, nor to try.
+    case "$(status)" in
+    *ischarging) return 1 ;;
+    esac
+    want=$1
+    other=I
+    [ "${want}" = I ] && other=D
+    for k in "${want}" "${other}"; do
+        [ -f "${STATE}/switch-${k}" ] || continue
+        sw=$(cat "${STATE}/switch-${k}")
+        got=$(try_switch "${sw}") || { rm -f "${STATE}/switch-${k}"; continue; }
+        if [ "${got}" != "${k}" ]; then
+            rm -f "${STATE}/switch-${k}"
+            printf '%s\n' "${sw}" >"${STATE}/switch-${got}"
+        fi
+        if [ "${got}" = "${want}" ] || [ -f "${STATE}/no-${want}" ]; then
+            return 0
+        fi
+        # a switch of the other kind; look for the one wanted
+        resume
+        wait_charging
+        break
+    done
+    # Too soon after every switch failed.
+    if [ -f "${STATE}/none" ] && [ -n "$(find "${STATE}/none" -mmin -60 2>/dev/null)" ]; then
+        return 1
+    fi
+    found=
+    switches >"${RUN}/battery-switches"
+    while read -r sw; do
+        for k in I D; do
+            [ "$(cat "${STATE}/switch-${k}" 2>/dev/null)" = "${sw}" ] && continue 2
+        done
+        plugged || break
+        got=$(try_switch "${sw}" </dev/null) || continue
+        printf '%s\n' "${sw}" >"${STATE}/switch-${got}"
+        found=1
+        [ "${got}" = "${want}" ] && return 0
+        resume
+        wait_charging
+    done <"${RUN}/battery-switches"
+    rm -f "${RUN}/battery-switches"
+    # None of the kind wanted: so noted, then the other kind.
+    touch "${STATE}/no-${want}"
+    if [ -f "${STATE}/switch-${other}" ]; then
+        try_switch "$(cat "${STATE}/switch-${other}")" >/dev/null && return 0
+        rm -f "${STATE}/switch-${other}"
+    fi
+    [ -n "${found}" ] || { touch "${STATE}/none"; log "no switch stops charging on this device"; }
+    return 1
+}
+
+# Charging again.
+resume()
+{
+    [ -f "${STATE}/off" ] || { rm -f "${STATE}/active"; return 0; }
+    sw=$(cut -d' ' -f2- "${STATE}/active" 2>/dev/null)
+    if switch_restore off; then
+        log "charging again (capacity $(capacity)%)"
+    else
+        log "a switch file refused its value back: ${sw}"
+    fi
+    rm -f "${STATE}/active"
+}
+
+# A driver can put its switch back by itself (seen as the charger is
+# plugged in again, or the USB port is reset): the switch in use is written
+# again when a file no longer has its "off" value.
+# One put back three times running is given up for another switch: the
+# device keeps undoing it.
+reapply()
+{
+    [ -f "${STATE}/off" ] || return 0
+    sw=$(cut -d' ' -f2- "${STATE}/active" 2>/dev/null)
+    if held "${sw}"; then
+        resets=0
+        return 0
+    fi
+    resets=$((${resets:-0} + 1))
+    if [ "${resets}" -ge 3 ]; then
+        log "the device keeps putting the switch back; not used again: ${sw}"
+        printf '%s\n' "${sw}" >>"${STATE}/bad"
+        for k in I D; do
+            [ "$(cat "${STATE}/switch-${k}" 2>/dev/null)" != "${sw}" ] || rm -f "${STATE}/switch-${k}"
+        done
+        resets=0
+        resume
+        return 0
+    fi
+    set -f
+    # shellcheck disable=SC2086
+    set -- ${sw}
+    set +f
+    while [ $# -ge 3 ]; do
+        write "$1" "$(value "$3")"
+        shift 3
+    done
+    log "the switch had been put back: written again"
+}
+
+# held SWITCH: every file of the switch has its "off" value.
+held()
+{
+    set -f
+    # shellcheck disable=SC2086
+    set -- $1
+    set +f
+    while [ $# -ge 3 ]; do
+        [ "$(cat "$1" 2>/dev/null)" = "$(value "$3")" ] || return 1
+        shift 3
+    done
+    return 0
+}
+
+paused_kind()
+{
+    [ -f "${STATE}/off" ] && cut -d' ' -f1 "${STATE}/active" 2>/dev/null
+}
+
+# --- start and stop ----------------------------------------------------------
+
+# What a stop that did not end cleanly left: a switch off, a switch being
+# tried (which is not tried again).
+recover()
+{
+    if [ -f "${STATE}/testing" ]; then
+        cat "${STATE}/testing" >>"${STATE}/bad"
+        log "not tried again, the device or the app stopped while it was: $(cat "${STATE}/testing")"
+        switch_restore trying
+        rm -f "${STATE}/testing"
+    fi
+    resume
+    # Switches that worked with another kernel are tried again.
+    k=$(uname -r)
+    if [ "$(cat "${STATE}/kernel" 2>/dev/null)" != "${k}" ]; then
+        rm -f "${STATE}/switch-I" "${STATE}/switch-D" "${STATE}/no-I" "${STATE}/no-D" \
+            "${STATE}/none" "${STATE}/bad"
+        echo "${k}" >"${STATE}/kernel"
+    fi
+}
+
+running_pid()
+{
+    p=$(cat "${PIDFILE}" 2>/dev/null)
+    [ -n "${p}" ] && kill -0 "${p}" 2>/dev/null && echo "${p}"
+}
+
+do_stop()
+{
+    p=$(running_pid)
+    if [ -n "${p}" ]; then
+        # The app starts it in a session of its own: the switch being tried
+        # and the sleep stop with it, so it stops at once.
+        kill -TERM -"${p}" 2>/dev/null || kill "${p}" 2>/dev/null
+        n=0
+        while kill -0 "${p}" 2>/dev/null && [ ${n} -lt 50 ]; do
+            sleep 0.1
+            n=$((n + 1))
+        done
+    fi
+    rm -f "${PIDFILE}"
+    mkdir -p "${STATE}"
+    find_battery
+    [ ! -f "${STATE}/testing" ] || { switch_restore trying; rm -f "${STATE}/testing"; }
+    resume
+}
+
+do_status()
+{
+    find_battery || { echo "No battery"; return 0; }
+    read_settings
+    echo "Battery: $(capacity)%, $(status), $(($(temperature) / 10)) °C, current $(current)"
+    if [ "${LIMIT}" = true ]; then
+        echo "Limit: charging pauses at ${PAUSE}% and resumes at ${RESUME}%"
+    else
+        echo "Limit: off"
+    fi
+    if [ -n "$(running_pid)" ]; then echo "Running: yes"; else echo "Running: no"; fi
+    for k in I D; do
+        [ -f "${STATE}/switch-${k}" ] && echo "Switch ${k}: $(cat "${STATE}/switch-${k}")"
+    done
+    if [ -f "${STATE}/off" ]; then
+        echo "Charging: paused ($(cat "${STATE}/active" 2>/dev/null))"
+    else
+        echo "Charging: allowed"
+    fi
+    return 0
+}
+
+script_stamp()
+{
+    ls -l --full-time "$0" 2>/dev/null || ls -l "$0" 2>/dev/null
+}
+
+app_running()
+{
+    pidof "${APP}" >/dev/null 2>&1
+}
+
+# A sleep a TERM ends at once.
+nap()
+{
+    sleep "$1" &
+    wait $!
+}
+
+daemon()
+{
+    find_battery || exit 0
+    mkdir -p "${RUN}" "${STATE}"
+    [ -z "$(running_pid)" ] || exit 0
+    read_settings
+    [ "${LIMIT}" = true ] || exit 0
+    echo $$ >"${PIDFILE}"
+    trap 'resume; rm -f "${PIDFILE}"; exit 0' TERM INT HUP
+    recover
+    stamp=$(script_stamp)
+    log "started: capacity $(capacity)%, $(status)"
+    hot=
+    tick=0
+    while :; do
+        [ $((tick % 3)) -eq 0 ] && read_settings
+        tick=$((tick + 1))
+        log_trim
+        cap=$(capacity)
+        temp=$(temperature)
+        kind=$(paused_kind)
+        if [ "${temp}" -ge "${HOT}" ]; then
+            hot=1
+        elif [ "${temp}" -le "${COOL}" ]; then
+            hot=
+        fi
+        # Only while the app runs, and battery protection is on.
+        if [ "${LIMIT}" != true ] || ! app_running; then
+            resume
+            log "stopped: $( [ "${LIMIT}" = true ] && echo "the app is closed" || echo "maximum charge 100%")"
+            rm -f "${PIDFILE}"
+            exit 0
+        fi
+        # A newer script (the app was updated) takes over, from this state.
+        if [ "$(script_stamp)" != "${stamp}" ]; then
+            log "the app's script changed: restarting"
+            rm -f "${PIDFILE}"
+            exec "${BIN}/busybox" sh "$0"
+        fi
+        if [ -n "${kind}" ]; then
+            reapply
+            # Paused: charging resumes at the resume level (when not too hot),
+            # or when the battery is nearly empty.
+            if { [ "${cap}" -le "${RESUME}" ] && [ -z "${hot}" ]; } ||
+               { [ "${cap}" -le "${LOW}" ] && [ "${temp}" -lt "${VERYHOT}" ]; }; then
+                resume
+            elif [ "${kind}" = D ] && [ "${cap}" -le "${PAUSE}" ] &&
+                 [ ! -f "${STATE}/no-I" ] && [ -z "${hot}" ]; then
+                # Down from above the pause level: held there by an idle switch.
+                resume
+                wait_charging && pause I
+            elif [ "${kind}" = I ] && [ "${cap}" -gt $((PAUSE + 3)) ] &&
+                 [ ! -f "${STATE}/no-D" ]; then
+                # Held above the pause level: taken down to it.
+                resume
+                wait_charging && pause D
+            fi
+        elif plugged && [ "${cap}" -gt "${LOW}" ] &&
+             { [ "${cap}" -ge "${PAUSE}" ] || [ -n "${hot}" ]; }; then
+            if [ "${cap}" -gt $((PAUSE + 3)) ]; then
+                pause D
+            else
+                pause I
+            fi
+            [ -z "$(paused_kind)" ] || log "paused at ${cap}% ($(($(temperature) / 10)) °C)"
+        fi
+        if plugged || [ -n "$(paused_kind)" ]; then
+            nap 10
+        else
+            nap 30
+        fi
+    done
+}
+
+case "${1:-}" in
+"") daemon ;;
+--stop) do_stop ;;
+--status) do_status ;;
+*)
+    echo "Usage: trixie-battery [--stop|--status]" >&2
+    exit 2
+    ;;
+esac

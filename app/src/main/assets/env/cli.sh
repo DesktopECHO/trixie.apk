@@ -164,10 +164,10 @@ release_asset()
 trusted_digest()
 {
     case "$1" in
-    https://github.com/DesktopECHO/trixie.apk/releases/download/1.2.0/trixie.tar.xz)
-        echo b254e383455874d8ed52525e08f48722f1ff239c20ba32534416ac39c0a2f1f6 ;;
-    https://github.com/DesktopECHO/trixie.apk/releases/download/1.2.0/trixie32.tar.xz)
-        echo b1d9d86072b94a67498c7cca66412f68943ad4c991ede0575191bcedc3eaefec ;;
+    https://github.com/DesktopECHO/trixie.apk/releases/download/1.2.1/trixie.tar.xz)
+        echo 6670e03e6175e6be6d87b3a45ca2cd5b72dd41abd6d698d67bd53860938e2c44 ;;
+    https://github.com/DesktopECHO/trixie.apk/releases/download/1.2.1/trixie32.tar.xz)
+        echo 6ff9717c92602fdb6ec87864b6b59d8ff635ad4f71638d1cbf2dd82656174701 ;;
     esac
 }
 
@@ -392,16 +392,6 @@ is_stopped()
 {
     is_started $*
     test $? -ne 0
-}
-
-kill_pids()
-{
-    local pids=$(get_pids $*)
-    if [ -n "${pids}" ]; then
-        kill -9 ${pids}
-        return $?
-    fi
-    return 0
 }
 
 remove_files()
@@ -1016,7 +1006,35 @@ container_umount()
     else
         local pids=$(lsof | grep "${CHROOT_DIR%/}" | awk '{print $2}' | uniq)
     fi
-    kill_pids ${pids}; is_ok "fail" "done"
+    pids=$(get_pids ${pids})
+    if [ -n "${pids}" ]; then
+        kill -9 ${pids} 2>/dev/null
+    fi
+    # kill fails for a process that ended by itself after lsof listed it, as
+    # the services do while the container stops: only a process that is still
+    # running a moment after the kill is a failure. A killed process waiting
+    # for its parent to collect it (state Z) has ended.
+    local pid state alive=""
+    for i in 1 2 3
+    do
+        alive=""
+        for pid in ${pids}
+        do
+            state=$(sed 's/.*) //' "/proc/${pid}/stat" 2>/dev/null | cut -c1)
+            [ -n "${state}" ] && [ "${state}" != "Z" ] && alive="${alive} ${pid}"
+        done
+        [ -z "${alive}" ] && break
+        sleep 1
+    done
+    if [ -z "${alive}" ]; then
+        msg "done"
+    else
+        msg "fail"
+        for pid in ${alive}
+        do
+            msg "    still running: ${pid} $(cat /proc/${pid}/comm 2>/dev/null)"
+        done
+    fi
 
     msg "Unmounting partitions: "
     local is_mnt=0

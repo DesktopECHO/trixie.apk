@@ -1,0 +1,122 @@
+diff --git a/client/Android/Studio/freeRDPCore/src/main/cpp/android_event.c b/client/Android/Studio/freeRDPCore/src/main/cpp/android_event.c
+index a0a242f..f74aec8 100644
+--- a/client/Android/Studio/freeRDPCore/src/main/cpp/android_event.c
++++ b/client/Android/Studio/freeRDPCore/src/main/cpp/android_event.c
+@@ -206,6 +206,23 @@ static BOOL android_process_event(ANDROID_EVENT_QUEUE* queue, freerdp* inst)
+ 			}
+ 			break;
+ 
++			case EVENT_TYPE_SUPPRESS_OUTPUT:
++			{
++				/* The server stops sending the screen (allow FALSE), or sends
++				 * all of it and goes on from there (allow TRUE). */
++				const ANDROID_EVENT_SUPPRESS_OUTPUT* so =
++				    (const ANDROID_EVENT_SUPPRESS_OUTPUT*)event;
++				const UINT32 w = freerdp_settings_get_uint32(context->settings, FreeRDP_DesktopWidth);
++				const UINT32 h =
++				    freerdp_settings_get_uint32(context->settings, FreeRDP_DesktopHeight);
++				const RECTANGLE_16 area = { 0, 0, (UINT16)MIN(w, UINT16_MAX),
++					                        (UINT16)MIN(h, UINT16_MAX) };
++
++				if (context->update && context->update->SuppressOutput)
++					rc = context->update->SuppressOutput(context, so->allow, &area);
++			}
++			break;
++
+ 			case EVENT_TYPE_DISCONNECT:
+ 			default:
+ 				break;
+@@ -361,6 +378,19 @@ static void android_event_disconnect_free(ANDROID_EVENT* event)
+ 	free(event);
+ }
+ 
++ANDROID_EVENT* android_event_suppress_output_new(BOOL allow)
++{
++	ANDROID_EVENT_SUPPRESS_OUTPUT* event =
++	    (ANDROID_EVENT_SUPPRESS_OUTPUT*)calloc(1, sizeof(ANDROID_EVENT_SUPPRESS_OUTPUT));
++
++	if (!event)
++		return nullptr;
++
++	event->type = EVENT_TYPE_SUPPRESS_OUTPUT;
++	event->allow = allow;
++	return (ANDROID_EVENT*)event;
++}
++
+ ANDROID_EVENT_CLIPBOARD* android_event_clipboard_new(const void* data, size_t data_length,
+                                                      const char* mimeType)
+ {
+@@ -520,6 +550,10 @@ void android_event_free(ANDROID_EVENT* event)
+ 			android_event_disconnect_free((ANDROID_EVENT*)event);
+ 			break;
+ 
++		case EVENT_TYPE_SUPPRESS_OUTPUT:
++			free(event);
++			break;
++
+ 		case EVENT_TYPE_CLIPBOARD:
+ 			android_event_clipboard_free((ANDROID_EVENT_CLIPBOARD*)event);
+ 			break;
+diff --git a/client/Android/Studio/freeRDPCore/src/main/cpp/android_event.h b/client/Android/Studio/freeRDPCore/src/main/cpp/android_event.h
+index bc3e910..bb559ac 100644
+--- a/client/Android/Studio/freeRDPCore/src/main/cpp/android_event.h
++++ b/client/Android/Studio/freeRDPCore/src/main/cpp/android_event.h
+@@ -22,6 +22,7 @@
+ #define EVENT_TYPE_KEY_UNICODE 4
+ #define EVENT_TYPE_CLIPBOARD 5
+ #define EVENT_TYPE_KEY_AS_UNICODE 6
++#define EVENT_TYPE_SUPPRESS_OUTPUT 7
+ 
+ typedef struct
+ {
+@@ -60,6 +61,12 @@ typedef struct
+ 	char* mimeType;
+ } ANDROID_EVENT_CLIPBOARD;
+ 
++typedef struct
++{
++	int type;
++	BOOL allow;
++} ANDROID_EVENT_SUPPRESS_OUTPUT;
++
+ typedef struct
+ {
+ 	size_t size;
+@@ -81,6 +88,7 @@ android_event_key_as_unicode_new(UINT16 flags, UINT32 scancode, const WCHAR* wst
+                                  UINT32 modmask);
+ FREERDP_LOCAL ANDROID_EVENT_CURSOR* android_event_cursor_new(UINT16 flags, UINT16 x, UINT16 y);
+ FREERDP_LOCAL ANDROID_EVENT* android_event_disconnect_new(void);
++FREERDP_LOCAL ANDROID_EVENT* android_event_suppress_output_new(BOOL allow);
+ FREERDP_LOCAL ANDROID_EVENT_CLIPBOARD*
+ android_event_clipboard_new(const void* data, size_t data_length, const char* mimeType);
+ 
+diff --git a/client/Android/Studio/freeRDPCore/src/main/cpp/android_freerdp.c b/client/Android/Studio/freeRDPCore/src/main/cpp/android_freerdp.c
+index 7856cf9..6212532 100644
+--- a/client/Android/Studio/freeRDPCore/src/main/cpp/android_freerdp.c
++++ b/client/Android/Studio/freeRDPCore/src/main/cpp/android_freerdp.c
+@@ -1226,6 +1226,25 @@ Java_com_freerdp_freerdpcore_services_LibFreeRDP_freerdp_1send_1cursor_1event(
+ 	return JNI_TRUE;
+ }
+ 
++JNIEXPORT jboolean JNICALL
++Java_com_freerdp_freerdpcore_services_LibFreeRDP_freerdp_1send_1suppress_1output(
++    JNIEnv* env, jclass cls, jlong instance, jboolean allow)
++{
++	freerdp* inst = (freerdp*)instance;
++	ANDROID_EVENT* event = android_event_suppress_output_new(allow ? TRUE : FALSE);
++
++	if (!event)
++		return JNI_FALSE;
++
++	if (!android_push_event(inst, event))
++	{
++		android_event_free(event);
++		return JNI_FALSE;
++	}
++
++	return JNI_TRUE;
++}
++
+ static jboolean android_push_clipboard_event(freerdp* inst, const void* data, size_t data_length,
+                                              const char* mimeType)
+ {

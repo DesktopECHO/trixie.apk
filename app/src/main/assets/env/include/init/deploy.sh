@@ -87,6 +87,9 @@ init_install()
         init_copy "${src}" "${src#"${INIT_FILES}/common"}" 755 || return 1
     done
     init_copy "${INIT_FILES}/common/etc/xrdp/startwm.sh" /etc/xrdp/startwm.sh 755 || return 1
+    # The session's own helpers start as soon as its bus does, not with
+    # the other autostart entries after Xfce's programs.
+    init_copy "${INIT_FILES}/common/etc/X11/Xsession.d/96trixie-early" /etc/X11/Xsession.d/96trixie-early 644 || return 1
     # QTerminal, qt6ct and the terminal start through trixie-qt, at the
     # desktop's scale.
     for dst in qterminal qt6ct x-terminal-emulator; do
@@ -100,6 +103,18 @@ init_install()
     # /etc/rc.shutdown, which local runs.
     init_copy "${INIT_FILES}/common/etc/trixie/boot" /etc/trixie/boot 755 || return 1
     init_copy "${INIT_FILES}/common/etc/trixie/local" /etc/trixie/local 755 || return 1
+    # The app's Android user ID, by which trixie-fb knows the desktop client
+    # it hands the desktop's picture to.
+    local app_uid
+    app_uid=$(stat -c %u "${ENV_DIR}" 2>/dev/null)
+    case "${app_uid}" in
+    ''|*[!0-9]*) rm -f "${CHROOT_DIR}/etc/trixie/app-uid" ;;
+    *)
+        [ "$(cat "${CHROOT_DIR}/etc/trixie/app-uid" 2>/dev/null)" = "${app_uid}" ] ||
+            echo "${app_uid}" > "${CHROOT_DIR}/etc/trixie/app-uid"
+        chmod 644 "${CHROOT_DIR}/etc/trixie/app-uid"
+        ;;
+    esac
     init_copy "${INIT_FILES}/common/usr/lib/systemd/system/pihole-FTL.service.d/trixie-unbound.conf" /usr/lib/systemd/system/pihole-FTL.service.d/trixie-unbound.conf 644 || return 1
     init_copy "${INIT_FILES}/common/usr/lib/systemd/system/ssh.service.d/trixie-early.conf" /usr/lib/systemd/system/ssh.service.d/trixie-early.conf 644 || return 1
     init_copy "${INIT_FILES}/common/usr/local/share/licenses/initd/LICENSE" /usr/local/share/licenses/initd/LICENSE 644
@@ -132,6 +147,31 @@ init_install()
         fi
         rm -f "${CHROOT_DIR}${statx}"
     fi
+
+    # pidfds, which Debian forky's systemd requires for logins (pam_systemd,
+    # logind) and kernels older than 5.3 do not have, and on kernels without
+    # cgroup v2 (before 4.5) the cgroup2 line of /proc/PID/cgroup that
+    # journald and logind read (contrib/pidfd). Only such a kernel gets it;
+    # on a newer one it is taken out again.
+    local pidfd=/usr/local/lib/libtrixie-pidfd.so
+    if init_kernel_older 5 3; then
+        init_copy "${INIT_FILES}/${arch}${pidfd}" "${pidfd}" 644 || return 1
+        grep -qx "${pidfd}" "${CHROOT_DIR}/etc/ld.so.preload" 2>/dev/null ||
+            echo "${pidfd}" >> "${CHROOT_DIR}/etc/ld.so.preload"
+    else
+        if grep -qx "${pidfd}" "${CHROOT_DIR}/etc/ld.so.preload" 2>/dev/null; then
+            grep -vx "${pidfd}" "${CHROOT_DIR}/etc/ld.so.preload" > "${CHROOT_DIR}/etc/ld.so.preload.new"
+            chmod 644 "${CHROOT_DIR}/etc/ld.so.preload.new" &&
+                mv -f "${CHROOT_DIR}/etc/ld.so.preload.new" "${CHROOT_DIR}/etc/ld.so.preload"
+        fi
+        rm -f "${CHROOT_DIR}${pidfd}"
+    fi
+
+    # Xfce's Settings window has larger icons and text, in columns that
+    # follow the screen: /usr/local/bin/xfce4-settings-manager, above, starts
+    # it with this library (contrib/settings).
+    init_copy "${INIT_FILES}/${arch}/usr/local/lib/libtrixie-settings.so" /usr/local/lib/libtrixie-settings.so 644 || return 1
+    init_copy "${INIT_FILES}/${arch}/usr/local/lib/libtrixie-dialogs.so" /usr/local/lib/libtrixie-dialogs.so 644 || return 1
 
     # One systemctl. The distribution's own would talk to a systemd that is
     # not running, and a package upgrade can put it back.

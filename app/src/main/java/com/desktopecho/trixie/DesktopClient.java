@@ -42,7 +42,8 @@ public class DesktopClient {
         bookmark.setLabel(context.getString(R.string.app_name));
         bookmark.setHostname(HOST);
         bookmark.setPort(PORT);
-        bookmark.setUsername(primaryUser(context));
+        final String[] user = primaryUser(context);
+        bookmark.setUsername(user[0]);
         bookmark.setPassword(PASSWORD);
 
         // The desktop is as large as the screen, in full colour.
@@ -79,28 +80,104 @@ public class DesktopClient {
         advanced.setRedirectPrinter(false);
         advanced.setRedirectCamera(false);
 
-        Intent intent = new Intent(context, SessionActivity.class);
+        // The desktop's size, of the display's own (Settings, Display scale).
+        // The container is told first, in /etc/trixie/display-scale: the
+        // desktop sizes what it shows for the display's density, and has
+        // fewer pixels for the same screen (trixie-scale-inputs).
+        final int scale = PrefStore.getDisplayScale(context);
+        final Intent intent = new Intent(context, SessionActivity.class);
         intent.putExtra(SessionActivity.PARAM_BOOKMARK, bookmark);
+        intent.putExtra(SessionActivity.PARAM_DISPLAY_SCALE, scale);
+        intent.putExtra(SessionActivity.PARAM_LOCK_NAVIGATION, PrefStore.isLockNavigation(context));
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        context.startActivity(intent);
+        final Context app = context.getApplicationContext();
+        final String target = PrefStore.getTargetPath(context);
+        final String envDir = PrefStore.getEnvDir(context);
+        final String mark = user[1].replace("\"", "\\\"") + "/.cache/trixie-session-menu";
+        new Thread() {
+            @Override
+            public void run() {
+                RootShell.run("p=\"" + target.replace("\"", "\\\"") + "\"; case \"$p\" in \"\"|/*) ;; *) p=\"" + envDir + "/$p\" ;; esac; "
+                        + tellScale(scale), 5000);
+                SessionActivity.buttonWaits();
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> app.startActivity(intent));
+                // Then, as the client opens, not before it (nothing waits for
+                // it), whether this is a new login: no session of the user's
+                // runs, or its menu has not been opened once yet
+                // (trixie-text-focus keeps "PID STARTTIME" of the session's
+                // xfce4-session in the mark when it has). The toolbar's button
+                // keeps out of sight then until the desktop's panel is on the
+                // screen.
+                String answer = RootShell.run("p=\"" + target.replace("\"", "\\\"") + "\"; case \"$p\" in \"\"|/*) ;; *) p=\"" + envDir + "/$p\" ;; esac; "
+                        + "s=; for d in /proc/[0-9]*; do read n < $d/comm || continue; [ \"$n\" = xfce4-session ] || continue; "
+                        + "u=; while read k v r; do [ \"$k\" = Uid: ] && { u=$v; break; }; done < $d/status; [ \"$u\" = " + PRIMARY_UID + " ] || continue; "
+                        + "t=$(cat $d/stat); t=${t##*\")\"}; set -- $t; s=\"${d#/proc/} ${20}\"; break; done 2>/dev/null; "
+                        // a root without the rights to read the user's home (as on some
+                        // devices) does not tell: the button is not hidden then
+                        + "m=\"$p" + mark + "\"; if [ -z \"$s\" ]; then echo login=new; "
+                        + "elif [ -r \"$m\" ] && [ \"$s\" != \"$(cat \"$m\" 2>/dev/null)\" ]; then echo login=new; else echo login=old; fi", 5000);
+                // a new login: the desktop says when its panel is on the screen
+                if (answer == null || !answer.contains("login=new"))
+                    SessionActivity.showButton();
+            }
+        }.start();
     }
 
     /**
-     * The name of the container's primary user, from its /etc/passwd.
+     * The shell commands that write the display scale (Settings, Display
+     * scale) to the container's /etc/trixie/display-scale, where $p is the
+     * container's root. A session starting reads it there.
      */
-    private static String primaryUser(Context context) {
+    private static String tellScale(int scale) {
+        return "if [ -n \"$p\" ] && [ -d \"$p/etc/trixie\" ]; then echo " + scale + " > \"$p/etc/trixie/display-scale\"; "
+                + "chmod 644 \"$p/etc/trixie/display-scale\"; fi; ";
+    }
+
+    /**
+     * Has the container start a spare desktop session, when the desktop
+     * opens at the container's start and no session runs, so that opening
+     * the desktop joins one that runs. The container's
+     * trixie-desktop-warm decides (whether its start opened the desktop,
+     * whether a session runs, whether Android has the memory) and goes on
+     * by itself: this waits for nothing.
+     */
+    public static void warm(Context context) {
+        if (!PrefStore.isDesktopAutostart(context)) {
+            return;
+        }
+        final String target = PrefStore.getTargetPath(context);
+        final String envDir = PrefStore.getEnvDir(context);
+        // Through the mounts of the container's init (initd), where its /run
+        // is: this shell may have been started after them, in mounts of
+        // its own. A plain chroot where nsenter is missing.
+        // The spare session is scaled for the display scale it finds in
+        // /etc/trixie/display-scale (trixie-scale-inputs), so it is told first
+        final int scale = PrefStore.getDisplayScale(context);
+        new Thread(() -> RootShell.run("p=\"" + target.replace("\"", "\\\"") + "\"; case \"$p\" in \"\"|/*) ;; *) p=\"" + envDir + "/$p\" ;; esac; "
+                + tellScale(scale)
+                + "w=\"/usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root /usr/local/sbin/trixie-desktop-warm --spare\"; "
+                + "i=; for d in /proc/[0-9]*; do read n < $d/comm || continue; [ \"$n\" = initd ] && { i=${d#/proc/}; break; }; done 2>/dev/null; "
+                + "[ -n \"$i\" ] && [ -x \"$p/usr/local/sbin/trixie-desktop-warm\" ] && "
+                + "{ if command -v nsenter >/dev/null 2>&1; then nsenter -t \"$i\" -m -- chroot \"/proc/$i/root\" $w; "
+                + "else chroot \"$p\" $w; fi; } >/dev/null 2>&1 </dev/null &", 5000)).start();
+    }
+
+    /**
+     * The name and home of the container's primary user, from its /etc/passwd.
+     */
+    private static String[] primaryUser(Context context) {
         File passwd = new File(context.getFilesDir(), "trixie/etc/passwd");
         try (BufferedReader reader = new BufferedReader(new FileReader(passwd))) {
             String line;
             while ((line = reader.readLine()) != null) {
                 String[] fields = line.split(":");
                 if (fields.length > 2 && fields[2].equals(String.valueOf(PRIMARY_UID))) {
-                    return fields[0];
+                    return new String[] { fields[0], fields.length > 5 ? fields[5] : "/home/" + fields[0] };
                 }
             }
         } catch (IOException ignored) {
             // The container is not there, or not readable: the default name.
         }
-        return DEFAULT_USER;
+        return new String[] { DEFAULT_USER, "/home/" + DEFAULT_USER };
     }
 }

@@ -79,7 +79,8 @@ do_start() {
           printf "$PRI_USER:%s\n" "$PASSWORD" | chpasswd  >>/tmp/p4a.log 2>&1
           /usr/local/bin/pihole setpassword "$PASSWORD" >>/tmp/p4a.log 2>&1
           echo "$PASSWORD" > /var/tmp/p4a
-          echo " " ; /usr/local/bin/pihole updatePihole ; echo " "
+          # Pi-hole is updated once every service runs (/etc/trixie/local).
+          touch /var/tmp/pihole-update
           touch /etc/trixie/first-run-done
         fi
 

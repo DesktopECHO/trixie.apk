@@ -66,6 +66,7 @@ public class SessionView extends View
 	private SessionViewListener sessionViewListener = null;
 	private OnZoomChangedListener zoomChangedListener = null;
 	private boolean railMode = false;
+	private boolean direct = false;
 	// helpers for scaling gesture handling
 	private float scaleFactor = 1.0f;
 	private Matrix scaleMatrix;
@@ -112,6 +113,11 @@ public class SessionView extends View
 		// Ensure the view is focusable so the soft keyboard can attach to it (required for API 30+)
 		setFocusable(true);
 		setFocusableInTouchMode(true);
+		// Trixie: a key of a physical keyboard takes Android out of touch mode, and
+		// Android then draws a pale veil over the view that has the focus: the whole
+		// desktop looked washed out from the first key on.
+		if (android.os.Build.VERSION.SDK_INT >= 26)
+			setDefaultFocusHighlightEnabled(false);
 
 		invalidRegions = new Stack<>();
 		gestureListener = new SessionGestureListener(ViewConfiguration.get(context).getScaledTouchSlop());
@@ -216,6 +222,23 @@ public class SessionView extends View
 		zoomChangedListener = l;
 	}
 
+	// Trixie: the zoom at which the desktop fills the screen: 1, or more for a desktop of
+	// fewer pixels than the screen has (Display scale). "Not zoomed in" is this zoom.
+	private float baseZoom = 1.0f;
+
+	public float getBaseZoom()
+	{
+		return baseZoom;
+	}
+
+	public void setBaseZoom(float factor)
+	{
+		if (factor == baseZoom && factor == scaleFactor)
+			return;
+		baseZoom = factor;
+		setZoom(factor);
+	}
+
 	public void setZoom(float factor)
 	{
 		scaleFactor = factor;
@@ -291,9 +314,33 @@ public class SessionView extends View
 		                          (int)(height * scaleFactor) + touchPointerPaddingHeight);
 	}
 
+	// Trixie: the desktop's size on the screen, without the touch pointer's room
+	int getScaledWidth()
+	{
+		return (int)(width * scaleFactor);
+	}
+
+	int getScaledHeight()
+	{
+		return (int)(height * scaleFactor);
+	}
+
+	// Trixie: the desktop is drawn on the surface under this view (DirectDisplay),
+	// and this view draws nothing over it
+	public void setDirect(boolean direct)
+	{
+		if (this.direct == direct)
+			return;
+		this.direct = direct;
+		invalidate();
+	}
+
 	@Override public void onDraw(@NonNull Canvas canvas)
 	{
 		super.onDraw(canvas);
+
+		if (direct && !railMode)
+			return;
 
 		canvas.save();
 		canvas.concat(scaleMatrix);
@@ -677,7 +724,7 @@ public class SessionView extends View
 			// it went down: the button goes down there, then follows.
 			float dx = e2.getX() - e1.getX();
 			float dy = e2.getY() - e1.getY();
-			if (getZoom() <= 1.01f && e2.getPointerCount() == 1 &&
+			if (getZoom() <= baseZoom * 1.01f && e2.getPointerCount() == 1 &&
 			    dx * dx + dy * dy > touchSlopSquare)
 			{
 				dragInProgress = true;

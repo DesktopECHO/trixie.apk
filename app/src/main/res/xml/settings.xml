@@ -2,6 +2,13 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
 
     <PreferenceCategory android:title="@string/app_preferences">
+        <EditTextPreference
+            android:defaultValue="@string/battery_max"
+            android:dialogTitle="@string/dialog_title_battery_max_preference"
+            android:inputType="number"
+            android:key="battery_max"
+            android:summary="@string/battery_max"
+            android:title="@string/title_battery_max_preference" />
         <CheckBoxPreference
             android:defaultValue="@string/screenlock"
             android:key="screenlock"
@@ -28,12 +35,26 @@
             android:title="@string/title_language_preference" />
 
         <EditTextPreference
+            android:defaultValue="@string/displayscale"
+            android:dialogTitle="@string/dialog_title_displayscale_preference"
+            android:inputType="number"
+            android:key="displayscale"
+            android:summary="@string/displayscale"
+            android:title="@string/title_displayscale_preference" />
+
+        <EditTextPreference
             android:defaultValue="@string/fontsize"
             android:dialogTitle="@string/dialog_title_fontsize_preference"
             android:inputType="numberDecimal"
             android:key="fontsize"
             android:summary="@string/fontsize"
             android:title="@string/title_fontsize_preference" />
+
+        <CheckBoxPreference
+            android:defaultValue="@string/locknavigation"
+            android:key="locknavigation"
+            android:summary="@string/summary_locknavigation_preference"
+            android:title="@string/title_locknavigation_preference" />
 
         <EditTextPreference
             android:defaultValue="@string/maxlines"

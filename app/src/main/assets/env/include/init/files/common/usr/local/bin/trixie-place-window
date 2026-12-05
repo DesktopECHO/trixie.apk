@@ -11,7 +11,8 @@
 #       The window's own size, centred across the screen and high up: the
 #       room above it is 15% of the height the window leaves free (centred
 #       would be 50%), so a dialog sits clear of Android's keyboard
-#       (fit_dialogs.lua).
+#       (fit_dialogs.lua). The rule has put it there already, not drawn:
+#       this has it drawn again.
 raised=
 if [ "$1" = --raised ]; then
 	raised=1
@@ -59,7 +60,16 @@ geometry() {
 		"$(echo "${own}" | awk '/^ *Height:/ { print $2 }')"
 }
 
-sleep 0.5
+# The rule (fit_dialogs.lua) moved a raised window as it opened, and left it
+# not drawn until this has it where it stays: it is drawn again after the
+# first look, and however this ends.
+shown=
+show() {
+	[ -n "${shown}" ] || xprop -id "${win}" -remove _NET_WM_WINDOW_OPACITY 2>/dev/null
+	shown=1
+}
+trap show EXIT
+[ -n "${raised}" ] || sleep 0.5
 steady=0
 for _ in $(seq 20); do
 	want=$(target) || exit 0
@@ -72,5 +82,6 @@ for _ in $(seq 20); do
 		[ -n "${raised}" ] || wmctrl -i -r "${win}" -b remove,maximized_vert,maximized_horz
 		wmctrl -i -r "${win}" -e "0,$1,$2,$3,$4"
 	fi
+	show
 	sleep 0.25
 done

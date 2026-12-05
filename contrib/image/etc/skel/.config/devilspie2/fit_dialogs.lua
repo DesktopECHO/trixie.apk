@@ -19,7 +19,29 @@ if get_window_type() == "WINDOW_TYPE_DIALOG" then
     else
         -- Any other dialog, as a font chooser or Thunar's Rename, keeps its
         -- size, centred across the screen and high up, clear of Android's
-        -- keyboard.
+        -- keyboard. The window manager has just put it in the middle of the
+        -- screen, so it is moved here, at once, and is not drawn until it
+        -- is there (where the window manager draws windows through its
+        -- compositor). A GTK 3 program's dialog is not drawn from before
+        -- it is shown (libtrixie-dialogs.so).
+        -- trixie-place-window looks again until the dialog has settled.
+        set_window_opacity(0)
+        -- The window manager takes the place asked for as the window's
+        -- own and adds its frame to that once more, so the frame's left and
+        -- top are taken off. This devilspie2 does not tell them.
+        local left, top = 0, 0
+        local xprop = io.popen("xprop -id " .. get_window_xid() ..
+                               " _NET_FRAME_EXTENTS 2>/dev/null")
+        if xprop then
+            local l, t = string.match(xprop:read("*a") or "", "= (%d+), %d+, (%d+), %d+")
+            xprop:close()
+            left, top = tonumber(l) or 0, tonumber(t) or 0
+        end
+        set_window_position(math.floor((screen_width - width) / 2) - left,
+                            math.floor((screen_height - height) * 15 / 100) - top)
+        -- Drawn again, now that it is there. trixie-place-window does the
+        -- same, should this not have.
+        set_window_opacity(1)
         os.execute("/usr/local/bin/trixie-place-window --raised " .. get_window_xid() ..
                    " >/dev/null 2>&1 &")
     end

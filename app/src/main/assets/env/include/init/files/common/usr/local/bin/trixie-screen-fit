@@ -26,14 +26,19 @@
 # - The title bars are kept as high as the panel: when the panel's size
 #   changes, "trixie-scale --title-bars" makes the window theme's copy again
 #   for its new height, once the size has rested for a second (a drag of the
-#   size in the panel's preferences changes it at every step).
+#   size in the panel's preferences changes it at every step). So they are
+#   when the window theme becomes xfwm4's own, "Default", at the start of
+#   the session or in it: Appearance sets that when "Set matching Xfwm4
+#   theme" is turned off, and its title bars are not scaled to the screen.
 # - The desktop is scaled again when the session moves to another screen,
 #   from the phone to a computer through RDP or back (trixie-scale --live,
 #   when trixie-scale-inputs gives something else than the settings were
 #   scaled for), before the menu is fitted to it, and its sound is moved to
 #   that screen (trixie-session-sound --move).
 #
-# This ends with the session, when the X server and xfconfd go away.
+# It starts as the session's bus does (/etc/X11/Xsession.d/96trixie-early),
+# before Xfce's own programs; a second copy, from its autostart entry, ends
+# at once. This ends with the session, when the X server and xfconfd go away.
 
 KEYBOARD_ROOM="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/trixie-keyboard-room"
 TITLE_BARS="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/trixie-title-bars"
@@ -49,8 +54,13 @@ rescale() {
 
 fit_menu() {
 	# _NET_WORKAREA(CARDINAL) = x, y, width, height[, ... for more desktops]
-	set -- $(xprop -root _NET_WORKAREA 2>/dev/null | sed 's/^.*= //; s/,/ /g')
+	# (none before the window manager runs: xprop says so in words, which
+	# the arithmetic below would end this shell on)
+	set -- $(xprop -root _NET_WORKAREA 2>/dev/null | sed -n 's/^.*= //p' | sed 's/,/ /g')
 	[ $# -ge 4 ] || return
+	case "$3$4" in
+	''|*[!0-9]*) return ;;
+	esac
 	scale=$(xfconf-query -c xsettings -p /Gdk/WindowScalingFactor 2>/dev/null)
 	[ "${scale:-0}" -ge 1 ] 2>/dev/null || scale=1
 	height=$4
@@ -105,6 +115,12 @@ then
 	exit 0
 fi
 
+# One copy per session: it starts with the session's bus
+# (/etc/X11/Xsession.d/96trixie-early), and again from its autostart entry.
+# The lock is held as long as this and the loops it starts run.
+exec 9>"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/trixie-screen-fit${DISPLAY}.lock"
+flock -n 9 || exit 0
+
 # xprop prints the work area now and again at each change. The work area
 # changes with the screen, and also while Android's keyboard is open, as
 # trixie-text-focus keeps room for it at the foot of the desktop: only the
@@ -129,6 +145,36 @@ do
 	fit_menu
 	/usr/local/bin/chromium-fs --fit
 	/usr/local/bin/trixie-fit-dialog --all
+done &
+
+# xfwm4's own window theme is replaced by the image's, scaled.
+own_theme() {
+	[ "$(xfconf-query -c xfwm4 -p /general/theme 2>/dev/null)" = Default ] && title_bars
+}
+
+# Super+Space opens the Whisker menu, and closes an open one: the client's
+# button sends it when it is tapped. Xfce copies its own
+# shortcuts to the user's at the start of the first session, which would
+# take this one out, so it is set once that has been done.
+(
+	i=0
+	until [ "$(xfconf-query -c xfce4-keyboard-shortcuts -p /commands/custom/override 2>/dev/null)" = true ] ||
+	      [ "${i}" -ge 60 ]
+	do
+		sleep 1
+		i=$((i + 1))
+	done
+	xfconf-query -c xfce4-keyboard-shortcuts -p '/commands/custom/<Super>space' \
+		-n -t string -s xfce4-popup-whiskermenu 2>/dev/null
+) &
+
+own_theme
+xfconf-query -c xfwm4 -m 2>/dev/null |
+while read -r line
+do
+	case "${line}" in
+	*/general/theme) own_theme ;;
+	esac
 done &
 
 xfconf-query -c xfce4-panel -m 2>/dev/null |

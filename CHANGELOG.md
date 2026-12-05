@@ -1,5 +1,55 @@
 # Changelog
 
+## [1.2.1] - 2026-12-04
+
+### Added
+- "Battery protection", the first of the app's settings under Application: the maximum charge, 20 to 100%, 60 by default; 100 turns it off. While the app runs, charging pauses at that level and resumes 10% lower, so a device left on its charger is not held at 100%, which wears the battery and makes it swell. Above the level (a device that was at 100%) the device runs on its battery down to it, then on the charger alone where the charger driver allows that. It finds the device's charging switch from the list of Advanced Charging Controller (ACC, by VR25, GPL-3.0), trying each while the charger is in and putting back what does not stop charging or what the device undoes by itself, and keeps the one that works, writing it again should the device put it back. Charging also pauses above 50 °C, and never pauses below 5%. When the app closes the battery charges again. The setting is grey on a device without a battery.
+- xrdp-sesman and xrdp are the first services to start at every container start, so the desktop can be opened sooner. The desktop session is still started ahead (with no client) only when "Open the desktop when the container starts" is ticked; it then waits for the login and sound services, which start right after D-Bus.
+- With "Open the desktop when the container starts" ticked, a desktop session is kept ready: one is started ahead after Log Out, and when the app comes to the front with none running, as well as at a container start. Opening the desktop then joins it, and the Whisker menu is up about 4 to 5 seconds after the desktop is opened, instead of about 14 (Fire HD 8). A session started after Log Out or from the app's front needs Android to have 400 MB of memory available besides, as an idle session takes 150 to 250 MB. It starts at the size the app will ask for (the size the app last asked for with the screen turned as it is now, or else the screen's own size), so the wallpaper and the panel are not laid out again as the app joins.
+- The desktop session's own helpers (the keyboard and menu helper, the screen's scaling) start as soon as the session's bus does, before Xfce's programs, instead of with the other autostart programs after them. The first Whisker menu of a login opens as soon as the panel and the app are ready, instead of on a check every few seconds: at a new login, about 12 seconds after the desktop is opened instead of 14 (Fire HD 8).
+- The desktop's button starts at the size it had last (the panel's height), instead of its own size until the desktop tells the panel's height.
+- At a new login the app's button stays out of sight until the desktop's panel is on the screen (the session's helper tells the app), for 10 seconds at most; on a return to a session that runs, it shows at once. The app finds out which it is as the desktop opens, so nothing waits for it.
+- The Whisker menu opens by itself once as a desktop session starts (a login, or the desktop's first start), once its panel is ready and the app shows the session; not again in that session, also when the desktop's helper starts again. A session started ahead at a container start (no client yet) has it opened when the app joins. It opens at the full size of the app's screen, not the smaller size of that session before the app joined, nor the height above the keyboard that a session ended with the keyboard open left (Xfce saves it): it waits until the menu has been sized to the screen, and one that stays at another size is opened again. The panel's other plugins start for seconds after the menu's, and the menu closed as one started: it is opened again then, until the panel has stayed as it is for 3 seconds.
+- The first time the Whisker menu opens after logging in, it opens like every later time: the app's button sits on the menu's first category, and the menu is not seen while it is laid out and moved. Whisker makes the menu's window only as the menu first opens, and the desktop's helper looked for it every few seconds; it now catches it as it opens.
+- The root manager's message ("Shell was granted superuser rights" and the like) shows once while the app runs, not for every start, stop, install and status of the container and every time the desktop comes to the front: those go through the one root shell the app keeps.
+- START and STOP on the main screen are both grey while the container is being started, stopped or installed, from the press (or the start the app makes by itself) until the command has ended and the app has looked at the container again. Before, only the button pressed was grey, for 20 seconds.
+- The Install dialog has a checkbox, "Start graphical user interface automatically", on by default. It is the setting of the checkbox beside "Desktop" in the menu (whether a start of the container opens the desktop), and is kept when the install is confirmed.
+- `nextcloudpi-install` no longer stops at "redis-server.service failed" on phones with an older ARM64 kernel (seen on 4.9). Redis leaves at its start there, most times, over a kernel fault that can spoil what it saves to disk; the installer now has redis start regardless and save nothing to disk, as Nextcloud keeps only a cache and file locks in it.
+- While the Whisker menu is open, the desktop no longer moves up and down under the keyboard: the menu stays where it opened.
+- The Whisker menu opens in one step. It is kept invisible until Whisker has finished laying it out and it has been moved to the top of the screen, and the app's button goes to the menu's first button as the menu shows, once. Before, the button jumped there while the menu was still invisible, the menu could show a layout it then changed, and on some openings the menu stayed below the panel: the session helper did not always hear that Whisker had moved it.
+- The desktop's button is where it was left the next time the desktop opens (the first time, at the left end of the top edge), and the desktop's panel follows it: the panel's row starts under the button, or ends at the button where the screen has no room to its right. The panel's icons stay in a row at every edge. While the button is dragged the panel fades out, and it fades in again where the button is put down.
+- The Whisker menu no longer has a "Show Desktop" entry: the app's button closes the menu from the same place.
+- On Android 10 and older, Android's status bar no longer comes back over the top of the desktop while the keyboard is open. Where a device does that (seen on Android 7), the desktop's window is made full screen and the keyboard's height is asked of Android's input method service (or read off what the keyboard leaves in view); the app notices it the first time the keyboard opens and keeps it. The row of extra keys comes up with the keyboard every time there, as it no longer goes away when the keyboard is reported gone for a moment while it opens.
+- "Display scale" in the app's settings, under Application: the desktop's size as a percentage of the display's own resolution, 25 to 100. Below 100 the container draws fewer pixels and the display enlarges them, for less CPU on a dense screen; what the desktop shows keeps its size. It takes effect when the desktop is next opened.
+
+### Changed
+- Install downloads the 1.2.1 images (`trixie.tar.xz`, `trixie32.tar.xz` of this release), with the window theme, Qt style and settings below, and checks them against their SHA-256.
+- Install and Configure clear the app's console before they start, so it shows only what that install prints.
+- A new container's first start puts the password it shows (RDP, SSH and Pi-hole admin) on Android's clipboard too, marked as sensitive, so Android 13 and newer show it as dots in their notice of the copy.
+- A new container's first start updates Pi-hole once every service runs, before the desktop opens, instead of before the services start. It shows "Pi-hole update, this will take a moment..." meanwhile, instead of every line of Pi-hole's updater; those go to `/tmp/p4a.log` in the container.
+- The built-in desktop client takes the desktop's picture straight from the container through shared memory, instead of the video stream xrdp encodes: more frames a second for less CPU. A computer that connects through RDP gets xrdp's picture as before, and `touch /etc/nofb` in the container turns the direct picture off.
+- A full-screen picture that moves 40 times a second or more is shown 30 times a second while the screen is not touched, for half the CPU; the first touch brings the full rate back.
+- Trixie.apk checks that it has root as it opens, before anything else: it prints "Waiting for root..." at each check, every two seconds, and takes no touch until it has it. Then it clears the console and goes on.
+- A dialog opens where it stays: a small one, as a font chooser or Thunar's Rename, is no longer seen in the middle of the screen for a moment before it moves up, and one that fills the screen is not seen at its first size.
+- Windows have square corners: the top corners of a window that is not maximized were rounded, in the window manager's title bars and in programs that draw their own.
+- The Whisker menu is opaque, and the pane with its categories is lighter than the list of programs: the windows behind the menu showed through that pane.
+- The desktop's floating toolbar is one button, the app's icon with a small border around it, as high as the desktop's panel: a tap opens or closes the Whisker menu, a long press opens or closes Android's keyboard, and a drag moves the button. The desktop session binds Super+Space to the menu for this. While the app shows the desktop, the panel's own menu button has no icon, as the app's button is the menu's button; with another RDP client the panel's button keeps the icon it had. While the menu is open the button covers the menu's first button (Favorites) exactly, in the colour of the menu's pane of categories with its icon as large as the categories' icons and in line with them, where a tap closes the menu; it goes back to its place as the menu closes. While Android's keyboard is open the button stays above it and above the row of extra keys, and goes back to its place when the keyboard closes. The row of extra keys is a quarter less tall. The handle and the Touch Pointer button are gone.
+- The desktop no longer looks washed out after the first key of a physical keyboard: Android drew its pale focus highlight over the whole desktop from then on.
+- The Keyboard button can no longer be dragged out of sight on a phone with a camera cutout: it stops at the band the desktop leaves free for the cutout.
+- While the desktop is in front, a swipe from the top of the screen no longer pulls Android's quick settings and notifications over it, and no notification slides in over it. A new setting, Lock Home and Recents (off by default), has those do nothing there too. The status bar and navigation bar still slide in for a moment after a swipe from the screen's edge.
+- Xfce's Settings window has larger icons, text and headings on every screen, in three columns on a screen on its side and two on an upright one (one on a narrow one), with more room between the items, larger Help, All Settings and Close buttons spread evenly across the window, and a wide scroll bar that stays in view.
+
+### Fixed
+- Stopping the container no longer shows "Release resources ... fail" when a process inside it ended by itself while it was being stopped. It says "fail" only when a process is still running after it was killed, and names that process.
+- `apt-forky-upgrade` no longer stops at "The systemd package cannot be upgraded to version 262.2-1" on a kernel without cgroup v2 (before 4.5, seen on the Fire HD 8's 3.18). Forky's libsystemd-shared refuses the upgrade while `/run/systemd/system` is there; initd, not systemd, is process 1 in the container, so the script unpacks that package first with the folder set aside, then upgrades the rest.
+- On a kernel without cgroup v2 (before 4.5, such as the Fire HD 8's 3.18), the journal works again after the upgrade to forky. Forky's systemd-journald (262) quit at once with "Failed to acquire cgroup root path", as it reads the root of the control groups from a cgroup v2 line in `/proc/1/cgroup`. A new library in the container, `libtrixie-pidfd.so`, gives systemd's programs that line, from the older control group hierarchy the container mounts there.
+- On a kernel older than 5.3, `su -l`, SSH and desktop logins are sessions again after the upgrade to forky (`loginctl`, `XDG_SESSION_ID`): `pam_systemd` failed with "Failed to acquire PID reference on ourselves: Function not implemented", as forky's systemd needs pidfds, which Linux has from 5.3 on. `libtrixie-pidfd.so` gives systemd's code pidfds made of pipes on such a kernel; Trixie.apk lists it in `/etc/ld.so.preload` at every start there, and takes it out on a newer kernel.
+- The spare desktop session the app starts ahead is scaled for the Display scale setting: it could start before the app had told the container, scaled for the full screen, with icons twice their size.
+- Title bars stay as high as the panel when "Set matching Xfwm4 theme" is turned off in Appearance.
+
+### Removed
+- `fastcompmgr`, a second compositor the image carried and did not use: xfwm4 composites.
+
 ## [1.2.0] - 2026-11-25
 
 ### Added
@@ -543,84 +593,6 @@
 
 ### Changed
 - Interface improvements
-
-## [1.2.9]
-### Added
-- Added support ext3 file system
-
-### Changed
-- Improved preferences organization
-- Improved automatic detection of file system
-- Optimize of making disk image file
-
-### Fixed
-- sudo, upstart, gnome-session, XKL_XMODMAP_DISABLE
-
-## [1.2.8]
-### Added
-- Added support installation in directory
-- Added checking mount points before installation
-
-### Changed
-- Rebuilding image file at change the size
-- Improved custom mounting
-
-### Fixed
-- Fixed problem with installing BusyBox on some devices
-
-## [1.2.7]
-### Added
-- Added support X Window System (startup GUI over X server)
-- Added automatic DNS configuration
-- Added support Unity desktop environment
-
-### Fixed
-- Fixed incorrect startup GNOME session on Ubuntu
-
-## [1.2.6]
-### Added
-- Added support Ubuntu installation
-- Added information of active Linux system in SysInfo
-
-### Changed
-- Improved wake lock
-
-### Fixed
-- Fixed incorrect profile management
-
-## [1.2.5]
-### Added
-- Added support for profiles
-- Added select for file system
-- Added separate localization settings
-
-### Changed
-- Change TWM to XTerm
-
-## [1.2.4]
-### Added
-- Added information of available mount points and partitions in SysInfo
-- Added ability to select and copy text in the main window (Android 3+)
-
-## [1.2.3]
-### Added
-- Added themes support (dark and light)
-
-## [1.2.2]
-### Changed
-- Improved resources release function
-- Improved auto-scrolling
-
-## [1.2.1]
-### Changed
-- Default user name changed to "android"
-
-### Fixed
-- Fixed error of set user password on third-party images
-
-## [1.2.0]
-### Changed
-- Improved function of the system configuration for third-party images
 
 ## [1.1.9]
 ### Added

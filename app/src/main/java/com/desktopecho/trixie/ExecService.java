@@ -10,7 +10,22 @@ public class ExecService extends JobIntentService {
 
     public static final int JOB_ID = 1;
 
+    // How many starts, stops and installs of the container are waiting or
+    // under way: the main screen's START and STOP are grey meanwhile.
+    private static final java.util.concurrent.atomic.AtomicInteger changing =
+            new java.util.concurrent.atomic.AtomicInteger();
+
+    public static boolean isChanging() {
+        return changing.get() > 0;
+    }
+
+    private static boolean changes(String cmd) {
+        return "start".equals(cmd) || "stop".equals(cmd) || "deploy".equals(cmd);
+    }
+
     public static void enqueueWork(Context context, Intent work) {
+        // counted from here, not from when the work is taken up
+        if (changes(work.getStringExtra("cmd"))) changing.incrementAndGet();
         enqueueWork(context, ExecService.class, JOB_ID, work);
     }
 
@@ -21,6 +36,7 @@ public class ExecService extends JobIntentService {
         final int delay = intent.getIntExtra("delay", 0);
 
         Thread thread = new Thread(() -> {
+          try {
             try {
                 if (delay > 0) {
                     Thread.sleep(delay * 1000L);
@@ -47,6 +63,9 @@ public class ExecService extends JobIntentService {
                     PrefStore.showNotification(getBaseContext(), null);
                     EnvUtils.cli(getApplicationContext(), cmd, args);
             }
+          } finally {
+            if (changes(cmd)) changing.decrementAndGet();
+          }
         });
         thread.start();
     }

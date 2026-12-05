@@ -1,0 +1,15 @@
+# Trixie: the session's own helpers start here, as soon as the session's
+# bus does (75dbus_dbus-launch, 95dbus_update-activation-env), and not
+# with the other autostart entries, which xfce4-session starts only after
+# its own programs, the panel and the desktop: about four seconds later.
+# trixie-screen-fit gives the Whisker menu the screen's size, and
+# trixie-text-focus tells the app's client where the panel and the menu
+# are and opens the session's first menu as soon as all of that is ready.
+# The autostart entries start them again later: a second copy finds the
+# first and ends. This file is sourced by /etc/X11/Xsession.
+
+for trixie_early in /usr/local/bin/trixie-screen-fit /usr/local/bin/trixie-text-focus; do
+	[ -x "${trixie_early}" ] &&
+		setsid "${trixie_early}" >/dev/null 2>&1 </dev/null &
+done
+unset trixie_early

@@ -1,7 +1,7 @@
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Disconnect
+Name=Back to Trixie.apk
 Comment=Close the remote desktop connection and leave the session running
 Exec=xrdp-dis
 Icon=trixie-disconnect

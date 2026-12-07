@@ -3,11 +3,11 @@
     <string name="app_version">versione %1$s</string>
     <string name="menu_start">AVVIA</string>
     <string name="menu_stop">FERMA</string>
-    <string name="menu_properties">Proprietà</string>
+    <string name="menu_properties">Configurazione del container</string>
     <string name="nav_profiles">Profili</string>
     <string name="nav_repository">Repository</string>
     <string name="nav_desktop">Desktop</string>
-    <string name="nav_settings">Impostazioni</string>
+    <string name="nav_settings">Impostazioni dell\'app</string>
     <string name="nav_about">Informazioni</string>
     <string name="nav_exit">Esci</string>
     <string name="navigation_drawer_open">Apri il menu di navigazione</string>
@@ -28,8 +28,8 @@
     <string name="removing_env_message">Rimozione dell\'ambiente operativo...</string>
     <string name="notification_current_profile">Profilo corrente</string>
     <string name="title_activity_about">Informazioni</string>
-    <string name="title_activity_settings">Impostazioni</string>
-    <string name="title_activity_properties">Proprietà</string>
+    <string name="title_activity_settings">Impostazioni dell\'app</string>
+    <string name="title_activity_properties">Configurazione del container</string>
     <string name="title_activity_profiles">Profili</string>
     <string name="title_activity_mounts">Punti di montaggio</string>
     <string name="title_activity_repository">Repository</string>
@@ -96,6 +96,7 @@
     <string name="summary_autostart_preference">Esegui automaticamente il container all\'avvio di Android</string>
     <!-- Autostart delay -->
     <string name="title_autostart_delay_preference">Ritardo dell\'avvio automatico</string>
+    <string name="title_desktop_autostart_preference">Avvio automatico del desktop</string>
     <string name="dialog_title_autostart_delay_preference">Ritardo (secondi)</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">Monitora i cambiamenti di rete</string>
@@ -268,11 +269,13 @@
 " L\'ambiente desktop si avvierà"\n
 " automaticamente al termine"\n
 " dell\'installazione."\n\n
+" Per disattivarlo: menu ( ≡ ),"\n
+" Impostazioni dell\'app,"\n
+" Avvio automatico del desktop."\n\n
 " Per aprire o ricollegare una sessione"\n
 " desktop:"\n\n
-"  - Tocca il menu di navigazione, in"\n
-"    alto a sinistra (tre linee ≡ ) e"\n
-"    \"Desktop\""
+"  - Tocca l\'icona del desktop, in alto"\n
+"    a sinistra, accanto al menu ( ≡ )."
     </string>
     <!-- ABOUT -->
     <string name="about_text">Questa applicazione installa Debian 13\nin un container chroot.\n\nPer maggiori informazioni visita la <a href="https://github.com/desktopecho/trixie.apk">pagina del progetto</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>

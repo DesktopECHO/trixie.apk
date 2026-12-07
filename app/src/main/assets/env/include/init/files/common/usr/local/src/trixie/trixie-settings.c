@@ -36,7 +36,7 @@
  *
  * It links no C library (no DT_NEEDED): what it calls comes from the GLib,
  * GObject, GTK and C libraries Settings has loaded.
- * contrib/settings/build.sh builds it.
+ * trixie-lib-build builds it in the container.
  */
 
 #define LIBRARY "/usr/local/lib/libtrixie-settings.so"

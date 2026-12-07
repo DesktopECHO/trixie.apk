@@ -21,13 +21,16 @@ import java.io.IOException;
  * The client logs in at once: it gives xrdp the primary user's name and a
  * password, and xrdp lets that user in from 127.0.0.1 without checking it
  * (pam_exec android-local in the image's /etc/pam.d/xrdp-sesman). There is
- * no login window, and xrdp's own certificate is accepted without asking, as
- * the connection never leaves the device.
+ * no login window, and the connection is not encrypted, as it never leaves
+ * the device: xrdp listens for it on 127.0.0.1 alone.
  */
 public class DesktopClient {
 
     private static final String HOST = "127.0.0.1";
-    private static final int PORT = 3389;
+    // The xrdp for this client: on 127.0.0.1 only, without encryption
+    // (/usr/local/sbin/trixie-xrdp). Port 3389 is other computers', with
+    // TLS.
+    private static final int PORT = 3390;
     // The user Trixie creates, uid 1100; xrdp checks the name, not this
     // password.
     private static final int PRIMARY_UID = 1100;
@@ -73,6 +76,9 @@ public class DesktopClient {
         // container's start hook grants that (/etc/trixie/boot), and the
         // client never stops to ask.
         BookmarkBase.AdvancedSettings advanced = bookmark.getAdvancedSettings();
+        // RDP's own security, which that xrdp has without
+        // encryption: the client does not ask for TLS first.
+        advanced.setSecurity(1);
         advanced.setRedirectSound(0);
         advanced.setRedirectMicrophone(ContextCompat.checkSelfPermission(context,
                 Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED);
@@ -88,17 +94,19 @@ public class DesktopClient {
         final Intent intent = new Intent(context, SessionActivity.class);
         intent.putExtra(SessionActivity.PARAM_BOOKMARK, bookmark);
         intent.putExtra(SessionActivity.PARAM_DISPLAY_SCALE, scale);
-        intent.putExtra(SessionActivity.PARAM_LOCK_NAVIGATION, PrefStore.isLockNavigation(context));
+        // A finger dragged on the desktop scrolls, as on a phone.
+        intent.putExtra(SessionActivity.PARAM_FINGER_SCROLL, true);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         final Context app = context.getApplicationContext();
         final String target = PrefStore.getTargetPath(context);
         final String envDir = PrefStore.getEnvDir(context);
+        final String apk = context.getApplicationInfo().sourceDir;
         final String mark = user[1].replace("\"", "\\\"") + "/.cache/trixie-session-menu";
         new Thread() {
             @Override
             public void run() {
                 RootShell.run("p=\"" + target.replace("\"", "\\\"") + "\"; case \"$p\" in \"\"|/*) ;; *) p=\"" + envDir + "/$p\" ;; esac; "
-                        + tellScale(scale) + awaitStarting(envDir), 10000);
+                        + tellScale(scale) + NoImeBar.script(apk) + awaitStarting(envDir), 10000);
                 SessionActivity.buttonWaits();
                 new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> app.startActivity(intent));
                 // Then, as the client opens, not before it (nothing waits for

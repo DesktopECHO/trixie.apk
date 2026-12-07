@@ -1,15 +1,11 @@
 #!/bin/sh
-# Starts a Qt program at the desktop's scale now: /usr/local/bin/qterminal,
-# qt6ct and x-terminal-emulator are links to this, which run the program of
-# that name in /usr/bin.
+# Starts a Qt program at the desktop's scale: /usr/local/bin/qterminal, qt6ct
+# and x-terminal-emulator are links to this, which run the program of that
+# name in /usr/bin.
 #
-# Qt programs scale by QT_SCALE_FACTOR and QT_FONT_DPI, which
-# /etc/xrdp/startwm.sh sets from ~/.config/trixie/qt.env as the session
-# starts, and every program inherits. When the session moves to another
-# screen (from the phone to a computer through RDP, or back), trixie-scale
-# writes qt.env again, but the session's own values stay those of its start:
-# a QTerminal opened on a computer was scaled for the phone. This takes the
-# file as it is now.
+# Qt programs take their scale from Xfce's DPI (XSETTINGS' Xft/DPI, which
+# trixie-scale sets) and follow it when the session moves to another screen.
+# QT_SCALE_FACTOR or QT_FONT_DPI would hold them at one scale: a session
+# started before trixie-scale set Xft/DPI for Qt has them, so they go.
 unset QT_SCALE_FACTOR QT_FONT_DPI
-[ -r "${HOME}/.config/trixie/qt.env" ] && . "${HOME}/.config/trixie/qt.env"
 exec "/usr/bin/${0##*/}" "$@"

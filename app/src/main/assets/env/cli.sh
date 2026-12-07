@@ -172,9 +172,9 @@ trusted_digest()
 {
     case "$1" in
     "$(release_image)")
-        echo 6670e03e6175e6be6d87b3a45ca2cd5b72dd41abd6d698d67bd53860938e2c44 ;;
+        echo 6df76996804cd58a3cde91c9b24a579df07791ef118e9418f8db6c2b455e1f2d ;;
     "$(release_image 32)")
-        echo 6ff9717c92602fdb6ec87864b6b59d8ff635ad4f71638d1cbf2dd82656174701 ;;
+        echo 9ab5e603855c3c536f64a3c9ebb87cf987a8bfb518456ab9f16cc7848cc4abed ;;
     esac
 }
 
@@ -1380,8 +1380,21 @@ container_status()
     local DO_ACTION='do_status'
     component_exec "${INCLUDE}"
 
-    msg "Mounted parts: "
     local item
+    # Battery protection (bin/trixie-battery, which the app starts), set off
+    # by an empty line before and after
+    if [ -f "${ENV_DIR}/bin/trixie-battery" ]; then
+        msg ""
+        msg "Battery protection: "
+        "${ENV_DIR}/bin/busybox" sh "${ENV_DIR}/bin/trixie-battery" --status 2>&1 |
+        while IFS= read -r item
+        do
+            msg "* ${item}"
+        done
+        msg ""
+    fi
+
+    msg "Mounted parts: "
     for item in $(grep "${CHROOT_DIR%/}" /proc/mounts | awk '{print $2}' | sed "s|${CHROOT_DIR%/}/*|/|g")
     do
         msg "* ${item}"

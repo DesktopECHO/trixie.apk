@@ -3,11 +3,11 @@
     <string name="app_version">версия %1$s</string>
     <string name="menu_start">СТАРТ</string>
     <string name="menu_stop">СТОП</string>
-    <string name="menu_properties">Параметры</string>
+    <string name="menu_properties">Настройка контейнера</string>
     <string name="nav_profiles">Профили</string>
     <string name="nav_repository">Репозиторий</string>
     <string name="nav_desktop">Рабочий стол</string>
-    <string name="nav_settings">Настройки</string>
+    <string name="nav_settings">Настройки приложения</string>
     <string name="nav_about">О программе</string>
     <string name="nav_exit">Выход</string>
     <string name="navigation_drawer_open">Открыть панель навигации</string>
@@ -28,8 +28,8 @@
     <string name="removing_env_message">Удаление рабочего окружения...</string>
     <string name="notification_current_profile">Текущий профиль</string>
     <string name="title_activity_about">О программе</string>
-    <string name="title_activity_settings">Настройки</string>
-    <string name="title_activity_properties">Параметры</string>
+    <string name="title_activity_settings">Настройки приложения</string>
+    <string name="title_activity_properties">Настройка контейнера</string>
     <string name="title_activity_profiles">Профили</string>
     <string name="title_activity_mounts">Монтирование</string>
     <string name="title_activity_repository">Репозиторий</string>
@@ -96,6 +96,7 @@
     <string name="summary_autostart_preference">Автоматически запускать контейнер при загрузке Android</string>
     <!-- Autostart delay -->
     <string name="title_autostart_delay_preference">Задержка автозапуска</string>
+    <string name="title_desktop_autostart_preference">Автозапуск рабочего стола</string>
     <string name="dialog_title_autostart_delay_preference">Задержка (секунды)</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">Отслеживать изменения сети</string>
@@ -267,11 +268,13 @@
 "     установка завершится."\n\n\n
 " Окружение рабочего стола запустится"\n
 " автоматически после установки."\n\n
+" Чтобы отключить: меню ( ≡ ),"\n
+" Настройки приложения,"\n
+" Автозапуск рабочего стола."\n\n
 " Чтобы открыть сеанс рабочего стола"\n
 " или подключиться к нему снова:"\n\n
-"  - Откройте панель навигации слева"\n
-"    вверху (три линии ≡ ) и выберите"\n
-"    \"Рабочий стол\""
+"  - Нажмите значок рабочего стола слева"\n
+"    вверху, рядом с меню ( ≡ )."
     </string>
     <!-- ABOUT -->
     <string name="about_text">Приложение устанавливает Debian 13\nв chroot-контейнере.\n\nЗа дополнительной информацией обращайтесь на <a href="https://github.com/desktopecho/trixie.apk">страницу проекта</a>.\n\n&#169; 2012&#8211;2019 Антон Скшидлевский, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>

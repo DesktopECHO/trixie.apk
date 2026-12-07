@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Exec=/usr/local/bin/chromium-mfs http://localhost:53080/admin
+Icon=/usr/share/icons/pi-hole.png
+StartupNotify=true
+Terminal=false
+Categories=Network;X-XFCE;X-Xfce-Toplevel;
+Keywords=dns;pi-hole;pihole;
+OnlyShowIn=XFCE;
+X-AppStream-Ignore=True
+Name=Pi-hole Admin
+Comment=Pi-hole

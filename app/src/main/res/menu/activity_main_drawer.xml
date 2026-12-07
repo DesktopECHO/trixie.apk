@@ -2,27 +2,21 @@
 <menu xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
-    <group android:id="@+id/menu_top">
-        <item
-            android:id="@+id/nav_terminal"
-            android:icon="@drawable/ic_exit_to_app_24dp"
-            android:title="@string/nav_desktop"
-            app:actionLayout="@layout/nav_desktop_autostart" />
-    </group>
-
     <group android:id="@+id/menu_bottom">
+        <!-- Hidden for now: one profile is all the app needs today. -->
         <item
             android:id="@+id/nav_profiles"
             android:icon="@drawable/ic_computer_24dp"
-            android:title="@string/nav_profiles" />
-        <item
-            android:id="@+id/nav_properties"
-            android:icon="@drawable/ic_tune_24dp"
-            android:title="@string/menu_properties" />
+            android:title="@string/nav_profiles"
+            android:visible="false" />
         <item
             android:id="@+id/nav_settings"
             android:icon="@drawable/ic_settings_24dp"
             android:title="@string/nav_settings" />
+        <item
+            android:id="@+id/nav_properties"
+            android:icon="@drawable/ic_tune_24dp"
+            android:title="@string/menu_properties" />
         <item
             android:id="@+id/nav_about"
             android:icon="@drawable/ic_help_24dp"

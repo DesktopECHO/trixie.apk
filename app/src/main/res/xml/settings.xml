@@ -2,12 +2,9 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
 
     <PreferenceCategory android:title="@string/app_preferences">
-        <EditTextPreference
-            android:defaultValue="@string/battery_max"
-            android:dialogTitle="@string/dialog_title_battery_max_preference"
-            android:inputType="number"
-            android:key="battery_max"
-            android:summary="@string/battery_max"
+        <com.desktopecho.trixie.fragment.BatteryPreference
+            android:defaultValue="@string/battery_on"
+            android:key="battery_on"
             android:title="@string/title_battery_max_preference" />
         <CheckBoxPreference
             android:defaultValue="@string/screenlock"
@@ -50,12 +47,6 @@
             android:summary="@string/fontsize"
             android:title="@string/title_fontsize_preference" />
 
-        <CheckBoxPreference
-            android:defaultValue="@string/locknavigation"
-            android:key="locknavigation"
-            android:summary="@string/summary_locknavigation_preference"
-            android:title="@string/title_locknavigation_preference" />
-
         <EditTextPreference
             android:defaultValue="@string/maxlines"
             android:dialogTitle="@string/dialog_title_maxlines_preference"
@@ -96,6 +87,11 @@
             android:key="autostart_delay"
             android:summary="@string/autostart_delay"
             android:title="@string/title_autostart_delay_preference" />
+        <CheckBoxPreference
+            android:defaultValue="@string/desktop_autostart"
+            android:key="desktop_autostart"
+            android:summary="@string/nav_desktop_autostart"
+            android:title="@string/title_desktop_autostart_preference" />
         <CheckBoxPreference
             android:defaultValue="@string/nettrack"
             android:key="nettrack"

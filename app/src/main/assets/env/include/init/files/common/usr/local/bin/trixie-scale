@@ -7,7 +7,7 @@ density the sizes the user sees are scaled by density/280: Xfce's DPI, the
 panels and their icons, the Whisker menu's icons, the desktop's icons,
 Thunar's icons, the cursor, the title bars (a scaled copy of the window
 theme, its title bars as high as the panel, whatever its size) and Qt
-programs (QT_SCALE_FACTOR).
+programs.
 
 On a narrow screen the scale is held down so that the desktop stays at
 least 600 such pixels wide (the screen's short side): dialogs are made for
@@ -26,6 +26,12 @@ Window Scaling (Gdk/WindowScalingFactor). From 1.5 times the reference
 density on, GTK scales by the nearest whole number, and every size given in
 GTK's pixels is divided by it, so that only what GTK cannot scale otherwise
 comes out larger than in proportion.
+
+Qt programs (QTerminal) scale by Xfce's DPI alone, and follow it while they
+run (Qt reads XSETTINGS' Xft/DPI): Qt's scale is that DPI over 96. When
+GTK's whole-number scale is above 1, Xft/DPI is the desktop's DPI times it,
+as Qt needs, and Gdk/UnscaledDPI the desktop's DPI, which GTK 3 takes in
+place of Xft/DPI (in 1024ths of a dot per inch, as XSETTINGS gives it).
 
 The title bars are kept as high as the panel: trixie-screen-fit runs
 "trixie-scale --title-bars" when the panel's size changes, which makes the
@@ -51,9 +57,8 @@ inputs differ from those the settings were last scaled for
 runs it with --live when they change in a running session, as when the
 session moves between the phone and a computer: Xfce's settings are then in
 xfconfd, which writes its own files, so they are read and set through
-xfconf-query, and Xfce, xfwm4 and GTK programs follow at once. Qt programs
-and GTK's Window Scaling of a program already open follow when it starts
-again.
+xfconf-query, and Xfce, xfwm4, GTK and Qt programs follow at once. GTK's
+Window Scaling of a program already open follows when it starts again.
 
 Runs take turns: one started while another is going, as a --title-bars run
 from trixie-screen-fit during a --live one, waits for it to finish
@@ -62,7 +67,7 @@ from trixie-screen-fit during a --live one, waits for it to finish
 For every setting it keeps the size at 280 dpi (~/.config/trixie/scale.json)
 and writes that size scaled, so scaling there and back gives the same
 values. A setting the user changed since becomes the new size, in
-proportion. It writes ~/.config/trixie/qt.env for startwm.sh to read.
+proportion.
 """
 
 import fcntl
@@ -89,6 +94,7 @@ SIZES_FILE = os.path.join(STATE_DIR, "scale.json")
 # from the panel while a --live run rescales), so that two never write the
 # same files at once, and the later one reads what the earlier one wrote.
 LOCK_FILE = os.path.join(STATE_DIR, "scale.lock")
+# Where Qt's scale was kept before Qt followed Xft/DPI: removed.
 QT_ENV = os.path.join(STATE_DIR, "qt.env")
 XFCONF = os.path.join(HOME, ".config", "xfce4", "xfconf", "xfce-perchannel-xml")
 # The image's window theme, the Trixie.apk theme's xfwm4 folder, and the
@@ -224,6 +230,14 @@ class Channel:
         node.set("value", str(value))
         self.changed = True
 
+    def remove(self, path):
+        parent = self.find(path.rsplit("/", 1)[0] or "/")
+        node = self.find(path)
+        if parent is None or node is None:
+            return
+        parent.remove(node)
+        self.changed = True
+
     def save(self):
         if self.root is None or not self.changed:
             return
@@ -274,6 +288,11 @@ class LiveChannel:
         else:
             return
         self.changed = True
+
+    def remove(self, path):
+        if self.get(path) is not None:
+            self.query("-p", path, "-r")
+            self.changed = True
 
     def save(self):
         pass
@@ -390,6 +409,25 @@ def read_sizes():
         return 1.0, 1, 1.0, {}
 
 
+# Xft/DPI, which Qt scales by (and GTK, without Gdk/UnscaledDPI), and the
+# DPI GTK 3 takes in its place, set while GTK's scale is above 1.
+QT_DPI = "xsettings:/Xft/DPI"
+GTK_DPI = "/Gdk/UnscaledDPI"
+
+
+# scale.json's version: settings scaled by an older trixie-scale are scaled
+# again. 2: Xft/DPI is Qt's.
+SIZES_VERSION = 2
+
+
+def sizes_version():
+    try:
+        with open(SIZES_FILE) as f:
+            return int(json.load(f).get("version", 1))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 0
+
+
 def scale_settings(factor, gtk_scale, font_scale):
     previous_factor, previous_gtk_scale, previous_font_scale, sizes = read_sizes()
     channels = [CHANNEL(n) for n in ("xsettings", "xfce4-panel", "xfce4-desktop", "thunar")]
@@ -415,17 +453,27 @@ def scale_settings(factor, gtk_scale, font_scale):
             pixels *= previous_gtk_scale / previous_factor
             if text:
                 pixels /= previous_font_scale
+            if key == QT_DPI:
+                pixels /= previous_gtk_scale
             reference = max(floor, pixels)
         pixels = reference * factor / gtk_scale
         if text:
             pixels *= font_scale
+        if key == QT_DPI:
+            # Qt's DPI is GTK's times GTK's scale; GTK's is set first, so
+            # that GTK's text never takes Qt's.
+            if gtk_scale > 1:
+                channel.set(GTK_DPI, round(pixels * 1024), "int")
+            pixels *= gtk_scale
         written = from_pixels(pixels)
         channel.set(path, written, create_type)
+        if key == QT_DPI and gtk_scale == 1:
+            channel.remove(GTK_DPI)
         kept[key] = {"reference": reference, "written": written}
     for channel in channels:
         channel.save()
     state = {"factor": factor, "gtk_scale": gtk_scale, "font_scale": font_scale,
-             "sizes": kept}
+             "sizes": kept, "version": SIZES_VERSION}
     with open(SIZES_FILE + ".new", "w") as f:
         json.dump(state, f, indent=1)
     os.replace(SIZES_FILE + ".new", SIZES_FILE)
@@ -544,8 +592,9 @@ def title_buttons(gtk, height):
     """Style rules for GTK 3 (GTK 4 when GTK is 4) that draw a header bar's
     title buttons as the window theme's: square, HEIGHT pixels, with no gaps
     or rounding, a faint fill under the pointer and a red one for close, and
-    the theme's glyphs. The bar is flat and the window's corners are square,
-    as the window theme's title bars."""
+    the theme's glyphs. The bar is flat, and windows and what opens over
+    them (menus, popovers, tooltips, dialogs) have square corners, as the
+    window theme's title bars."""
     glyph = round(height * 10 / 32)
     if gtk == 3:
         buttons = ["headerbar button.titlebutton", ".titlebar button.titlebutton"]
@@ -595,20 +644,86 @@ def title_buttons(gtk, height):
     out.append("%s { color: white; background-color: #c42b1c; }\n" % sel(close, ":hover"))
     out.append("%s { color: alpha(white, 0.7); background-color: alpha(#c42b1c, 0.9); }\n"
                % sel(close, ":active"))
-    # A window with a header bar has square corners, as the window theme's
-    # title bars have: the theme rounds the top two of one that is not
-    # maximized (all four of a message's, with its buttons).
+    # Windows and what opens over them have square corners, as the window
+    # theme's title bars have. The theme rounds a window with a header bar
+    # (its top two corners, all four of a message's, with its buttons), a
+    # message dialog's title bar, popup menus and their shadow, popovers,
+    # tooltips, and (GTK 4) a dialog drawn in its window, a sheet, and a
+    # toast. The widgets in them (buttons, fields) keep the theme's.
     if gtk == 3:
         out.append("window.csd, window.csd > decoration, window.csd headerbar,"
-                   " window.csd .titlebar, messagedialog .dialog-action-area button"
-                   " { border-radius: 0; }\n")
+                   " window.csd .titlebar, messagedialog .dialog-action-area button,"
+                   " messagedialog, messagedialog decoration, messagedialog .titlebar,"
+                   " window.rounded, .popup decoration, menu, .menu, .context-menu,"
+                   " popover, tooltip, tooltip decoration { border-radius: 0; }\n")
     else:
         out.append("window.csd, window.csd headerbar, window.csd .titlebar,"
-                   " window.csd windowhandle { border-radius: 0; }\n")
+                   " window.csd windowhandle, popover > contents,"
+                   " tooltip, floating-sheet > sheet, bottom-sheet > sheet,"
+                   " dialog-host > dialog sheet, toast { border-radius: 0; }\n")
     # A maximized window shows no title, as the window theme's title bars.
     out.append("window.maximized headerbar .title,"
                " window.maximized headerbar .subtitle { color: transparent; }\n")
     return "".join(out)
+
+
+def touch_rules(gtk):
+    """Style rules for GTK 3 (GTK 4 when GTK is 4) for a finger. No
+    scrollbars: a finger drags the view itself (one-finger scrolling in
+    Trixie.apk's client), so a scrollbar only took room. The bar is still
+    there for GTK, transparent, and takes no room from the view. The rules
+    are written here, at every session start, so that they reach a user
+    whose gtk.css came from an older image: their selectors outweigh the
+    scrollbar sizes such a gtk.css gave (24 pixels for a slider, 20 and a
+    margin in the Whisker menu). In GTK 3 the Whisker menu's button for
+    Xfce's settings, at its bottom right, is 5 times the text size wide,
+    easy to tap (it was as narrow as its icon), and 10% of the way from the
+    window's colour to white, so that where to tap shows."""
+    bars = ["scrollbar", "scrollbar *"]
+    if gtk == 3:
+        whisker = ".whiskermenu.whiskermenu grid > scrolledwindow > scrollbar"
+        bars += ["window scrollbar slider", whisker, whisker + " slider"]
+    out = ["%s {\n  min-width: 0; min-height: 0; margin: 0; padding: 0;"
+           " border: 0; opacity: 0; }\n" % ", ".join(bars)]
+    if gtk == 3:
+        out.append(".whiskermenu .command-button { min-width: 5em;"
+                   " background-color: mix(@window_bg_color, white, 0.1); }\n")
+    return "".join(out)
+
+
+def whisker_categories():
+    """The Whisker menu's categories, icons without names, have about half
+    an icon of room on each side: the list of them, a button's border of 1
+    pixel on each side included, is twice an icon wide less 1, as Thunar's
+    side pane is (trixie-dialogs), whose icons are as large. The menu is
+    framed as Thunar's window: no frame of its own, nor the handles that
+    resize it (trixie-dialogs), so the list starts at the screen's edge and
+    ends where Thunar's side pane does; its pages of programs are beside it
+    with a line between them, as Thunar's files are, without frames of their
+    own. While
+    the menu searches, its results (the box beside the contents' grid) keep
+    that width free at their left, where the categories were: the panel's
+    menu button, over the menu's top left corner, covered the first result.
+    Written for the icon size the menu has (category-icon-size) at the
+    session's start."""
+    panel = CHANNEL("xfce4-panel")
+    for name in panel.children("/plugins"):
+        try:
+            step = int(panel.get("/plugins/%s/category-icon-size" % name))
+        except (TypeError, ValueError):
+            continue
+        if 0 <= step < len(WHISKER_SIZES):
+            icon = WHISKER_SIZES[step]
+            room = max(0, icon - 3)
+            left, right = room // 2, room - room // 2
+            return ("window.whiskermenu > frame > border { border-width: 0; }\n"
+                    ".whiskermenu stack.contents scrolledwindow.frame {"
+                    " border-width: 0 0 0 1px; }\n"
+                    ".whiskermenu .categories .category-button {"
+                    " padding-left: %dpx; padding-right: %dpx; }\n"
+                    ".whiskermenu stack.contents > box { margin-left: %dpx; }\n"
+                    % (left, right, icon + room + 2))
+    return ""
 
 
 def write_headerbar(factor, gtk_scale):
@@ -618,9 +733,12 @@ def write_headerbar(factor, gtk_scale):
     height = round(panel_height(factor, gtk_scale) / gtk_scale)
     for folder, border, minimum in HEADERBARS:
         path = os.path.join(HOME, ".config", folder, HEADERBAR_CSS)
-        text = ("/* Written by trixie-scale: header bars as high as the panel. */\n"
+        gtk = int(folder[4])
+        text = ("/* Written by trixie-scale: header bars as high as the panel,"
+                " square corners, no scrollbars. */\n"
                 "headerbar { min-height: %dpx; }\n" % max(minimum, height - border)
-                + "\n" + title_buttons(int(folder[4]), height))
+                + "\n" + title_buttons(gtk, height) + "\n" + touch_rules(gtk)
+                + (whisker_categories() if gtk == 3 else ""))
         try:
             with open(path) as f:
                 if f.read() == text:
@@ -631,20 +749,6 @@ def write_headerbar(factor, gtk_scale):
         with open(path + ".new", "w") as f:
             f.write(text)
         os.replace(path + ".new", path)
-
-
-def write_qt_env(factor, font_scale):
-    """Qt programs (QTerminal) scale by QT_SCALE_FACTOR, with their fonts at
-    the DPI they have at 280 dpi, times Android's font size. Xfce's DPI is
-    divided by GTK's scale, which Qt does not apply."""
-    dpi = read_sizes()[3].get("xsettings:/Xft/DPI", {}).get("reference")
-    lines = []
-    if abs(factor - 1) >= 0.05:
-        lines.append("export QT_SCALE_FACTOR=%.3f\n" % factor)
-    if dpi and (lines or abs(font_scale - 1) >= 0.05):
-        lines.append("export QT_FONT_DPI=%d\n" % round(dpi * font_scale))
-    with open(QT_ENV, "w") as f:
-        f.writelines(lines)
 
 
 def main():
@@ -664,6 +768,14 @@ def run(args):
         choose_theme(factor, gtk_scale)
         write_headerbar(factor, gtk_scale)
         return 0
+    if args[:1] == ["--styles"]:
+        # A session starts on the screen the settings were scaled for: the
+        # style sheets alone are written again, for the sizes they have, so
+        # that an updated app's rules reach a desktop that is not scaled
+        # again. Xfce's settings are left as they are.
+        factor, gtk_scale = read_sizes()[:2]
+        write_headerbar(factor, gtk_scale)
+        return 0
     if args[:1] == ["--live"]:
         CHANNEL = LiveChannel
         args = args[1:]
@@ -678,11 +790,15 @@ def run(args):
     gtk_scale = gtk_scale_for(factor)
     previous_factor, previous_gtk_scale, previous_font_scale, sizes = read_sizes()
     if (round(factor, 4), gtk_scale, font_scale) != \
-            (round(previous_factor, 4), previous_gtk_scale, previous_font_scale) or not sizes:
+            (round(previous_factor, 4), previous_gtk_scale, previous_font_scale) or not sizes \
+            or sizes_version() != SIZES_VERSION:
         scale_settings(factor, gtk_scale, font_scale)
     choose_theme(factor, gtk_scale)
     write_headerbar(factor, gtk_scale)
-    write_qt_env(factor, font_scale)
+    try:
+        os.remove(QT_ENV)
+    except FileNotFoundError:
+        pass
     # What startwm.sh and trixie-screen-fit compare trixie-scale-inputs
     # with, to run this only on a change.
     with open(INPUTS_FILE, "w") as f:

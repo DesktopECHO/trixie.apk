@@ -1,0 +1,6 @@
+- Battery protection: keeps the battery between 30% and 50% on its charger (adjustable)
+- A finger drag scrolls the desktop up, down or sideways, with a flick; a gray dot shows the touch
+- A simpler menu (App settings, Container setup)
+- Dialogs, Thunar and menus are easier to use with a finger; no scrollbars
+- The desktop gets the room under the keyboard with gesture navigation
+- Fixes: window dragging, the status bar over the desktop, SSH on old kernels

@@ -15,3 +15,8 @@
 #-keepclassmembers class fqcn.of.javascript.interface.for.webview {
 #   public *;
 #}
+
+# Run by app_process as root, by name, from the APK (NoImeBar.script)
+-keep class com.desktopecho.trixie.NoImeBar {
+    public static void main(java.lang.String[]);
+}

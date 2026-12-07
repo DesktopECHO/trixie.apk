@@ -3,11 +3,11 @@
     <string name="app_version">"versi %1$s"</string>
     <string name="menu_start">"MULAI"</string>
     <string name="menu_stop">"BERHENTI"</string>
-    <string name="menu_properties">"Properti"</string>
+    <string name="menu_properties">"Penyiapan kontainer"</string>
     <string name="nav_profiles">"Profil"</string>
     <string name="nav_repository">"Repositori"</string>
     <string name="nav_desktop">"Desktop"</string>
-    <string name="nav_settings">"Pengaturan"</string>
+    <string name="nav_settings">"Pengaturan aplikasi"</string>
     <string name="nav_about">"Tentang"</string>
     <string name="nav_exit">"Keluar"</string>
     <string name="navigation_drawer_open">"Buka navigasi"</string>
@@ -28,8 +28,8 @@
     <string name="removing_env_message">"Menghapus lingkungan operasi ..."</string>
     <string name="notification_current_profile">"Profil saat ini"</string>
     <string name="title_activity_about">"Tentang"</string>
-    <string name="title_activity_settings">"Pengaturan"</string>
-    <string name="title_activity_properties">"Properti"</string>
+    <string name="title_activity_settings">"Pengaturan aplikasi"</string>
+    <string name="title_activity_properties">"Penyiapan kontainer"</string>
     <string name="title_activity_profiles">"Profil"</string>
     <string name="title_activity_mounts">"Titik mount"</string>
     <string name="title_activity_repository">"Repositori"</string>
@@ -96,6 +96,7 @@
     <string name="summary_autostart_preference">"Jalankan container secara otomatis saat memulai Android"</string>
     <!-- Autostart delay -->
     <string name="title_autostart_delay_preference">"Penundaan autostart"</string>
+    <string name="title_desktop_autostart_preference">"Desktop otomatis"</string>
     <string name="dialog_title_autostart_delay_preference">"Tunda (detik)"</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">"Lacak perubahan jaringan"</string>
@@ -265,10 +266,12 @@
 "     pemasangan selesai."\n\n\n
 " Lingkungan desktop akan dimulai"\n
 " otomatis setelah pemasangan selesai."\n\n
+" Untuk mematikannya: menu ( ≡ ),"\n
+" Pengaturan aplikasi, Desktop otomatis."\n\n
 " Untuk membuka atau menyambung kembali"\n
 " sesi desktop:"\n\n
-"  - Ketuk laci navigasi di kiri atas"\n
-"    (tiga garis ≡ ) lalu \"Desktop\""
+"  - Ketuk ikon desktop di kiri atas,"\n
+"    di samping laci navigasi ( ≡ )."
     </string>
     <!-- ABOUT -->
     <string name="about_text">Aplikasi ini memasang Debian 13\ndalam container chroot.\n\nUntuk informasi lebih lanjut, kunjungi <a href="https://github.com/desktopecho/trixie.apk">halaman proyek</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>

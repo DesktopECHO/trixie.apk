@@ -49,7 +49,15 @@
  * pam_systemd.so, the programs in /usr/lib/systemd). Every other program,
  * GLib for one, still gets ENOSYS and its own fallback. A kernel with
  * pidfd_open() answers every call itself: the first call tries it, and
- * when it is there this library only passes calls on.
+ * when it is there this library only passes calls on, but for one.
+ *
+ * Android's kernels from 4.9 to 4.19 have pidfd_open() (Android's own
+ * backport) without waitid(P_PIDFD), which Linux has from 5.4 on. GLib
+ * watches every child through a pidfd when pidfd_open() works, and its
+ * waitid(P_PIDFD) then fails with EINVAL: no child's status is taken and
+ * each stays a zombie. So for any caller, a waitid(P_PIDFD) the kernel
+ * refuses with EINVAL waits for the pidfd's process by its number (the
+ * "Pid:" line of /proc/self/fdinfo/FD) instead.
  *
  * It is listed in the container's /etc/ld.so.preload on such a kernel. It
  * links no C library (no DT_NEEDED): what it takes from the program's C
@@ -690,20 +698,75 @@ int pidfd_send_signal(int fd, int sig, void *info, unsigned int flags)
 	return real(fd, sig, info, flags);
 }
 
+/* The process a pidfd of the kernel's stands for, from the "Pid:" line of
+ * /proc/self/fdinfo/FD, or 0 (not a pidfd, or its process is gone). */
+static long kernel_pidfd_pid(int fd)
+{
+	char path[48], buf[256];
+	const char *q;
+	char *p;
+	long n, pid;
+	int f;
+
+	p = put_string(path, "/proc/self/fdinfo/");
+	put_number(p, fd);
+	f = (int)sys(NR_OPENAT, AT_FDCWD, path, O_RDONLY | O_CLOEXEC);
+	if (f < 0)
+		return 0;
+	n = sys(NR_READ, f, buf, sizeof(buf) - 1);
+	sys(NR_CLOSE, f, 0, 0);
+	if (n <= 0)
+		return 0;
+	buf[n] = 0;
+	for (q = buf; *q; q++) {
+		if ((q == buf || q[-1] == '\n') && q[0] == 'P' && q[1] == 'i' &&
+		    q[2] == 'd' && q[3] == ':') {
+			for (q += 4; *q == ' ' || *q == '\t'; q++)
+				;
+			for (pid = 0; *q >= '0' && *q <= '9'; q++)
+				pid = pid * 10 + (*q - '0');
+			return pid;
+		}
+	}
+	return 0;
+}
+
+/* 1 once the kernel's waitid() is known not to take a pidfd. */
+static int wait_by_pid;
+
 __attribute__((visibility("default")))
 int waitid(int idtype, unsigned int id, void *info, int options)
 {
 	waitid_fn *real = NEXT(waitid_fn, "waitid");
+	errno_fn *loc;
 	struct slot copy, *s;
+	long pid;
+	int r;
 
-	if (idtype == P_PIDFD && __atomic_load_n(&kernel_pidfd, __ATOMIC_RELAXED) == 0 &&
-	    (s = find((int)id, &copy)) != 0) {
-		idtype = P_PID;
-		id = (unsigned int)s->pid;
-	}
 	if (!real)
 		return (int)fail(ENOSYS);
-	return real(idtype, id, info, options);
+	if (idtype != P_PIDFD)
+		return real(idtype, id, info, options);
+	if (__atomic_load_n(&kernel_pidfd, __ATOMIC_RELAXED) == 0 &&
+	    (s = find((int)id, &copy)) != 0)
+		return real(P_PID, (unsigned int)s->pid, info, options);
+	/* The kernel's own pidfd. Android's kernels from 4.9 to 4.19 have
+	 * pidfd_open() without waitid(P_PIDFD), which Linux has from 5.4 on:
+	 * there the wait fails with EINVAL, the caller (GLib, for every
+	 * child it watches) never takes the child's status, and the child
+	 * stays a zombie. So then wait for the pidfd's process by its
+	 * number. */
+	if (!__atomic_load_n(&wait_by_pid, __ATOMIC_RELAXED)) {
+		r = real(idtype, id, info, options);
+		loc = LIBC(errno_fn, "__errno_location");
+		if (r == 0 || !loc || *loc() != EINVAL)
+			return r;
+	}
+	pid = kernel_pidfd_pid((int)id);
+	if (pid <= 0)
+		return (int)fail(EINVAL);
+	__atomic_store_n(&wait_by_pid, 1, __ATOMIC_RELAXED);
+	return real(P_PID, (unsigned int)pid, info, options);
 }
 
 /* A FILE that reads TEXT: a pipe holding it, or 0. */

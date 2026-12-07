@@ -24,7 +24,7 @@ has no setting for any of it, and GTK's style sheets cannot say it.
   view for as long as the list is longer than the window, where GTK would
   show it only under the pointer.
 
-The sizes are the constants at the top of `trixie-settings.c`. The number of
+The sizes are the constants at the top of `trixie-settings.c` (see the end of this page). The number of
 columns goes by the screen's shape, not the window's width: the columns'
 width is the least width the list asks for, so a list that set it from its
 own width could not be made narrower again. For the same reason the
@@ -47,13 +47,17 @@ programs Settings starts do not load it. A program started with the full
 path `/usr/bin/xfce4-settings-manager` gets the grid.
 
 The init component (`app/src/main/assets/env/include/init/deploy.sh`) puts
-the library and the starter in the container at every start.
+the starter in the container at every start.
 
 It is built without a C library (`-nostdlib`); what it calls comes from the
-GLib, GObject, GTK and C libraries Settings has loaded:
+GLib, GObject, GTK and C libraries Settings has loaded.
 
-    contrib/settings/build.sh /path/to/android-ndk-r28c
-
-`build.sh` uses the NDK's clang, builds it for armv7 and arm64, checks what
-it needs and gives, and puts it in
-`app/src/main/assets/env/include/init/files/{armv7,arm64}/usr/local/lib`.
+Its source is `app/src/main/assets/env/include/init/files/common/usr/local/src/trixie/trixie-settings.c`,
+with the lists of what the library takes (`trixie-settings.needs`) and gives
+(`trixie-settings.gives`). The app brings them to `/usr/local/src/trixie` in
+the container at every start. The image has the library: `to-initd.sh`
+(`contrib/image`) builds it there as the image is cut, and
+`sudo trixie-lib-build settings` builds it again in a container. It builds it
+with Debian's gcc, checks that it links no library and takes and gives
+what the lists say, and installs it in `/usr/local/lib` (gcc is installed
+for the build and removed again, unless `--keep`).

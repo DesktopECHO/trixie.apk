@@ -25,6 +25,10 @@ do_configure()
         chroot_exec -u root groupadd "${USER_NAME}" -g 1100
         chroot_exec -u root useradd -c "'${GECOS_STRING}'" -g "${USER_NAME}" -m -s /bin/bash -u 1100 "${USER_NAME}"
         chroot_exec -u root usermod -a -G "${USER_NAME}" "${USER_NAME}"
+        # useradd names only a new user: a user the container already had
+        # (Android upgraded, or the container came from another device)
+        # gets this device's Android version here.
+        chroot_exec -u root usermod -c "'${GECOS_STRING}'" "${USER_NAME}"
     fi
     echo "${USER_NAME}:${USER_PASSWORD}" | chroot_exec -u root chpasswd
     chroot_exec -u root chown -R "${USER_NAME}:${USER_NAME}" "$(user_home "${USER_NAME}")"

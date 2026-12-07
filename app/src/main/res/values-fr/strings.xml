@@ -3,11 +3,11 @@
     <string name="app_version">version %1$s</string>
     <string name="menu_start">DÉMARRER</string>
     <string name="menu_stop">ARRÊTER</string>
-    <string name="menu_properties">Propriétés</string>
+    <string name="menu_properties">Configuration du conteneur</string>
     <string name="nav_profiles">Profils</string>
     <string name="nav_repository">Dépôt</string>
     <string name="nav_desktop">Bureau</string>
-    <string name="nav_settings">Paramètres</string>
+    <string name="nav_settings">Paramètres de l\'appli</string>
     <string name="nav_about">À propos</string>
     <string name="nav_exit">Quitter</string>
     <string name="navigation_drawer_open">Ouvrir le menu de navigation</string>
@@ -28,8 +28,8 @@
     <string name="removing_env_message">Suppression de l\'environnement d\'exécution...</string>
     <string name="notification_current_profile">Profil actuel</string>
     <string name="title_activity_about">À propos</string>
-    <string name="title_activity_settings">Paramètres</string>
-    <string name="title_activity_properties">Propriétés</string>
+    <string name="title_activity_settings">Paramètres de l\'appli</string>
+    <string name="title_activity_properties">Configuration du conteneur</string>
     <string name="title_activity_profiles">Profils</string>
     <string name="title_activity_mounts">Points de montage</string>
     <string name="title_activity_repository">Dépôt</string>
@@ -96,6 +96,7 @@
     <string name="summary_autostart_preference">Lancer automatiquement le conteneur au démarrage d\'Android</string>
     <!-- Autostart delay -->
     <string name="title_autostart_delay_preference">Délai du démarrage automatique</string>
+    <string name="title_desktop_autostart_preference">Démarrage auto du bureau</string>
     <string name="dialog_title_autostart_delay_preference">Délai (secondes)</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">Suivre les changements de réseau</string>
@@ -269,11 +270,13 @@
 " L\'environnement de bureau démarre"\n
 " automatiquement une fois"\n
 " l\'installation terminée."\n\n
+" Pour le désactiver : menu ( ≡ ),"\n
+" Paramètres de l\'appli,"\n
+" Démarrage auto du bureau."\n\n
 " Pour ouvrir une session de bureau ou"\n
 " s\'y reconnecter :"\n\n
-"  - Touchez le menu de navigation, en"\n
-"    haut à gauche (trois lignes ≡ ),"\n
-"    puis \"Bureau\""
+"  - Touchez l\'icône du bureau, en haut"\n
+"    à gauche, à côté du menu ( ≡ )."
     </string>
     <!-- ABOUT -->
     <string name="about_text">Cette application installe Debian 13\ndans un conteneur chroot.\n\nPour plus d\'informations, consultez la <a href="https://github.com/desktopecho/trixie.apk">page du projet</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>

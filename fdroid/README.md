@@ -26,8 +26,10 @@ go.dev's 1.27.3, checked the same way.
 A new version needs its tag, `versionCode` and `versionName` in
 `app/build.gradle`, `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`,
 a new entry under `Builds` here (F-Droid adds it by itself once the app
-is listed: `UpdateCheckMode: Tags`), and its release APK made as "The
-release APK" below says.
+is listed: `UpdateCheckMode: Tags`), the SHA-256 of the release's two
+images (`trixie.tar.xz`, `trixie32.tar.xz`) in `trusted_digest` in
+`app/src/main/assets/env/cli.sh`, as the app installs only those, and its
+release APK made as "The release APK" below says.
 
 The recipe has been built with `fdroid build --on-server --test` in F-Droid's
 own build image (`registry.gitlab.com/fdroid/fdroidserver:buildserver-trixie`,

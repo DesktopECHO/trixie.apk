@@ -6,7 +6,7 @@ Trixie runs Debian 13 (Trixie) on a rooted Android device, beside Android, as a 
 <li>A full Debian 13 system, with apt and the Debian archive</li>
 <li>An Xfce desktop on the device through Remote Desktop with H.264, sized for the screen, with sound and the microphone; or reach it from another computer</li>
 <li>OpenGL in the desktop through the device's own GPU, where its driver has OpenGL ES 3</li>
-<li>Touch: drag with one finger, long-press for a right click, scroll with two fingers</li>
+<li>Touch: scroll with one finger or two, move a window by its title bar, hold a moment to drag or right-click</li>
 <li>Services managed with systemctl, started with the container, optionally at boot</li>
 <li>Pi-hole with Unbound, a DNS ad blocker for the whole network</li>
 <li>AirPlay 2 (shairport-sync): any speaker attached to the device can play music from Apple devices</li>
@@ -15,7 +15,7 @@ Trixie runs Debian 13 (Trixie) on a rooted Android device, beside Android, as a 
 
 <b>Requirements</b>
 
-The device must be rooted. Install downloads the Debian system from the project's releases on GitHub (about 650 MB), checks it against the SHA-256 the app knows for it and unpacks it (an image that does not match is not installed); the installed system takes about 2 GB of storage.
+The device must be rooted. Install downloads the Debian system from the project's releases on GitHub (about 400 MB), checks it against the SHA-256 the app knows for it and unpacks it (an image that does not match is not installed); the installed system takes about 2 GB of storage.
 
 <b>Open source</b>
 

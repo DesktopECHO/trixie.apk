@@ -25,6 +25,7 @@ import android.util.Log;
 import android.view.HapticFeedbackConstants;
 import android.view.InputDevice;
 import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.PointerIcon;
 import android.view.ScaleGestureDetector;
 import android.view.View;
@@ -32,6 +33,7 @@ import android.view.ViewConfiguration;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
+import android.widget.OverScroller;
 
 import androidx.annotation.NonNull;
 import androidx.core.view.ViewConfigurationCompat;
@@ -50,13 +52,103 @@ public class SessionView extends View
 	private static final String TAG = "SessionView";
 	private static final float SCALE_FACTOR_DELTA = 0.0001f;
 	// How far two fingers move, in dp, for one step of the wheel (3 lines in
-	// most programs): about 6 mm on any screen, so the page moves a little
-	// faster than the fingers. The wheel turns as the fingers move, in tenths
-	// of a step, the smallest the server (xorgxrdp) takes: programs that
-	// scroll smoothly (GTK, Chromium, Qt) then do.
-	private static final float TOUCH_SCROLL_DP = 40.0f;
-	private static final int TOUCH_SCROLL_UNIT = Mouse.WHEEL_DELTA / 12;
+	// most programs): about 5 mm on any screen, so the page moves a little
+	// faster than the fingers. The wheel turns as the fingers move, in the
+	// smallest parts RDP has, 1/120 of a step, which the container's mouse
+	// driver (contrib/xorgxrdp) passes on as they are: programs that scroll
+	// smoothly (GTK, Chromium, Qt) then do, a pixel or two at a time.
+	private static final float TOUCH_SCROLL_DP = 33.0f;
+	private static final int TOUCH_SCROLL_UNIT = 1;
 	private float touchScrollDelta;
+	// One finger moves the page as far as itself (in Chromium and GTK, whose
+	// step of the wheel is about 82 dp of the screen at the desktop's scale):
+	// a step per FINGER_SCROLL_DP, where two fingers turn it faster.
+	private static final float FINGER_SCROLL_DP = 82.0f;
+	private float fingerScrollDelta;
+	// A finger dragging (a window by its title bar) this close to the top or
+	// a side of the screen, in dp, puts the pointer on that edge, as a mouse
+	// reaches it: the window manager then maximizes the window or gives it
+	// half the screen. A finger cannot reach the screen's last row of pixels.
+	private static final float DRAG_EDGE_DP = 24.0f;
+	private float dragEdge;
+	// One-finger scrolling (Trixie.apk asks for it): a finger dragged scrolls what is
+	// under it, the page following the finger as on a phone, and a flick
+	// carries on, slowing down, until it stops or a finger touches. A finger
+	// held still first (a long press) drags instead, as a mouse does, or,
+	// lifted without moving, right-clicks.
+	private boolean fingerScroll = false;
+	// One-finger scrolling: a finger that went down on a window's title bar
+	// drags the window at once, as a mouse does, where anywhere else it
+	// scrolls. Only the desktop knows where title bars are, so it is asked as
+	// the finger goes down (TextFocusListener), and has answered long before
+	// the finger has left the tap's area; unanswered, the finger scrolls.
+	// A maximized window's title bar dragged takes the window out of
+	// maximize first, to 3/4 of the desktop under the finger (the desktop's
+	// tear), as a title bar pushed to the top maximizes it: the button goes
+	// down once the desktop has answered, or after TEAR_WAIT_MS.
+	public interface TitleBarAsker {
+		void ask(int id, int x, int y);
+		void tear(int id, int x, int y);
+	}
+	private static final long TEAR_WAIT_MS = 250;
+	private TitleBarAsker titleBarAsker;
+	private int titleBarAsked;
+	private boolean downOnTitleBar;
+	private boolean downMaximized;
+
+	public void setTitleBarAsker(TitleBarAsker asker)
+	{
+		titleBarAsker = asker;
+	}
+
+	/** The desktop's answer to question ID: the finger is on a title bar, or not,
+	 * of a maximized window, or not. */
+	public void onTitleBar(int id, boolean titleBar, boolean maximized)
+	{
+		if (id == titleBarAsked)
+		{
+			downOnTitleBar = titleBar;
+			downMaximized = maximized;
+		}
+	}
+
+	/** The desktop's answer to tear ID: the window is out of maximize. */
+	public void onTorn(int id)
+	{
+		if (id == titleBarAsked)
+			gestureListener.startTornDrag();
+	}
+	private float fingerUnitsX;
+	private float fingerUnitsY;
+	// One-finger scrolling keeps to the way a drag starts, as on a phone: one
+	// that starts clearly up or down scrolls only up and down, one that starts
+	// clearly sideways only sideways (its flick too), so a finger's wobble does
+	// not move the page the other way; one that starts slanting goes both ways.
+	// Clearly: RAIL times as far one way as the other.
+	private static final float RAIL = 2.0f;
+	private boolean railX;
+	private boolean railY;
+	private VelocityTracker fingerVelocity;
+	private OverScroller flinger;
+	private int flingX;
+	private int flingY;
+	private int minFling;
+	private int maxFling;
+	private final Runnable flingStep = new Runnable() {
+		@Override public void run()
+		{
+			if (flinger == null || !flinger.computeScrollOffset())
+				return;
+			int x = flinger.getCurrX();
+			int y = flinger.getCurrY();
+			fingerScrollBy(x - flingX, y - flingY);
+			flingX = x;
+			flingY = y;
+			if (flinger.isFinished())
+				return;
+			postOnAnimation(this);
+		}
+	};
 	private int width;
 	private int height;
 	private BitmapDrawable surface;
@@ -110,6 +202,8 @@ public class SessionView extends View
 	private void initSessionView(Context context)
 	{
 		touchScrollDelta = TOUCH_SCROLL_DP * context.getResources().getDisplayMetrics().density;
+		fingerScrollDelta = FINGER_SCROLL_DP * context.getResources().getDisplayMetrics().density;
+		dragEdge = DRAG_EDGE_DP * context.getResources().getDisplayMetrics().density;
 		// Ensure the view is focusable so the soft keyboard can attach to it (required for API 30+)
 		setFocusable(true);
 		setFocusableInTouchMode(true);
@@ -133,6 +227,9 @@ public class SessionView extends View
 		    Math.max(1.0f, ViewConfigurationCompat.getScaledVerticalScrollFactor(vc, context));
 		doubleGestureDetector =
 		    new DoubleGestureDetector(context, null, new SessionDoubleGestureListener());
+		flinger = new OverScroller(context);
+		minFling = vc.getScaledMinimumFlingVelocity();
+		maxFling = vc.getScaledMaximumFlingVelocity();
 
 		scaleFactor = 1.0f;
 		scaleMatrix = new Matrix();
@@ -362,6 +459,25 @@ public class SessionView extends View
 		return mappedEvent;
 	}
 
+	// A dragging finger's place on the desktop, on its top or side edge
+	// when the finger is near it (DRAG_EDGE_DP).
+	private MotionEvent mapDragEvent(MotionEvent event)
+	{
+		MotionEvent mappedEvent = mapTouchEvent(event);
+		float[] edge = { dragEdge, dragEdge };
+		invScaleMatrix.mapVectors(edge);
+		float x = mappedEvent.getX();
+		float y = mappedEvent.getY();
+		if (x < edge[0])
+			x = 0;
+		else if (x > width - 1 - edge[0])
+			x = width - 1;
+		if (y < edge[1])
+			y = 0;
+		mappedEvent.setLocation(x, y);
+		return mappedEvent;
+	}
+
 	// perform mapping on the double touch event's coordinates according to the current scaling
 	private MotionEvent mapDoubleTouchEvent(MotionEvent event)
 	{
@@ -481,9 +597,116 @@ public class SessionView extends View
 		    touchAction == MotionEvent.ACTION_POINTER_DOWN)
 			gestureListener.endDrag(event);
 
+		if (fingerScroll)
+		{
+			if (touchAction == MotionEvent.ACTION_DOWN)
+			{
+				stopFling();
+				if (fingerVelocity == null)
+					fingerVelocity = VelocityTracker.obtain();
+				fingerVelocity.clear();
+				downOnTitleBar = false;
+				downMaximized = false;
+				gestureListener.cancelTear();
+				titleBarAsked++;
+				if (titleBarAsker != null && event.getPointerCount() == 1)
+				{
+					MotionEvent mappedEvent = mapTouchEvent(event);
+					titleBarAsker.ask(titleBarAsked, (int)mappedEvent.getX(),
+					                  (int)mappedEvent.getY());
+					mappedEvent.recycle();
+				}
+			}
+			if (fingerVelocity != null)
+				fingerVelocity.addMovement(event);
+		}
+
 		boolean res = gestureDetector.onTouchEvent(event);
 		res |= doubleGestureDetector.onTouchEvent(event);
+
+		if (fingerScroll && fingerVelocity != null &&
+		    (touchAction == MotionEvent.ACTION_UP || touchAction == MotionEvent.ACTION_CANCEL ||
+		     touchAction == MotionEvent.ACTION_POINTER_DOWN))
+		{
+			// A flick: the page carries on as the finger left it.
+			if (touchAction == MotionEvent.ACTION_UP && gestureListener.scrollInProgress)
+			{
+				fingerVelocity.computeCurrentVelocity(1000, maxFling);
+				// along the drag's rail
+				int vx = railY ? 0 : (int)fingerVelocity.getXVelocity();
+				int vy = railX ? 0 : (int)fingerVelocity.getYVelocity();
+				if (Math.abs(vx) >= minFling || Math.abs(vy) >= minFling)
+				{
+					flingX = 0;
+					flingY = 0;
+					flinger.fling(0, 0, vx, vy, Integer.MIN_VALUE, Integer.MAX_VALUE,
+					              Integer.MIN_VALUE, Integer.MAX_VALUE);
+					postOnAnimation(flingStep);
+				}
+			}
+			gestureListener.scrollInProgress = false;
+			fingerVelocity.recycle();
+			fingerVelocity = null;
+		}
 		return res;
+	}
+
+	/** One-finger scrolling on or off. */
+	public void setFingerScroll(boolean on)
+	{
+		fingerScroll = on;
+		if (!on)
+			stopFling();
+	}
+
+	private void stopFling()
+	{
+		if (flinger != null)
+			flinger.forceFinished(true);
+		removeCallbacks(flingStep);
+	}
+
+	// A finger (or a flick) moved this far, in the view's pixels: the wheel
+	// turns so the page follows it (fingerScrollDelta a step), up and down and
+	// sideways alike, in parts as small as two fingers turn it, along the
+	// drag's rail.
+	private void fingerScrollBy(float dx, float dy)
+	{
+		if (!railX)
+		{
+			fingerUnitsY -= dy / fingerScrollDelta * Mouse.WHEEL_DELTA;
+			fingerUnitsY = sendWheel(fingerUnitsY, false);
+		}
+		if (!railY)
+		{
+			fingerUnitsX += dx / fingerScrollDelta * Mouse.WHEEL_DELTA;
+			fingerUnitsX = sendWheel(fingerUnitsX, true);
+		}
+	}
+
+	// Turns the wheel (sideways, or up and down) by the whole units of UNITS;
+	// gives back what is left.
+	private float sendWheel(float units, boolean sideways)
+	{
+		int amount = (int)(units / TOUCH_SCROLL_UNIT) * TOUCH_SCROLL_UNIT;
+		// The wheel's field holds at most 255 a time.
+		while (amount != 0)
+		{
+			int part = Math.max(-240, Math.min(240, amount));
+			if (sideways)
+				sessionViewListener.onSessionViewHScrollAmount(part);
+			else
+				sessionViewListener.onSessionViewScrollAmount(part);
+			units -= part;
+			amount -= part;
+		}
+		return units;
+	}
+
+	@Override protected void onDetachedFromWindow()
+	{
+		stopFling();
+		super.onDetachedFromWindow();
 	}
 
 	// Handle physical touchpad two-finger scroll gesture.
@@ -601,6 +824,9 @@ public class SessionView extends View
 		void onSessionViewScrollAmount(int amount);
 
 		void onSessionViewHScroll(boolean right);
+
+		// AMOUNT in the wheel's units, 120 a step; positive scrolls right.
+		void onSessionViewHScrollAmount(int amount);
 	}
 
 	public void setRemoteCursor(int[] pixels, int width, int height, int hotX, int hotY)
@@ -651,6 +877,12 @@ public class SessionView extends View
 		// windows move by their title bars, text is selected, sliders slide.
 		// Only while the desktop is not zoomed in, as a zoomed-in view pans.
 		boolean dragInProgress = false;
+		// One-finger scrolling: the finger scrolls; or it was held still
+		// first (a long press), and drags, or right-clicks when lifted.
+		boolean scrollInProgress = false;
+		boolean heldForDrag = false;
+		private float scrollLastX;
+		private float scrollLastY;
 		private final int touchSlopSquare;
 
 		SessionGestureListener(int touchSlop)
@@ -662,22 +894,66 @@ public class SessionView extends View
 		{
 			// A long press whose touch Android cancelled had no up.
 			longPressInProgress = false;
+			heldForDrag = false;
+			scrollInProgress = false;
 			return true;
 		}
 
 		public boolean onUp(MotionEvent e)
 		{
+			cancelTear();
 			endDrag(e);
 			sessionViewListener.onSessionViewEndTouch();
 			return true;
 		}
 
+		// A drag of a maximized window's title bar, waiting for the desktop
+		// to take the window out of maximize: where the finger went down,
+		// on the desktop, and where it is now.
+		boolean tearPending = false;
+		private int tearX;
+		private int tearY;
+		private MotionEvent tearLast;
+		private final Runnable tearTimeout = this::startTornDrag;
+
+		void cancelTear()
+		{
+			if (!tearPending)
+				return;
+			tearPending = false;
+			removeCallbacks(tearTimeout);
+			if (tearLast != null)
+				tearLast.recycle();
+			tearLast = null;
+		}
+
+		// The window is out of maximize (or the desktop did not answer in
+		// time): the button goes down where the finger went down, on its
+		// title bar still, and the window follows the finger from there.
+		void startTornDrag()
+		{
+			if (!tearPending)
+				return;
+			MotionEvent last = tearLast;
+			tearLast = null;
+			cancelTear();
+			dragInProgress = true;
+			sessionViewListener.onSessionViewBeginTouch();
+			sessionViewListener.onSessionViewLeftTouch(tearX, tearY, true);
+			MotionEvent mappedEvent = mapDragEvent(last);
+			sessionViewListener.onSessionViewMove((int)mappedEvent.getX(),
+			                                      (int)mappedEvent.getY());
+			mappedEvent.recycle();
+			last.recycle();
+		}
+
 		void endDrag(MotionEvent e)
 		{
+			cancelTear();
 			if (!dragInProgress)
 				return;
 			dragInProgress = false;
-			MotionEvent mappedEvent = mapTouchEvent(e);
+			MotionEvent mappedEvent = mapDragEvent(e);
 			sessionViewListener.onSessionViewLeftTouch((int)mappedEvent.getX(),
 			                                           (int)mappedEvent.getY(), false);
 			mappedEvent.recycle();
@@ -689,6 +965,14 @@ public class SessionView extends View
 		// touch does nothing, so the finger can be lifted or moved off.
 		public void onLongPress(MotionEvent e)
 		{
+			if (fingerScroll)
+			{
+				// One-finger scrolling: the finger now drags, or right-clicks
+				// when it is lifted without moving (onLongPressUp).
+				performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+				heldForDrag = true;
+				return;
+			}
 			MotionEvent mappedEvent = mapTouchEvent(e);
 			sessionViewListener.onSessionViewBeginTouch();
 			sessionViewListener.onSessionViewRightTouch((int)mappedEvent.getX(),
@@ -702,6 +986,17 @@ public class SessionView extends View
 
 		public void onLongPressUp(MotionEvent e)
 		{
+			if (heldForDrag && !dragInProgress)
+			{
+				MotionEvent mappedEvent = mapTouchEvent(e);
+				sessionViewListener.onSessionViewBeginTouch();
+				sessionViewListener.onSessionViewRightTouch((int)mappedEvent.getX(),
+				                                            (int)mappedEvent.getY(), true);
+				sessionViewListener.onSessionViewRightTouch((int)mappedEvent.getX(),
+				                                            (int)mappedEvent.getY(), false);
+				mappedEvent.recycle();
+			}
+			heldForDrag = false;
 			longPressInProgress = false;
 			sessionViewListener.onSessionViewEndTouch();
 		}
@@ -712,11 +1007,26 @@ public class SessionView extends View
 			if (longPressInProgress)
 				return true;
 
+			if (tearPending)
+			{
+				tearLast.recycle();
+				tearLast = MotionEvent.obtain(e2);
+				return true;
+			}
+
 			if (dragInProgress)
 			{
-				MotionEvent mappedEvent = mapTouchEvent(e2);
+				MotionEvent mappedEvent = mapDragEvent(e2);
 				sessionViewListener.onSessionViewMove((int)mappedEvent.getX(),
 				                                      (int)mappedEvent.getY());
+				return true;
+			}
+
+			if (scrollInProgress)
+			{
+				fingerScrollBy(e2.getX() - scrollLastX, e2.getY() - scrollLastY);
+				scrollLastX = e2.getX();
+				scrollLastY = e2.getY();
 				return true;
 			}
 
@@ -725,15 +1035,48 @@ public class SessionView extends View
 			float dx = e2.getX() - e1.getX();
 			float dy = e2.getY() - e1.getY();
 			if (getZoom() <= baseZoom * 1.01f && e2.getPointerCount() == 1 &&
+			    dx * dx + dy * dy > touchSlopSquare && fingerScroll && !heldForDrag &&
+			    !downOnTitleBar)
+			{
+				// One-finger scrolling: the wheel turns where the finger
+				// went down, as a mouse's turns where the pointer is.
+				scrollInProgress = true;
+				fingerUnitsX = 0;
+				fingerUnitsY = 0;
+				railY = Math.abs(dy) > RAIL * Math.abs(dx);
+				railX = Math.abs(dx) > RAIL * Math.abs(dy);
+				sessionViewListener.onSessionViewBeginTouch();
+				MotionEvent start = mapTouchEvent(e1);
+				sessionViewListener.onSessionViewMouseMove((int)start.getX(), (int)start.getY());
+				start.recycle();
+				// From here: the way to the tap's edge moves nothing, as a
+				// finger left after two lifted would otherwise jump.
+				scrollLastX = e2.getX();
+				scrollLastY = e2.getY();
+				return true;
+			}
+			if (getZoom() <= baseZoom * 1.01f && e2.getPointerCount() == 1 &&
 			    dx * dx + dy * dy > touchSlopSquare)
 			{
+				if (fingerScroll && downOnTitleBar && downMaximized && titleBarAsker != null)
+				{
+					MotionEvent start = mapTouchEvent(e1);
+					tearX = (int)start.getX();
+					tearY = (int)start.getY();
+					start.recycle();
+					tearPending = true;
+					tearLast = MotionEvent.obtain(e2);
+					titleBarAsker.tear(titleBarAsked, tearX, tearY);
+					postDelayed(tearTimeout, TEAR_WAIT_MS);
+					return true;
+				}
 				dragInProgress = true;
 				sessionViewListener.onSessionViewBeginTouch();
 				MotionEvent start = mapTouchEvent(e1);
 				sessionViewListener.onSessionViewLeftTouch((int)start.getX(), (int)start.getY(),
 				                                           true);
 				start.recycle();
-				MotionEvent mappedEvent = mapTouchEvent(e2);
+				MotionEvent mappedEvent = mapDragEvent(e2);
 				sessionViewListener.onSessionViewMove((int)mappedEvent.getX(),
 				                                      (int)mappedEvent.getY());
 				return true;
@@ -813,7 +1156,7 @@ public class SessionView extends View
 		public boolean onDoubleTouchScroll(MotionEvent e1, MotionEvent e2)
 		{
 			// Fingers moving down turn the wheel down, as they always did here:
-			// a step (120) per touchScrollDelta, sent as it adds up to tenths.
+			// a step (120) per touchScrollDelta, sent as it adds up to whole units.
 			float y = e2.getY();
 			scrollUnits -= (y - lastScrollY) / touchScrollDelta * Mouse.WHEEL_DELTA;
 			lastScrollY = y;

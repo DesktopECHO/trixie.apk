@@ -45,6 +45,26 @@ fit() {
 	room_w=$(( work_w - fl - fr ))
 	room_h=$(( work_h - ft - fb ))
 
+	# Volume Control (pavucontrol) is not maximized: it is as high as its
+	# content needs (libtrixie-dialogs.so gives it that height as its
+	# largest, and the window manager maximizes no such window), across the
+	# desktop at its top (maximize_all.lua puts it there as it opens). In
+	# landscape it keeps its portrait width, the screen's shorter side.
+	case "$(xprop -id "${win}" WM_CLASS 2>/dev/null)" in
+	*[Pp]avucontrol*)
+		set -- $(xwininfo -root 2>/dev/null | awk '/^ *(Width|Height):/ { print $NF }')
+		side=$(( ${1:-${work_w}} < ${2:-${work_w}} ? ${1:-${work_w}} : ${2:-${work_w}} ))
+		w=$(( (work_w < side ? work_w : side) - fl - fr ))
+		w=$(( w > min_w ? w : min_w ))
+		[ "${x}" -eq -1 ] && x=-2
+		[ "${y}" -eq -1 ] && y=-2
+		set -- $(xwininfo -id "${win}" 2>/dev/null | awk '/Absolute upper-left [XY]:|^ *Width:/ { print $NF }')
+		[ "$(( ${1:-0} - fl )) $(( ${2:-0} - ft )) ${3:-0}" = "${x} ${y} ${w}" ] ||
+			wmctrl -i -r "${win}" -e "0,${x},${y},${w},-1"
+		return 0
+		;;
+	esac
+
 	if [ "${min_w}" -le "${room_w}" ] && [ "${min_h}" -le "${room_h}" ]
 	then
 		# fits: one fitted before goes back to maximized

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Thunar's defaults for every user who has not set them: folders open
+     in the detailed list, in which the date a file was modified comes before
+     its type, so it is in view on a narrow screen. Each folder keeps a view
+     the user picks for it, so Computer opens as icons
+     (/etc/X11/Xsession.d/96trixie-early sets that once). The side pane
+     leaves out Computer, which shows only File System here (there is no
+     udisks2), as Devices does. The toolbar leaves out Home, which is the
+     side pane's first place. -->
+<channel name="thunar" version="1.0">
+  <property name="default-view" type="string" value="ThunarDetailsView"/>
+  <property name="last-details-view-column-order" type="string" value="THUNAR_COLUMN_NAME,THUNAR_COLUMN_SIZE,THUNAR_COLUMN_SIZE_IN_BYTES,THUNAR_COLUMN_DATE_MODIFIED,THUNAR_COLUMN_TYPE"/>
+  <property name="misc-directory-specific-settings" type="bool" value="true"/>
+  <property name="last-toolbar-items" type="string" value="menu:0,back:1,forward:1,open-parent:1,open-home:0,new-tab:0,new-window:0,toggle-split-view:0,undo:0,redo:0,zoom-out:0,zoom-in:0,zoom-reset:0,view-as-icons:0,view-as-detailed-list:0,view-as-compact-list:0,view-switcher:0,location-bar:1,reload:0,search:1"/>
+  <property name="hidden-bookmarks" type="array">
+    <value type="string" value="computer:///"/>
+  </property>
+</channel>

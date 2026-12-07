@@ -6,7 +6,7 @@ class SettingsStore extends ParamUtils {
 
     public static final String name = "settings_conf";
     private static final String[] params = {"chroot_dir", "profile", "desktop_autostart",
-            "battery_max"};
+            "battery_on", "battery_max", "battery_min"};
 
     SettingsStore() {
         super(name, params);

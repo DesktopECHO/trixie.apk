@@ -72,21 +72,73 @@ changes to the rest:
   a short vibration, once the finger has rested 400 ms (`setLongPressTimeout`
   in `SessionView`; at the detector's own 200 ms a finger that paused before
   dragging a title bar right-clicked it instead). Upstream, a one-finger drag pans the view and a long
-  press holds the left button. Pinch-to-zoom is off: the desktop always
+  press holds the left button. A dragging finger within 24 dp of the
+  screen's top or a side puts the pointer on that edge (`mapDragEvent`,
+  `DRAG_EDGE_DP`), as a mouse reaches it, which a finger cannot: a window
+  dragged to the top is maximized, to a side given half the screen, by the
+  window manager. A maximized window dragged by its title bar leaves
+  maximize at 3/4 of the desktop each way, or the smallest size it allows
+  where that is larger, its middle under the finger and clear of both
+  sides of the screen: the client asks the desktop
+  first (`tear N X Y` to `trixie-text-focus`, answered `torn N` as soon as
+  the X server has the new size, which the window manager then handles
+  before the button; `tearPending` in `SessionView`, at most
+  `TEAR_WAIT_MS`), then presses the button and drags. The window keeps its
+  top. The script takes it out of maximize and then gives it its size (the
+  window manager ignores a size for a window that is maximized), both
+  before the button reaches the window manager. Xfce's window manager
+  would restore it to the size it had before it was maximized, the whole
+  screen for a window that opened maximized. Pinch-to-zoom is off: the desktop always
   fills the screen, and two fingers only scroll (`SessionActivity` attaches
   no pinch detector, and `DoubleGestureDetector` treats fingers moving apart
   as a scroll without one). Two fingers scroll smoothly: the wheel turns as they
-  move, in tenths of a step (the smallest xorgxrdp takes; xrdp sends a
-  session's wheel as smooth scrolling), a step per 40 dp
+  move, in RDP's smallest parts, 1/120 of a step (xrdp sends a session's
+  wheel as smooth scrolling, and the container's mouse driver,
+  `contrib/xorgxrdp`, passes each part on instead of rounding it to a tenth
+  of a step), a step per 33 dp
   (`TOUCH_SCROLL_DP`). Upstream sends a whole step per 10 pixels, under a
   millimetre on a dense screen. The pointer moves between the fingers as they
   touch down (`onDoubleTouchDown`), so what is under them scrolls; upstream
   turns the wheel wherever the last tap left the pointer.
+- One-finger scrolling (the app asks for it, passing `finger_scroll` to
+  `SessionActivity`): a finger dragged scrolls what is
+  under it, as on a phone, the page following the finger (a step of the
+  wheel per 82 dp, `FINGER_SCROLL_DP`, about what a step moves a page in
+  Chromium and GTK at the desktop's scale), with the pointer moved first to
+  where the finger went down. A flick carries on, slowing down, until a
+  finger touches (`OverScroller`, `fingerScrollBy`). A finger held still for
+  the long press drags instead, with the left button held, or, lifted
+  without moving, right-clicks (`heldForDrag`), so windows still move by
+  their title bars and text can be selected. The page moves a pixel or two
+  at a time, as with two fingers, up and down and sideways alike (the
+  horizontal wheel, `onSessionViewHScrollAmount`). A drag keeps to the way
+  it starts, as on a phone (`RAIL`): one that starts more than twice as far
+  up or down as sideways scrolls only up and down, its flick too, and the
+  other way round; one that starts slanting scrolls both ways. A finger that goes down on a window's
+  title bar drags the window at once, without the hold: as it goes down the
+  client asks the desktop whether a title bar is there (`at N X Y` to
+  `trixie-text-focus`, answered `title N 1`, `2` for a maximized window's,
+  or `0`; `TitleBarAsker`,
+  `downOnTitleBar`), which the script tells from the window manager's frame
+  of the window in front at that place. A window that draws its own title
+  bar, as Chromium with its row of tabs, has none to tell, and still needs
+  the hold; so does a finger that moves before the answer has come, or with
+  no script to answer.
 - The desktop stays clear of the camera's cutout, which is left black
   (`onWindowInsetsChanged` pads the session by the cutout's insets), and is
   that much smaller. On an upright phone that strip is also where a swipe
   brings Android's status bar in, so a maximized window's title bar no longer
   sits there, and dragging it does not pull down quick settings.
+- Android brings its status bar in by itself after a swipe from the screen's
+  top, which a finger dragging a title bar at the top of the desktop is, and
+  does not tell the app (its insets do not change); on the Razer it then
+  stayed. `SessionActivity.dispatchTouchEvent` watches for the swipe as
+  Android does (a finger down on the bar's strip, moved down by its height)
+  and hides the bar again `REHIDE_STATUS_BAR_MS` after the finger is lifted,
+  asking for it shown and then hidden (asked for hidden only, while it is
+  hidden as far as the app is concerned, nothing changed). Meanwhile
+  `BarGuard.allowShade` lets a pull-down on the bar open the notifications;
+  while they are open the bar waits.
 - When the device turns, the desktop is resized to the session's new size
   once the session has been laid out at it (`sendPendingResize`), at the
   height it has with no keyboard open: a keyboard open through the turn

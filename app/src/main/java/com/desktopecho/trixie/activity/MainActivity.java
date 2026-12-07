@@ -10,22 +10,17 @@ import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.net.ConnectivityManager;
-import android.content.res.ColorStateList;
-import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.method.LinkMovementMethod;
 import android.util.TypedValue;
-import android.view.Gravity;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.CheckBox;
+import android.widget.ImageButton;
 import android.widget.EditText;
-import android.widget.FrameLayout;
-import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -61,58 +56,35 @@ public class MainActivity extends AppCompatActivity implements
 
     private DrawerLayout drawer;
 
-    // "Desktop" in the menu, and whether a look at xrdp-sesman is under way.
-    private MenuItem desktopItem;
+    // The desktop's button in the bar, beside the menu's, and whether a
+    // look at xrdp-sesman is under way.
+    private ImageButton desktopButton;
+    private TextView titleView;
     private volatile boolean desktopCheck = false;
 
     /**
-     * "Desktop" in the menu can be chosen only while the container's
-     * xrdp-sesman runs, as there is no desktop to open without it. The
-     * process is root's, which the app itself cannot see, so a root shell
-     * looks through /proc; that works on every Android, with no tool that
-     * some lack. The answer comes a moment later, from another thread.
+     * The bar's desktop button can be tapped only while the container's
+     * xrdp-sesman runs, as there is no desktop to open without it; it is
+     * grey while it cannot. The process is root's, which the app itself
+     * cannot see, so a root shell looks through /proc; that works on every
+     * Android, with no tool that some lack. The answer comes a moment
+     * later, from another thread.
      */
     private void showDesktopItem(final boolean enabled) {
-        if (desktopItem == null) return;
-        desktopItem.setEnabled(enabled);
-        // The row that shows the item does not always take the new state
-        // over by itself (it kept the grey of an item that became active),
-        // so give it to the row and to what is in it, once the menu has
-        // drawn the change.
-        final View menu = findViewById(R.id.nav_view);
-        if (menu == null) return;
-        menu.post(new Runnable() {
-            @Override
-            public void run() {
-                setEnabledDeep(menu.findViewById(R.id.nav_terminal), enabled);
-            }
-        });
-    }
-
-    private static void setEnabledDeep(View view, boolean enabled) {
-        if (view == null) return;
-        // The checkbox beside it can be changed while there is no desktop.
-        if (view.getId() == R.id.desktop_autostart) return;
-        view.setEnabled(enabled);
-        if (view instanceof ViewGroup) {
-            ViewGroup group = (ViewGroup) view;
-            for (int i = 0; i < group.getChildCount(); i++) {
-                setEnabledDeep(group.getChildAt(i), enabled);
-            }
-        }
-        view.refreshDrawableState();
+        if (desktopButton == null) return;
+        desktopButton.setEnabled(enabled);
+        // the icon has no grey of its own
+        desktopButton.setAlpha(enabled ? 1.0f : 0.4f);
     }
 
     /**
-     * The menu's colours have none for an item that cannot be chosen, so such
-     * an item looks like the others. Give the names and the icons a grey for
-     * that state; the menu then draws it from the item's own state.
+     * The title is shown by the bar's own view (action_bar_main), after the
+     * desktop's button: the bar puts a view of its own after its title.
      */
-    private static ColorStateList withDisabledGrey(ColorStateList colors) {
-        int normal = colors != null ? colors.getDefaultColor() : Color.WHITE;
-        return new ColorStateList(
-                new int[][]{{-android.R.attr.state_enabled}, {}},
-                new int[]{Color.GRAY, normal});
+    @Override
+    protected void onTitleChanged(CharSequence title, int color) {
+        super.onTitleChanged(title, color);
+        if (titleView != null) titleView.setText(title);
     }
 
     private volatile boolean desktopGone = false;
@@ -269,6 +241,22 @@ public class MainActivity extends AppCompatActivity implements
         ActionBar actionBar = getSupportActionBar();
         if (actionBar != null) {
             actionBar.setDisplayHomeAsUpEnabled(true);
+            // The desktop's button right after the menu's, then the title.
+            actionBar.setDisplayShowTitleEnabled(false);
+            actionBar.setDisplayShowCustomEnabled(true);
+            actionBar.setCustomView(R.layout.action_bar_main);
+            View bar = actionBar.getCustomView();
+            desktopButton = bar.findViewById(R.id.desktop_button);
+            titleView = bar.findViewById(R.id.action_bar_title);
+            titleView.setText(getTitle());
+            desktopButton.setOnClickListener(v -> DesktopClient.start(this));
+            if (bar.getParent() instanceof androidx.appcompat.widget.Toolbar) {
+                androidx.appcompat.widget.Toolbar toolbar =
+                        (androidx.appcompat.widget.Toolbar) bar.getParent();
+                toolbar.setContentInsetStartWithNavigation(0);
+                toolbar.setContentInsetsRelative(0, toolbar.getContentInsetEnd());
+            }
+            showDesktopItem(false);
         }
 
         drawer = findViewById(R.id.drawer_layout);
@@ -279,61 +267,6 @@ public class MainActivity extends AppCompatActivity implements
 
         NavigationView navigationView = findViewById(R.id.nav_view);
         navigationView.setNavigationItemSelectedListener(this);
-
-        // "Desktop" starts inactive, and is looked at again whenever the
-        // menu starts to open.
-        desktopItem = navigationView.getMenu().findItem(R.id.nav_terminal);
-        navigationView.setItemTextColor(withDisabledGrey(navigationView.getItemTextColor()));
-        navigationView.setItemIconTintList(withDisabledGrey(navigationView.getItemIconTintList()));
-        showDesktopItem(false);
-
-        // The checkbox beside "Desktop": whether a start of the container
-        // opens the desktop.
-        View autostart = desktopItem.getActionView();
-        if (autostart instanceof CheckBox) {
-            CheckBox box = (CheckBox) autostart;
-            box.setChecked(PrefStore.isDesktopAutostart(this));
-            box.setOnCheckedChangeListener((b, checked) ->
-                    PrefStore.setDesktopAutostart(MainActivity.this, checked));
-            // The menu puts it in a frame at the top of the row, with the
-            // frame's default place in it (its layout_gravity is lost, as the
-            // menu inflates it without a parent): put both in the middle of
-            // the row's height.
-            box.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-                @Override
-                public void onViewAttachedToWindow(View v) {
-                    if (!(v.getParent() instanceof View)) return;
-                    View frame = (View) v.getParent();
-                    ViewGroup.LayoutParams own = v.getLayoutParams();
-                    if (own instanceof FrameLayout.LayoutParams &&
-                            ((FrameLayout.LayoutParams) own).gravity != Gravity.CENTER_VERTICAL) {
-                        ((FrameLayout.LayoutParams) own).gravity = Gravity.CENTER_VERTICAL;
-                        v.setLayoutParams(own);
-                    }
-                    ViewGroup.LayoutParams lp = frame.getLayoutParams();
-                    if (lp instanceof LinearLayout.LayoutParams &&
-                            ((LinearLayout.LayoutParams) lp).gravity != Gravity.CENTER_VERTICAL) {
-                        ((LinearLayout.LayoutParams) lp).gravity = Gravity.CENTER_VERTICAL;
-                        frame.setLayoutParams(lp);
-                    }
-                }
-
-                @Override
-                public void onViewDetachedFromWindow(View v) {
-                }
-            });
-        }
-        drawer.addDrawerListener(new DrawerLayout.SimpleDrawerListener() {
-            @Override
-            public void onDrawerStateChanged(int newState) {
-                if (newState != DrawerLayout.STATE_IDLE) updateDesktopItem();
-            }
-
-            @Override
-            public void onDrawerOpened(View drawerView) {
-                updateDesktopItem();
-            }
-        });
 
         output = findViewById(R.id.outputView);
         scroll = findViewById(R.id.scrollView);
@@ -523,10 +456,6 @@ public class MainActivity extends AppCompatActivity implements
                 startActivity(intent_properties);
                 break;
 
-            case R.id.nav_terminal:
-                DesktopClient.start(this);
-                break;
-
             case R.id.nav_settings:
                 Intent intent_settings = new Intent(this, SettingsActivity.class);
                 startActivity(intent_settings);
@@ -667,8 +596,8 @@ public class MainActivity extends AppCompatActivity implements
      * Container deploy action
      */
     private void containerDeploy() {
-        // The same setting as the checkbox beside "Desktop" in the menu:
-        // it is kept when the install is confirmed, and the menu's follows.
+        // The same setting as "Desktop autostart" in Settings: it is kept
+        // when the install is confirmed.
         final CheckBox desktop = new CheckBox(this);
         desktop.setText(R.string.install_desktop_autostart);
         desktop.setChecked(PrefStore.isDesktopAutostart(this));
@@ -688,10 +617,6 @@ public class MainActivity extends AppCompatActivity implements
                 .setPositiveButton(android.R.string.yes,
                         (dialog, id) -> {
                             boolean on = desktop.isChecked();
-                            View menuBox = desktopItem == null ? null : desktopItem.getActionView();
-                            if (menuBox instanceof CheckBox)
-                                // its listener keeps the setting
-                                ((CheckBox) menuBox).setChecked(on);
                             if (PrefStore.isDesktopAutostart(this) != on)
                                 PrefStore.setDesktopAutostart(this, on);
                             clearForDeploy();
@@ -739,11 +664,31 @@ public class MainActivity extends AppCompatActivity implements
      * Container export action
      */
     private void containerExport() {
+        // A 32-bit Debian userspace exports as trixie32.tar.gz, a 64-bit one
+        // as trixie.tar.gz, the names of the release's images. Each start
+        // records which the container is (deploy.sh); only root can read
+        // that file. Before the first start, the device's architecture says.
+        final String envDir = PrefStore.getEnvDir(this);
+        new Thread() {
+            @Override
+            public void run() {
+                String answer = RootShell.run("cat \"" + envDir + "/userspace\" 2>/dev/null", 5000);
+                String userspace = answer == null ? "" : answer.trim();
+                final boolean arm32 = userspace.equals("armv7")
+                        || (!userspace.equals("arm64") && PrefStore.getArch().equals("arm"));
+                runOnUiThread(() -> {
+                    if (!isFinishing()) showExportDialog(arm32);
+                });
+            }
+        }.start();
+    }
+
+    private void showExportDialog(boolean arm32) {
         final EditText input = new EditText(this);
-        final String rootfsArchive = getString(R.string.rootfs_archive);
-        input.setText(rootfsArchive);
+        input.setText(getString(arm32 ? R.string.rootfs_archive32 : R.string.rootfs_archive));
         new AlertDialog.Builder(this)
                 .setTitle(R.string.title_export_dialog)
+                .setMessage(arm32 ? R.string.message_export_dialog32 : R.string.message_export_dialog)
                 .setCancelable(false)
                 .setView(input)
                 .setPositiveButton(android.R.string.yes,
@@ -754,9 +699,11 @@ public class MainActivity extends AppCompatActivity implements
     }
 
     /**
-     * Container status action
+     * Container status action: the console cleared, then the status alone
      */
     private void containerStatus() {
+        Logger.clear(this);
+        output.setText("");
         EnvUtils.execService(getBaseContext(), "status", null);
     }
 

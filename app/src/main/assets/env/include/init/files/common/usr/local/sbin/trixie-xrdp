@@ -1,0 +1,42 @@
+#!/bin/sh
+# trixie-xrdp [xrdp's options]: what xrdp.service runs
+# (/usr/lib/systemd/system/xrdp.service.d/trixie-local.conf). xrdp, as the
+# unit ran it, for other computers: port 3389, with TLS. And a second xrdp
+# for the app's own desktop client, which connects from the device itself:
+# it listens on 127.0.0.1 only, port 3390, and does not encrypt. What the
+# client and xrdp say to each other never leaves the device, and encrypting
+# it and decrypting it again took the device's processor for nothing (a
+# tablet without AES instructions encrypts 16 MB a second). One xrdp cannot
+# do both: its security is one setting for all it listens on.
+#
+# The second one's settings are /etc/xrdp/xrdp.ini's, read at each start,
+# with its port and security changed and a log of its own,
+# /var/log/xrdp-local.log. Both end when the service is stopped.
+
+INI=/run/xrdp/xrdp-local.ini
+PORT=3390
+
+local_ini() {
+	mkdir -p /run/xrdp || return 1
+	sed -e '/^\[Globals\]/,/^\[/ {
+		s|^port=.*|port=tcp://.:'"${PORT}"'|
+		s|^security_layer=.*|security_layer=rdp|
+		s|^crypt_level=.*|crypt_level=none|
+	}' -e '/^\[Logging\]/,/^\[/ s|^LogFile=.*|LogFile=xrdp-local.log|' /etc/xrdp/xrdp.ini > "${INI}.new" || return 1
+	# all three, or xrdp would listen for every computer without encryption
+	for want in "port=tcp://.:${PORT}" "security_layer=rdp" "crypt_level=none"; do
+		grep -qxF "${want}" "${INI}.new" || {
+			echo "trixie-xrdp: /etc/xrdp/xrdp.ini has no line to set ${want%%=*} in." >&2
+			return 1
+		}
+	done
+	chmod 644 "${INI}.new" && mv -f "${INI}.new" "${INI}"
+}
+
+if local_ini; then
+	/usr/sbin/xrdp --nodaemon --config "${INI}" &
+else
+	rm -f "${INI}.new"
+	echo "trixie-xrdp: no xrdp for the app's own client." >&2
+fi
+exec /usr/sbin/xrdp "$@" --nodaemon

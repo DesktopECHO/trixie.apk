@@ -12,6 +12,12 @@ The app brings these files at every start (its `init` component, from
     /usr/local/sbin/android-default-route
     /usr/local/bin/nextcloudpi-install
     /usr/local/sbin/android-local     (no password for the app's client)
+    /usr/local/sbin/trixie-xrdp, /usr/lib/systemd/system/xrdp.service.d/trixie-local.conf
+                                      (xrdp.service also runs an xrdp for
+                                       the app's client: on 127.0.0.1,
+                                       port 3390, without encryption;
+                                       port 3389 keeps TLS for other
+                                       computers)
     /usr/local/sbin/apt-forky-upgrade (moves the container to Debian forky, run by hand)
     /usr/local/sbin/android-mdns, android-systemd-dbus, aid_inet_sync,
         anpower, trixie-journal-setup (the glue to Android)
@@ -24,17 +30,30 @@ The app brings these files at every start (its `init` component, from
         chromium-mfs
                                       (the desktop session's scripts)
     /usr/local/bin/qterminal, qt6ct, x-terminal-emulator (links to trixie-qt)
+    /usr/local/bin/trixie-xrdp-build  (builds and installs the newest
+                                       xorgxrdp with its mouse driver
+                                       scrolling in small parts)
+    /usr/local/bin/trixie-lib-build, /usr/local/src/trixie
+                                      (builds and installs Trixie's
+                                       libraries from their source with
+                                       Debian's gcc)
     /etc/trixie/boot                  (the hook run before initd starts)
     /etc/trixie/local                 (the hook run once every unit is up)
     /usr/lib/systemd/system/pihole-FTL.service.d/trixie-unbound.conf
     /usr/lib/systemd/system/ssh.service.d/trixie-early.conf
     /etc/chromium/policies/recommended/trixie.json (Memory Saver, below)
-    /usr/local/lib/libtrixie-uname.so (32-bit images only)
-    /usr/local/lib/libtrixie-statx.so (kernels older than 5.8 only: the
-                                       mount IDs forky's systemd needs)
-    /usr/local/lib/libtrixie-pidfd.so (kernels older than 5.3 only: the
-                                       pidfds and cgroup v2 lines forky's
-                                       systemd needs)
+
+The image has what those two scripts build, as `tools/to-initd.sh` runs
+them: xorgxrdp's mouse driver with the change, with
+`/etc/apt/preferences.d/trixie-xrdp` holding xrdp and xorgxrdp at the
+versions built, and `/usr/local/lib/libtrixie-dialogs.so`,
+`libtrixie-settings.so`, `libtrixie-statx.so`, `libtrixie-pidfd.so`,
+`libtrixie-random.so` and, in the armhf image, `libtrixie-uname.so`. The app
+lists in `/etc/ld.so.preload`, at every start, `libtrixie-uname.so` in a
+32-bit container, `libtrixie-statx.so` on a kernel older than 5.8 (the mount
+IDs forky's systemd needs), `libtrixie-pidfd.so` on one older than 5.3 (the
+pidfds and cgroup v2 lines it needs) and `libtrixie-random.so` on one older
+than 3.17 (the `arc4random()` sshd needs in its sandbox).
 
 Everything else is the image's. This folder holds what Trixie's Debian image
 adds, at the paths it has in the image.
@@ -50,7 +69,8 @@ it there as root:
 
 It puts every file in this folder in place (the user's own settings, such
 as devilspie2's rules, go to `/etc/skel`: sysprep removes the user, and the
-app makes it again from there), sets the frame timing in `xrdp.ini` and
+app makes it again from there; root's settings are a copy of `/etc/skel`
+over root's own files, `.bashrc` and `.profile` included), sets the frame timing in `xrdp.ini` and
 `gfx.toml`, takes the two `@reboot` loops out of `/etc/crontab`, makes
 unfocused windows and windows being moved or resized opaque (xfwm4's
 `inactive_opacity`, `move_opacity` and `resize_opacity` in `/etc/skel`),
@@ -61,7 +81,11 @@ Pi-hole's unit, removes the `/dev/null` masks of the five services the init
 scripts used to start, enables the ten services, masks OpenSSH's
 `sshd-keygen.service` (the first start makes the host keys), purges the removed SysV
 packages, and deletes the image's own boot script, the `/etc/rc?.d` links,
-`/etc/inittab` and `/etc/rc.local`. A second run changes nothing. Run the
+`/etc/inittab` and `/etc/rc.local`, and builds xorgxrdp and Trixie's
+libraries with `trixie-xrdp-build` and `trixie-lib-build` (it needs the
+network, and a container the app has started once, which brought the
+scripts). A library the image has already is kept, and a second run
+changes nothing. Run the
 image's `sysprep` afterwards, with the container stopped, to make the image
 ready for its first start.
 
@@ -337,6 +361,12 @@ desktop's accessibility bus, so Android's keyboard opens and closes by itself
 in web pages too (`/usr/local/bin/trixie-text-focus`). Only form fields are
 reported, not all of a page, which would slow Chromium down.
 
+`etc/chromium.d/trixie-scrollbars` adds `--hide-scrollbars`: pages have no
+scrollbars, as GTK and Qt programs have none here, since a finger drags the
+page itself. A page still scrolls by the wheel, a finger and the keys. The
+app puts the file in the container at every start, so a container from an
+older image has it too.
+
 `etc/chromium.d/trixie-sandbox` adds `--no-sandbox` in the 32-bit (armhf)
 image. The phones that need it have kernels older than Linux 3.17, without
 the `getrandom` system call; the Rust code in Chromium then reads
@@ -450,7 +480,8 @@ go to `/usr/local/share/fonts/selawik`. Selawik has Latin letters only
 Cyrillic, comes from DejaVu Sans, and GTK slants its upright letters for
 italics. `to-initd.sh` removes `/usr/share/fonts/truetype/Android` and
 puts the new names in the settings that named the old ones (xsettings, xfwm4's title font, qt6ct and
-QTerminal, in `/etc/skel` and `/root`); `etc/skel/.config/dconf/user`, the
+QTerminal, in `/etc/skel`, which root's settings are copied from);
+`etc/skel/.config/dconf/user`, the
 GNOME programs' settings, names them too.
 `etc/fonts/conf.d/30-trixie-fonts.conf` gives Selawik or Cascadia Mono to
 whatever still asks for one of the old fonts, as a web page can.
@@ -492,11 +523,16 @@ thin glyphs and a red close button under the pointer.
   palette (`usr/local/share/qt6ct/colors/trixie-adw.conf`) and a style sheet
   that draws their buttons, lists, tabs, check boxes and fields as GTK's,
   flat and rounded, with sizes in em so that they follow the font
-  (`usr/local/share/qt6ct/qss/trixie-adw.qss`, its marks and arrows as PNGs
-  in `trixie-adw/`: Qt here has no SVG image plugin). A dialog's buttons
-  have no icons, and OK is as wide as Cancel. QTerminal draws no frame
+  (`usr/local/share/qt6ct/qss/trixie-adw.qss`, its marks and arrows as
+  PNGs in `trixie-adw/`: Qt here has no SVG image plugin). The menu bar and its
+  menus have names as large and as far apart as GTK's, which
+  `libtrixie-dialogs.so` makes larger for a finger: the bar's a fifth larger
+  than the font, every menu's a fifth larger again. Names
+  have no underlined letters (the Alt key's shortcuts), as GTK's until Alt
+  is held. A dialog's buttons have no icons, and OK is as wide as Cancel. They have
+  no scrollbars (as GTK's, below): a finger drags the view itself. QTerminal draws no frame
   around the terminal that has the focus. `to-initd.sh` sets these in
-  qt6ct's settings in `/etc/skel` and `/root`.
+  qt6ct's settings in `/etc/skel` (`underline_shortcut=0` for the letters).
 - The panel is in the title bars' grey, at the top left of the screen and
   locked there (`etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml`).
   The Whisker menu shows its categories as icons without names, as large as
@@ -606,20 +642,29 @@ device's storage, which its desktop client passes to the desktop, and showing
 notifications (Android 13 and newer), which its keep-alive service needs.
 
 `etc/skel/.config/gtk-3.0/gtk.css`, a new user's GTK style sheet, imports
-the header bars' height (below), hides tooltips, widens scrollbars, keeps
-the search field of a file dialog from making it wider than the screen, and
-marks the panel's pressed buttons (the window in front's in the window
-list, the menu's while it is open) with a square with slightly rounded
-corners, where the theme's 24-pixel rounding made a circle on the panel's
-square buttons. It also keeps the Whisker menu's list of categories, which
-shows them as icons without names, close to its icons: GTK keeps room beside
-the list for a scrollbar even while it shows none, and there that scrollbar
-is 20 pixels wide, not a touch-size 30, with 6 pixels on each side so that
-it does not touch the icons or the divider when it shows. The icons there have 10 pixels of room
-above and below them, not a button's 4. The menu is opaque (`menu-opacity` 100 in the panel's settings in
-`/etc/skel`), and the pane with its categories is 5% of the way from
-the window's colour to white (`mix(@window_bg_color, white, 0.05)` in the
-same `gtk.css`), so it stands apart from the list of programs.
+`trixie-headerbar.css` (below), hides tooltips, keeps the search field of a
+file dialog from making it wider than the screen, and marks the panel's
+pressed buttons (the window in front's in the window list, the menu's while
+it is open) with a square with slightly rounded corners, where the theme's
+24-pixel rounding made a circle on the panel's square buttons. The Whisker
+menu shows its categories as icons without names, with 10 pixels of room
+above and below them, not a button's 4. The menu is opaque (`menu-opacity`
+100 in the panel's settings in `/etc/skel`), and the pane with its
+categories is 5% of the way from the window's colour to white
+(`mix(@window_bg_color, white, 0.05)` in the same `gtk.css`), so it stands
+apart from the list of programs.
+
+`trixie-headerbar.css`, which `trixie-scale` writes in `~/.config/gtk-3.0`
+and `~/.config/gtk-4.0` at every session start, so that it reaches a user
+whose `gtk.css` came from an older image, also hides scrollbars and widens
+a button in the Whisker menu. A scrollbar is hidden, in GTK 3 and GTK 4
+alike: a finger drags the view itself (one-finger scrolling in Trixie.apk's
+client), and a hidden scrollbar takes no room (1 pixel in GTK 3, none in GTK
+4); its selectors outweigh the scrollbar sizes an older `gtk.css` gave. The
+Whisker menu's button for Xfce's settings, at its bottom right, is 5 times
+the text size wide (`min-width: 5em`), easy to tap: it was as narrow as its
+icon; it is 10% of the way from the window's colour to white, so that where
+to tap shows.
 
 The desktop looks the same on every phone: the image's settings are made for
 the moto e20's 280 dpi, and on another screen every size is scaled by
@@ -656,19 +701,22 @@ Xfce reads them:
   the border of 1 pixel that GTK 3 adds below the bar), in
   `trixie-headerbar.css` in `~/.config/gtk-3.0` and `~/.config/gtk-4.0`,
   which the user's `gtk.css` there imports, with its title buttons as the
-  window theme's, as wide as the bar is high (see "Look"). `trixie-scale`
-  writes it with the title bars; a program reads it when it starts. The
+  window theme's, as wide as the bar is high (see "Look"). `trixie-scale` writes it with the
+  title bars; a program reads it when it starts. The
   copy of the window theme is made again when the theme's files are newer
   than it;
-- Qt programs such as QTerminal: `QT_SCALE_FACTOR`, with their fonts at the
-  DPI they have at 280 dpi (`~/.config/trixie/qt.env`, which `startwm.sh`
-  reads).
+- Qt programs such as QTerminal: Xfce's DPI, which Qt scales by (its DPI
+  over 96) and follows while it runs. When GTK's scale is above 1 (below),
+  `Xft/DPI` is the desktop's DPI times GTK's scale, as Qt needs, and
+  `Gdk/UnscaledDPI` the desktop's DPI, which GTK 3 takes in place of
+  `Xft/DPI` for its text.
 
 GTK draws some things at fixed pixel sizes (the icons of Settings, toolbar
 icons, scrollbars, borders), which it scales only by a whole number. From 1.5
 times 280 dpi on (420 dpi), `trixie-scale` sets Xfce's Window Scaling to the
 nearest whole number and divides every size given in GTK's pixels by it: on
-a 450-dpi phone GTK scales by 2, the DPI is 129 (text as at 257), the panel
+a 450-dpi phone GTK scales by 2, the DPI is 129 for GTK (text as at 257)
+and 258 for Qt, the panel
 54 (108 pixels on the screen), and the title bar, drawn in the screen's
 pixels, 108 too. Only what GTK cannot scale otherwise comes out larger than in
 proportion: 2 instead of 1.6.
@@ -692,13 +740,11 @@ without a new login, as xrdp hands a user's session to the next client; the
 screen then changes size, and `/usr/local/bin/trixie-screen-fit` runs
 `trixie-scale --live` when the inputs differ. In a running session Xfce's
 settings are in xfconfd, so they are read and set through `xfconf-query`,
-and Xfce, xfwm4 and GTK programs follow at once; Qt programs, and Window
-Scaling in a program already open, follow when they start again. Qt
-programs take their scale from `QT_SCALE_FACTOR` and `QT_FONT_DPI`, which
-the session sets as it starts: `/usr/local/bin/qterminal`, `qt6ct` and
-`x-terminal-emulator` are links to `/usr/local/bin/trixie-qt`,
-which starts the program in `/usr/bin` with `qt.env` as `trixie-scale` last
-wrote it.
+and Xfce, xfwm4, GTK and Qt programs follow at once; Window Scaling in a
+program already open follows when it starts again. `QT_SCALE_FACTOR` or
+`QT_FONT_DPI` would hold a Qt program at one scale: `/usr/local/bin/qterminal`,
+`qt6ct` and `x-terminal-emulator` are links to `/usr/local/bin/trixie-qt`,
+which starts the program in `/usr/bin` without them.
 
 Windows and the menu fill the screen, as on a phone, and follow it when the
 device turns. `startwm.sh` starts `devilspie2` (only when the user runs none
@@ -706,9 +752,11 @@ already: each copy would act on every new window), whose rule in
 `~/.config/devilspie2` (from `etc/skel/.config/devilspie2`) maximizes every
 normal window but Chromium's and Settings'. About Xfce is not in the menu
 (`etc/xdg/menus/xfce-applications.menu`). The menu and the panel menu's
-favourites end with Disconnect, which runs `xrdp-dis`: it closes the RDP
+favourites end with Back to Trixie.apk, which runs `xrdp-dis`: it closes the RDP
 connection and leaves the session running, so the next connection finds it
-as it was. Log Out, after it, ends the session. Disconnect's launcher is
+as it was. Log Out, after it, ends the session; the menu has no other button
+to log out, only Settings' at its bottom right (`show-command-logoutuser`
+off in the panel's settings in `/etc/skel`). Back to Trixie.apk's launcher is
 `usr/local/share/applications/trixie-disconnect.desktop`; Log Out's is
 xfce4-session's, with the image's copy in `usr/local/share/applications`
 (that folder comes first in `XDG_DATA_DIRS`) for its icon. The icons,
@@ -718,10 +766,13 @@ xfce4-session's, with the image's copy in `usr/local/share/applications`
 which `fit_dialogs.lua` has `/usr/local/bin/trixie-fit-dialog` maximize, as it
 does a dialog to open or save a file and any dialog larger than the screen,
 so Settings fills the screen from the top as programs do, whatever size it
-had when it was last closed. The rule `fit_dialogs.lua` has
+had when it was last closed. A dialog whose smallest size is wider or taller
+than the screen cannot be maximized; it is made as high as the screen, or
+as high as it goes, at its smallest width, centred, with its title bar at
+the top. The rule `fit_dialogs.lua` has
 `/usr/local/bin/trixie-place-window` place every other small dialog, as a
 font chooser or Thunar's Rename, with `--raised`: at its own size, centred across the
-screen and high up, the room above it 15% of the height it leaves free, so
+screen with its title bar at the top, as a maximized window's, so
 it stays clear of Android's keyboard (Xfce's window manager centres a dialog
 on its window, which fills the screen). The rule moves the dialog itself as
 it opens. A GTK 3 program's dialog is not drawn until then, so it is not
@@ -729,8 +780,8 @@ seen in the middle of the screen first: `libtrixie-dialogs.so`, a GTK module
 the session names in `GTK_MODULES` (`contrib/dialogs`), has it transparent
 before it is shown, and the rule has it drawn again once it has moved it
 (`trixie-fit-dialog`, once it has maximized it). The menu's Chromium entries run
-`/usr/local/bin/chromium-fs` (and `chromium-mfs`, with a phone's user agent),
-which maximizes its window when it can be: when it has the window manager's
+`/usr/local/bin/chromium-fs` (and `chromium-mfs`, with a phone's user agent
+and pages at 150%), which maximizes its window when it can be: when it has the window manager's
 title bar (see "Look") and its smallest width fits the screen, which on
 the phones it does upright too. A Chromium window that cannot be maximized
 on a screen narrower than its smallest window, or that draws its own title
@@ -749,6 +800,14 @@ new size only as the menu opens, so a menu open when the screen's size
 changes, as when the device turns, is closed; it opens at the new size. The work area also
 changes while Android's keyboard is open (below): only the menu follows
 that, not Chromium's windows and dialogs, which follow the screen's size.
+Chromium has no option for the zoom of pages, only its profile's setting
+(Settings, Appearance, Page zoom), which both menu entries share and which it
+reads as it starts. So `chromium-fs` writes it in the profile's `Preferences`
+before it starts Chromium: Chromium (Mobile) sets 150% where the setting is
+100%, and Chromium (Desktop) sets it back where it is still that 150%. A zoom
+the user chose, for every page or for one site, is kept. An entry opened
+while Chromium already runs opens a window in the running Chromium, with the
+zoom it started with.
 
 Android's keyboard opens by itself when text is to be typed. Started with
 the session (`etc/xdg/autostart/trixie-text-focus.desktop`),
@@ -812,11 +871,12 @@ only with its accessibility on, which
 `TRIXIE_TEXT_FOCUS_LOG=FILE` in its environment the script writes what it
 sees and sends to FILE.
 
-`/etc/trixie/local` opens the desktop when the checkbox beside Desktop in the
-app's menu is on, once every service has started: it waits until xrdp
-listens on port 3389 (five seconds at most) and starts the app's
+`/etc/trixie/local` opens the desktop when Desktop autostart in the app's
+App settings is on, once every service has started: it waits until xrdp
+listens on port 3390 (where `trixie-xrdp` has it take the app's client,
+from 127.0.0.1 and without encryption; five seconds at most) and starts the app's
 `DesktopActivity`, which opens the desktop in the app's own RDP client. The
-desktop's session is up by then: with the checkbox on, the app's
+desktop's session is up by then: with the setting on, the app's
 `trixie-init` starts xrdp, and the logins and sound its session uses
 (`android-systemd-logind`, `android-pulseaudio`), right after the system bus
 and before the other services, and starts the desktop user's session with no

@@ -63,6 +63,15 @@ put etc/systemd/system/android-systemd-logind.service 644
 put etc/systemd/system/android-systemd-dbus.service 644
 put etc/systemd/logind.conf.d/trixie.conf 644
 put etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-session.xml 644
+# Thunar's defaults for a user who has not set them: the order of the
+# detailed list's columns.
+put etc/xdg/xfce4/xfconf/xfce-perchannel-xml/thunar.xml 644
+# Chromium's two entries in the menu: Mobile, with Chromium's icon, first
+# among the favourites, then Desktop with the other.
+put usr/share/applications/chromium3.desktop 644
+put usr/share/applications/chromium2.desktop 644
+# Pi-hole's web interface, in Chromium (Mobile) as that entry opens it.
+put usr/share/applications/pi-hole.desktop 644
 put usr/local/sbin/sysprep 755
 put etc/dpkg/dpkg.cfg.d/01-trixie-nodoc 644
 put etc/shairport-sync.conf 644
@@ -108,6 +117,7 @@ grep -qx "/${shm}" /etc/ld.so.preload 2>/dev/null || {
 sed -i -e 's/^#*PermitRootLogin .*/PermitRootLogin no/' /etc/ssh/sshd_config
 put etc/chromium.d/default-flags 644
 put etc/chromium.d/trixie-keyboard 644
+put etc/chromium.d/trixie-scrollbars 644
 put etc/chromium.d/trixie-sandbox 644
 put etc/chromium/policies/managed/trixie.json 644
 # Chromium in the window manager's title bar, as every other window: its own
@@ -201,6 +211,9 @@ rm -f /usr/bin/qemu-arm-static /usr/share/backgrounds/AndroidInit.sh \
       /etc/chromium/master_preferences.dpkg-dist /etc/ca-certificates.conf.dpkg-old \
       /root/*.pre-* /root/.lesshst /root/.wget-hsts /root/.bash_history /.bash_history /bash_history
 rm -rf /etc/adjtime /root/.gconf /etc/pihole/versions.??????
+# Style rules an earlier Trixie.apk put in a container at every start, which
+# are the image's own now (gtk.css, below).
+rm -rf /usr/local/share/trixie
 # A range of sub-ids for D-Bus's user, which only one image had.
 sed -i -e '/^messagebus:/d' /etc/subuid /etc/subgid
 # A line that kept Avahi to one network interface, from a test.
@@ -290,7 +303,7 @@ PY
 fi
 rm -rf /usr/share/fonts/truetype/Android
 fc-cache -f >/dev/null 2>&1
-for cfg in /etc/skel/.config /root/.config; do
+for cfg in /etc/skel/.config; do
     xml="${cfg}/xfce4/xfconf/xfce-perchannel-xml"
     sed -i -e 's/value="Segoe UI \([0-9]*\)"/value="Selawik \1"/' \
            -e 's/value="Consolas \([0-9]*\)"/value="Cascadia Mono \1"/' "${xml}/xsettings.xml"
@@ -312,7 +325,9 @@ sed -i -e 's/^general="Selawik,11,/general="Selawik,12,/' /etc/skel/.config/qt6c
 # One look for every toolkit, in the GTK theme's colours (adw-gtk3-dark):
 # the window theme's title bars, the panel, GTK 3 and 4, and Qt. Qt programs
 # get the theme's palette and a style sheet that draws their widgets as
-# GTK's, and no icons on a dialog's buttons.
+# GTK's (the menu bar and menus as large as GTK's), no icons on a dialog's
+# buttons, and no underlined letters in names (the Alt key's shortcuts), as
+# GTK shows them only while Alt is held.
 put usr/local/share/qt6ct/colors/trixie-adw.conf 644
 put usr/local/share/qt6ct/qss/trixie-adw.qss 644
 for png in "${SRC}"/usr/local/share/qt6ct/qss/trixie-adw/*.png; do
@@ -367,7 +382,7 @@ GtkTheme=Trixie.apk
 THEME
 mv -f "${ADW}/index.theme.new" "${ADW}/index.theme"
 chmod -R u=rwX,go=rX "${ADW}"
-for cfg in /etc/skel/.config /root/.config; do
+for cfg in /etc/skel/.config; do
     sed -i -e 's/\(name="ThemeName" type="string" value="\)\(Default\|adw-gtk3-dark\)"/\1Trixie.apk"/' \
         "${cfg}/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml"
     # Choosing a style in Appearance leaves the window theme alone: it is
@@ -378,6 +393,7 @@ for cfg in /etc/skel/.config /root/.config; do
            -e 's/^custom_palette=.*/custom_palette=true/' \
            -e 's/^style=.*/style=Fusion/' \
            -e 's/^dialog_buttons_have_icons=.*/dialog_buttons_have_icons=0/' \
+           -e 's/^underline_shortcut=.*/underline_shortcut=0/' \
            -e '/^stylesheets=/{/trixie-adw\.qss/!s|$|, /usr/local/share/qt6ct/qss/trixie-adw.qss|;}' \
         "${cfg}/qt6ct/qt6ct.conf"
 done
@@ -389,11 +405,9 @@ put etc/skel/.config/dconf/user 664
 # Size and Type columns out of the list.
 put etc/skel/.config/gtk-3.0/gtk.css 664
 put etc/skel/.config/gtk-3.0/trixie-headerbar.css 664
-mkdir -p /root/.config/gtk-3.0 && cp /etc/skel/.config/gtk-3.0/gtk.css /etc/skel/.config/gtk-3.0/trixie-headerbar.css /root/.config/gtk-3.0/
 put etc/skel/.config/gtk-4.0/gtk.css 664
 put etc/skel/.config/gtk-4.0/trixie-headerbar.css 664
 put etc/skel/.config/gtk-4.0/settings.ini 664
-mkdir -p /root/.config/gtk-4.0 && cp /etc/skel/.config/gtk-4.0/gtk.css /etc/skel/.config/gtk-4.0/trixie-headerbar.css /etc/skel/.config/gtk-4.0/settings.ini /root/.config/gtk-4.0/
 # The glyphs of the header bars' title buttons, which trixie-headerbar.css
 # draws as the window theme's (trixie-scale writes it for the screen).
 for name in close maximize minimize restore; do
@@ -410,17 +424,19 @@ put usr/local/share/icons/hicolor/scalable/apps/trixie-logout.svg 644
 put usr/local/share/icons/hicolor/scalable/apps/trixie-disconnect.svg 644
 # The menus menulibre left in /etc/skel and the users' homes list the top
 # level's entries one by one: Disconnect goes in before Log Out there too.
-for menu in /etc/skel/.config/menus/xfce-applications.menu /root/.config/menus/xfce-applications.menu \
+for menu in /etc/skel/.config/menus/xfce-applications.menu \
             /home/*/.config/menus/xfce-applications.menu; do
     [ -f "${menu}" ] || continue
     grep -q 'trixie-disconnect.desktop' "${menu}" && continue
     sed -i -e '/<Filename>xfce4-about.desktop<\/Filename>/{n;s|^\([[:space:]]*\)<Filename>xfce4-session-logout.desktop</Filename>|\1<Filename>trixie-disconnect.desktop</Filename>\n&|}' "${menu}" &&
         grep -q 'trixie-disconnect.desktop' "${menu}" && echo "   ${menu}: Disconnect"
 done
-# Root's own settings are the same in both images too: the GNOME programs'
-# database a new user gets, the file manager's keys and the package manager's
-# window, and nothing of a session that ran while the image was made.
-cp /etc/skel/.config/dconf/user /root/.config/dconf/user && chmod 664 /root/.config/dconf/user
+# Root's settings are a new user's: everything in /etc/skel, as it is now,
+# over root's own files of the same names (.bashrc and .profile too). Then
+# what root has besides, the same in both images: the file manager's keys
+# and the package manager's window, and nothing of a session that ran while
+# the image was made.
+cp -a /etc/skel/. /root/ || exit 1
 put root/.config/Thunar/accels.scm 644
 put root/.config/synaptic/synaptic.conf 644
 rm -rf /root/.dbus/session-bus /root/.cache /root/.config/synaptic/lock /root/.config/synaptic/options
@@ -520,7 +536,46 @@ if dpkg -s samba-common >/dev/null 2>&1 && [ ! -d /var/log/samba ]; then
     echo "   /var/log/samba"
 fi
 
-# 7. Files of packages that the image replaces. An upgrade of the package
+# 7. Trixie's libraries and xorgxrdp's mouse driver, built in the image from
+# the source the app brings (/usr/local/src/trixie, and the change in
+# trixie-xrdp-build), with Debian's gcc and packaging; what only the builds
+# need goes again. Both need the network, and a container started once by
+# the app that brings the scripts. A library the image has already is kept,
+# and so is an xorgxrdp trixie-xrdp-build installed.
+say "Libraries"
+if [ ! -x /usr/local/bin/trixie-xrdp-build ] || [ ! -x /usr/local/bin/trixie-lib-build ]; then
+    echo "   trixie-xrdp-build or trixie-lib-build is missing: start the container once with the app, then run this again"
+    status=1
+else
+    if head -n 1 /etc/apt/preferences.d/trixie-xrdp 2>/dev/null | grep -qx '# trixie-xrdp-build'; then
+        echo "   xorgxrdp is trixie-xrdp-build's already"
+    elif /usr/local/bin/trixie-xrdp-build >/var/tmp/trixie-xrdp-build.log 2>&1; then
+        echo "   built and installed xorgxrdp with the scrolling change"
+        rm -f /var/tmp/trixie-xrdp-build.log
+    else
+        echo "   trixie-xrdp-build failed: see /var/tmp/trixie-xrdp-build.log"
+        status=1
+    fi
+    names=
+    case "$(dpkg --print-architecture)" in
+    arm64) all="dialogs settings statx pidfd random" ;;
+    *) all="dialogs settings statx pidfd uname random" ;;
+    esac
+    for name in ${all}; do
+        [ -f "/usr/local/lib/libtrixie-${name}.so" ] || names="${names} ${name}"
+    done
+    if [ -z "${names}" ]; then
+        echo "   the image has the libraries already"
+    elif /usr/local/bin/trixie-lib-build ${names} >/var/tmp/trixie-lib-build.log 2>&1; then
+        echo "   built and installed${names}"
+        rm -f /var/tmp/trixie-lib-build.log
+    else
+        echo "   trixie-lib-build failed: see /var/tmp/trixie-lib-build.log"
+        status=1
+    fi
+fi
+
+# 8. Files of packages that the image replaces. An upgrade of the package
 # would put its own file back, so each is the image's in a way dpkg knows.
 say "Package files"
 # A diverted file stays: dpkg unpacks the package's copy beside it, as

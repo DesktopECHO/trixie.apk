@@ -3,11 +3,11 @@
     <string name="app_version">Version %1$s</string>
     <string name="menu_start">START</string>
     <string name="menu_stop">STOP</string>
-    <string name="menu_properties">Eigenschaften</string>
+    <string name="menu_properties">Container-Einrichtung</string>
     <string name="nav_profiles">Profile</string>
     <string name="nav_repository">Repository</string>
     <string name="nav_desktop">Desktop</string>
-    <string name="nav_settings">Einstellungen</string>
+    <string name="nav_settings">App-Einstellungen</string>
     <string name="nav_about">Über</string>
     <string name="nav_exit">Beenden</string>
     <string name="navigation_drawer_open">Navigationsmenü öffnen</string>
@@ -28,8 +28,8 @@
     <string name="removing_env_message">Betriebsumgebung wird entfernt...</string>
     <string name="notification_current_profile">Aktuelles Profil</string>
     <string name="title_activity_about">Über</string>
-    <string name="title_activity_settings">Einstellungen</string>
-    <string name="title_activity_properties">Eigenschaften</string>
+    <string name="title_activity_settings">App-Einstellungen</string>
+    <string name="title_activity_properties">Container-Einrichtung</string>
     <string name="title_activity_profiles">Profile</string>
     <string name="title_activity_mounts">Einhängepunkte</string>
     <string name="title_activity_repository">Repository</string>
@@ -96,6 +96,7 @@
     <string name="summary_autostart_preference">Container beim Start von Android automatisch ausführen</string>
     <!-- Autostart delay -->
     <string name="title_autostart_delay_preference">Autostart-Verzögerung</string>
+    <string name="title_desktop_autostart_preference">Desktop-Autostart</string>
     <string name="dialog_title_autostart_delay_preference">Verzögerung (Sekunden)</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">Netzwerkänderungen verfolgen</string>
@@ -266,11 +267,12 @@
 "     Installation abgeschlossen ist."\n\n\n
 " Die Desktop-Umgebung startet nach"\n
 " der Installation automatisch."\n\n
+" Abschalten: Menü ( ≡ ),"\n
+" App-Einstellungen, Desktop-Autostart."\n\n
 " Desktop-Sitzung öffnen oder erneut"\n
 " verbinden:"\n\n
-"  - Oben links auf das Navigationsmenü"\n
-"    (drei Linien ≡ ) und dann auf"\n
-"    \"Desktop\" tippen."
+"  - Oben links auf das Desktop-Symbol"\n
+"    neben dem Menü ( ≡ ) tippen."
     </string>
     <!-- ABOUT -->
     <string name="about_text">Diese App installiert Debian 13\nin einem chroot-Container.\n\nWeitere Informationen auf der <a href="https://github.com/desktopecho/trixie.apk">Projektseite</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>

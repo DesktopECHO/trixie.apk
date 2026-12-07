@@ -18,8 +18,8 @@ if get_window_type() == "WINDOW_TYPE_DIALOG" then
         os.execute("/usr/local/bin/trixie-fit-dialog " .. get_window_xid() .. " >/dev/null 2>&1 &")
     else
         -- Any other dialog, as a font chooser or Thunar's Rename, keeps its
-        -- size, centred across the screen and high up, clear of Android's
-        -- keyboard. The window manager has just put it in the middle of the
+        -- size, centred across the screen with its title bar at the top, as
+        -- a maximized window's is, clear of Android's keyboard. The window manager has just put it in the middle of the
         -- screen, so it is moved here, at once, and is not drawn until it
         -- is there (where the window manager draws windows through its
         -- compositor). A GTK 3 program's dialog is not drawn from before
@@ -37,8 +37,7 @@ if get_window_type() == "WINDOW_TYPE_DIALOG" then
             xprop:close()
             left, top = tonumber(l) or 0, tonumber(t) or 0
         end
-        set_window_position(math.floor((screen_width - width) / 2) - left,
-                            math.floor((screen_height - height) * 15 / 100) - top)
+        set_window_position(math.floor((screen_width - width) / 2) - left, -top)
         -- Drawn again, now that it is there. trixie-place-window does the
         -- same, should this not have.
         set_window_opacity(1)

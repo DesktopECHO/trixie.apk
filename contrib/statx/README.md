@@ -16,22 +16,25 @@ and, when the caller asked for the mount ID and the kernel left it out,
 finds it as systemd did before 262: from `/proc/self/fdinfo` (Linux 3.15),
 then `name_to_handle_at()`, then the mount in `/proc/self/mountinfo` with
 the file's device number. Every other call gets the C library's answer
-unchanged. The init component
-(`app/src/main/assets/env/include/init/deploy.sh`) puts it in the
-container at every start when the kernel is older than 5.8, as
-`/usr/local/lib/libtrixie-statx.so`, and lists it in the container's
-`/etc/ld.so.preload`; on a newer kernel it takes both out again.
+unchanged. The image has it, as `/usr/local/lib/libtrixie-statx.so`; the
+init component (`app/src/main/assets/env/include/init/deploy.sh`) lists it
+in the container's `/etc/ld.so.preload` at every start when the kernel is
+older than 5.8, and takes it out again on a newer kernel.
 
 It is built without a C library (`-nostdlib`, its own system calls), so it
 needs no other library; the only thing it takes from the program's C
 library is `dlsym()`, to find the real `statx()`, which glibc 2.34 and newer
-has in libc itself:
-
-    contrib/statx/build.sh /path/to/android-ndk-r28c
-
-`build.sh` uses the NDK's clang, builds it for armv7 and arm64, checks that
-it needs nothing but `dlsym()`, and puts it in
-`app/src/main/assets/env/include/init/files/{armv7,arm64}/usr/local/lib`.
+has in libc itself.
 
 Static programs and programs that make the system call themselves (Go
 programs) still get the kernel's answer; none of systemd's does.
+
+Its source is `app/src/main/assets/env/include/init/files/common/usr/local/src/trixie/trixie-statx.c`,
+with the lists of what the library takes (`trixie-statx.needs`) and gives
+(`trixie-statx.gives`). The app brings them to `/usr/local/src/trixie` in
+the container at every start. The image has the library: `to-initd.sh`
+(`contrib/image`) builds it there as the image is cut, and
+`sudo trixie-lib-build statx` builds it again in a container. It builds it
+with Debian's gcc, checks that it links no library and takes and gives
+what the lists say, and installs it in `/usr/local/lib` (gcc is installed
+for the build and removed again, unless `--keep`).

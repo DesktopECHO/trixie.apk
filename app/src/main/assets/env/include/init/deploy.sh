@@ -50,7 +50,9 @@ init_kernel_older()
 
 # init_copy SOURCE PATH-IN-CONTAINER MODE
 # Copies only a file that differs, and moves it into place, so a program
-# that is running can be replaced.
+# that is running can be replaced. A folder it makes is readable by every
+# user, whatever the umask of the shell that runs it: the desktop user reads
+# some of these files.
 init_copy()
 {
     local src="$1" dst="${CHROOT_DIR}$2" mode="$3"
@@ -61,9 +63,24 @@ init_copy()
     if [ ! -L "${dst}" ] && cmp -s "${src}" "${dst}" 2>/dev/null; then
         return 0
     fi
-    mkdir -p "${dst%/*}" || return 1
+    (umask 022 && mkdir -p "${dst%/*}") || return 1
     rm -f "${dst}.new"
     cp "${src}" "${dst}.new" && chmod "${mode}" "${dst}.new" && mv -f "${dst}.new" "${dst}"
+}
+
+# init_preload LIBRARY on|off: LIBRARY listed in the container's
+# /etc/ld.so.preload, where every program loads it, or not. "on" lists it
+# only where the container has it.
+init_preload()
+{
+    local lib="$1" list="${CHROOT_DIR}/etc/ld.so.preload"
+    if [ "$2" = on ] && [ -f "${CHROOT_DIR}${lib}" ]; then
+        grep -qx "${lib}" "${list}" 2>/dev/null || echo "${lib}" >> "${list}"
+    elif grep -qx "${lib}" "${list}" 2>/dev/null; then
+        grep -vx "${lib}" "${list}" > "${list}.new"
+        chmod 644 "${list}.new" && mv -f "${list}.new" "${list}"
+    fi
+    return 0
 }
 
 # Puts initd, its systemctl and Trixie's own scripts in the container, at
@@ -73,6 +90,10 @@ init_install()
 {
     local arch dst src
     arch=$(init_arch_dir) || { msg "initd is not built for ${ARCH}."; return 1; }
+    # What the container's programs are, armv7 (32-bit) or arm64, for the
+    # app's Export dialog, which suggests trixie32.tar.gz or trixie.tar.gz.
+    [ "$(cat "${ENV_DIR}/userspace" 2>/dev/null)" = "${arch}" ] ||
+        echo "${arch}" > "${ENV_DIR}/userspace"
 
     init_copy "${INIT_FILES}/${arch}/usr/local/bin/initd" /usr/local/bin/initd 755 || return 1
     init_copy "${INIT_FILES}/${arch}/usr/local/bin/systemctl" /usr/local/bin/systemctl 755 || return 1
@@ -86,12 +107,15 @@ init_install()
     for src in "${INIT_FILES}"/common/usr/local/bin/* "${INIT_FILES}"/common/usr/local/sbin/*; do
         init_copy "${src}" "${src#"${INIT_FILES}/common"}" 755 || return 1
     done
+    # The source of Trixie's libraries and the lists of what each takes and
+    # gives, which trixie-lib-build builds them from.
+    for src in "${INIT_FILES}"/common/usr/local/src/trixie/*; do
+        init_copy "${src}" "${src#"${INIT_FILES}/common"}" 644 || return 1
+    done
     init_copy "${INIT_FILES}/common/etc/xrdp/startwm.sh" /etc/xrdp/startwm.sh 755 || return 1
     # The session's own helpers start as soon as its bus does, not with
     # the other autostart entries after Xfce's programs.
     init_copy "${INIT_FILES}/common/etc/X11/Xsession.d/96trixie-early" /etc/X11/Xsession.d/96trixie-early 644 || return 1
-    # Menu entry, renamed "Back to Trixie.apk". Overrides the image's copy until the next image.
-    init_copy "${INIT_FILES}/common/usr/local/share/applications/trixie-disconnect.desktop" /usr/local/share/applications/trixie-disconnect.desktop 644 || return 1
     # Chromium's Memory Saver on, at Maximum, as recommended policies the
     # user can change in Chromium's Settings > Performance.
     init_copy "${INIT_FILES}/common/etc/chromium/policies/recommended/trixie.json" /etc/chromium/policies/recommended/trixie.json 644 || return 1
@@ -122,61 +146,48 @@ init_install()
     esac
     init_copy "${INIT_FILES}/common/usr/lib/systemd/system/pihole-FTL.service.d/trixie-unbound.conf" /usr/lib/systemd/system/pihole-FTL.service.d/trixie-unbound.conf 644 || return 1
     init_copy "${INIT_FILES}/common/usr/lib/systemd/system/ssh.service.d/trixie-early.conf" /usr/lib/systemd/system/ssh.service.d/trixie-early.conf 644 || return 1
+    # xrdp.service runs a second xrdp for the app's own client, on
+    # 127.0.0.1 without encryption (trixie-xrdp).
+    init_copy "${INIT_FILES}/common/usr/lib/systemd/system/xrdp.service.d/trixie-local.conf" /usr/lib/systemd/system/xrdp.service.d/trixie-local.conf 644 || return 1
     init_copy "${INIT_FILES}/common/usr/local/share/licenses/initd/LICENSE" /usr/local/share/licenses/initd/LICENSE 644
     init_copy "${INIT_FILES}/common/usr/local/share/licenses/initd/VERSION" /usr/local/share/licenses/initd/VERSION 644
 
+    # Trixie's libraries are the image's, built in it from their source
+    # (trixie-lib-build, contrib/image/tools/to-initd.sh). Which of them
+    # every program preloads depends on the device's kernel, so it is set
+    # here, at every start. One the image does not have is not listed.
+    #
     # A 32-bit container answers "armv7l" to uname(), not the 64-bit
     # kernel's "aarch64" or "armv8l", so programs that pick a binary by it
     # (Nextcloud's notify_push) pick the 32-bit one (contrib/uname).
-    if [ "${arch}" = "armv7" ]; then
-        init_copy "${INIT_FILES}/armv7/usr/local/lib/libtrixie-uname.so" /usr/local/lib/libtrixie-uname.so 644 || return 1
-        grep -qx /usr/local/lib/libtrixie-uname.so "${CHROOT_DIR}/etc/ld.so.preload" 2>/dev/null ||
-            echo /usr/local/lib/libtrixie-uname.so >> "${CHROOT_DIR}/etc/ld.so.preload"
-    fi
-
+    [ "${arch}" = "armv7" ] && init_preload /usr/local/lib/libtrixie-uname.so on
     # statx() gives the mount ID that Debian forky's systemd requires and
     # kernels older than 5.8 leave out; without it systemd's own programs,
     # and every package that runs them as it is installed, fail
-    # (contrib/statx). Only such a kernel gets it; on a newer one it is
-    # taken out again.
-    local statx=/usr/local/lib/libtrixie-statx.so
+    # (contrib/statx).
     if init_kernel_older 5 8; then
-        init_copy "${INIT_FILES}/${arch}${statx}" "${statx}" 644 || return 1
-        grep -qx "${statx}" "${CHROOT_DIR}/etc/ld.so.preload" 2>/dev/null ||
-            echo "${statx}" >> "${CHROOT_DIR}/etc/ld.so.preload"
+        init_preload /usr/local/lib/libtrixie-statx.so on
     else
-        if grep -qx "${statx}" "${CHROOT_DIR}/etc/ld.so.preload" 2>/dev/null; then
-            grep -vx "${statx}" "${CHROOT_DIR}/etc/ld.so.preload" > "${CHROOT_DIR}/etc/ld.so.preload.new"
-            chmod 644 "${CHROOT_DIR}/etc/ld.so.preload.new" &&
-                mv -f "${CHROOT_DIR}/etc/ld.so.preload.new" "${CHROOT_DIR}/etc/ld.so.preload"
-        fi
-        rm -f "${CHROOT_DIR}${statx}"
+        init_preload /usr/local/lib/libtrixie-statx.so off
     fi
-
     # pidfds, which Debian forky's systemd requires for logins (pam_systemd,
     # logind) and kernels older than 5.3 do not have, and on kernels without
     # cgroup v2 (before 4.5) the cgroup2 line of /proc/PID/cgroup that
-    # journald and logind read (contrib/pidfd). Only such a kernel gets it;
-    # on a newer one it is taken out again.
-    local pidfd=/usr/local/lib/libtrixie-pidfd.so
+    # journald and logind read (contrib/pidfd).
     if init_kernel_older 5 3; then
-        init_copy "${INIT_FILES}/${arch}${pidfd}" "${pidfd}" 644 || return 1
-        grep -qx "${pidfd}" "${CHROOT_DIR}/etc/ld.so.preload" 2>/dev/null ||
-            echo "${pidfd}" >> "${CHROOT_DIR}/etc/ld.so.preload"
+        init_preload /usr/local/lib/libtrixie-pidfd.so on
     else
-        if grep -qx "${pidfd}" "${CHROOT_DIR}/etc/ld.so.preload" 2>/dev/null; then
-            grep -vx "${pidfd}" "${CHROOT_DIR}/etc/ld.so.preload" > "${CHROOT_DIR}/etc/ld.so.preload.new"
-            chmod 644 "${CHROOT_DIR}/etc/ld.so.preload.new" &&
-                mv -f "${CHROOT_DIR}/etc/ld.so.preload.new" "${CHROOT_DIR}/etc/ld.so.preload"
-        fi
-        rm -f "${CHROOT_DIR}${pidfd}"
+        init_preload /usr/local/lib/libtrixie-pidfd.so off
     fi
-
-    # Xfce's Settings window has larger icons and text, in columns that
-    # follow the screen: /usr/local/bin/xfce4-settings-manager, above, starts
-    # it with this library (contrib/settings).
-    init_copy "${INIT_FILES}/${arch}/usr/local/lib/libtrixie-settings.so" /usr/local/lib/libtrixie-settings.so 644 || return 1
-    init_copy "${INIT_FILES}/${arch}/usr/local/lib/libtrixie-dialogs.so" /usr/local/lib/libtrixie-dialogs.so 644 || return 1
+    # arc4random() for programs that ask for it inside a sandbox, where
+    # glibc, on a kernel older than 3.17 (no getrandom()), cannot open
+    # /dev/urandom and ends the program: OpenSSH's sshd-auth, which closed
+    # every SSH connection before the key exchange (contrib/random).
+    if init_kernel_older 3 17; then
+        init_preload /usr/local/lib/libtrixie-random.so on
+    else
+        init_preload /usr/local/lib/libtrixie-random.so off
+    fi
 
     # One systemctl. The distribution's own would talk to a systemd that is
     # not running, and a package upgrade can put it back.
@@ -195,7 +206,7 @@ init_install()
 do_install()
 {
     msg ":: Installing ${COMPONENT} ... "
-    init_install
+    init_install || return 1
 }
 
 # trixie-init runs as root with a clean environment, not through "su - root":

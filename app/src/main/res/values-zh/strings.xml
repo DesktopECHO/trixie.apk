@@ -3,11 +3,11 @@
     <string name="app_version">版本号： %1$s</string>
     <string name="menu_start">启动</string>
     <string name="menu_stop">停止</string>
-    <string name="menu_properties">属性</string>
+    <string name="menu_properties">容器配置</string>
     <string name="nav_profiles">配置文件</string>
     <string name="nav_repository">仓库</string>
     <string name="nav_desktop">桌面</string>
-    <string name="nav_settings">设置</string>
+    <string name="nav_settings">应用设置</string>
     <string name="nav_about">关于</string>
     <string name="nav_exit">退出</string>
     <string name="navigation_drawer_open">打开导航栏</string>
@@ -28,8 +28,8 @@
     <string name="removing_env_message">移除操作环境中……</string>
     <string name="notification_current_profile">当前配置文件</string>
     <string name="title_activity_about">关于</string>
-    <string name="title_activity_settings">设置</string>
-    <string name="title_activity_properties">属性</string>
+    <string name="title_activity_settings">应用设置</string>
+    <string name="title_activity_properties">容器配置</string>
     <string name="title_activity_profiles">配置文件</string>
     <string name="title_activity_mounts">挂载</string>
     <string name="title_activity_repository">仓库</string>
@@ -96,6 +96,7 @@
     <string name="summary_autostart_preference">在 Android 启动时自动运行容器</string>
     <!-- Autostart delay -->
     <string name="title_autostart_delay_preference">启动延迟</string>
+    <string name="title_desktop_autostart_preference">桌面自动启动</string>
     <string name="dialog_title_autostart_delay_preference">延迟时长（单位：秒）</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">跟踪网络变化</string>
@@ -265,9 +266,10 @@
 "     直到安装完成。"\n\n\n
 " 安装完成后，"\n
 " 桌面环境会自动启动。"\n\n
+" 如需关闭：菜单( ≡ )，应用设置，"\n
+" 桌面自动启动。"\n\n
 " 打开或重新连接桌面会话："\n\n
-"  - 点击左上角的导航栏"\n
-"    (三条横线 ≡ )，然后点击 \"桌面\""
+"  - 点击左上角导航栏( ≡ )旁的桌面图标"
     </string>
     <!-- ABOUT -->
     <string name="about_text">本应用在 chroot 容器中\n安装 Debian 13。\n\n更多信息请访问<a href="https://github.com/desktopecho/trixie.apk">项目页面</a>。\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>

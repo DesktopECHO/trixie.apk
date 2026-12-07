@@ -1,3 +1,5 @@
 /* Trixie: header bars (the title bar a program draws itself) as high as the
-   panel. trixie-scale writes the file for the panel's size. */
+   panel, square corners and no scrollbars. trixie-scale writes the file at
+   every session start, for the panel's size. */
 @import url("trixie-headerbar.css");
+

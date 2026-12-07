@@ -3,11 +3,11 @@
     <string name="app_version">phiên bản %1$s</string>
     <string name="menu_start">BẮT ĐẦU</string>
     <string name="menu_stop">DỪNG</string>
-    <string name="menu_properties">Thuộc tính</string>
+    <string name="menu_properties">Thiết lập vùng chứa</string>
     <string name="nav_profiles">Hồ sơ</string>
     <string name="nav_repository">Kho lưu trữ</string>
     <string name="nav_desktop">Desktop</string>
-    <string name="nav_settings">Thiết lập</string>
+    <string name="nav_settings">Cài đặt ứng dụng</string>
     <string name="nav_about">Thông tin</string>
     <string name="nav_exit">Thoát</string>
     <string name="navigation_drawer_open">Mở ngăn điều hướng</string>
@@ -28,8 +28,8 @@
     <string name="removing_env_message">Đang xoá môi trường điều hành...</string>
     <string name="notification_current_profile">Hồ sơ hiện tại</string>
     <string name="title_activity_about">Thông tin</string>
-    <string name="title_activity_settings">Thiết lập</string>
-    <string name="title_activity_properties">Các thuộc tính</string>
+    <string name="title_activity_settings">Cài đặt ứng dụng</string>
+    <string name="title_activity_properties">Thiết lập vùng chứa</string>
     <string name="title_activity_profiles">Hồ sơ</string>
     <string name="title_activity_mounts">Gắn kết</string>
     <string name="title_activity_repository">Kho lưu trữ</string>
@@ -96,6 +96,7 @@
     <string name="summary_autostart_preference">Tự động chạy container khi Android khởi động</string>
     <!-- Autostart delay -->
     <string name="title_autostart_delay_preference">Độ trễ tự khởi động</string>
+    <string name="title_desktop_autostart_preference">Tự mở màn hình nền</string>
     <string name="dialog_title_autostart_delay_preference">Độ trễ (giây)</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">Theo dõi thay đổi mạng</string>
@@ -266,11 +267,12 @@
 "     hoàn tất."\n\n\n
 " Môi trường màn hình nền sẽ tự khởi"\n
 " động sau khi cài đặt xong."\n\n
+" Để tắt: menu ( ≡ ),"\n
+" Cài đặt ứng dụng, Tự mở màn hình nền."\n\n
 " Để mở hoặc kết nối lại một phiên"\n
 " màn hình nền:"\n\n
-"  - Chạm vào ngăn điều hướng ở góc trên"\n
-"    bên trái (ba gạch ≡ ) rồi chọn"\n
-"    \"Màn hình nền\""
+"  - Chạm vào biểu tượng màn hình nền ở"\n
+"    góc trên bên trái, cạnh menu ( ≡ )."
     </string>
     <!-- ABOUT -->
     <string name="about_text">Ứng dụng này cài đặt Debian 13\ntrong một container chroot.\n\nĐể biết thêm thông tin, hãy truy cập <a href="https://github.com/desktopecho/trixie.apk">trang dự án</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>

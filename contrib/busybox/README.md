@@ -57,6 +57,11 @@ its headers); `compat/sys/kd.h` points to `<linux/kd.h>`. The patches:
 - `0002-static-bionic-libc.patch`: BusyBox has its own `getsid`,
   `sethostname`, `adjtimex` and `strchrnul` on Android, for a bionic that
   lacked them; the static program uses `libc.a`'s.
+- `0003-ash-read-after-trap.patch`: in a script that caught a signal with
+  `trap`, every later `read` ran for ever, using a whole processor and
+  reading nothing: the shell's note that a signal had arrived was only
+  cleared by its line editor. `read` clears it as it starts.
+  `trixie-battery`, stopped while charging was paused, never ended.
 
 glibc's resolver library, `libresolv`, which BusyBox links with, is part of
 bionic's libc: `build.sh` gives the linker an empty one.

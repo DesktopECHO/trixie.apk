@@ -3,11 +3,11 @@
     <string name="app_version">wersja %1$s</string>
     <string name="menu_start">URUCHOM</string>
     <string name="menu_stop">ZATRZYMAJ</string>
-    <string name="menu_properties">Właściwości</string>
+    <string name="menu_properties">Konfiguracja kontenera</string>
     <string name="nav_profiles">Profile</string>
     <string name="nav_repository">Repozytorium</string>
     <string name="nav_desktop">Pulpit</string>
-    <string name="nav_settings">Ustawienia</string>
+    <string name="nav_settings">Ustawienia aplikacji</string>
     <string name="nav_about">O programie</string>
     <string name="nav_exit">Wyjdź</string>
     <string name="navigation_drawer_open">Otwórz menu nawigacji</string>
@@ -28,8 +28,8 @@
     <string name="removing_env_message">Usuwanie środowiska operacyjnego...</string>
     <string name="notification_current_profile">Obecny profil</string>
     <string name="title_activity_about">O programie</string>
-    <string name="title_activity_settings">Ustawienia</string>
-    <string name="title_activity_properties">Właściwości</string>
+    <string name="title_activity_settings">Ustawienia aplikacji</string>
+    <string name="title_activity_properties">Konfiguracja kontenera</string>
     <string name="title_activity_profiles">Profile</string>
     <string name="title_activity_mounts">Punkty montowania</string>
     <string name="title_activity_repository">Repozytorium</string>
@@ -96,6 +96,7 @@
     <string name="summary_autostart_preference">Automatycznie uruchom kontener podczas uruchamiania Androida</string>
     <!-- Autostart delay -->
     <string name="title_autostart_delay_preference">Opóźnienie autostartu</string>
+    <string name="title_desktop_autostart_preference">Autostart pulpitu</string>
     <string name="dialog_title_autostart_delay_preference">Opóźnienie (sekundy)</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">Śledź zmiany sieci</string>
@@ -268,11 +269,12 @@
 " Środowisko pulpitu uruchomi się"\n
 " automatycznie po zakończeniu"\n
 " instalacji."\n\n
+" Aby to wyłączyć: menu ( ≡ ),"\n
+" Ustawienia aplikacji, Autostart pulpitu."\n\n
 " Aby otworzyć sesję pulpitu lub"\n
 " połączyć się z nią ponownie:"\n\n
-"  - Dotknij menu nawigacji w lewym"\n
-"    górnym rogu (trzy linie ≡ ) i"\n
-"    wybierz \"Pulpit\""
+"  - Dotknij ikony pulpitu w lewym górnym"\n
+"    rogu, obok menu nawigacji ( ≡ )."
     </string>
     <!-- ABOUT -->
     <string name="about_text">Ta aplikacja instaluje system Debian 13\nw kontenerze chroot.\n\nAby uzyskać więcej informacji, odwiedź <a href="https://github.com/desktopecho/trixie.apk">stronę projektu</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>

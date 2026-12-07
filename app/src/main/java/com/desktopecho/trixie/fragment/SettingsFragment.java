@@ -36,19 +36,97 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
         getPreferenceManager().setSharedPreferencesName(PrefStore.getSettingsSharedName());
         setPreferencesFromResource(R.xml.settings, rootKey);
         initSummaries(getPreferenceScreen());
-        // AndroidX ignores the XML's inputType: digits only, set here
-        EditTextPreference batteryMax = findPreference("battery_max");
-        if (batteryMax != null)
-            batteryMax.setOnBindEditTextListener(edit ->
-                    edit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER));
-        // A device without a battery (a TV box, a board) has no charge limit.
-        if (!Battery.present(getContext())) {
-            Preference max = findPreference("battery_max");
-            if (max != null) {
-                max.setEnabled(false);
-                max.setSummary(R.string.summary_battery_none);
+        BatteryPreference battery = findPreference("battery_on");
+        if (battery != null) {
+            // A device without a battery (a TV box, a board) has no charge limit.
+            if (Battery.present(getContext())) {
+                battery.setOnLimits(this::batteryDialog);
+                batterySummary();
+            } else {
+                // off as well, also in cli.conf
+                if (battery.isChecked()) {
+                    battery.setChecked(false);
+                    PrefStore.dumpSettings(getContext());
+                }
+                battery.setEnabled(false);
+                battery.setSummary(R.string.summary_battery_none);
             }
         }
+    }
+
+    /**
+     * Battery protection's line: its maximum and minimum while it is on, or off.
+     */
+    private void batterySummary() {
+        BatteryPreference battery = findPreference("battery_on");
+        if (battery == null || !battery.isEnabled()) return;
+        int max = number(PrefStore.getBatteryMax(getContext()), 50);
+        battery.setSummaryOff(R.string.summary_battery_max_off);
+        if (max >= 100)
+            battery.setSummaryOn(R.string.summary_battery_max_off);
+        else
+            battery.setSummaryOn(getString(R.string.summary_battery_max, String.valueOf(max),
+                    PrefStore.getBatteryMin(getContext())));
+    }
+
+    /**
+     * One dialog for battery protection's maximum and minimum charge.
+     */
+    private void batteryDialog() {
+        final Context c = getContext();
+        if (c == null) return;
+        float dp = getResources().getDisplayMetrics().density;
+        android.widget.LinearLayout layout = new android.widget.LinearLayout(c);
+        layout.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = (int) (24 * dp);
+        layout.setPadding(pad, (int) (8 * dp), pad, 0);
+        final android.widget.EditText max = batteryField(c, layout, R.string.dialog_battery_max,
+                PrefStore.getBatteryMax(c));
+        final android.widget.EditText min = batteryField(c, layout, R.string.dialog_battery_min,
+                PrefStore.getBatteryMin(c));
+        new AlertDialog.Builder(c)
+                .setTitle(R.string.title_battery_max_preference)
+                .setMessage(R.string.dialog_message_battery_preference)
+                .setView(layout)
+                .setPositiveButton(android.R.string.ok, (dialog, id) ->
+                        setBattery(max.getText().toString(), min.getText().toString()))
+                .setNegativeButton(android.R.string.cancel, (dialog, id) -> dialog.cancel())
+                .show();
+    }
+
+    private static android.widget.EditText batteryField(Context c, android.widget.LinearLayout layout,
+                                                       int label, String value) {
+        android.widget.TextView text = new android.widget.TextView(c);
+        text.setText(label);
+        layout.addView(text);
+        android.widget.EditText edit = new android.widget.EditText(c);
+        edit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        edit.setSingleLine(true);
+        edit.setText(value);
+        edit.setSelectAllOnFocus(true);
+        layout.addView(edit);
+        return edit;
+    }
+
+    /**
+     * Keeps the maximum charge 30 to 100%, and the minimum 5% to 5% below the
+     * maximum (20% below it when not given), which trixie-battery reads from
+     * cli.conf. Its checkbox turns battery protection on and off.
+     */
+    private void setBattery(String maxText, String minText) {
+        Context c = getContext();
+        if (c == null) return;
+        int max = Math.max(30, Math.min(100, number(maxText, 50)));
+        int min = number(minText, Math.max(5, max - 20));
+        min = Math.max(5, Math.min(max - 5, min));
+        c.getSharedPreferences(PrefStore.getSettingsSharedName(), Context.MODE_PRIVATE).edit()
+                .putString("battery_max", String.valueOf(max))
+                .putString("battery_min", String.valueOf(min))
+                .apply();
+        batterySummary();
+        PrefStore.dumpSettings(c);
+        // on again: started (off, it ends by itself)
+        Battery.start(c);
     }
 
     private static int number(String text, int fallback) {
@@ -57,20 +135,6 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
         } catch (NumberFormatException | NullPointerException e) {
             return fallback;
         }
-    }
-
-    /**
-     * Keeps the maximum charge 20 to 100%, which trixie-battery reads from
-     * cli.conf; 100 turns battery protection off.
-     */
-    private void fixBatteryMax() {
-        EditTextPreference maxPref = findPreference("battery_max");
-        if (maxPref == null) return;
-        String max = String.valueOf(Math.max(20, Math.min(100, number(maxPref.getText(), 60))));
-        if (!max.equals(maxPref.getText())) maxPref.setText(max);
-        PrefStore.dumpSettings(getContext());
-        // on again: started (off, it ends by itself)
-        Battery.start(getContext());
     }
 
     @Override
@@ -108,8 +172,10 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
         Preference pref = findPreference(key);
         setSummary(pref, true);
         switch (key) {
-            case "battery_max":
-                fixBatteryMax();
+            case "battery_on":
+                PrefStore.dumpSettings(getContext());
+                // on again: started (off, it ends by itself)
+                Battery.start(getContext());
                 break;
             case "theme":
                 // the desktop viewer follows it before Android 10
@@ -189,12 +255,6 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
                         editPref.setText(PrefStore.getHttpConf(getContext()));
                         pref.setSummary(editPref.getText());
                     }
-                    break;
-                case "battery_max":
-                    if ("100".equals(editPref.getText()))
-                        pref.setSummary(R.string.summary_battery_max_off);
-                    else
-                        pref.setSummary(getString(R.string.summary_battery_max, editPref.getText()));
                     break;
                 case "logfile":
                     if (!init) {

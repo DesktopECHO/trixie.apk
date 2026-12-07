@@ -1,0 +1,3 @@
+exo_icon_view_set_item_width
+gtk_cell_renderer_pixbuf_new
+gtk_cell_renderer_text_new

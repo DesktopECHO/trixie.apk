@@ -10,7 +10,7 @@
 # FREERDP_SOURCE is a git checkout of FreeRDP (contrib/freerdp/build.sh says
 # which tag). WORK (default ./build-contrib) holds the downloads and builds.
 #
-# Needs: curl, git, make, gcc or another C compiler for the build machine,
+# Needs: curl, ar, git, make, gcc or another C compiler for the build machine,
 # perl, bzip2, xz, patch, cmake, meson, ninja, pkg-config, Python 3, and Go
 # 1.24.3 or newer for initd. Each build checks its sources against fixed
 # SHA-256 sums. The README of each part in contrib/ says what it builds.
@@ -35,17 +35,6 @@ step "curl (contrib/curl)"
 "${HERE}/curl/build.sh" "${NDK}" "${WORK}/curl"
 step "e2fsprogs (contrib/e2fsprogs)"
 "${HERE}/e2fsprogs/build.sh" "${NDK}" "${WORK}/e2fsprogs"
-step "uname for 32-bit containers (contrib/uname)"
-"${HERE}/uname/build.sh" "${NDK}"
-step "statx with the mount ID for old kernels (contrib/statx)"
-"${HERE}/statx/build.sh" "${NDK}"
-step "pidfds for old kernels (contrib/pidfd)"
-"${HERE}/pidfd/build.sh" "${NDK}"
-step "Xfce's Settings window as a list (contrib/settings)"
-"${HERE}/settings/build.sh" "${NDK}"
-
-step "Dialogs not drawn until they are placed (contrib/dialogs)"
-"${HERE}/dialogs/build.sh" "${NDK}"
 step "virglrenderer (contrib/virglrenderer)"
 "${HERE}/virglrenderer/build.sh" "${NDK}" "${WORK}/virglrenderer"
 step "FreeRDP (contrib/freerdp)"

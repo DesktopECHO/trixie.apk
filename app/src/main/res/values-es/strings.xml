@@ -3,11 +3,11 @@
     <string name="app_version">versión %1$s</string>
     <string name="menu_start">INICIAR</string>
     <string name="menu_stop">PARAR</string>
-    <string name="menu_properties">Propiedades</string>
+    <string name="menu_properties">Configuración del contenedor</string>
     <string name="nav_profiles">Perfiles</string>
     <string name="nav_repository">Repositorio</string>
     <string name="nav_desktop">Escritorio</string>
-    <string name="nav_settings">Configuración</string>
+    <string name="nav_settings">Ajustes de la app</string>
     <string name="nav_about">Acerca de</string>
     <string name="nav_exit">Salir</string>
     <string name="navigation_drawer_open">Abrir el menú de navegación</string>
@@ -28,8 +28,8 @@
     <string name="removing_env_message">Eliminando el entorno operativo...</string>
     <string name="notification_current_profile">Perfil actual</string>
     <string name="title_activity_about">Acerca de</string>
-    <string name="title_activity_settings">Configuración</string>
-    <string name="title_activity_properties">Propiedades</string>
+    <string name="title_activity_settings">Ajustes de la app</string>
+    <string name="title_activity_properties">Configuración del contenedor</string>
     <string name="title_activity_profiles">Perfiles</string>
     <string name="title_activity_mounts">Puntos de montaje</string>
     <string name="title_activity_repository">Repositorio</string>
@@ -96,6 +96,7 @@
     <string name="summary_autostart_preference">Ejecutar automáticamente el contenedor al iniciar Android</string>
     <!-- Autostart delay -->
     <string name="title_autostart_delay_preference">Retardo del inicio automático</string>
+    <string name="title_desktop_autostart_preference">Inicio automático del escritorio</string>
     <string name="dialog_title_autostart_delay_preference">Retardo (segundos)</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">Seguir los cambios de red</string>
@@ -268,11 +269,13 @@
 " El entorno de escritorio se iniciará"\n
 " automáticamente al terminar la"\n
 " instalación."\n\n
+" Para desactivarlo: menú ( ≡ ),"\n
+" Ajustes de la app,"\n
+" Inicio automático del escritorio."\n\n
 " Para abrir una sesión de escritorio"\n
 " o volver a conectarse:"\n\n
-"  - Toque el menú de navegación,"\n
-"    arriba a la izquierda (tres"\n
-"    líneas ≡ ), y luego \"Escritorio\""
+"  - Toque el icono del escritorio, arriba"\n
+"    a la izquierda, junto al menú ( ≡ )."
     </string>
     <!-- ABOUT -->
     <string name="about_text">Esta aplicación instala Debian 13\nen un contenedor chroot.\n\nPara más información, visite la <a href="https://github.com/desktopecho/trixie.apk">página del proyecto</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>

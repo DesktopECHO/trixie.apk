@@ -36,12 +36,21 @@ bash -c "sleep 5 ; [ -e /run/user/$(id -u)/Redirect ] && ln -sfn /run/user/$(id 
 # describes, the phone's (as /etc/trixie/boot finds it at every start) or,
 # for a session on another computer through RDP, a desktop's. It runs only
 # when that differs from what the settings were scaled for; trixie-screen-fit
-# runs it again when the session moves to another screen.
+# runs it again when the session moves to another screen. Settings with a
+# qt.env beside them were scaled when Qt had its scale from there, not from
+# Xfce's DPI: they are scaled again. Otherwise only the style sheets it
+# writes (title bars, square corners) are written again, as an updated app
+# may bring new rules.
 if [ -x /usr/local/bin/trixie-scale ]; then
         inputs="$(/usr/local/bin/trixie-scale-inputs)"
-        [ -z "$inputs" ] || [ "$inputs" = "$(cat "$HOME/.config/trixie/scale-inputs" 2>/dev/null)" ] ||
+        if [ -z "$inputs" ]; then
+                :
+        elif [ "$inputs" = "$(cat "$HOME/.config/trixie/scale-inputs" 2>/dev/null)" ] &&
+                [ ! -e "$HOME/.config/trixie/qt.env" ]; then
+                /usr/local/bin/trixie-scale --styles
+        else
                 /usr/local/bin/trixie-scale $inputs
-        [ -r "$HOME/.config/trixie/qt.env" ] && . "$HOME/.config/trixie/qt.env"
+        fi
 fi
 
 # Start xfce4:

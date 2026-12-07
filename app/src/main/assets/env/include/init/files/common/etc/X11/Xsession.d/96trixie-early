@@ -13,3 +13,13 @@ for trixie_early in /usr/local/bin/trixie-screen-fit /usr/local/bin/trixie-text-
 		setsid "${trixie_early}" >/dev/null 2>&1 </dev/null &
 done
 unset trixie_early
+
+# Thunar shows Computer, its disks, and Browse Network as icons, until the
+# user picks another view for them: Thunar keeps a view for each folder
+# (thunar.xml), in the folder's metadata, which gvfsd-metadata keeps once the
+# session's bus runs.
+setsid sh -c 'for place in computer:/// network:///; do
+	gio info -a metadata::thunar-view-type "$place" 2>/dev/null |
+		grep -q thunar-view-type ||
+		gio set "$place" metadata::thunar-view-type ThunarIconView
+done' >/dev/null 2>&1 </dev/null &

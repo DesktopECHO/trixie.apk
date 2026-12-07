@@ -10,9 +10,11 @@
 #
 # It is maximized. The window manager maximizes no window whose smallest
 # size is larger than the screen (the text editor's "Open Files" is 700 of
-# GTK's pixels at its narrowest, an upright phone 540): such a dialog is as
-# high as the desktop and as narrow as it goes, centred, so it overflows
-# equally on both sides. One maximized before the screen turned keeps its
+# GTK's pixels at its narrowest, an upright phone 540): such a dialog is not
+# asked to be maximized. It is as high as the desktop, or as high as it goes
+# (Thunar's Preferences has one size only), and as narrow as it goes,
+# centred, so it overflows equally on both sides; one that cannot be as wide
+# as the desktop is centred too. Once there, it is left there. One maximized before the screen turned keeps its
 # old size when it no longer fits: it is fitted again.
 #
 # A dialog that trixie-text-focus has taken out of being maximized to keep it
@@ -98,40 +100,61 @@ fit() {
 		xprop -id "${win}" _TRIXIE_KEYBOARD_FITTED 2>/dev/null | grep -q "= 1" && return 0
 		;;
 	esac
-	wmctrl -i -r "${win}" -b add,maximized_vert,maximized_horz
-	show "${win}"
-	sleep 0.3
-	state=$(xprop -id "${win}" _NET_WM_STATE 2>/dev/null) || return 1
-	case "${state}" in
-	*_NET_WM_STATE_MAXIMIZED_*) return 0 ;;
-	esac
 	# x, y, width, height of the desktop less the panels that keep room
 	set -- $(xprop -root _NET_WORKAREA 2>/dev/null | sed 's/^.*= //; s/,/ /g')
 	[ $# -ge 4 ] || return 0
-	x=$1 y=$2 width=$3 height=$4
+	area_x=$1 y=$2 width=$3 height=$4
 	# left, right, top, bottom of the window manager's frame
 	set -- $(xprop -id "${win}" _NET_FRAME_EXTENTS 2>/dev/null | sed -n 's/^.*= //p' | sed 's/,/ /g')
 	width=$(( width - ${1:-0} - ${2:-0} ))
 	height=$(( height - ${3:-0} - ${4:-0} ))
+	# the smallest and largest size the window allows (0 0: none)
+	hints=$(xprop -id "${win}" WM_NORMAL_HINTS 2>/dev/null)
+	set -- $(echo "${hints}" | sed -n 's/^.*minimum size: \([0-9]*\) by \([0-9]*\).*/\1 \2/p') 0 0
+	least_w=$1 least_h=$2
+	set -- $(echo "${hints}" | sed -n 's/^.*maximum size: \([0-9]*\) by \([0-9]*\).*/\1 \2/p') 0 0
+	most_w=$1 most_h=$2
+	# One that can be as small as the desktop is maximized. The window
+	# manager maximizes no larger one: it is not asked.
+	if [ "${least_w}" -le "${width}" ] && [ "${least_h}" -le "${height}" ]
+	then
+		wmctrl -i -r "${win}" -b add,maximized_vert,maximized_horz
+		show "${win}"
+		sleep 0.3
+		state=$(xprop -id "${win}" _NET_WM_STATE 2>/dev/null) || return 1
+		case "${state}" in
+		*_NET_WM_STATE_MAXIMIZED_*) return 0 ;;
+		esac
+	fi
+	# As large as the desktop, or as near as the window goes. A window
+	# that does not say how narrow it goes is found out at the first try
+	# (narrowest).
+	[ "${least_h}" -gt "${height}" ] && height=${least_h}
+	[ "${most_h}" -gt 0 ] && [ "${most_h}" -lt "${height}" ] && height=${most_h}
+	wide=${width}
+	[ "${least_w}" -gt "${wide}" ] && wide=${least_w}
+	[ "${most_w}" -gt 0 ] && [ "${most_w}" -lt "${wide}" ] && wide=${most_w}
+	[ "${narrowest:-0}" -gt "${wide}" ] && wide=${narrowest}
 	# as it is now: x y of the frame, the window's own width and height
 	set -- $(xwininfo -id "${win}" 2>/dev/null | awk '
 		/Absolute upper-left X:/ { ax = $NF } /Absolute upper-left Y:/ { ay = $NF }
 		/Relative upper-left X:/ { rx = $NF } /Relative upper-left Y:/ { ry = $NF }
 		/^ *Width:/ { w = $NF } /^ *Height:/ { h = $NF }
 		END { print ax - rx, ay - ry, w, h }')
-	# as narrow as it goes, found at the first try: centred
-	[ "${narrowest:-0}" -gt "${width}" ] && x=$(( x - (narrowest - width) / 2 ))
-	# the same already, or as small as it goes after one try: leave it
-	[ "$1 $2 $4" = "${x} ${y} ${height}" ] && [ "$3" -ge "${width}" ] && [ "$3" = "${narrowest}" ] && return 0
+	# centred across the desktop: one wider overflows equally on both sides
+	x=$(( area_x + (width - wide) / 2 ))
+	# the same already: leave it
+	[ "$*" = "${x} ${y} ${wide} ${height}" ] && return 0
 	# wmctrl reads -1 as "leave as it is"
 	[ "${x}" -eq -1 ] && x=-2
-	wmctrl -i -r "${win}" -e "0,${x},${y},${width},${height}"
+	wmctrl -i -r "${win}" -e "0,${x},${y},${wide},${height}"
+	show "${win}"
 	sleep 0.3
 	narrowest=$(xwininfo -id "${win}" 2>/dev/null | awk '/^ *Width:/ { print $NF }')
-	# too wide: centred at once
-	if [ "${narrowest:-0}" -gt "${width}" ]
+	# wider than it was asked to be: centred at once
+	if [ "${narrowest:-0}" -gt "${wide}" ]
 	then
-		x=$(( x - (narrowest - width) / 2 ))
+		x=$(( area_x + (width - narrowest) / 2 ))
 		[ "${x}" -eq -1 ] && x=-2
 		wmctrl -i -r "${win}" -e "0,${x},${y},${narrowest},${height}"
 	fi

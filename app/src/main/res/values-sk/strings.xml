@@ -3,11 +3,11 @@
     <string name="app_version">verzia %1$s</string>
     <string name="menu_start">SPUSTIŤ</string>
     <string name="menu_stop">ZASTAVIŤ</string>
-    <string name="menu_properties">Vlastnosti</string>
+    <string name="menu_properties">Nastavenie kontajnera</string>
     <string name="nav_profiles">Profily</string>
     <string name="nav_repository">Repozitár</string>
     <string name="nav_desktop">Pracovná plocha</string>
-    <string name="nav_settings">Nastavenia</string>
+    <string name="nav_settings">Nastavenia aplikácie</string>
     <string name="nav_about">O aplikácii</string>
     <string name="nav_exit">Skončiť</string>
     <string name="navigation_drawer_open">Otvoriť navigačný panel</string>
@@ -28,8 +28,8 @@
     <string name="removing_env_message">Odstraňuje sa operačné prostredie...</string>
     <string name="notification_current_profile">Aktuálny profil</string>
     <string name="title_activity_about">O aplikácii</string>
-    <string name="title_activity_settings">Nastavenia</string>
-    <string name="title_activity_properties">Vlastnosti</string>
+    <string name="title_activity_settings">Nastavenia aplikácie</string>
+    <string name="title_activity_properties">Nastavenie kontajnera</string>
     <string name="title_activity_profiles">Profily</string>
     <string name="title_activity_mounts">Body pripojení</string>
     <string name="title_activity_repository">Repozitár</string>
@@ -96,6 +96,7 @@
     <string name="summary_autostart_preference">Automaticky spustí kontajner po spustení Androidu</string>
     <!-- Autostart delay -->
     <string name="title_autostart_delay_preference">Oneskorenie automatického spustenia</string>
+    <string name="title_desktop_autostart_preference">Automatické spustenie plochy</string>
     <string name="dialog_title_autostart_delay_preference">Oneskorenie (v sekundách)</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">Sledovať zmeny siete</string>
@@ -266,11 +267,13 @@
 "     inštalácia dokončí."\n\n\n
 " Pracovné prostredie sa spustí"\n
 " automaticky po dokončení inštalácie."\n\n
+" Vypnutie: ponuka ( ≡ ),"\n
+" Nastavenia aplikácie,"\n
+" Automatické spustenie plochy."\n\n
 " Otvorenie relácie pracovnej plochy"\n
 " alebo opätovné pripojenie k nej:"\n\n
-"  - Ťuknite na navigačný panel vľavo"\n
-"    hore (tri čiary ≡ ) a potom na"\n
-"    \"Pracovná plocha\""
+"  - Ťuknite na ikonu pracovnej plochy"\n
+"    vľavo hore, vedľa ponuky ( ≡ )."
     </string>
     <!-- ABOUT -->
     <string name="about_text">Táto aplikácia nainštaluje Debian 13\nv kontajneri chroot.\n\nViac informácií nájdete na <a href="https://github.com/desktopecho/trixie.apk">stránke projektu</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>

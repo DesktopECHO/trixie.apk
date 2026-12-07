@@ -1,0 +1,173 @@
+#!/bin/sh
+# trixie-xrdp-build: builds Debian's newest xorgxrdp with Trixie.apk's change
+# to its mouse driver (scrolling in the small parts a finger sends; the patch
+# is below) and installs it, with the newest xrdp. The image is cut with it
+# (contrib/image/tools/to-initd.sh in the app's source); run it again for
+# newer versions.
+#
+#   sudo trixie-xrdp-build [--keep]
+#
+# It takes both from the container's apt sources (trixie-backports has the
+# newest), builds xorgxrdp with Debian's packaging as version VERSION+trixie1,
+# keeps the packages in /var/local/trixie-xrdp, and holds the two versions
+# with /etc/apt/preferences.d/trixie-xrdp, whose first line is
+# "# trixie-xrdp-build", so an upgrade does not replace the driver.
+#
+# The packages it needs for the build are removed afterwards, unless --keep.
+# xrdp is not restarted: restart the container from the app (STOP, START) to
+# use the new versions.
+
+set -e
+
+MARK="# trixie-xrdp-build"
+PIN=/etc/apt/preferences.d/trixie-xrdp
+OUT=/var/local/trixie-xrdp
+KEEP=
+
+case "$1" in
+--keep) KEEP=1 ;;
+"") ;;
+*) sed -n '2,/^$/s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+esac
+
+if [ "$(id -u)" != 0 ]; then
+	echo "trixie-xrdp-build: run it as root (sudo trixie-xrdp-build)." >&2
+	exit 1
+fi
+
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
+APT="apt-get -y -q -o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef"
+
+# newest PACKAGE: the highest version of PACKAGE apt can fetch, whatever the pin.
+newest() {
+	best=
+	for v in $(apt-cache madison "$1" | awk -F'|' '$3 ~ /Packages/ { gsub(/ /, "", $2); print $2 }'); do
+		if [ -z "${best}" ] || dpkg --compare-versions "${v}" gt "${best}"; then
+			best="${v}"
+		fi
+	done
+	[ -n "${best}" ] || { echo "trixie-xrdp-build: apt has no $1." >&2; exit 1; }
+	echo "${best}"
+}
+
+WORK=$(mktemp -d /var/tmp/trixie-xrdp-build.XXXXXX)
+MANUAL="${WORK}/manual"
+# Maintainer scripts must not restart xrdp: the session running this script
+# would end with it. The image has a policy-rc.d that allows it, put back at
+# the end.
+cleanup() {
+	if [ -e "${WORK}/policy-rc.d" ]; then
+		mv -f "${WORK}/policy-rc.d" /usr/sbin/policy-rc.d
+	else
+		rm -f /usr/sbin/policy-rc.d
+	fi
+	rm -rf "${WORK}"
+}
+[ ! -e /usr/sbin/policy-rc.d ] || cp -p /usr/sbin/policy-rc.d "${WORK}/policy-rc.d"
+trap cleanup EXIT INT TERM
+printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d.new
+chmod 755 /usr/sbin/policy-rc.d.new
+mv -f /usr/sbin/policy-rc.d.new /usr/sbin/policy-rc.d
+
+echo "== Updating apt's lists"
+apt-get update -q
+XRDP=$(newest xrdp)
+XORGXRDP=$(newest xorgxrdp)
+LOCAL="${XORGXRDP}+trixie1"
+echo "== xrdp ${XRDP}, xorgxrdp ${XORGXRDP}"
+
+apt-mark showmanual | sort > "${MANUAL}"
+
+echo "== Installing what the build needs"
+# xorgxrdp is built against xrdp's headers: the xrdp it will run with.
+${APT} install --no-install-recommends "xrdp=${XRDP}" dpkg-dev build-essential fakeroot
+${APT} build-dep "xorgxrdp=${XORGXRDP}"
+
+echo "== Fetching xorgxrdp's source"
+cd "${WORK}"
+apt-get source -q --only-source "xorgxrdp=${XORGXRDP}"
+SRC=$(find . -mindepth 1 -maxdepth 1 -type d -name 'xorgxrdp-*' | head -n 1)
+[ -n "${SRC}" ] || { echo "trixie-xrdp-build: no source of xorgxrdp ${XORGXRDP}." >&2; exit 1; }
+cd "${SRC}"
+
+echo "== Applying Trixie.apk's change"
+cat > "${WORK}/scroll.patch" <<'EOF'
+--- a/xrdpmouse/rdpMouse.c
++++ b/xrdpmouse/rdpMouse.c
+@@ -162,13 +162,16 @@
+ {
+     ValuatorMask *scroll_events_mask;
+     int mask_pos;
+-    int scaled_delta;
++    double scaled_delta;
+
+     LLOGLN(10, ("PtrAddScrollEvent: vertical %d y %d", vertical, delta));
+
+     scroll_events_mask = valuator_mask_new(NAXES);
+     mask_pos = vertical ? 2 : 3;
+-    scaled_delta = delta / SCALE_FACTOR == 0 ? delta > 0 ? 1 : -1 : delta / SCALE_FACTOR;
++    // Trixie: the delta over SCALE_FACTOR as it is, not rounded to a whole
++    // number of at least 1: a finger on a touch screen sends a step of the
++    // wheel in many small parts, which then scroll as far as they add up to.
++    scaled_delta = (double) delta / SCALE_FACTOR;
+
+     // XWindow's and RDP's scrolling directions are exactly opposite
+     // on vertical(Need document references).
+
+EOF
+if ! patch -p1 -F 3 --dry-run < "${WORK}/scroll.patch" >/dev/null; then
+	echo "trixie-xrdp-build: xorgxrdp ${XORGXRDP} changed where the patch goes; nothing was installed." >&2
+	exit 1
+fi
+patch -p1 -F 3 < "${WORK}/scroll.patch"
+
+# A version of its own, above Debian's, so apt does not take it for Debian's.
+{
+	echo "xorgxrdp (${LOCAL}) UNRELEASED; urgency=medium"
+	echo
+	echo "  * Mouse driver: scroll by fractions of a step (Trixie.apk)."
+	echo
+	echo " -- Trixie.apk <root@localhost>  $(date -R)"
+	echo
+	cat debian/changelog
+} > debian/changelog.new
+mv debian/changelog.new debian/changelog
+
+echo "== Building xorgxrdp ${LOCAL}"
+DEB_BUILD_OPTIONS="nocheck parallel=$(nproc)" dpkg-buildpackage -b -uc -us -rfakeroot
+
+cd "${WORK}"
+mkdir -p "${OUT}"
+rm -f "${OUT}"/xorgxrdp_*.deb
+cp xorgxrdp_*_"$(dpkg --print-architecture)".deb "${OUT}/"
+DEB=$(ls "${OUT}"/xorgxrdp_*.deb | head -n 1)
+
+echo "== Installing ${DEB##*/}"
+${APT} install --allow-downgrades "${DEB}" "xrdp=${XRDP}"
+# Then the pin, so apt keeps these versions.
+cat > "${PIN}" <<EOF
+${MARK}
+# xrdp and xorgxrdp, the latter with Trixie.apk's change to its mouse driver,
+# built by trixie-xrdp-build on $(date +%Y-%m-%d). Run it again for newer
+# versions.
+Package: xorgxrdp
+Pin: version ${LOCAL}
+Pin-Priority: 1001
+
+Package: xrdp
+Pin: version ${XRDP}
+Pin-Priority: 1001
+EOF
+apt-mark manual xrdp xorgxrdp >/dev/null
+
+if [ -z "${KEEP}" ]; then
+	echo "== Removing what only the build needed"
+	apt-mark showmanual | sort | comm -13 "${MANUAL}" - | grep -vx -e xrdp -e xorgxrdp |
+		xargs -r apt-mark auto >/dev/null
+	! dpkg -s builddeps:xorgxrdp >/dev/null 2>&1 || ${APT} purge builddeps:xorgxrdp
+	${APT} autoremove --purge
+fi
+
+echo
+echo "xrdp ${XRDP} and xorgxrdp ${LOCAL} are installed (packages in ${OUT})."
+echo "Restart the container from the app (STOP, START) to use them."

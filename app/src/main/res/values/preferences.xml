@@ -1,13 +1,14 @@
 <resources>
 
     <string name="desktop_autostart" translatable="false">true</string>
-    <string name="battery_max" translatable="false">60</string>
+    <string name="battery_on" translatable="false">true</string>
+    <string name="battery_max" translatable="false">50</string>
+    <string name="battery_min" translatable="false">30</string>
     <string name="screenlock" translatable="false">true</string>
     <string name="wifilock" translatable="false">true</string>
     <string name="wakelock" translatable="false">true</string>
     <string name="fontsize" translatable="false">12</string>
     <string name="displayscale" translatable="false">100</string>
-    <string name="locknavigation" translatable="false">false</string>
     <string name="maxlines" translatable="false">500</string>
     <string name="language" translatable="false"></string>
     <string name="theme" translatable="false">dark</string>
@@ -47,6 +48,7 @@
     <string name="target_path_ram" translatable="false">/data/local/ram</string>
     <string name="target_path_custom" translatable="false"></string>
     <string name="rootfs_archive" translatable="false">/data/local/tmp/trixie.tar.gz</string>
+    <string name="rootfs_archive32" translatable="false">/data/local/tmp/trixie32.tar.gz</string>
     <string name="disk_size" translatable="false">2040</string>
     <string name="fs_type" translatable="false">ext4</string>
     <string name="user_name" translatable="false">android</string>

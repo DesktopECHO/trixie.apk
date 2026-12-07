@@ -1,0 +1,146 @@
+#!/bin/sh
+# trixie-lib-build: builds Trixie.apk's libraries for the container's
+# programs from their source, which the app brings to /usr/local/src/trixie,
+# with Debian's gcc, and installs them in /usr/local/lib.
+#
+#   sudo trixie-lib-build [--keep] [NAME...]
+#
+# NAME is one of
+#   dialogs   libtrixie-dialogs.so, the GTK module that keeps a dialog from
+#             being drawn until it is where it stays, and fits file dialogs
+#             and menus to a finger (contrib/dialogs in the app's source)
+#   settings  libtrixie-settings.so, the layout of Xfce's Settings window
+#             (contrib/settings)
+#   statx     libtrixie-statx.so, the mount IDs forky's systemd needs on a
+#             kernel older than 5.8 (contrib/statx)
+#   pidfd     libtrixie-pidfd.so, the pidfds forky's systemd needs on a
+#             kernel older than 5.3 (contrib/pidfd)
+#   uname     libtrixie-uname.so, "armv7l" for a 32-bit container on a
+#             64-bit kernel (contrib/uname); armhf only
+#   random    libtrixie-random.so, the arc4random() sshd needs in its
+#             sandbox on a kernel older than 3.17 (contrib/random)
+# and with none, every one the container's architecture takes.
+#
+# Each links no library: it is compiled freestanding, and what it takes from
+# the program's libraries (SOURCE.needs) and what it gives (SOURCE.gives) are
+# checked to be those and no more, so nothing is installed that would fail
+# in a program. A library already in /usr/local/lib is replaced only once
+# the new one has passed; a program running keeps the one it loaded.
+#
+# gcc comes from the container's apt sources when it is missing, and goes
+# again afterwards, with what came with it, unless --keep.
+
+set -e
+
+SRC=/usr/local/src/trixie
+LIB=/usr/local/lib
+KEEP=
+NAMES=
+
+for arg in "$@"; do
+	case "${arg}" in
+	--keep) KEEP=1 ;;
+	dialogs | settings | statx | pidfd | uname | random) NAMES="${NAMES} ${arg}" ;;
+	*) sed -n '2,/^$/s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+	esac
+done
+
+if [ "$(id -u)" != 0 ]; then
+	echo "trixie-lib-build: run it as root (sudo trixie-lib-build)." >&2
+	exit 1
+fi
+
+ARCH=$(dpkg --print-architecture)
+case "${ARCH}" in
+# Atomic operations in the code itself: gcc calls libgcc's helpers for them
+# by default, which a library linked with nothing does not have.
+arm64) FLAGS=-mno-outline-atomics ; ALL="dialogs settings statx pidfd random" ;;
+# Trixie.apk's own builds are ARM code, not Thumb, as Debian's gcc makes by
+# default.
+armhf) FLAGS=-marm ; ALL="dialogs settings statx pidfd uname random" ;;
+*) echo "trixie-lib-build: the container is ${ARCH}; the libraries are for arm64 and armhf." >&2; exit 1 ;;
+esac
+[ -n "${NAMES}" ] || NAMES="${ALL}"
+for name in ${NAMES}; do
+	case " ${ALL} " in
+	*" ${name} "*) ;;
+	*) echo "trixie-lib-build: ${name} is not for an ${ARCH} container." >&2; exit 1 ;;
+	esac
+	for file in "${SRC}/trixie-${name}.c" "${SRC}/trixie-${name}.gives"; do
+		[ -f "${file}" ] || { echo "trixie-lib-build: ${file} is missing." >&2; exit 1; }
+	done
+done
+
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
+APT="apt-get -y -q -o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef"
+
+WORK=$(mktemp -d /var/tmp/trixie-lib-build.XXXXXX)
+ADDED=
+cleanup() {
+	if [ -n "${ADDED}" ]; then
+		echo "== Removing what only the build needed"
+		# shellcheck disable=SC2086
+		${APT} purge ${ADDED} || echo "trixie-lib-build: could not remove${ADDED}." >&2
+	fi
+	rm -rf "${WORK}"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM
+
+if ! command -v gcc >/dev/null || ! command -v nm >/dev/null || ! command -v readelf >/dev/null; then
+	echo "== Installing gcc"
+	dpkg-query -W -f '${Package}\n' | sort > "${WORK}/before"
+	apt-get update -q
+	# No C library's headers: the libraries include only the compiler's own.
+	${APT} install --no-install-recommends gcc binutils
+	if [ -z "${KEEP}" ]; then
+		ADDED=$(dpkg-query -W -f '${Package}\n' | sort | comm -13 "${WORK}/before" - | tr '\n' ' ')
+		ADDED=" ${ADDED}"
+	fi
+fi
+
+# SYMBOLS KIND LIBRARY: what LIBRARY takes (U) or gives (D), sorted, one a line.
+symbols() {
+	if [ "$1" = U ]; then
+		nm -D --undefined-only "$2"
+	else
+		nm -D --defined-only "$2"
+	fi | awk '{ print $NF }' | LC_ALL=C sort
+}
+
+for name in ${NAMES}; do
+	lib="libtrixie-${name}.so"
+	out="${WORK}/${lib}"
+	echo "== ${lib}"
+	# shellcheck disable=SC2086
+	gcc ${FLAGS} -O2 -fPIC -shared -nostdlib -ffreestanding -fno-builtin \
+		-fno-stack-protector -fvisibility=hidden -Wall -Wextra \
+		-Wl,--hash-style=both -Wl,-z,noexecstack -Wl,-soname,"${lib}" \
+		-s -o "${out}" "${SRC}/trixie-${name}.c"
+
+	# No library of its own; what it takes and gives, as its lists say.
+	LC_ALL=C sort "${SRC}/trixie-${name}.needs" 2>/dev/null | sed '/^$/d' > "${WORK}/needs"
+	LC_ALL=C sort "${SRC}/trixie-${name}.gives" | sed '/^$/d' > "${WORK}/gives"
+	symbols U "${out}" > "${WORK}/takes"
+	symbols D "${out}" > "${WORK}/makes"
+	if readelf -d "${out}" | grep -q NEEDED; then
+		echo "trixie-lib-build: ${lib} needs another library; not installed." >&2
+		exit 1
+	fi
+	if ! cmp -s "${WORK}/needs" "${WORK}/takes" || ! cmp -s "${WORK}/gives" "${WORK}/makes"; then
+		echo "trixie-lib-build: ${lib} differs from its lists; not installed. (- the list, + the library)" >&2
+		diff "${WORK}/needs" "${WORK}/takes" | sed -n 's/^\([<>]\) /\1 takes /p' | tr '<>' '-+' >&2
+		diff "${WORK}/gives" "${WORK}/makes" | sed -n 's/^\([<>]\) /\1 gives /p' | tr '<>' '-+' >&2
+		exit 1
+	fi
+	echo "   gives $(tr '\n' ' ' < "${WORK}/makes")"
+done
+
+# All built and checked: then in place, each as a whole.
+mkdir -p "${LIB}"
+for name in ${NAMES}; do
+	lib="libtrixie-${name}.so"
+	install -m 644 -o 0 -g 0 "${WORK}/${lib}" "${LIB}/${lib}.new"
+	mv -f "${LIB}/${lib}.new" "${LIB}/${lib}"
+	echo "== ${LIB}/${lib}"
+done

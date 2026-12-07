@@ -1,0 +1,6 @@
+# Pages have no scrollbars, as GTK and Qt programs have none here: a finger
+# drags the page itself (one-finger scrolling in Trixie.apk's client), so a
+# scrollbar only took room. A page still scrolls by the wheel, a finger and
+# the keys.
+CHROMIUM_FLAGS="$CHROMIUM_FLAGS --hide-scrollbars"
+export CHROMIUM_FLAGS

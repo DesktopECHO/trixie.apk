@@ -1,0 +1,3248 @@
+/*
+ * libtrixie-dialogs.so: a GTK 3 program's dialog is not drawn until it is
+ * where it stays.
+ *
+ * Xfce's window manager opens a dialog in the middle of the screen, and the
+ * session's rule for dialogs (fit_dialogs.lua of devilspie2) then moves a
+ * small one to the top of the screen, clear of Android's keyboard, and
+ * maximizes a large one. The rule hears of a window once the window
+ * manager has shown it, so the dialog was seen in the middle of the screen
+ * for a moment and then jumped.
+ *
+ * This is a GTK module: the session names it in GTK_MODULES (startwm.sh),
+ * and every GTK 3 program in the session loads it as it starts. As a
+ * program makes a dialog's window, before the window is shown, the module
+ * has it fully transparent (_NET_WM_WINDOW_OPACITY, which Xfce's compositor
+ * follows). The rule takes that off once it has moved a small dialog, and
+ * trixie-fit-dialog once it has maximized a large one. With no rule
+ * running, or a script that fails, the module takes it off itself LATEST
+ * milliseconds after the dialog was shown, so no dialog stays unseen.
+ *
+ * Where the window manager does not draw through its compositor the
+ * property does nothing, and a dialog is seen to move as before. A program
+ * of another toolkit does not load the module.
+ *
+ * A dialog to open or save a file (GtkFileChooser) has the labels of the
+ * controls a program adds below the files (its extra widget) taken away, as
+ * it is made: the text editor puts "Character Encoding:" and "Line Ending:"
+ * in a row with their lists, which made the dialog wider than an upright
+ * phone, with its Save and Open buttons off the screen. A label that names
+ * another control goes, its text that control's tooltip; one inside the
+ * control it names, as a check box's own text, stays.
+ *
+ * A program that lets its file dialog open files elsewhere than on this
+ * computer (gtk_file_chooser_set_local_only off, as the text editor does)
+ * has a page of other locations in it, hidden until it is chosen, whose
+ * "Connect to Server" row was wider than the list of files and made the
+ * whole dialog as wide. That row's label goes the same way, and the
+ * dialog is as wide as the page it shows.
+ *
+ * File dialogs are made for a finger: a style (STYLE) with larger names of
+ * files and places, more room between their rows and higher buttons, and in
+ * a dialog to open a file one tap to open a folder or a file. The dates of
+ * the files stay on one line, the places' names are shortened where they do
+ * not fit, and the divider between places and files is where every place's
+ * name but Other Locations shows in full.
+ *
+ * It links no C library (no DT_NEEDED): what it calls comes from the GLib,
+ * GObject, GDK and GTK libraries of the program that loads it.
+ * trixie-lib-build builds it in the container.
+ */
+
+#define EXPORT __attribute__((visibility("default")))
+
+#define DIALOG 1    /* GDK_WINDOW_TYPE_HINT_DIALOG */
+#define TOPLEVEL 0  /* GTK_WINDOW_TOPLEVEL */
+#define LATEST 350  /* milliseconds a shown dialog stays transparent at most */
+#define HIDDEN "trixie-dialogs-hidden"
+#define OPEN 0      /* GTK_FILE_CHOOSER_ACTION_OPEN */
+#define NONE 0      /* PANGO_ELLIPSIZE_NONE */
+#define END 3       /* PANGO_ELLIPSIZE_END */
+#define ENTRY_CHARS 10  /* letters a file dialog's text field asks room for */
+#define LONG_DATE "28 May 2088"  /* as wide as a date in the list of files gets */
+#define VERTICAL 1  /* GTK_ORIENTATION_VERTICAL */
+#define WHISKER_SHORT 1 /* pixels the side pane is narrower than twice its icons: its right edge where the Whisker menu's categories end (trixie-scale), which are inset in the menu's frame */
+#define GROUP_LINE "#434346" /* the line between the groups of Thunar's side pane: the Whisker menu's between its categories (the theme's borders) */
+#define IS_HEADER 0 /* THUNAR_SHORTCUTS_MODEL_COLUMN_IS_HEADER */
+#define FADE_MS 150 /* the Whisker menu fades in and out in this long */
+#define FADE_GAP_US 50000 /* the dissolve of the menu's programs changed at most 20 times a second, on frames: each change has the X server blend them again */
+#define FADE_GAP_MS 50 /* between two steps of the menu's fade, where no window has dissolved into another yet */
+#define FADE_GAP_LEAST_MS 30
+#define FADE_GAP_MOST_MS 75
+#define FADE_SLOW_MS 90 /* a client that takes longer to show the screen gets no fade (COVER_SLOW_US) */
+#define FADE_STEP "trixie-dialogs-fade-step" /* the menu's fade out: the step it is at */
+#define FADE_STEPS "trixie-dialogs-fade-steps" /* of this many */
+#define XA_CARDINAL 6
+#define FADE_START "trixie-dialogs-fade-start" /* the frame a fade started on (microseconds, low bits; 0: not yet) */
+#define FADE_LAST "trixie-dialogs-fade-last" /* the frame its opacity last changed on */
+#define TICKING "trixie-dialogs-ticking" /* pane_tick called each frame */
+#define FADING_OUT "trixie-dialogs-fading-out" /* the Whisker menu fading as it closes (1), or faded (2) */
+#define ITEM_GAP 18  /* pixels added between the places of Thunar's side pane, half above each, half below (its rows have no separator of their own, which would be painted with the lines between groups) */
+#define STACKED "trixie-dialogs-stacked"
+#define BUTTON_MASKS (1 << 8 | 1 << 9) /* GDK_BUTTON_PRESS_MASK, GDK_BUTTON_RELEASE_MASK */
+#define STYLED 600  /* GTK_STYLE_PROVIDER_PRIORITY_APPLICATION: the user's gtk.css comes after */
+
+/* File dialogs sized for a finger: larger text, more room between the rows
+ * of files and of places, and higher buttons. Every program's menu bar
+ * (File, Edit, View...): names a fifth larger; every menu, the bar's, their
+ * submenus, those a right click opens and those a button opens (gedit's,
+ * which GTK builds as a popover of buttons): names larger again, all the
+ * same size (a menu takes its size from the name it opens from, which made
+ * each submenu a fifth larger than the menu before it, so each starts from
+ * the theme's font), and further apart. The arrows that scroll a menu
+ * taller than the screen twice as large, and the menus in the colours of
+ * Qt's (trixie-adw.qss): darker than the theme's popovers, the name under
+ * the finger lighter and the lines between groups faint. Its status bar
+ * (Thunar's count of files and free space): larger, and no higher than
+ * its text, without padding above and below, and the colour of the side
+ * pane (to its edges: shorten). Thunar's
+ * side pane without the room of a tree's expander: GTK makes no row lower
+ * than it, which kept a row of the hidden headings between the groups. */
+#define STYLE \
+    "statusbar { font-size: 120%; padding: 0 10px; background-color: mix(@theme_bg_color, white, 0.05); }" \
+    "menubar > menuitem { font-size: 120%; padding: 0.48em 0.8em; }" \
+    "menu, .menu, .context-menu { font-size: initial; }" \
+    "menu menuitem { font-size: 144%; padding: 8px 12px; }" \
+    "menu > arrow { min-height: 32px; min-width: 32px; padding: 8px; }" \
+    "menu, .menu, .context-menu { background-color: mix(@popover_bg_color, black, 0.148); }" \
+    "menu menuitem:hover, .menu menuitem:hover, .context-menu menuitem:hover { background-color: alpha(currentColor, 0.07); }" \
+    "menu separator, .menu separator, .context-menu separator { background-color: alpha(currentColor, 0.1); }" \
+    "popover.menu { background-color: mix(@popover_bg_color, black, 0.148); }" \
+    "popover.menu modelbutton { font-size: 144%; padding-top: 8px; padding-bottom: 8px; }" \
+    "popover.menu modelbutton:hover, popover.menu modelbutton:selected { background-color: alpha(currentColor, 0.07); }" \
+    "popover.menu separator { background-color: alpha(currentColor, 0.1); }" \
+    "filechooser treeview.view { padding-top: 6px; padding-bottom: 6px; font-size: 125%; }" \
+    "filechooser placessidebar row { min-height: 63px; font-size: 125%; }" \
+    "filechooser pathbar button { min-height: 40px; min-width: 40px; }" \
+    "filechooser button, filechooser combobox button { min-height: 40px; }" \
+    ".trixie-files treeview.view { font-size: 115%; }" \
+    "treeview.trixie-places { -GtkTreeView-expander-size: 0; -GtkTreeView-horizontal-separator: 0; -GtkTreeView-vertical-separator: 0; }" \
+    "treeview.trixie-places:not(:selected) { background-color: mix(@theme_bg_color, white, 0.05); }"
+#define FILES "trixie-files"  /* the style class of Thunar's list of files */
+#define PLACES "trixie-places"  /* the style class of Thunar's side pane */
+#define STATUS_ROOM 2 /* pixels above and below a status bar's text (GTK: 4) */
+#define PADDED "trixie-dialogs-padded"
+#define FOLLOWED "trixie-dialogs-followed" /* the list sized again for each folder */
+#define MEASURED "trixie-dialogs-measured" /* a column as wide as the folder's rows */
+#define MEASURED_ROWS 5000
+#define REMAXIMIZE_MS 300 /* the window checked this long after its bar was fitted */
+#define REFITS 4 /* times a bar is fitted again as what is beside it grows */
+#define REFITTED "trixie-dialogs-refitted"
+#define BAR_LABELS 4 /* the buttons of a bar fitted (Trash's has two) */
+#define KEPT 4 /* a column's cells measured (Thunar's have one or two) */
+#define SEPARATOR 4 /* pixels GTK keeps between a column's cells and the next */
+#define SIZE_PAD 6  /* pixels added on each side of the sizes in Thunar's list */
+#define GROW_ONLY 0 /* GTK_TREE_VIEW_COLUMN_GROW_ONLY */
+#define AUTOSIZE 1  /* GTK_TREE_VIEW_COLUMN_AUTOSIZE */
+#define FIXED 2     /* GTK_TREE_VIEW_COLUMN_FIXED */
+#define LAST_DATE_COLUMN 3  /* THUNAR_COLUMN_DATE_CREATED, _ACCESSED, _MODIFIED, _DELETED: 0 to 3 */
+#define CENTRED "trixie-dialogs-centred"
+#define NAME_COLUMN 8   /* THUNAR_COLUMN_NAME, the column's sort ID in Thunar 4.20 */
+#define TYPE_COLUMN 13  /* THUNAR_COLUMN_TYPE */
+#define SIZE_COLUMN 11  /* THUNAR_COLUMN_SIZE */
+/* a column hidden in a narrow list: all but the name, the size and the type
+ * (which split hides itself), as the dates, and Recent's location and recency */
+#define HIDES_NARROW(id) ((id) >= 0 && (id) != NAME_COLUMN && (id) != SIZE_COLUMN && (id) != TYPE_COLUMN)
+#define TYPE_SHARE 4  /* the type gets 1/TYPE_SHARE of the name's and the type's room: the name half as wide again as an even share */
+#define SPLIT "trixie-dialogs-split"
+#define WANTED "trixie-dialogs-wanted"
+#define SHARED_LEAST 50 /* pixels the name and the type keep at least (Thunar's least) */
+#define NARROW "trixie-dialogs-narrow" /* the type column hidden for a narrow list */
+#define ROW_PAD 7   /* pixels added above and below the cells of Thunar's list of files */
+#define CONTENT "trixie-dialogs-content" /* the height Volume Control's window was given */
+#define FITTING "trixie-dialogs-fitting" /* Volume Control's window measured while shown */
+#define CONTENT_MS 500  /* how often Volume Control's content is measured */
+#define SETTLE_MS 50    /* and as it opens, at most SETTLE_TICKS times */
+#define SETTLE_TICKS 30   /* 1.5 seconds */
+#define STEADY_TICKS 6    /* 300 milliseconds */
+#define STEADY "trixie-dialogs-steady"
+#define MOVES_SEEN "trixie-dialogs-moves-seen" /* Volume Control's moves, counted */
+#define MOVES_WAITED "trixie-dialogs-moves-waited" /* the count a wait began at, plus one */
+#define STILL_MS 300 /* a move has ended when the window has been still this long */
+#define HINT_MIN_SIZE (1 << 1) /* GDK_HINT_MIN_SIZE */
+#define HINT_MAX_SIZE (1 << 2) /* GDK_HINT_MAX_SIZE */
+
+struct iter {   /* GtkTreeIter */
+    int stamp;
+    void *user_data, *user_data2, *user_data3;
+};
+
+extern unsigned long gtk_widget_get_type(void);
+extern unsigned long gtk_window_get_type(void);
+extern void *g_type_class_ref(unsigned long type);
+extern int g_type_check_instance_is_a(void *instance, unsigned long type);
+extern unsigned int g_signal_lookup(const char *name, unsigned long type);
+extern unsigned long g_signal_add_emission_hook(unsigned int signal, unsigned int detail,
+                                                int (*hook)(void *, unsigned int,
+                                                            const void *, void *),
+                                                void *data, void (*destroy)(void *));
+extern void *g_value_get_object(const void *value);
+extern unsigned long gtk_menu_get_type(void);
+extern int gdk_window_get_events(void *window);
+extern void gdk_window_set_events(void *window, int mask);
+extern void *g_object_ref(void *object);
+extern void g_object_unref(void *object);
+extern void g_object_set_data(void *object, const char *key, void *data);
+extern void *g_object_get_data(void *object, const char *key);
+extern unsigned int g_timeout_add(unsigned int milliseconds, int (*function)(void *), void *data);
+extern int gtk_window_get_type_hint(void *window);
+extern int gtk_window_get_window_type(void *window);
+extern void *gtk_widget_get_window(void *widget);
+extern void gdk_window_set_opacity(void *window, double opacity);
+extern unsigned long gtk_file_chooser_get_type(void);
+extern void *gtk_file_chooser_get_extra_widget(void *chooser);
+extern unsigned long gtk_container_get_type(void);
+extern void *gtk_container_get_children(void *container);
+extern unsigned long gtk_label_get_type(void);
+extern void *gtk_label_get_mnemonic_widget(void *label);
+extern const char *gtk_label_get_text(void *label);
+extern void gtk_widget_set_tooltip_text(void *widget, const char *text);
+extern void gtk_widget_hide(void *widget);
+extern void g_list_free(void *list);
+extern int gtk_widget_is_ancestor(void *widget, void *ancestor);
+extern unsigned long g_type_from_name(const char *name);
+extern void gtk_widget_set_halign(void *widget, int align);
+extern unsigned long gtk_stack_get_type(void);
+extern void gtk_stack_set_hhomogeneous(void *stack, int hhomogeneous);
+extern void *gdk_screen_get_default(void);
+extern int gdk_screen_get_width(void *screen);
+extern unsigned long g_signal_connect_object(void *instance, const char *signal, void *handler,
+                                             void *object, int flags);
+extern void gtk_widget_set_size_request(void *widget, int width, int height);
+extern void gtk_widget_set_margin_start(void *widget, int margin);
+extern void gtk_widget_set_margin_top(void *widget, int margin);
+extern void gtk_widget_set_margin_bottom(void *widget, int margin);
+extern void *gtk_statusbar_get_message_area(void *statusbar);
+extern void gtk_widget_set_margin_end(void *widget, int margin);
+extern int gtk_window_is_maximized(void *window);
+extern void gtk_window_maximize(void *window);
+extern void gtk_window_unmaximize(void *window);
+extern void *gtk_css_provider_new(void);
+extern int gtk_css_provider_load_from_data(void *provider, const char *data, long length,
+                                           void **error);
+extern void gtk_style_context_add_provider_for_screen(void *screen, void *provider,
+                                                      unsigned int priority);
+extern int gtk_file_chooser_get_action(void *chooser);
+extern unsigned long gtk_tree_view_get_type(void);
+extern void gtk_tree_view_set_activate_on_single_click(void *tree_view, int single);
+extern void *gtk_tree_view_get_columns(void *tree_view);
+extern void *gtk_cell_layout_get_cells(void *cell_layout);
+extern unsigned long gtk_cell_renderer_text_get_type(void);
+extern void gtk_cell_renderer_get_preferred_width(void *cell, void *widget, int *minimum,
+                                                  int *natural);
+extern void gtk_tree_view_column_set_min_width(void *column, int min_width);
+extern void g_object_set(void *object, const char *name, ...);
+extern void gtk_label_set_ellipsize(void *label, int mode);
+extern void *gtk_widget_get_ancestor(void *widget, unsigned long type);
+extern unsigned long gtk_file_chooser_widget_get_type(void);
+extern unsigned long gtk_paned_get_type(void);
+extern void *gtk_paned_get_child1(void *paned);
+extern void gtk_paned_set_position(void *paned, int position);
+extern int gtk_paned_get_position(void *paned);
+extern unsigned long gtk_entry_get_type(void);
+extern void gtk_entry_set_width_chars(void *entry, int chars);
+extern unsigned long g_signal_connect_data(void *instance, const char *signal, void *handler,
+                                           void *data, void *destroy, int flags);
+extern void gtk_widget_get_preferred_width(void *widget, int *minimum, int *natural);
+extern const char *g_get_prgname(void);
+extern int gdk_screen_get_height(void *screen);
+extern void gtk_widget_get_preferred_height_for_width(void *widget, int width, int *minimum,
+                                                      int *natural);
+extern int gtk_widget_get_mapped(void *widget);
+extern unsigned long gtk_scrolled_window_get_type(void);
+extern void gtk_scrolled_window_set_propagate_natural_height(void *scrolled, int propagate);
+extern void gtk_window_set_geometry_hints(void *window, void *widget, void *geometry, int mask);
+extern void gtk_window_resize(void *window, int width, int height);
+extern void gtk_window_get_size(void *window, int *width, int *height);
+extern void gdk_window_move_resize(void *window, int x, int y, int width, int height);
+extern void gdk_window_get_frame_extents(void *window, void *rectangle);
+extern int gdk_screen_get_monitor_at_window(void *screen, void *window);
+extern void gdk_screen_get_monitor_workarea(void *screen, int monitor, void *rectangle);
+extern unsigned long gtk_bin_get_type(void);
+extern unsigned long gtk_button_get_type(void);
+extern unsigned long gtk_button_box_get_type(void);
+extern void *gtk_bin_get_child(void *bin);
+extern int gtk_widget_get_allocated_width(void *widget);
+extern void *gtk_cell_layout_get_area(void *cell_layout);
+extern void gtk_cell_layout_clear_attributes(void *cell_layout, void *cell);
+extern void gtk_orientable_set_orientation(void *orientable, int orientation);
+extern void gtk_cell_renderer_get_padding(void *cell, int *xpad, int *ypad);
+extern void gtk_cell_renderer_set_alignment(void *cell, float xalign, float yalign);
+extern void gtk_cell_renderer_set_visible(void *cell, int visible);
+extern void gtk_cell_renderer_get_alignment(void *cell, float *xalign, float *yalign);
+extern void gtk_cell_renderer_set_padding(void *cell, int xpad, int ypad);
+extern void gtk_cell_renderer_set_fixed_size(void *cell, int width, int height);
+extern void g_object_get(void *object, const char *name, ...);
+extern void *gtk_widget_get_style_context(void *widget);
+extern void gtk_style_context_add_class(void *context, const char *name);
+extern void *gtk_tree_view_get_model(void *tree_view);
+extern int gtk_tree_view_column_get_expand(void *column);
+extern void gtk_tree_view_column_set_expand(void *column, int expand);
+extern void gtk_tree_view_column_set_fixed_width(void *column, int fixed_width);
+extern int gtk_tree_view_column_get_fixed_width(void *column);
+extern int gtk_tree_view_column_get_width(void *column);
+extern int gtk_tree_view_column_get_visible(void *column);
+extern unsigned long gtk_image_get_type(void);
+extern unsigned long gtk_toolbar_get_type(void);
+extern unsigned long gtk_grid_get_type(void);
+extern int gdk_window_is_visible(void *window);
+extern unsigned int gtk_widget_add_tick_callback(void *widget, void *callback, void *data, void *destroy);
+extern long long gdk_frame_clock_get_frame_time(void *clock);
+extern void *gdk_window_create_similar_surface(void *window, int content, int width, int height);
+extern void *cairo_create(void *surface);
+extern void cairo_destroy(void *cr);
+extern void cairo_set_source_surface(void *cr, void *surface, double x, double y);
+extern void cairo_paint_with_alpha(void *cr, double alpha);
+extern void cairo_surface_destroy(void *surface);
+extern void gtk_widget_draw(void *widget, void *cr);
+extern int gtk_widget_get_allocated_height(void *widget);
+extern void gtk_widget_queue_draw(void *widget);
+extern void g_signal_handler_disconnect(void *instance, unsigned long id);
+extern int XQueryTree(void *display, unsigned long window, unsigned long *root,
+                      unsigned long *parent, unsigned long **children, unsigned int *count);
+extern int XFree(void *data);
+extern void gdk_window_add_filter(void *window, void *function, void *data);
+extern int XFreePixmap(void *display, unsigned long pixmap);
+extern void *gdk_display_get_default(void);
+extern void gdk_x11_display_error_trap_push(void *display);
+extern int gdk_x11_display_error_trap_pop(void *display);
+extern void *gdk_x11_visual_get_xvisual(void *visual);
+extern void *gdk_screen_get_rgba_visual(void *screen);
+extern void g_free(void *memory);
+extern void gdk_display_flush(void *display);
+extern char *gtk_widget_get_tooltip_text(void *widget);
+extern void *g_module_open(const char *name, int flags);
+extern int g_module_symbol(void *module, const char *name, void **symbol);
+extern long long g_get_monotonic_time(void);
+
+/* Built with -DTRIXIE_TRACE, the module writes when each step of a dissolve
+ * or of the menu's fade happens on its program's standard error, a line
+ * each: "TD", the monotonic clock in ms, what, and two numbers of it. For
+ * measuring on a device; trixie-lib-build builds without it. */
+#ifdef TRIXIE_TRACE
+extern void g_printerr(const char *format, ...);
+#define TR(what, a, b) g_printerr("TD %lu %s %lx %ld\n", (unsigned long)g_get_monotonic_time() / 1000, what, (unsigned long)(a), (long)(b))
+#else
+#define TR(what, a, b) ((void)0)
+#endif
+extern void *gdk_x11_get_default_xdisplay(void);
+extern unsigned long XInternAtom(void *display, const char *name, int only_if_exists);
+extern int XChangeProperty(void *display, unsigned long window, unsigned long property,
+                           unsigned long type, int format, int mode, const void *data, int count);
+extern int XDeleteProperty(void *display, unsigned long window, unsigned long property);
+extern int XFlush(void *display);
+extern int XSync(void *display, int discard);
+extern int XGetWindowProperty(void *display, unsigned long window, unsigned long property,
+                              long offset, long length, int delete, unsigned long type,
+                              unsigned long *actual_type, int *actual_format,
+                              unsigned long *items, unsigned long *bytes_after,
+                              unsigned char **data);
+extern unsigned long XDefaultRootWindow(void *display);
+extern int XDefaultScreen(void *display);
+extern int XDisplayWidth(void *display, int screen);
+extern int XDisplayHeight(void *display, int screen);
+extern void *XDefaultVisual(void *display, int screen);
+extern unsigned long XCreatePixmap(void *display, unsigned long drawable, unsigned int width,
+                                   unsigned int height, unsigned int depth);
+extern void *XCreateGC(void *display, unsigned long drawable, unsigned long mask, void *values);
+extern int XCopyArea(void *display, unsigned long source, unsigned long target, void *gc, int x,
+                     int y, unsigned int width, unsigned int height, int to_x, int to_y);
+extern int XFreeGC(void *display, void *gc);
+extern unsigned long XCreateColormap(void *display, unsigned long window, void *visual, int alloc);
+extern int XFreeColormap(void *display, unsigned long colormap);
+extern unsigned long XCreateWindow(void *display, unsigned long parent, int x, int y,
+                                   unsigned int width, unsigned int height, unsigned int border,
+                                   int depth, unsigned int kind, void *visual, unsigned long mask,
+                                   void *attributes);
+extern int XDestroyWindow(void *display, unsigned long window);
+extern int XMapRaised(void *display, unsigned long window);
+extern int XQueryPointer(void *display, unsigned long window, unsigned long *root,
+                         unsigned long *child, int *root_x, int *root_y, int *x, int *y,
+                         unsigned int *mask);
+extern int XQueryExtension(void *display, const char *name, int *opcode, int *event, int *error);
+extern int g_file_get_contents(const char *name, char **contents, unsigned long *length,
+                               void **error);
+extern int XGetWindowAttributes(void *display, unsigned long window, void *attributes);
+extern int XSelectInput(void *display, unsigned long window, long mask);
+extern void *g_value_get_boxed(const void *value);
+extern const char *gtk_check_version(unsigned int, unsigned int, unsigned int);
+extern unsigned long gtk_list_box_get_type(void);
+extern int gtk_orientable_get_orientation(void *orientable);
+extern unsigned long gtk_stack_sidebar_get_type(void);
+extern void *gtk_stack_sidebar_get_stack(void *sidebar);
+extern void gtk_stack_set_transition_type(void *stack, int type);
+extern void gtk_stack_set_transition_duration(void *stack, unsigned int duration);
+extern unsigned long gtk_toggle_button_get_type(void);
+extern int gtk_toggle_button_get_active(void *button);
+extern void g_signal_override_class_handler(const char *name, unsigned long type, void *handler);
+extern void g_signal_chain_from_overridden_handler(void *instance, ...);
+extern void gtk_grid_set_column_spacing(void *grid, unsigned int spacing);
+extern void gtk_cell_layout_set_cell_data_func(void *layout, void *cell, void *function, void *data, void *destroy);
+extern void gtk_tree_model_get(void *model, void *iter, ...);
+extern void *gtk_stack_get_child_by_name(void *stack, const char *name);
+extern int gtk_style_context_has_class(void *context, const char *name);
+extern void *gtk_grid_get_child_at(void *grid, int left, int top);
+extern void gtk_grid_insert_row(void *grid, int position);
+extern void gtk_grid_attach(void *grid, void *child, int left, int top, int width, int height);
+extern void gtk_container_remove(void *container, void *widget);
+extern void *gtk_paned_get_child2(void *paned);
+extern int gtk_image_get_pixel_size(void *image);
+extern void gtk_image_set_pixel_size(void *image, int pixel_size);
+extern int gtk_icon_size_lookup(int size, int *width, int *height);
+extern void *g_object_new(unsigned long type, const char *name, ...);
+extern void gtk_cell_layout_clear(void *cell_layout);
+extern void gtk_cell_layout_pack_start(void *cell_layout, void *cell, int expand);
+extern void gtk_cell_layout_add_attribute(void *cell_layout, void *cell, const char *attribute,
+                                          int column);
+extern void *gtk_tree_view_column_get_tree_view(void *column);
+extern void gtk_tree_view_columns_autosize(void *tree_view);
+extern void *gtk_scrolled_window_get_vscrollbar(void *scrolled_window);
+extern int gtk_widget_get_visible(void *widget);
+extern void *gtk_widget_get_parent(void *widget);
+extern int gtk_tree_view_column_get_sort_column_id(void *column);
+extern int gtk_tree_view_column_get_sizing(void *column);
+extern void gtk_tree_view_column_set_visible(void *column, int visible);
+extern void *gtk_tree_view_column_get_button(void *column);
+extern void gtk_tree_view_column_set_sizing(void *column, int sizing);
+extern int gtk_tree_model_get_iter_first(void *model, struct iter *iter);
+extern int gtk_tree_model_iter_next(void *model, struct iter *iter);
+extern void gtk_tree_view_column_cell_set_cell_data(void *column, void *model, struct iter *iter,
+                                                    int is_expander, int is_expanded);
+extern void gtk_tree_view_column_cell_get_size(void *column, const void *cell_area, int *x_offset,
+                                               int *y_offset, int *width, int *height);
+
+struct list {
+    void *data;
+    struct list *next;
+    struct list *prev;
+};
+
+/* Whether the widget of a signal is a dialog's window. */
+static void *dialog(const void *values)
+{
+    void *widget = g_value_get_object(values);
+
+    if (widget == (void *)0 ||
+        !g_type_check_instance_is_a(widget, gtk_window_get_type()) ||
+        gtk_window_get_window_type(widget) != TOPLEVEL ||
+        gtk_window_get_type_hint(widget) != DIALOG)
+        return (void *)0;
+    return widget;
+}
+
+/* The labels in a container, and in the containers in it, that name
+ * another control (their mnemonic widget, not one they are in): taken away,
+ * their text the controls' tooltips. DEPTH containers deep at most. */
+static void unlabel_in(void *container, int depth)
+{
+    void *children = gtk_container_get_children(container);
+    struct list *child;
+
+    for (child = children; child != (void *)0; child = child->next) {
+        void *named;
+
+        if (g_type_check_instance_is_a(child->data, gtk_label_get_type())) {
+            named = gtk_label_get_mnemonic_widget(child->data);
+            if (named == (void *)0 || gtk_widget_is_ancestor(child->data, named))
+                continue;
+            gtk_widget_set_tooltip_text(named, gtk_label_get_text(child->data));
+            gtk_widget_hide(child->data);
+        } else if (depth > 0 &&
+                   g_type_check_instance_is_a(child->data, gtk_container_get_type())) {
+            unlabel_in(child->data, depth - 1);
+        }
+    }
+    g_list_free(children);
+}
+
+/* A file dialog's page of other locations (GtkPlacesView), in a container
+ * or the containers in it: the labels of its controls taken away, and the
+ * pages beside it (a GtkStack) no longer as wide as it. DEPTH containers
+ * deep at most. */
+static void unlabel_places(void *container, unsigned long places, int depth)
+{
+    void *children = gtk_container_get_children(container);
+    struct list *child;
+
+    for (child = children; child != (void *)0; child = child->next) {
+        if (g_type_check_instance_is_a(child->data, places)) {
+            unlabel_in(child->data, 4);
+            if (g_type_check_instance_is_a(container, gtk_stack_get_type()))
+                gtk_stack_set_hhomogeneous(container, 0);
+        } else if (depth > 0 &&
+                   g_type_check_instance_is_a(child->data, gtk_container_get_type())) {
+            unlabel_places(child->data, places, depth - 1);
+        }
+    }
+    g_list_free(children);
+}
+
+/* A file dialog: the labels of the controls the program added, and of the
+ * page of other locations. */
+static void unlabel(void *widget)
+{
+    unsigned long places = g_type_from_name("GtkPlacesView");
+    void *extra;
+
+    if (!g_type_check_instance_is_a(widget, gtk_file_chooser_get_type()))
+        return;
+    extra = gtk_file_chooser_get_extra_widget(widget);
+    if (extra != (void *)0 && g_type_check_instance_is_a(extra, gtk_container_get_type()))
+        unlabel_in(extra, 4);
+    if (places != 0)
+        unlabel_places(widget, places, 12);
+}
+
+/* A list of files: its dates on one line, in a column as wide as a long
+ * one. The column of dates (and times) has two cells of text, the only
+ * one that has; GTK sizes it for the text as GTK's theme has it, so a date
+ * in larger text wrapped, and its row was higher than the others. */
+static void fit_dates(void *list)
+{
+    void *columns = gtk_tree_view_get_columns(list);
+    struct list *column;
+
+    for (column = columns; column != (void *)0; column = column->next) {
+        void *cells = gtk_cell_layout_get_cells(column->data);
+        struct list *cell;
+        int texts = 0, others = 0, least, width;
+
+        for (cell = cells; cell != (void *)0; cell = cell->next) {
+            if (g_type_check_instance_is_a(cell->data, gtk_cell_renderer_text_get_type()))
+                texts++;
+            else
+                others++;
+        }
+        if (texts == 2 && others == 0) {
+            for (cell = cells; cell != (void *)0; cell = cell->next)
+                g_object_set(cell->data, "ellipsize", END, (void *)0);
+            g_object_set(((struct list *)cells)->data, "text", LONG_DATE, (void *)0);
+            gtk_cell_renderer_get_preferred_width(((struct list *)cells)->data, list,
+                                                  &least, &width);
+            g_object_set(((struct list *)cells)->data, "text", (void *)0, (void *)0);
+            gtk_tree_view_column_set_min_width(column->data, width + 4);
+        }
+        g_list_free(cells);
+    }
+    g_list_free(columns);
+}
+
+/* The lists of files in a container, and in the containers in it: dates on
+ * one line, and if TAP, a tap opens what it is on. DEPTH containers deep at
+ * most. */
+static void lists(void *container, int tap, int depth)
+{
+    void *children = gtk_container_get_children(container);
+    struct list *child;
+
+    for (child = children; child != (void *)0; child = child->next) {
+        if (g_type_check_instance_is_a(child->data, gtk_tree_view_get_type())) {
+            fit_dates(child->data);
+            if (tap)
+                gtk_tree_view_set_activate_on_single_click(child->data, 1);
+        } else if (depth > 0 &&
+                   g_type_check_instance_is_a(child->data, gtk_container_get_type())) {
+            lists(child->data, tap, depth - 1);
+        }
+    }
+    g_list_free(children);
+}
+
+/* A file dialog: sized for a finger, the program's first. A dialog to open
+ * a file opens a folder or a file with one tap; one to save, where a tap on
+ * a file would save over it, keeps two. */
+/* The finger style, for every window of the program, once: as its first
+ * widget is realized. */
+static void style(void)
+{
+    static void *provider;
+    void *screen;
+
+    if (provider == (void *)0 && (screen = gdk_screen_get_default()) != (void *)0) {
+        provider = gtk_css_provider_new();
+        gtk_css_provider_load_from_data(provider, STYLE, -1, (void **)0);
+        gtk_style_context_add_provider_for_screen(screen, provider, STYLED);
+    }
+}
+
+static void touch(void *widget)
+{
+    if (!g_type_check_instance_is_a(widget, gtk_file_chooser_get_type()))
+        return;
+    lists(widget, gtk_file_chooser_get_action(widget) == OPEN, 12);
+}
+
+/* A label of the places beside a file dialog's files: shortened with "..."
+ * where it does not fit, so that the places can be narrower than their
+ * longest name ("Other Locations"). The rows come and go after the dialog is
+ * made, so each label is seen as it is made. */
+/* Thunar's icon renderer one size larger: its sizes are ThunarIconSize's
+ * values, in pixels. */
+static void larger(void *renderer)
+{
+    static const int sizes[] = { 16, 24, 32, 48, 64, 96, 128 };
+    unsigned int i;
+    int size = 0;
+
+    g_object_get(renderer, "size", &size, (void *)0);
+    for (i = 0; i + 1 < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        if (sizes[i] == size) {
+            g_object_set(renderer, "size", sizes[i + 1], (void *)0);
+            return;
+        }
+    }
+}
+
+/* Thunar's side pane: each place an icon, without its name, centred, so the
+ * pane can be narrow, and the groups (Places, Devices, Network) without
+ * their headings, as far apart as the places, a line between them. Thunar packs one column with a
+ * bold heading, an empty text cell that indents the places, the icon, the
+ * name, a spinner, an eject icon and an empty text cell that keeps the eject
+ * icon off the scroll bar. The column's cells are stacked instead of put
+ * side by side. The space between places, ITEM_GAP pixels, is half above
+ * each, in the first empty cell, and half below, in the name's cell, its
+ * text too small to see; the second empty cell, a blank line when stacked,
+ * is hidden (the empty cells and the heading are the text cells padded 6
+ * across; the heading alone is padded 4 down). The icons are one of
+ * Thunar's sizes larger than its setting (View, Side Pane, Icon Size, which
+ * trixie-scale sets for the screen): 32 for 24. */
+/* The heading of a group of Thunar's side pane, but the first: a line 1
+ * pixel high across the pane, between the groups, as the Whisker menu has
+ * between its categories. Other rows do not show the heading's cell. */
+static void group_line(void *column, void *cell, void *model, struct iter *row, void *data)
+{
+    struct iter first;
+    int header = 0;
+
+    (void)column; (void)data;
+    gtk_tree_model_get(model, row, IS_HEADER, &header, -1);
+    if (header && gtk_tree_model_get_iter_first(model, &first) &&
+        first.user_data == row->user_data && first.user_data2 == row->user_data2)
+        header = 0;
+    gtk_cell_renderer_set_visible(cell, header);
+}
+
+static void stack_places(void *view)
+{
+    unsigned long icon = g_type_from_name("ThunarShortcutsIconRenderer");
+    void *columns;
+    struct list *column;
+
+    /* Once: the heading is known by Thunar's padding, which this changes. */
+    if (g_object_get_data(view, STACKED) != (void *)0)
+        return;
+    g_object_set_data(view, STACKED, view);
+    gtk_style_context_add_class(gtk_widget_get_style_context(view), PLACES);
+    columns = gtk_tree_view_get_columns(view);
+
+    for (column = columns; column != (void *)0; column = column->next) {
+        void *cells = gtk_cell_layout_get_cells(column->data);
+        struct list *cell;
+        int seen_icon = 0;
+
+        gtk_orientable_set_orientation(gtk_cell_layout_get_area(column->data), VERTICAL);
+        for (cell = cells; cell != (void *)0; cell = cell->next) {
+            int xpad, ypad;
+
+            gtk_cell_renderer_get_padding(cell->data, &xpad, &ypad);
+            if (!g_type_check_instance_is_a(cell->data, gtk_cell_renderer_text_get_type())) {
+                gtk_cell_renderer_set_alignment(cell->data, 0.5f, 0.5f);
+                if (icon != 0 && g_type_check_instance_is_a(cell->data, icon)) {
+                    /* As high as the icon: Thunar draws a device's icon or
+                     * Recent's as large as its cell, so with more room they
+                     * would be larger than the others. */
+                    larger(cell->data);
+                    seen_icon = 1;
+                }
+            } else if (xpad == 6 && ypad == 4) {
+                /* The heading: a line between the groups instead of its
+                 * text (group_line), so a heading's row is that line, and
+                 * the groups are as far apart as the places. */
+                gtk_cell_layout_clear_attributes(column->data, cell->data);
+                g_object_set(cell->data, "text", "", "cell-background", GROUP_LINE, (void *)0);
+                gtk_cell_renderer_set_padding(cell->data, 0, 0);
+                gtk_cell_renderer_set_fixed_size(cell->data, -1, 1);
+                gtk_cell_layout_set_cell_data_func(column->data, cell->data, (void *)group_line,
+                                                   (void *)0, (void *)0);
+            } else if (xpad == 6 && !seen_icon) {
+                /* The empty cell before the icon, shown on places' rows:
+                 * half the space between places, above each. */
+                g_object_set(cell->data, "text", "", (void *)0);
+                gtk_cell_renderer_set_padding(cell->data, 0, 0);
+                gtk_cell_renderer_set_fixed_size(cell->data, -1, ITEM_GAP / 2);
+            } else if (xpad == 6) {
+                /* The empty cell beside the eject icon. */
+                gtk_cell_layout_clear_attributes(column->data, cell->data);
+                gtk_cell_renderer_set_visible(cell->data, 0);
+            } else {
+                /* The name, shown on places' rows: the other half of the
+                 * space, below each, its text too small to see. Thunar
+                 * shows the empty cell after the eject icon only beside
+                 * one, and changes that as its scroll bar comes and goes. */
+                gtk_cell_renderer_set_padding(cell->data, 0, 0);
+                gtk_cell_renderer_set_fixed_size(cell->data, -1, ITEM_GAP / 2);
+                g_object_set(cell->data, "scale", 0.01, "scale-set", 1, (void *)0);
+            }
+        }
+        g_list_free(cells);
+    }
+    g_list_free(columns);
+}
+
+/* A list's rows ROW_PAD pixels taller above and below: the first text cell
+ * (the file's name) is padded, once. Padding every cell adds up, as Thunar
+ * makes its rows as high as all its cells together, and a style rule's
+ * padding does so too. */
+static void pad_rows(void *list)
+{
+    void *columns;
+    struct list *column;
+
+    if (g_object_get_data(list, PADDED) != (void *)0)
+        return;
+    g_object_set_data(list, PADDED, list);
+    columns = gtk_tree_view_get_columns(list);
+    for (column = columns; column != (void *)0; column = column->next) {
+        void *cells = gtk_cell_layout_get_cells(column->data);
+        struct list *cell;
+        int done = 0;
+
+        for (cell = cells; cell != (void *)0 && !done; cell = cell->next) {
+            int xpad, ypad;
+
+            if (!g_type_check_instance_is_a(cell->data, gtk_cell_renderer_text_get_type()))
+                continue;
+            gtk_cell_renderer_get_padding(cell->data, &xpad, &ypad);
+            gtk_cell_renderer_set_padding(cell->data, xpad, ypad + ROW_PAD);
+            done = 1;
+        }
+        g_list_free(cells);
+        if (done)
+            break;
+    }
+    g_list_free(columns);
+}
+
+/* Thunar's list laid out: the type column a TYPE_SHARE-th of the room the
+ * other columns leave the name and the type, the name the rest (GTK shares
+ * room only equally). The room is the width of the frame the list scrolls
+ * in, less its scroll bar: the list itself is as wide as its columns, and
+ * the width in view is the last layout's until the list is laid out again,
+ * so either kept the type as wide as on the screen before it turned. Set
+ * only when it changes, as setting it lays the list out again, and just
+ * after this layout: GTK takes a width set during one only at the next. */
+static int resplit(void *type)
+{
+    void *list = gtk_tree_view_column_get_tree_view(type);
+
+    gtk_tree_view_column_set_fixed_width(type, (int)(long)g_object_get_data(type, WANTED));
+    /* A column keeps the width it had once wider, until the columns are
+     * sized again. */
+    if (list != (void *)0)
+        gtk_tree_view_columns_autosize(list);
+    g_object_set_data(type, WANTED, (void *)0);
+    g_object_unref(type);
+    return 0;
+}
+
+/* A column hidden or shown again (split), just after a layout too. */
+static int reshow(void *column)
+{
+    void *list = gtk_tree_view_column_get_tree_view(column);
+
+    gtk_tree_view_column_set_visible(column, g_object_get_data(column, NARROW) == (void *)0);
+    /* the other columns kept the widths they had in a wider list */
+    if (list != (void *)0)
+        gtk_tree_view_columns_autosize(list);
+    g_object_unref(column);
+    return 0;
+}
+
+/* The type and the dates hidden for a narrow list (NARROW: the column's
+ * width when it was hidden, plus one), or shown again. */
+static void narrow_column(void *column, int narrow)
+{
+    if (narrow && gtk_tree_view_column_get_visible(column)) {
+        g_object_set_data(column, NARROW,
+                          (void *)(long)(gtk_tree_view_column_get_width(column) + 1));
+        g_timeout_add(0, reshow, g_object_ref(column));
+    } else if (!narrow && g_object_get_data(column, NARROW) != (void *)0) {
+        g_object_set_data(column, NARROW, (void *)0);
+        g_timeout_add(0, reshow, g_object_ref(column));
+    }
+}
+
+static void split(void *frame, void *allocation, void *data)
+{
+    void *list = gtk_bin_get_child(frame);
+    void *type = list != (void *)0 ? g_object_get_data(list, SPLIT) : (void *)0;
+    void *bar = gtk_scrolled_window_get_vscrollbar(frame);
+    void *columns;
+    struct list *column;
+    int room = gtk_widget_get_allocated_width(frame), width, narrow;
+
+    (void)allocation; (void)data;
+    if (type == (void *)0)
+        return;
+    if (bar != (void *)0 && gtk_widget_get_visible(bar))
+        room -= gtk_widget_get_allocated_width(bar);
+    /* The room the other columns leave, as if the columns hidden for a
+     * narrow list were shown: so they are shown again only once the list
+     * is wide enough for them. */
+    columns = gtk_tree_view_get_columns(list);
+    for (column = columns; column != (void *)0; column = column->next) {
+        int id = gtk_tree_view_column_get_sort_column_id(column->data);
+
+        if (id == NAME_COLUMN || id == TYPE_COLUMN)
+            continue;
+        if (gtk_tree_view_column_get_visible(column->data))
+            room -= gtk_tree_view_column_get_width(column->data);
+        else if (HIDES_NARROW(id))
+            room -= (int)(long)g_object_get_data(column->data, NARROW);
+    }
+    /* A list too narrow for the type to have its share and the name three
+     * times that, as on an upright phone, shows only the name and the size
+     * (no type, dates, location or recency): the name gets the room, and the icon says what kind of file it is. Shown
+     * again once the list is wide enough (and again hidden if Thunar showed
+     * them, as when its columns change). */
+    narrow = room < TYPE_SHARE * SHARED_LEAST;
+    narrow_column(type, narrow);
+    for (column = columns; column != (void *)0; column = column->next) {
+        int id = gtk_tree_view_column_get_sort_column_id(column->data);
+
+        if (HIDES_NARROW(id))
+            narrow_column(column->data, narrow);
+    }
+    g_list_free(columns);
+    if (narrow)
+        return;
+    width = room / TYPE_SHARE;
+    if (gtk_tree_view_column_get_fixed_width(type) != width &&
+        (long)g_object_get_data(type, WANTED) != width) {
+        if (g_object_get_data(type, WANTED) == (void *)0)
+            g_timeout_add(0, resplit, g_object_ref(type));
+        g_object_set_data(type, WANTED, (void *)(long)width);
+    }
+}
+
+/* The columns of Thunar's list as wide as what they show, and no wider:
+ * GTK's default lets a column grow and never shrink back, and the size
+ * column was left wider than half the window. The name and the type take
+ * the room that is left, shortened. Not when Thunar keeps its columns at
+ * fixed widths (View, Configure Columns). */
+/* The columns that show what is in the rows, not the name or the type, as
+ * wide as the widest row of the folder now shown, or their heading: GTK
+ * keeps such a column as wide as the widest row it measured since it was
+ * made, sized again or not, and the sizes of Computer's disks left the
+ * size column wider than an upright phone's list in the folder opened next,
+ * the name at its least. Measured as a folder ends loading, at most
+ * MEASURED_ROWS rows. */
+static int autosize(void *list)
+{
+    void *model = gtk_tree_view_get_model(list);
+    void *columns = gtk_tree_view_get_columns(list);
+    struct list *column;
+
+    for (column = columns; column != (void *)0; column = column->next) {
+        void *button = gtk_tree_view_column_get_button(column->data);
+        void *cells;
+        struct list *cell;
+        int kept[KEPT], n;
+        struct iter row;
+        int widest = 0, least, rows = 0;
+
+        if (g_object_get_data(column->data, MEASURED) == (void *)0)
+            continue;
+        if (button != (void *)0) {
+            gtk_widget_get_preferred_width(button, &least, &widest);
+            widest += SEPARATOR;
+        }
+        /* measured in full: a cell that ends in an ellipsis asks for room
+         * for a few letters only */
+        cells = gtk_cell_layout_get_cells(column->data);
+        for (cell = cells, n = 0; cell != (void *)0 && n < KEPT; cell = cell->next, n++)
+            if (g_type_check_instance_is_a(cell->data, gtk_cell_renderer_text_get_type())) {
+                g_object_get(cell->data, "ellipsize", &kept[n], (void *)0);
+                g_object_set(cell->data, "ellipsize", NONE, (void *)0);
+            }
+        if (model != (void *)0 && gtk_tree_model_get_iter_first(model, &row)) {
+            do {
+                int x, y, width, height;
+
+                gtk_tree_view_column_cell_set_cell_data(column->data, model, &row, 0, 0);
+                gtk_tree_view_column_cell_get_size(column->data, (void *)0, &x, &y, &width, &height);
+                if (width + SEPARATOR > widest)
+                    widest = width + SEPARATOR;
+            } while (++rows < MEASURED_ROWS && gtk_tree_model_iter_next(model, &row));
+        }
+        for (cell = cells, n = 0; cell != (void *)0 && n < KEPT; cell = cell->next, n++)
+            if (g_type_check_instance_is_a(cell->data, gtk_cell_renderer_text_get_type()))
+                g_object_set(cell->data, "ellipsize", kept[n], (void *)0);
+        g_list_free(cells);
+        gtk_tree_view_column_set_sizing(column->data, FIXED);
+        if (widest > 0 && gtk_tree_view_column_get_fixed_width(column->data) != widest)
+            gtk_tree_view_column_set_fixed_width(column->data, widest);
+    }
+    g_list_free(columns);
+    g_object_unref(list);
+    return 0;
+}
+
+static void folder_changed(void *view, void *spec, void *list)
+{
+    (void)view; (void)spec;
+    g_timeout_add(0, autosize, g_object_ref(list));
+}
+
+static void fit_columns(void *list)
+{
+    void *columns = gtk_tree_view_get_columns(list);
+    struct list *column;
+
+    for (column = columns; column != (void *)0; column = column->next) {
+        void *cells = gtk_cell_layout_get_cells(column->data);
+        struct list *cell;
+        int id = gtk_tree_view_column_get_sort_column_id(column->data);
+        int grows = gtk_tree_view_column_get_sizing(column->data) == GROW_ONLY;
+
+        if (id <= LAST_DATE_COLUMN && cells != (void *)0 &&
+            g_object_get_data(column->data, CENTRED) == (void *)0) {
+            /* A date centred under its heading: the date columns' cell
+             * is the one the other text columns share, so a date column
+             * gets one of its own, of Thunar's kind, centred. */
+            void *shared = ((struct list *)cells)->data;
+            void *own = g_object_new(*(unsigned long *)*(void **)shared, "xalign", 0.5,
+                                     "ellipsize", END, (void *)0);
+            int xpad, ypad;
+
+            g_object_set_data(column->data, CENTRED, own);
+            gtk_cell_renderer_get_padding(shared, &xpad, &ypad);
+            gtk_cell_renderer_set_padding(own, xpad, ypad);
+            gtk_cell_layout_clear(column->data);
+            gtk_cell_layout_pack_start(column->data, own, 1);
+            gtk_cell_layout_add_attribute(column->data, own, "text", id);
+            g_list_free(cells);
+            cells = gtk_cell_layout_get_cells(column->data);
+        }
+        if (grows && (id == NAME_COLUMN || id == TYPE_COLUMN)) {
+            /* The name and the type share the room the others leave, and
+             * a long one ends in an ellipsis: as wide as the longest, the
+             * name pushed the date off an upright phone's screen. The name
+             * takes what split() leaves it. */
+            gtk_tree_view_column_set_sizing(column->data, FIXED);
+            gtk_tree_view_column_set_fixed_width(column->data, SHARED_LEAST);
+            gtk_tree_view_column_set_expand(column->data, id == NAME_COLUMN);
+            if (id == TYPE_COLUMN && g_object_get_data(list, SPLIT) == (void *)0) {
+                g_object_set_data(list, SPLIT, column->data);
+                g_signal_connect_data(gtk_widget_get_parent(list), "size-allocate",
+                                      (void *)split, (void *)0, (void *)0, 0);
+            }
+            for (cell = cells; cell != (void *)0; cell = cell->next)
+                if (g_type_check_instance_is_a(cell->data, gtk_cell_renderer_text_get_type()))
+                    g_object_set(cell->data, "ellipsize", END, (void *)0);
+        } else if (grows && !gtk_tree_view_column_get_expand(column->data)) {
+            /* as wide as the folder's rows (autosize) */
+            gtk_tree_view_column_set_sizing(column->data, AUTOSIZE);
+            g_object_set_data(column->data, MEASURED, column->data);
+        }
+        /* The sizes (Thunar's one right-aligned cell, which the size
+         * columns share) SIZE_PAD pixels further from each side, once. */
+        for (cell = cells; cell != (void *)0; cell = cell->next) {
+            float xalign, yalign;
+            int xpad, ypad;
+
+            if (!g_type_check_instance_is_a(cell->data, gtk_cell_renderer_text_get_type()) ||
+                g_object_get_data(cell->data, PADDED) != (void *)0)
+                continue;
+            gtk_cell_renderer_get_alignment(cell->data, &xalign, &yalign);
+            if (xalign < 0.99f)
+                continue;
+            g_object_set_data(cell->data, PADDED, cell->data);
+            gtk_cell_renderer_get_padding(cell->data, &xpad, &ypad);
+            gtk_cell_renderer_set_padding(cell->data, xpad + SIZE_PAD, ypad);
+        }
+        g_list_free(cells);
+    }
+    g_list_free(columns);
+}
+
+static int narrow(void *view);
+static int volume_control(void *widget);
+static void fit_content(void *window);
+
+/* The labels of a bar's buttons as wide as the screen leaves them room for:
+ * GTK gives the buttons of a bar the least width they allow, which for a
+ * label that can be shortened is an ellipsis alone, whatever the room. Each
+ * label asks for as much of its text as the window can hold within the
+ * screen's width, the room shared evenly, any a label does not need going
+ * to the other. Again when the screen's size changes, as the device turns. */
+/* ROOM shared by N, at most BAR_LABELS: by constants, as a division by a
+ * variable needs a helper from a C library on 32-bit ARM, which this has not. */
+static int share(int room, int n)
+{
+    switch (n) {
+    case 1: return room;
+    case 2: return room / 2;
+    case 3: return room / 3;
+    default: return room / 4;
+    }
+}
+
+static int refit(void *box);
+
+static int fit_bar(void *box)
+{
+    void *top = gtk_widget_get_ancestor(box, gtk_window_get_type());
+    void *buttons = gtk_container_get_children(box);
+    void *labels[BAR_LABELS];
+    int least[BAR_LABELS], want[BAR_LABELS], count = 0, i, room, smallest, widest;
+    struct list *button;
+
+    for (button = buttons; button != (void *)0 && count < BAR_LABELS; button = button->next) {
+        void *label = g_type_check_instance_is_a(button->data, gtk_bin_get_type()) ?
+                      gtk_bin_get_child(button->data) : (void *)0;
+
+        if (label == (void *)0 || !g_type_check_instance_is_a(label, gtk_label_get_type()) ||
+            !gtk_widget_get_visible(button->data))
+            continue;
+        gtk_widget_set_size_request(label, -1, -1);
+        gtk_widget_get_preferred_width(label, &least[count], &widest);
+        want[count] = widest - least[count];
+        labels[count++] = label;
+    }
+    g_list_free(buttons);
+    if (top != (void *)0 && count > 0) {
+        gtk_widget_get_preferred_width(top, &smallest, &widest);
+        room = gdk_screen_get_width(gdk_screen_get_default()) - smallest;
+        /* the room shared, the smallest want first */
+        for (i = 0; i < count; i++) {
+            int j, k = i, give;
+
+            for (j = i + 1; j < count; j++)
+                if (want[j] < want[k])
+                    k = j;
+            if (k != i) {
+                void *l = labels[i];
+                int a = least[i], w = want[i];
+
+                labels[i] = labels[k]; least[i] = least[k]; want[i] = want[k];
+                labels[k] = l; least[k] = a; want[k] = w;
+            }
+            give = room > 0 ? share(room, count - i) : 0;
+            if (give > want[i])
+                give = want[i];
+            room -= give;
+            gtk_widget_set_size_request(labels[i], least[i] + give, -1);
+            want[i] -= give;
+            least[i] += give;
+        }
+        /* The bar may make its buttons as wide as one another, so a label
+         * given more widens the window by more: the last one, which wants
+         * the most, gets as much more as keeps the window within the
+         * screen, found by halves. */
+        i = count - 1;
+        {
+            int low = 0, high = want[i], screen = gdk_screen_get_width(gdk_screen_get_default());
+
+            while (low < high) {
+                int middle = low + (high - low + 1) / 2;
+
+                gtk_widget_set_size_request(labels[i], least[i] + middle, -1);
+                gtk_widget_get_preferred_width(top, &smallest, &widest);
+                if (smallest <= screen)
+                    low = middle;
+                else
+                    high = middle - 1;
+            }
+            gtk_widget_set_size_request(labels[i], least[i] + low, -1);
+        }
+        g_timeout_add(REMAXIMIZE_MS, refit, g_object_ref(box));
+    }
+    g_object_unref(box);
+    return 0;
+}
+
+/* After its bar was fitted, a window that still asks for more than the
+ * screen (what is beside the bar grew, as the side pane filled) fitted again,
+ * REFITS times at most, and then one wider than the screen maximized
+ * (again): the window manager leaves a maximized window it could not fit as
+ * it was. A maximized one is taken out of being maximized first, as
+ * maximizing it again alone is not seen. */
+static int maximize(void *top)
+{
+    gtk_window_maximize(top);
+    g_object_unref(top);
+    return 0;
+}
+
+static int refit(void *box)
+{
+    void *top = gtk_widget_get_ancestor(box, gtk_window_get_type());
+    int screen = gdk_screen_get_width(gdk_screen_get_default()), smallest, widest;
+    long tries = (long)g_object_get_data(box, REFITTED);
+
+    if (top != (void *)0) {
+        gtk_widget_get_preferred_width(top, &smallest, &widest);
+        if (smallest > screen && tries < REFITS) {
+            g_object_set_data(box, REFITTED, (void *)(tries + 1));
+            return fit_bar(box);
+        }
+        if (gtk_widget_get_allocated_width(top) > screen) {
+            if (gtk_window_is_maximized(top)) {
+                gtk_window_unmaximize(top);
+                g_timeout_add(REMAXIMIZE_MS, maximize, g_object_ref(top));
+            } else
+                gtk_window_maximize(top);
+        }
+    }
+    g_object_unref(box);
+    return 0;
+}
+
+static void screen_changed(void *screen, void *box)
+{
+    (void)screen;
+    g_object_set_data(box, REFITTED, (void *)0);
+    g_timeout_add(0, fit_bar, g_object_ref(box));
+}
+
+/* The buttons of the bar at the foot of Thunar's window (Trash's
+ * "Restore Selected Items" and "Empty Trash") side by side, shortened with an
+ * ellipsis as far as the screen needs (fit_bar): in full they made the window
+ * wider than an upright phone. A label is shortened as it joins the window,
+ * before the window is first sized (a window wider than the screen as it is
+ * shown is not maximized), and fitted (fit) as it is realized. */
+static int bar_label(void *widget, int fit)
+{
+    static unsigned long window, infobar;
+    void *box;
+
+    if (!g_type_check_instance_is_a(widget, gtk_label_get_type()))
+        return 0;
+    if (window == 0)
+        window = g_type_from_name("ThunarWindow");
+    if (infobar == 0)
+        infobar = g_type_from_name("GtkInfoBar");
+    if (infobar == 0 || window == 0 || gtk_widget_get_ancestor(widget, infobar) == (void *)0 ||
+        gtk_widget_get_ancestor(widget, gtk_button_get_type()) == (void *)0 ||
+        gtk_widget_get_ancestor(widget, window) == (void *)0)
+        return 0;
+    box = gtk_widget_get_ancestor(widget, gtk_button_box_get_type());
+    gtk_label_set_ellipsize(widget, END);
+    if (box != (void *)0 && g_object_get_data(box, FOLLOWED) == (void *)0) {
+        g_object_set_data(box, FOLLOWED, box);
+        g_signal_connect_object(gdk_screen_get_default(), "size-changed",
+                                (void *)screen_changed, box, 0);
+    }
+    if (fit && box != (void *)0)
+        fit_bar(g_object_ref(box));
+    return 1;
+}
+
+/* A widget is put in a window, or moved to another. */
+static int joined(void *hint, unsigned int count, const void *values, void *data)
+{
+    void *widget = g_value_get_object(values);
+
+    (void)hint; (void)count; (void)data;
+    if (widget != (void *)0)
+        bar_label(widget, 0);
+    return 1;
+}
+
+static void shorten(void *widget)
+{
+    static unsigned long places, shortcuts, details, window, statusbar;
+
+    /* A text field (the folder's name as it is typed, the search) asks
+     * for room for few letters, and grows into what there is: one that asked
+     * for 45 made the dialog wider than an upright phone as it showed. */
+    if (g_type_check_instance_is_a(widget, gtk_entry_get_type()) &&
+        gtk_widget_get_ancestor(widget, gtk_file_chooser_widget_get_type()) != (void *)0) {
+        gtk_entry_set_width_chars(widget, ENTRY_CHARS);
+        return;
+    }
+    /* The icons of Thunar's toolbar (back, forward, up, home, search) a
+     * third larger than the size they ask for, which the screen's scale
+     * sets: easier to tap. */
+    if (window == 0)
+        window = g_type_from_name("ThunarWindow");
+    if (window != 0 && g_type_check_instance_is_a(widget, gtk_image_get_type()) &&
+        gtk_widget_get_ancestor(widget, gtk_toolbar_get_type()) != (void *)0 &&
+        gtk_widget_get_ancestor(widget, window) != (void *)0 &&
+        g_object_get_data(widget, PADDED) == (void *)0) {
+        int size = 0, width, height;
+
+        g_object_set_data(widget, PADDED, widget);
+        g_object_get(widget, "icon-size", &size, (void *)0);
+        if (gtk_image_get_pixel_size(widget) > 0)
+            height = gtk_image_get_pixel_size(widget);
+        else if (!gtk_icon_size_lookup(size, &width, &height))
+            return;
+        gtk_image_set_pixel_size(widget, height * 4 / 3);
+        return;
+    }
+    /* Thunar's list of files (View, as Detailed List): text a little
+     * larger (a style rule), rows a little apart (pad_rows). */
+    if (details == 0)
+        details = g_type_from_name("ThunarDetailsView");
+    if (details != 0 && g_type_check_instance_is_a(widget, details)) {
+        void *list = gtk_bin_get_child(widget);
+
+        gtk_style_context_add_class(gtk_widget_get_style_context(widget), FILES);
+        if (list != (void *)0 && g_type_check_instance_is_a(list, gtk_tree_view_get_type())) {
+            pad_rows(list);
+            fit_columns(list);
+            if (g_object_get_data(widget, FOLLOWED) == (void *)0) {
+                g_object_set_data(widget, FOLLOWED, list);
+                /* as a folder starts and ends loading */
+                g_signal_connect_data(widget, "notify::loading", (void *)folder_changed,
+                                      list, (void *)0, 0);
+                g_timeout_add(300, autosize, g_object_ref(list));
+            }
+        }
+        return;
+    }
+    /* A status bar: its colour to the window's edges. GTK keeps it 10
+     * pixels in from them (properties of the widget, not of its style),
+     * where the window's colour shows; the 10 pixels are inside it instead
+     * (padding, in STYLE), so its text stays where it was. Its text has
+     * STATUS_ROOM pixels above and below it, not GTK's 4. */
+    if (statusbar == 0)
+        statusbar = g_type_from_name("GtkStatusbar");
+    if (statusbar != 0 && g_type_check_instance_is_a(widget, statusbar)) {
+        void *area = gtk_statusbar_get_message_area(widget);
+
+        gtk_widget_set_margin_start(widget, 0);
+        gtk_widget_set_margin_end(widget, 0);
+        if (area != (void *)0) {
+            gtk_widget_set_margin_top(area, STATUS_ROOM);
+            gtk_widget_set_margin_bottom(area, STATUS_ROOM);
+            /* Thunar's: its text at the right end of the bar */
+            if (g_type_check_instance_is_a(widget, g_type_from_name("ThunarStatusbar")))
+                gtk_widget_set_halign(area, 2 /* GTK_ALIGN_END */);
+        }
+        return;
+    }
+    if (shortcuts == 0)
+        shortcuts = g_type_from_name("ThunarShortcutsView");
+    if (shortcuts != 0 && g_type_check_instance_is_a(widget, shortcuts)) {
+        stack_places(widget);
+        g_timeout_add(100, narrow, g_object_ref(widget));
+        return;
+    }
+    if (!g_type_check_instance_is_a(widget, gtk_label_get_type()))
+        return;
+    if (bar_label(widget, 1))
+        return;
+    if (places == 0)
+        places = g_type_from_name("GtkPlacesSidebar");
+    if (places != 0 && gtk_widget_get_ancestor(widget, places) != (void *)0 &&
+        gtk_widget_get_ancestor(widget, gtk_file_chooser_widget_get_type()) != (void *)0)
+        gtk_label_set_ellipsize(widget, END);
+}
+
+/* How much wider than it is a label needs to be to show in full (less than
+ * nothing where it has room to spare): the most of any in WIDGET. */
+static void short_of(void *widget, int *most)
+{
+    if (g_type_check_instance_is_a(widget, gtk_label_get_type())) {
+        int least, width;
+
+        gtk_widget_get_preferred_width(widget, &least, &width);
+        if (gtk_widget_get_allocated_width(widget) > 1 &&
+            width - gtk_widget_get_allocated_width(widget) > *most)
+            *most = width - gtk_widget_get_allocated_width(widget);
+    } else if (g_type_check_instance_is_a(widget, gtk_container_get_type())) {
+        void *children = gtk_container_get_children(widget);
+        struct list *child;
+
+        for (child = children; child != (void *)0; child = child->next)
+            short_of(child->data, most);
+        g_list_free(children);
+    }
+}
+
+/* The divider between a file dialog's places and its files: moved until
+ * every place's name shows in full but the last one's (Other Locations),
+ * at most 40% of the way across. It starts where GTK put it, where it was
+ * last left, and is checked every 100 ms for TRIES times. GTK puts it back
+ * there again as the dialog changes (as a folder's name is typed), so it is
+ * then moved back. */
+#define TRIES 30
+#define MOVES "trixie-dialogs-moves"
+#define NEED "trixie-dialogs-need"
+
+/* GTK has moved the divider (as a folder's name is typed): back where the
+ * places' names show, if it is short of there. */
+static void moved(void *paned, void *property, void *data)
+{
+    int need = (int)(long)g_object_get_data(paned, NEED);
+
+    (void)property; (void)data;
+    if (need > 0 && gtk_paned_get_position(paned) < need)
+        gtk_paned_set_position(paned, need);
+}
+static int divide(void *paned)
+{
+    void *places = gtk_paned_get_child1(paned);
+    void *view = places != (void *)0 && g_type_check_instance_is_a(places, gtk_bin_get_type()) ?
+                 gtk_bin_get_child(places) : (void *)0;
+    void *list = view != (void *)0 && g_type_check_instance_is_a(view, gtk_bin_get_type()) ?
+                 gtk_bin_get_child(view) : (void *)0;
+    long moves = (long)g_object_get_data(paned, MOVES);
+    int most = -100000, position, widest = gtk_widget_get_allocated_width(paned) * 4 / 10;
+
+    if (list != (void *)0 && g_type_check_instance_is_a(list, gtk_container_get_type())) {
+        void *rows = gtk_container_get_children(list);
+        struct list *row;
+
+        for (row = rows; row != (void *)0 && row->next != (void *)0; row = row->next)
+            short_of(row->data, &most);
+        g_list_free(rows);
+    }
+    position = gtk_paned_get_position(paned) + most;
+    if (position > widest)
+        position = widest;
+    if (moves < TRIES) {
+        /* Laid out, and not where it should be: moved. */
+        if (most != -100000 && most != 0 && position != gtk_paned_get_position(paned)) {
+            if (g_object_get_data(paned, NEED) == (void *)0)
+                g_signal_connect_data(paned, "notify::position", (void *)moved, (void *)0,
+                                      (void *)0, 0);
+            g_object_set_data(paned, NEED, (void *)(long)position);
+            gtk_paned_set_position(paned, position);
+        }
+        g_object_set_data(paned, MOVES, (void *)(moves + 1));
+        return 1;
+    }
+    g_object_set_data(paned, MOVES, (void *)0);
+    g_object_unref(paned);
+    return 0;
+}
+
+/* The divider of Thunar's window where the side pane shows its widest row
+ * in full (or as far left as the side pane goes): its places are icons
+ * without names or headings, so it needs much less than Thunar's saved
+ * position, only its widest icon and half an icon of room on each side of it
+ * (the icons are centred), less WHISKER_SHORT: its right edge where the
+ * Whisker menu's categories end, as the menu opens at the screen's left
+ * edge, and in their colour (STYLE). Each row is
+ * measured with its text not ellipsized, as ellipsized text asks for next to
+ * nothing. Set once the window is laid out (every 100 ms, up to
+ * TRIES times), as Thunar sets its saved position first; Thunar saves what
+ * this sets, and the next window measures again, so it stays put. */
+static int narrow(void *view)
+{
+    void *paned = gtk_widget_get_ancestor(view, gtk_paned_get_type());
+    long tries = (long)g_object_get_data(view, MOVES);
+
+    if (paned != (void *)0 && gtk_widget_get_allocated_width(view) > 1) {
+        void *model = gtk_tree_view_get_model(view);
+        void *columns = gtk_tree_view_get_columns(view);
+        struct iter row;
+        int widest = 0;
+
+        if (model != (void *)0 && columns != (void *)0 &&
+            gtk_tree_model_get_iter_first(model, &row)) {
+            void *column = ((struct list *)columns)->data;
+            void *cells = gtk_cell_layout_get_cells(column);
+            struct list *cell;
+
+            /* Measured in full: a cell that ellipsizes asks for little. */
+            for (cell = cells; cell != (void *)0; cell = cell->next)
+                if (g_type_check_instance_is_a(cell->data, gtk_cell_renderer_text_get_type()))
+                    g_object_set(cell->data, "ellipsize", 0, (void *)0);
+            do {
+                int x, y, width, height;
+
+                gtk_tree_view_column_cell_set_cell_data(column, model, &row, 0, 0);
+                gtk_tree_view_column_cell_get_size(column, (void *)0, &x, &y, &width, &height);
+                if (width > widest)
+                    widest = width;
+            } while (gtk_tree_model_iter_next(model, &row));
+            for (cell = cells; cell != (void *)0; cell = cell->next)
+                if (g_type_check_instance_is_a(cell->data, gtk_cell_renderer_text_get_type()))
+                    g_object_set(cell->data, "ellipsize", END, (void *)0);
+            g_list_free(cells);
+        }
+        g_list_free(columns);
+        if (widest > 0) {
+            int least, natural, at = widest + gtk_paned_get_position(paned) -
+                                     gtk_widget_get_allocated_width(view);
+
+            /* The room is added to what the side pane gets, which is never
+             * less than the least it takes. */
+            gtk_widget_get_preferred_width(gtk_paned_get_child1(paned), &least, &natural);
+            if (at < least)
+                at = least;
+            gtk_paned_set_position(paned, at + widest - WHISKER_SHORT);
+        }
+    } else if (tries < TRIES) {
+        g_object_set_data(view, MOVES, (void *)(tries + 1));
+        return 1;
+    }
+    g_object_unref(view);
+    return 0;
+}
+
+/* A dialog's window has been made and is not shown yet: transparent. */
+static int realized(void *hint, unsigned int count, const void *values, void *data)
+{
+    void *widget = dialog(values);
+    void *window = widget != (void *)0 ? gtk_widget_get_window(widget) : (void *)0;
+    void *any = g_value_get_object(values);
+
+    (void)hint; (void)count; (void)data;
+    style();
+    if (any != (void *)0)
+        shorten(any);
+    if (volume_control(any) && gtk_widget_get_window(any) != (void *)0)
+        gdk_window_set_opacity(gtk_widget_get_window(any), 0.0);
+    if (widget != (void *)0) {
+        unlabel(widget);
+        touch(widget);
+    }
+    if (window != (void *)0) {
+        gdk_window_set_opacity(window, 0.0);
+        g_object_set_data(widget, HIDDEN, widget);
+    }
+    return 1;
+}
+
+/* The dialog is drawn again, if no script has done so. */
+static int show(void *widget)
+{
+    void *window = gtk_widget_get_window(widget);
+
+    if (window != (void *)0)
+        gdk_window_set_opacity(window, 1.0);
+    g_object_unref(widget);
+    return 0;
+}
+
+/* A transparent dialog is shown: drawn again in LATEST milliseconds. */
+/* A menu taller than the screen scrolls by its arrows, which GTK draws in
+ * the menu's own window, around its items' window. That window takes no
+ * clicks, so a click on an arrow went to the window around the menu, as if
+ * outside it, and closed the menu: a mouse scrolls by resting on an arrow,
+ * but a finger taps it. With the menu's window taking them, a tap on an
+ * arrow leaves the pointer there, and the menu scrolls to its end. */
+static void tappable(void *menu)
+{
+    void *window = gtk_widget_get_window(menu);
+
+    if (window != (void *)0)
+        gdk_window_set_events(window, gdk_window_get_events(window) | BUTTON_MASKS);
+}
+
+/* Whether NAME, which can be missing, is WANTED. */
+static int named(const char *name, const char *wanted)
+{
+    if (name == (void *)0)
+        return 0;
+    while (*name != '\0' && *name == *wanted) {
+        name++;
+        wanted++;
+    }
+    return *name == *wanted;
+}
+
+/* GdkGeometry */
+struct geometry {
+    int min_width, min_height, max_width, max_height;
+    int base_width, base_height, width_inc, height_inc;
+    double min_aspect, max_aspect;
+    int win_gravity;
+};
+
+/* Every scrolled pane in WIDGET asks for as much height as what it holds. */
+static void unscrolled(void *widget)
+{
+    if (g_type_check_instance_is_a(widget, gtk_scrolled_window_get_type()))
+        gtk_scrolled_window_set_propagate_natural_height(widget, 1);
+    if (g_type_check_instance_is_a(widget, gtk_container_get_type())) {
+        void *children = gtk_container_get_children(widget);
+        struct list *child;
+
+        for (child = children; child != (void *)0; child = child->next)
+            unscrolled(child->data);
+        g_list_free(children);
+    }
+}
+
+/* Whether WIDGET is Volume Control's window (pavucontrol). */
+static int volume_control(void *widget)
+{
+    return widget != (void *)0 && g_type_check_instance_is_a(widget, gtk_window_get_type()) &&
+           gtk_window_get_window_type(widget) == TOPLEVEL &&
+           gtk_window_get_type_hint(widget) == 0 /* GDK_WINDOW_TYPE_HINT_NORMAL */ &&
+           named(g_get_prgname(), "pavucontrol");
+}
+
+/* GdkRectangle */
+struct rectangle {
+    int x, y, width, height;
+};
+
+/* The desktop (the screen less the panels) Volume Control is on. */
+static void desktop(void *window, struct rectangle *area)
+{
+    void *own = gtk_widget_get_window(window), *screen = gdk_screen_get_default();
+
+    if (own == (void *)0) {
+        area->x = area->y = 0;
+        area->width = gdk_screen_get_width(screen);
+        area->height = gdk_screen_get_height(screen);
+        return;
+    }
+    gdk_screen_get_monitor_workarea(screen, gdk_screen_get_monitor_at_window(screen, own), area);
+}
+
+/* The most Volume Control's content can have of the desktop's height: all
+ * of it less the title bar, in landscape as in portrait. */
+static int room_high(void *window, int height)
+{
+    void *own = gtk_widget_get_window(window);
+    struct rectangle area, frame;
+
+    desktop(window, &area);
+    if (own == (void *)0)
+        return area.height;
+    gdk_window_get_frame_extents(own, &frame);
+    return area.height - (frame.height - height);
+}
+
+/* Volume Control's window is as high as its content needs, its streams and
+ * devices all in sight, at most the desktop's height, and no higher however it
+ * is sized: its panes, scrolled, asked for little; they ask for all they
+ * hold. The window manager maximizes no window that has a largest size, so
+ * it does not fill the screen first; dragged to the top of the screen, it
+ * goes back across the top (still). Its width and place as it opens, across
+ * the top of the screen, are the window rule's (maximize_all.lua). Measured
+ * as it opens, not drawn until it has that height (keep_fitted), and again
+ * while it is shown, as streams come and go. */
+static void fit_content(void *window)
+{
+    struct geometry hints;
+    int least, natural, width, height, most;
+
+    unscrolled(window);
+    gtk_widget_get_preferred_width(window, &least, &natural);
+    gtk_window_get_size(window, &width, &height);
+    if (width < least)
+        width = least;
+    gtk_widget_get_preferred_height_for_width(window, width, &hints.min_height, &natural);
+    most = room_high(window, height);
+    if (natural > most)
+        natural = most;
+    if (natural < hints.min_height)
+        natural = hints.min_height;
+    if ((long)g_object_get_data(window, CONTENT) != natural) {
+        g_object_set_data(window, CONTENT, (void *)(long)natural);
+        hints.min_width = least;
+        hints.min_height = natural;
+        hints.max_width = 32767;
+        hints.max_height = natural;
+        gtk_window_set_geometry_hints(window, (void *)0, &hints, HINT_MIN_SIZE | HINT_MAX_SIZE);
+        gtk_window_resize(window, width, natural);
+    }
+}
+
+/* Volume Control across the desktop at its top, at the height it has. */
+static void to_top(void *window)
+{
+    void *own = gtk_widget_get_window(window), *screen = gdk_screen_get_default();
+    struct rectangle area, frame;
+    int width, height, narrow_side;
+
+    if (own == (void *)0)
+        return;
+    desktop(window, &area);
+    gdk_window_get_frame_extents(own, &frame);
+    gtk_window_get_size(window, &width, &height);
+    /* as wide as the desktop in portrait; turned to landscape, as wide as
+     * it was: the screen's shorter side */
+    narrow_side = gdk_screen_get_width(screen) < gdk_screen_get_height(screen) ?
+                  gdk_screen_get_width(screen) : gdk_screen_get_height(screen);
+    if (area.width > narrow_side)
+        area.width = narrow_side;
+    /* the frame's own width: the window less what is around it */
+    width = area.width - (frame.width - width);
+    /* moved by GDK, not GTK: GTK keeps a place it was asked for, and puts
+     * the window back there each time it asks for a new size */
+    if (frame.x != area.x || frame.y != area.y || gtk_widget_get_allocated_width(window) != width)
+        gdk_window_move_resize(own, area.x, area.y, width, height);
+}
+
+/* A move of Volume Control has ended (it has not moved for STILL_MS): one
+ * that left it touching the top of the desktop, as dragging it to the top
+ * of the screen does (where the window manager would maximize another
+ * window), puts it back across the top. */
+static int still(void *window)
+{
+    long seen = (long)g_object_get_data(window, MOVES_SEEN);
+    void *own = gtk_widget_get_window(window), *screen = gdk_screen_get_default();
+    struct rectangle area, frame;
+
+    if (seen + 1 != (long)g_object_get_data(window, MOVES_WAITED)) {
+        g_object_set_data(window, MOVES_WAITED, (void *)(seen + 1));
+        return 1;
+    }
+    g_object_set_data(window, MOVES_WAITED, (void *)0);
+    if (own != (void *)0 && gtk_widget_get_mapped(window)) {
+        gdk_screen_get_monitor_workarea(screen,
+                                        gdk_screen_get_monitor_at_window(screen, own), &area);
+        gdk_window_get_frame_extents(own, &frame);
+        if (frame.y <= area.y)
+            to_top(window);
+    }
+    g_object_unref(window);
+    return 0;
+}
+
+/* Volume Control has been moved or sized: looked at once it is still. */
+static int configured(void *window, void *event, void *data)
+{
+    (void)event; (void)data;
+    g_object_set_data(window, MOVES_SEEN,
+                      (void *)((long)g_object_get_data(window, MOVES_SEEN) + 1));
+    if (g_object_get_data(window, MOVES_WAITED) == (void *)0) {
+        g_object_set_data(window, MOVES_WAITED,
+                          (void *)((long)g_object_get_data(window, MOVES_SEEN) + 1));
+        g_timeout_add(STILL_MS, still, g_object_ref(window));
+    }
+    return 0;
+}
+
+/* Measured every SETTLE_MS milliseconds while Volume Control connects to
+ * the sound server, fills itself in and sets the size it had last, hidden
+ * (as it was made, in realized) until its height has held for STEADY_TICKS
+ * measures, or SETTLE_TICKS of them have passed; then every CONTENT_MS
+ * milliseconds. */
+static int keep_fitted(void *window)
+{
+    long ticks = (long)g_object_get_data(window, FITTING);
+    long before = (long)g_object_get_data(window, CONTENT);
+    long steady = (long)g_object_get_data(window, STEADY);
+    void *own = gtk_widget_get_window(window);
+
+    if (!gtk_widget_get_mapped(window)) {
+        g_object_set_data(window, FITTING, (void *)0);
+        g_object_set_data(window, STEADY, (void *)0);
+        g_object_unref(window);
+        return 0;
+    }
+    if (ticks < SETTLE_TICKS) {
+        fit_content(window);
+        steady = (long)g_object_get_data(window, CONTENT) == before ? steady + 1 : 0;
+        g_object_set_data(window, STEADY, (void *)steady);
+        if (steady >= STEADY_TICKS || ticks == SETTLE_TICKS - 1) {
+            if (own != (void *)0)
+                gdk_window_set_opacity(own, 1.0);
+            ticks = SETTLE_TICKS - 1;
+        }
+    } else if (ticks % (CONTENT_MS / SETTLE_MS) == 0) {
+        fit_content(window);
+    }
+    g_object_set_data(window, FITTING, (void *)(ticks + 1));
+    return 1;
+}
+
+/* Thunar's toolbar (back, forward, up, the location and search) above its
+ * files, beside the side pane, not across the window: the side pane goes up
+ * to the menu bar, as the Whisker menu's categories go to its top. Thunar
+ * puts the toolbar in its window's grid, at row 1 above the panes at row 4
+ * (and again when it makes a new one, as a custom action changes); here it
+ * goes to the top of the grid that holds the files and the status bar, the
+ * first of the panes beside the side pane. The status bar (in an event box,
+ * at row 3 of that grid) goes the other way, below the panes, across the
+ * window under the side pane too. Not with a header bar, where Thunar puts
+ * the toolbar itself. Later, not while the toolbar is mapped. */
+static int toolbar_in(void *toolbar)
+{
+    void *grid = gtk_widget_get_parent(toolbar);
+    void *paned = grid != (void *)0 && g_type_check_instance_is_a(grid, gtk_grid_get_type()) ?
+                  gtk_grid_get_child_at(grid, 0, 4) : (void *)0;
+    void *right = paned != (void *)0 && g_type_check_instance_is_a(paned, gtk_paned_get_type()) ?
+                  gtk_paned_get_child2(paned) : (void *)0;
+    void *files = right != (void *)0 && g_type_check_instance_is_a(right, gtk_paned_get_type()) ?
+                  gtk_paned_get_child1(right) : (void *)0;
+
+    if (files != (void *)0 && g_type_check_instance_is_a(files, gtk_grid_get_type()) &&
+        gtk_grid_get_child_at(grid, 0, 1) == toolbar) {
+        void *status = gtk_grid_get_child_at(files, 0, 3);
+        void *bar = status != (void *)0 && g_type_check_instance_is_a(status, gtk_bin_get_type()) ?
+                    gtk_bin_get_child(status) : (void *)0;
+        unsigned long statusbar = g_type_from_name("ThunarStatusbar");
+
+        if (bar != (void *)0 && statusbar != 0 && g_type_check_instance_is_a(bar, statusbar) &&
+            gtk_grid_get_child_at(grid, 0, 5) == (void *)0) {
+            g_object_ref(status);
+            gtk_container_remove(files, status);
+            gtk_grid_attach(grid, status, 0, 5, 1, 1);
+            g_object_unref(status);
+        }
+        g_object_ref(toolbar);
+        gtk_container_remove(grid, toolbar);
+        gtk_grid_insert_row(files, 0);
+        gtk_grid_attach(files, toolbar, 0, 0, 1, 1);
+    }
+    g_object_unref(toolbar);
+    return 0;
+}
+
+/* The Whisker menu, its window. */
+static int whisker_menu(void *widget)
+{
+    return widget != (void *)0 && g_type_check_instance_is_a(widget, gtk_window_get_type()) &&
+           gtk_style_context_has_class(gtk_widget_get_style_context(widget), "whiskermenu");
+}
+
+/* A window that has faded out: hidden. */
+static void faded_out(void *window)
+{
+    void *own;
+
+    g_object_set_data(window, FADING_OUT, (void *)2L);
+    gtk_widget_hide(window);
+    g_object_set_data(window, FADING_OUT, (void *)0);
+    /* opaque when it next opens, where trixie-text-focus does not show it */
+    own = gtk_widget_get_window(window);
+    if (own != (void *)0)
+        gdk_window_set_opacity(own, 1.0);
+}
+
+/* The Whisker menu fades out as it closes (it fades in by trixie-text-focus,
+ * which shows it once it has been placed): the window manager's compositor
+ * has no fades, and draws a window as transparent as the window asks to be
+ * (_NET_WM_WINDOW_OPACITY, which GDK sets). GTK takes a window away at once
+ * as it is hidden, so the menu's window is kept as it is hidden
+ * (hide_slowly, FADING_OUT 1), made less opaque a step at a time, then
+ * hidden. Each step has the compositor blend the whole menu over what is
+ * behind it again and the client show it, so a step is as far from the last
+ * as the client takes of late to show the whole screen once it is drawn
+ * (which the panel writes on the root window, _TRIXIE_FB_CYCLE, as it
+ * dissolves one window into another), and there are as many as
+ * FADE_MS has room for: a slow device takes fewer steps in the same time,
+ * not longer. On a timer, not on GTK's frames: a busy panel draws none for
+ * up to a second on an old ARM device.
+ *
+ * The time between two steps of a fade, in ms; 0 on a device too slow for
+ * one, which would show it as two pictures, each late. */
+static int fade_gap(void)
+{
+    static unsigned long atom;
+    void *display = gdk_x11_get_default_xdisplay();
+    unsigned long type, items, left;
+    unsigned char *data = (void *)0;
+    long took = -1;
+    int format;
+
+    if (atom == 0)
+        atom = XInternAtom(display, "_TRIXIE_FB_CYCLE", 0);
+    if (XGetWindowProperty(display, XDefaultRootWindow(display), atom, 0, 1, 0, XA_CARDINAL, &type,
+                           &format, &items, &left, &data) == 0 && data != (void *)0) {
+        if (type == XA_CARDINAL && format == 32 && items == 1)
+            took = (long)*(unsigned long *)(void *)data;
+        XFree(data);
+    }
+    if (took < 0)
+        return FADE_GAP_MS;
+    if (took > FADE_SLOW_MS)
+        return 0;
+    if (took < FADE_GAP_LEAST_MS)
+        return FADE_GAP_LEAST_MS;
+    return took > FADE_GAP_MOST_MS ? FADE_GAP_MOST_MS : (int)took;
+}
+
+static int fade_step(void *window)
+{
+    void *own = gtk_widget_get_window(window);
+    long step = (long)g_object_get_data(window, FADE_STEP) + 1;
+    long steps = (long)g_object_get_data(window, FADE_STEPS);
+
+    if ((long)g_object_get_data(window, FADING_OUT) != 1) {
+        g_object_unref(window);
+        return 0;
+    }
+    if (own == (void *)0 || step >= steps) {
+        TR("menu-end", 1, step);
+        faded_out(window);
+        g_object_unref(window);
+        return 0;
+    }
+    g_object_set_data(window, FADE_STEP, (void *)step);
+    gdk_window_set_opacity(own, (double)(steps - step) / (double)steps);
+    gdk_display_flush(gdk_display_get_default());
+    TR("menu", step, steps);
+    return 1;
+}
+
+/* A window is hidden (GtkWindow's handler of "hide", in place of GTK's,
+ * which it calls): the Whisker menu's, while it is on the screen, fades
+ * first, and is hidden when it has faded; hidden again while it fades (the
+ * panel's button pressed again), it goes on fading. Any other at once. */
+static void hide_slowly(void *window)
+{
+    void *own = gtk_widget_get_window(window);
+    long fading = (long)g_object_get_data(window, FADING_OUT);
+
+    if (whisker_menu(window) && fading != 2) {
+        int gap = fading == 0 && own != (void *)0 && gdk_window_is_visible(own) ? fade_gap() : 0;
+
+        if (gap != 0) {
+            long steps = 2;
+
+            while ((steps + 1) * gap <= FADE_MS)
+                steps++;
+            g_object_set_data(window, FADING_OUT, (void *)1L);
+            g_object_set_data(window, FADE_STEP, (void *)1L);
+            g_object_set_data(window, FADE_STEPS, (void *)steps);
+            gdk_window_set_opacity(own, (double)(steps - 1) / (double)steps);
+            gdk_display_flush(gdk_display_get_default());
+            TR("menu", 1, steps);
+            g_timeout_add(gap, fade_step, g_object_ref(window));
+            return;
+        }
+        if (fading == 1)
+            return;
+    }
+    g_signal_chain_from_overridden_handler(window);
+}
+
+/* The Whisker menu's programs dissolve as a category is picked: the ones
+ * shown are copied (into an X pixmap, as the menu draws) before the menu
+ * puts the new ones in, and drawn over them less opaque each time, for
+ * FADE_MS, at most 20 changes a second, on frames, as the menu fades as it
+ * opens. Not while the menu itself fades in or out, as it picks a category
+ * then too. */
+#define DISSOLVE "trixie-dialogs-dissolve" /* the programs as they were */
+#define DISSOLVE_ALPHA "trixie-dialogs-dissolve-alpha" /* how opaque, in 1/1000 */
+#define DISSOLVE_DRAW "trixie-dialogs-dissolve-draw" /* the draw handler */
+#define CAIRO_CONTENT_COLOR_ALPHA 0x3000
+
+static int dissolve_draw(void *pane, void *cr, void *data)
+{
+    void *old = g_object_get_data(pane, DISSOLVE);
+
+    (void)data;
+    if (old != (void *)0) {
+        cairo_set_source_surface(cr, old, 0.0, 0.0);
+        cairo_paint_with_alpha(cr, (long)g_object_get_data(pane, DISSOLVE_ALPHA) / 1000.0);
+    }
+    return 0;
+}
+
+static void dissolve_end(void *pane)
+{
+    void *old = g_object_get_data(pane, DISSOLVE);
+
+    if (old != (void *)0)
+        cairo_surface_destroy(old);
+    g_object_set_data(pane, DISSOLVE, (void *)0);
+    if (g_object_get_data(pane, DISSOLVE_DRAW) != (void *)0)
+        g_signal_handler_disconnect(pane, (unsigned long)g_object_get_data(pane, DISSOLVE_DRAW));
+    g_object_set_data(pane, DISSOLVE_DRAW, (void *)0);
+}
+
+static int pane_tick(void *pane, void *clock, void *data)
+{
+    unsigned long now = (unsigned long)gdk_frame_clock_get_frame_time(clock);
+    unsigned long start = (unsigned long)g_object_get_data(pane, FADE_START);
+
+    (void)data;
+    if (g_object_get_data(pane, DISSOLVE) == (void *)0) {
+        g_object_set_data(pane, TICKING, (void *)0);
+        return 0;
+    }
+    if (start == 0) {
+        g_object_set_data(pane, FADE_START, (void *)(now | 1));
+        g_object_set_data(pane, FADE_LAST, (void *)now);
+        return 1;
+    }
+    if (now - start < FADE_MS * 1000UL) {
+        if (now - (unsigned long)g_object_get_data(pane, FADE_LAST) >= FADE_GAP_US) {
+            g_object_set_data(pane, FADE_LAST, (void *)now);
+            g_object_set_data(pane, DISSOLVE_ALPHA,
+                              (void *)(1000L - (long)((now - start) / FADE_MS)));
+            gtk_widget_queue_draw(pane);
+        }
+        return 1;
+    }
+    dissolve_end(pane);
+    gtk_widget_queue_draw(pane);
+    g_object_set_data(pane, FADE_START, (void *)0);
+    g_object_set_data(pane, TICKING, (void *)0);
+    return 0;
+}
+
+/* The programs as they are, kept to dissolve. */
+static void dissolve(void *pane)
+{
+    void *own = gtk_widget_get_window(pane);
+    int width = gtk_widget_get_allocated_width(pane);
+    int height = gtk_widget_get_allocated_height(pane);
+    void *old, *cr;
+
+    if (own == (void *)0 || width <= 1 || height <= 1 || !gtk_widget_get_mapped(pane))
+        return;
+    dissolve_end(pane);
+    old = gdk_window_create_similar_surface(own, CAIRO_CONTENT_COLOR_ALPHA, width, height);
+    if (old == (void *)0)
+        return;
+    cr = cairo_create(old);
+    gtk_widget_draw(pane, cr);
+    cairo_destroy(cr);
+    g_object_set_data(pane, DISSOLVE, old);
+    g_object_set_data(pane, DISSOLVE_ALPHA, (void *)1000L);
+    g_object_set_data(pane, DISSOLVE_DRAW, (void *)g_signal_connect_data(pane, "draw",
+                      (void *)dissolve_draw, (void *)0, (void *)0, 1)); /* after */
+    g_object_set_data(pane, FADE_START, (void *)0);
+    if (g_object_get_data(pane, TICKING) == (void *)0) {
+        g_object_set_data(pane, TICKING, (void *)1L);
+        gtk_widget_add_tick_callback(pane, (void *)pane_tick, (void *)0, (void *)0);
+    }
+}
+
+static int picked(void *hint, unsigned int count, const void *values, void *data)
+{
+    void *button = g_value_get_object(values);
+    void *window, *list, *grid, *children;
+    struct list *child;
+
+    (void)hint; (void)count; (void)data;
+    if (button == (void *)0 || !gtk_toggle_button_get_active(button))
+        return 1;
+    window = gtk_widget_get_ancestor(button, gtk_window_get_type());
+    if (!whisker_menu(window) || g_object_get_data(window, FADING_OUT) != (void *)0)
+        return 1;
+    /* the categories' list, in a scrolled window in the grid with the programs */
+    for (list = button; list != (void *)0; list = gtk_widget_get_parent(list))
+        if (gtk_style_context_has_class(gtk_widget_get_style_context(list), "categories"))
+            break;
+    list = list != (void *)0 ? gtk_widget_get_ancestor(list, gtk_scrolled_window_get_type()) : (void *)0;
+    grid = list != (void *)0 ? gtk_widget_get_parent(list) : (void *)0;
+    if (grid == (void *)0 || !g_type_check_instance_is_a(grid, gtk_grid_get_type()))
+        return 1;
+    children = gtk_container_get_children(grid);
+    for (child = children; child != (void *)0; child = child->next) {
+        if (g_type_check_instance_is_a(child->data, gtk_stack_get_type())) {
+            dissolve(child->data);
+        }
+    }
+    g_list_free(children);
+    return 1;
+}
+
+/* What a sidebar shows dissolves too, as a place in it is picked: a side
+ * pane is a list (a tree view, as Thunar's places, or a list box, as a file
+ * dialog's) on the left of a split window (a GtkPaned) narrower than what is
+ * on its right, which shows what is picked there. Thunar opens a place as
+ * the button is let go, or as Up or Down is; a list box as a row is
+ * activated. The hooks see the event before the list does, so the right
+ * side is copied as it was. A stack's own sidebar (GtkStackSidebar) has the
+ * stack crossfade instead. */
+struct gvalue {
+    unsigned long type;
+    union { long long i; double d; void *p; } data[2];
+};
+struct button_event {
+    int type;
+    void *window;
+    signed char send_event;
+    unsigned int time;
+    double x, y;
+    double *axes;
+    unsigned int state, button;
+};
+struct key_event {
+    int type;
+    void *window;
+    signed char send_event;
+    unsigned int time;
+    unsigned int state, keyval;
+};
+#define BUTTON_RELEASE 7 /* GDK_BUTTON_RELEASE */
+#define KEY_RELEASE 9    /* GDK_KEY_RELEASE */
+#define CROSSFADE 1      /* GTK_STACK_TRANSITION_TYPE_CROSSFADE */
+
+static void sidebar_picked(void *list)
+{
+    void *paned = gtk_widget_get_ancestor(list, gtk_paned_get_type());
+    void *side = paned != (void *)0 ? gtk_paned_get_child1(paned) : (void *)0;
+    void *shown = paned != (void *)0 ? gtk_paned_get_child2(paned) : (void *)0;
+
+    if (side == (void *)0 || shown == (void *)0 ||
+        gtk_orientable_get_orientation(paned) != 0 /* horizontal */ ||
+        (side != list && !gtk_widget_is_ancestor(list, side)) ||
+        !gtk_widget_get_mapped(side) || !gtk_widget_get_mapped(shown) ||
+        gtk_widget_get_allocated_width(side) >= gtk_widget_get_allocated_width(shown))
+        return;
+    dissolve(shown);
+}
+
+static void taskbar_released(void *button, const struct button_event *event);
+
+static int sidebar_released(void *hint, unsigned int count, const void *values, void *data)
+{
+    void *list = g_value_get_object(values);
+    const struct gvalue *given = values;
+    const void *event = count > 1 ? g_value_get_boxed(&given[1]) : (void *)0;
+    unsigned int key;
+
+    (void)hint; (void)data;
+    if (list != (void *)0 && event != (void *)0 && *(const int *)event == BUTTON_RELEASE)
+        taskbar_released(list, event);
+    if (list == (void *)0 || event == (void *)0 ||
+        !g_type_check_instance_is_a(list, gtk_tree_view_get_type()))
+        return 1;
+    if (*(const int *)event == BUTTON_RELEASE) {
+        if (((const struct button_event *)event)->button != 1)
+            return 1;
+    } else if (*(const int *)event == KEY_RELEASE) {
+        key = ((const struct key_event *)event)->keyval;
+        if (key != 0xff52 && key != 0xff54 && key != 0xff97 && key != 0xff99) /* Up, Down */
+            return 1;
+    } else {
+        return 1;
+    }
+    sidebar_picked(list);
+    return 1;
+}
+
+static int row_activated(void *hint, unsigned int count, const void *values, void *data)
+{
+    void *list = g_value_get_object(values);
+
+    (void)hint; (void)count; (void)data;
+    if (list != (void *)0 && g_type_check_instance_is_a(list, gtk_list_box_get_type()))
+        sidebar_picked(list);
+    return 1;
+}
+
+/* Another program's window comes to the front, opens, closes or is
+ * minimized: the screen dissolves from what it showed to what it shows then.
+ * The panel (xfce4-panel, whose taskbar has libwnck, and which sees every
+ * program's windows, GTK or not) puts a picture of the screen over the
+ * screen (the cover) before the windows change, lets them change, take
+ * their sizes and draw under it, and has the picture fade away (FADE_MS)
+ * once the window then in front has drawn and the device has little else to
+ * do. So nothing of the change itself is seen: not the window in front for
+ * a moment before it dissolves in, nor a window as low as the one that had
+ * Android's keyboard growing back, nor the wallpaper under it, which an old
+ * tablet (a Fire 7) showed for a second.
+ *
+ * The cover goes up where the change starts, before the window manager
+ * hears of it:
+ * - a button of the panel's taskbar is let go (taskbar_released): its
+ *   window comes to the front, or is minimized if it is in front;
+ * - the title bar's buttons of the window in front are pressed (pressed):
+ *   it is closed, minimized or sized; a press that does none of them takes
+ *   the cover away again, which nobody saw, as it showed what the screen
+ *   showed;
+ * - a window is made (made): it is transparent until the taskbar has it
+ *   (window_opened), when the cover goes up and it is opaque under it.
+ * A window that comes to the front some other way (Alt+Tab) just does.
+ *
+ * The cover is a window of its own over everything (override-redirect),
+ * with an alpha channel, drawn by the X server (XRender) from the picture,
+ * a copy of the root window as the compositor painted it; it takes no
+ * input (an empty input shape), so what is under it does. */
+#define WINDOW_NORMAL 0 /* WNCK_WINDOW_NORMAL */
+#define SWITCH_QUIET_US 3000000 /* windows the taskbar finds as the panel starts: not opened */
+#define COVER_TICK_MS 16
+#define COVER_GAP_US 30000 /* the cover drawn again this long after the last time at the earliest: the X server blends the whole screen each time */
+#define COVER_GAP_MOST_US 150000 /* and this long at the latest, however slow the X server is */
+#ifndef COVER_REST
+#define COVER_REST 6 /* a step of the dissolve takes this many times what the X server takes to draw the cover: the compositor draws the screen then, and the screen's viewer is sent it and draws it */
+#endif
+#ifndef COVER_SLOW_US
+#define COVER_SLOW_US 90000 /* a device that takes longer than this to show the screen once the cover is drawn again shows a dissolve as a few pictures, each late: it is shown the windows changed at once instead */
+#endif
+#define BELOW_ROWS 4 /* the row of the window in front, this far above its foot, that fills the cover where the keyboard was */
+#define SHOWN_LATE_US 15000 /* the compositor has put what the X server drew on the screen this long after */
+#define SHOWN_MOST_US 400000 /* a step of the dissolve has been shown this long after it was drawn, or nothing tells */
+#ifndef COVER_STEPS
+#define COVER_STEPS 3 /* the dissolve is made longer, when the X server is slow, for this many steps of it to be seen */
+#endif
+#define WAIT_MOST_US 700000 /* the change the cover went up for has happened by now, or does not */
+#define PRESS_MOST_US 450000 /* a press on the title bar's buttons has closed, minimized or sized the window this long after it was let go, or did nothing */
+#define SETTLED_US 60000 /* the window then in front has settled once it draws nothing for this long */
+#define REDRAWN_MOST_US 500000 /* one given another size has drawn itself at it by now */
+#define GROWS_MOST_US 900000 /* a window low above the room of a keyboard that has closed has its height back by now */
+#define KEPT_US 350000 /* the keyboard's room still kept this long after a switch: the window stays that low */
+#define CALM_MOST_US 250000 /* the device is waited for this long to have little else to do */
+#define CALM_PERCENT 45 /* of its processors busy at most: fewer of the dissolve's frames are lost */
+#define FIT_MOST_US 1100000 /* with Android's keyboard open, trixie-text-focus has fitted the window then in front above it by now, or the keyboard has closed */
+#define FITTED_US 120000 /* and the window manager has given the windows their sizes this long after */
+#define COVER_MOST_US 2200000 /* the cover fades by now whatever happens */
+#define MADE 16 /* windows made, not open yet, kept track of */
+#define MADE_MOST_US 1500000 /* one not open by now is made opaque again */
+
+
+enum { COVER_NONE, COVER_WAIT, COVER_SETTLE, COVER_FADE };
+enum { FOR_SWITCH, FOR_LEAVE, FOR_PRESS };
+
+static struct {
+    void *(*active)(void *screen);
+    unsigned long (*xid)(void *window);
+    int (*type)(void *window);
+    int (*skips)(void *window);
+    int (*minimized)(void *window);
+    void *(*windows)(void *screen);
+    const char *(*name)(void *window);
+    int (*tall)(void *window);
+    void (*geometry)(void *window, int *x, int *y, int *width, int *height);
+    void (*inside)(void *window, int *x, int *y, int *width, int *height);
+    int (*screen_height)(void *screen);
+    void *screen;
+    unsigned long atom;
+    long long since;
+    long long cost; /* what the cover last took the X server to draw */
+    /* trixie-fb, which hands the screen's picture to the app's own client,
+     * writes this on the root window when the client has shown a picture
+     * of half the screen or more: how long that took, in ms. */
+    unsigned long shown_atom;
+    long long shown_at; /* when it last did */
+    long long asked; /* the cover began to be drawn again, or taken down, then: not shown yet */
+    long long drawn; /* and the X server had done it then */
+    int partly; /* a picture taken between the two has been shown */
+    long long cycle; /* from that to its being shown, of late */
+    long long told; /* as last written on the root window (_TRIXIE_FB_CYCLE) */
+    unsigned long cycle_atom, up_atom;
+    /* trixie-text-focus has the first on the root window while Android's
+     * keyboard is open, and writes the second when it has fitted the
+     * window in front above it */
+    unsigned long room_atom, fit_atom;
+    int keyboard;
+    long long closed; /* when Android's keyboard last closed */
+    /* XDamage */
+    int damage_base;
+    unsigned long (*damage_create)(void *display, unsigned long drawable, int level);
+    void (*damage_destroy)(void *display, unsigned long damage);
+    void (*damage_subtract)(void *display, unsigned long damage, unsigned long repair,
+                            unsigned long parts);
+    unsigned long damage;
+    /* XRender */
+    void *(*visual_format)(void *display, void *visual);
+    void *(*standard_format)(void *display, int format);
+    unsigned long (*picture)(void *display, unsigned long drawable, void *format,
+                             unsigned long mask, void *attributes);
+    void (*free_picture)(void *display, unsigned long picture);
+    void (*fill)(void *display, int op, unsigned long picture, void *color, int x, int y,
+                 unsigned int width, unsigned int height);
+    void (*composite)(void *display, int op, unsigned long source, unsigned long mask,
+                      unsigned long target, int sx, int sy, int mx, int my, int x, int y,
+                      unsigned int width, unsigned int height);
+    /* XShape */
+    void (*shape)(void *display, unsigned long window, int kind, int x, int y, void *rectangles,
+                  int count, int op, int ordering);
+    /* XInput 2 */
+    int input;
+    /* the windows made, transparent until they open */
+    unsigned long made[MADE];
+    long long made_at[MADE];
+    unsigned int made_timer;
+} wnck;
+
+static struct {
+    int phase, kind;
+    unsigned long window, pixmap, source, buffer, drawn_on, mask, colormap;
+    void *gc;
+    unsigned long awaited; /* the window the cover is up for */
+    unsigned long front;   /* the window whose drawing is waited for */
+    int width, height;
+    int short_of;          /* it is maximized, and ends far above the screen's foot */
+    long long up, released, ready, drawn, moved, calm, faded, painted, gap, fitted, fit_from, configured;
+    int steps, step; /* of the dissolve */
+    int paced; /* each step waits for the one before to be shown */
+    int hurried; /* no dissolve, or no more of it: the keyboard opens */
+    int again; /* how many times the picture has been drawn again since the cover went up */
+    int fits; /* the keyboard is open: the window in front is fitted above it yet */
+    unsigned long busy, all; /* /proc/stat when last read */
+    int percent;
+    unsigned int timer;
+} cover;
+
+/* XDamageNotifyEvent */
+struct damage_event {
+    int type;
+    unsigned long serial;
+    int send_event;
+    void *display;
+    unsigned long drawable, damage;
+};
+
+/* XCreateWindowEvent */
+struct create_event {
+    int type;
+    unsigned long serial;
+    int send_event;
+    void *display;
+    unsigned long parent, window;
+    int x, y, width, height, border, override_redirect;
+};
+
+/* XGenericEventCookie */
+struct cookie_event {
+    int type;
+    unsigned long serial;
+    int send_event;
+    void *display;
+    int extension, evtype;
+    unsigned int cookie;
+    void *data;
+};
+
+/* XSetWindowAttributes */
+struct window_attributes {
+    unsigned long background_pixmap, background_pixel, border_pixmap, border_pixel;
+    int bit_gravity, win_gravity, backing_store;
+    unsigned long backing_planes, backing_pixel;
+    int save_under;
+    long event_mask, do_not_propagate_mask;
+    int override_redirect;
+    unsigned long colormap, cursor;
+};
+
+/* XWindowAttributes */
+struct root_attributes {
+    int x, y, width, height, border_width, depth;
+    void *visual;
+    unsigned long root;
+    int class, bit_gravity, win_gravity, backing_store;
+    unsigned long backing_planes, backing_pixel;
+    int save_under;
+    unsigned long colormap;
+    int map_installed, map_state;
+    long all_event_masks, your_event_mask, do_not_propagate_mask;
+    int override_redirect;
+    void *screen;
+};
+
+/* XRenderPictureAttributes */
+struct picture_attributes {
+    int repeat;
+    unsigned long alpha_map;
+    int alpha_x_origin, alpha_y_origin, clip_x_origin, clip_y_origin;
+    unsigned long clip_mask;
+    int graphics_exposures, subwindow_mode, poly_edge, poly_mode;
+    unsigned long dither;
+    int component_alpha;
+};
+
+/* XRenderColor */
+struct render_color {
+    unsigned short red, green, blue, alpha;
+};
+
+/* XIEventMask */
+struct input_mask {
+    int device, length;
+    unsigned char *mask;
+};
+
+#define CREATE_NOTIFY 16
+#define GENERIC_EVENT 35
+#define RAW_PRESS 15   /* XI_RawButtonPress */
+#define RAW_RELEASE 16 /* XI_RawButtonRelease */
+#define SRC 1          /* PictOpSrc */
+#define OVER 3         /* PictOpOver */
+
+static unsigned long frame_of(void *display, unsigned long window)
+{
+    unsigned long root, parent, *children;
+    unsigned int count;
+
+    while (XQueryTree(display, window, &root, &parent, &children, &count)) {
+        if (children != (void *)0)
+            XFree(children);
+        if (parent == root || parent == 0)
+            return window;
+        window = parent;
+    }
+    return 0;
+}
+
+static void opacity(unsigned long xid, unsigned long thousandths)
+{
+    void *display = gdk_x11_get_default_xdisplay();
+    unsigned long value = 0xffffffffUL / 1000 * thousandths;
+
+    TR("opacity", xid, thousandths);
+    if (thousandths >= 1000)
+        XDeleteProperty(display, xid, wnck.atom);
+    else
+        XChangeProperty(display, xid, wnck.atom, XA_CARDINAL, 32, 0 /* replace */, &value, 1);
+    XFlush(display);
+}
+
+static void unwatch_drawing(void)
+{
+    if (wnck.damage != 0) {
+        gdk_x11_display_error_trap_push(gdk_display_get_default());
+        wnck.damage_destroy(gdk_x11_get_default_xdisplay(), wnck.damage);
+        gdk_x11_display_error_trap_pop(gdk_display_get_default());
+    }
+    wnck.damage = 0;
+}
+
+/* What WINDOW (0: none) draws from now on is seen (drawn). */
+static void watch_drawing(unsigned long window)
+{
+    void *display = gdk_x11_get_default_xdisplay();
+
+    unwatch_drawing();
+    if (window == 0 || wnck.damage_create == (void *)0)
+        return;
+    gdk_x11_display_error_trap_push(gdk_display_get_default());
+    wnck.damage = wnck.damage_create(display, frame_of(display, window),
+                                     3 /* XDamageReportNonEmpty */);
+    if (gdk_x11_display_error_trap_pop(gdk_display_get_default()) != 0)
+        wnck.damage = 0;
+}
+
+/* How much of the device's processors was busy of late, in percent, from
+ * /proc/stat's first line ("cpu" and the time in user, nice, system, idle,
+ * iowait, irq, softirq...): over the time since it was last worked out,
+ * once that is long enough to tell. FROM_NOW: counted from now on, and all
+ * of them taken as busy till then. */
+static int busy(int from_now)
+{
+    char *text = (void *)0, *at;
+    unsigned long all = 0, idle = 0, working;
+    int n = 0;
+
+    if (!g_file_get_contents("/proc/stat", &text, (void *)0, (void *)0) || text == (void *)0)
+        return 0;
+    for (at = text; *at != '\0' && *at != '\n' && n < 8; ) {
+        unsigned long field = 0;
+
+        if (*at < '0' || *at > '9') {
+            at++;
+            continue;
+        }
+        while (*at >= '0' && *at <= '9')
+            field = field * 10 + (unsigned long)(*at++ - '0');
+        all += field;
+        if (n == 3 || n == 4) /* idle, and waiting for a disk */
+            idle += field;
+        n++;
+    }
+    g_free(text);
+    working = all - idle;
+    if (all - cover.all >= 20) { /* some hundredths of a second counted, on every processor */
+        unsigned long part = (working - cover.busy) * 100, whole = all - cover.all;
+
+        /* no division: 32-bit ARM has it in a library this does not link */
+        for (cover.percent = 0; part >= whole && cover.percent < 100; cover.percent++)
+            part -= whole;
+        from_now = 1;
+    } else if (from_now) {
+        cover.percent = 100;
+    }
+    if (from_now) {
+        cover.busy = working;
+        cover.all = all;
+    }
+    return cover.percent;
+}
+
+/* The cover drawn at THOUSANDTHS of its picture: in a pixmap, cleared and
+ * the picture put over it through that much of a mask, which the X server
+ * has fast code for on ARM too (the same done at once, the picture "in" the
+ * mask, took it 130 ms of a Fire 7's processor a time); then copied to the
+ * window, whole, so that the compositor never shows it half done. */
+static void cover_paint(unsigned long thousandths)
+{
+    void *display = gdk_x11_get_default_xdisplay();
+    struct render_color color = { 0, 0, 0, 0 };
+    long long began = g_get_monotonic_time(), took;
+
+    wnck.fill(display, SRC, cover.drawn_on, &color, 0, 0, (unsigned int)cover.width,
+              (unsigned int)cover.height);
+    color.alpha = (unsigned short)(0xffffUL * thousandths / 1000);
+    wnck.fill(display, SRC, cover.mask, &color, 0, 0, 1, 1);
+    wnck.composite(display, OVER, cover.source, cover.mask, cover.drawn_on, 0, 0, 0, 0, 0, 0,
+                   (unsigned int)cover.width, (unsigned int)cover.height);
+    XCopyArea(display, cover.buffer, cover.window, cover.gc, 0, 0, (unsigned int)cover.width,
+              (unsigned int)cover.height, 0, 0);
+    XSync(display, 0);
+    /* what it takes when the X server has nothing else to do: the least of
+     * late, more only slowly */
+    took = g_get_monotonic_time() - began;
+    wnck.cost = took < wnck.cost || wnck.cost == 0 ? took : wnck.cost + (took - wnck.cost) / 8;
+    wnck.asked = began;
+    wnck.drawn = began + took + SHOWN_LATE_US;
+    wnck.partly = 0;
+    TR("paint", wnck.cost, thousandths);
+}
+
+static void cover_down(void)
+{
+    void *display = gdk_x11_get_default_xdisplay();
+
+    TR("down", cover.window, cover.phase);
+    unwatch_drawing();
+    if (cover.window != 0) {
+        wnck.free_picture(display, cover.source);
+        wnck.free_picture(display, cover.drawn_on);
+        wnck.free_picture(display, cover.mask);
+        XFreeGC(display, cover.gc);
+        XDestroyWindow(display, cover.window);
+        XFreePixmap(display, cover.pixmap);
+        XFreePixmap(display, cover.buffer);
+        XFreeColormap(display, cover.colormap);
+        XSync(display, 0);
+        /* how long the screen takes to be shown is learnt from this too,
+         * where there is no dissolve */
+        wnck.asked = wnck.drawn = g_get_monotonic_time();
+        wnck.partly = 1;
+    }
+    cover.window = 0;
+    cover.phase = COVER_NONE;
+}
+
+/* The change the cover went up for has happened: WINDOW (0: none, or not
+ * known yet) is in front then, and is waited for to have drawn. */
+static void cover_ready(void *window)
+{
+    long long now = g_get_monotonic_time();
+
+    cover.phase = COVER_SETTLE;
+    cover.ready = cover.drawn = cover.calm = now;
+    cover.moved = 0;
+    cover.short_of = 0;
+    cover.front = 0;
+    cover.fitted = 0;
+    cover.hurried = 0;
+    cover.fits = wnck.keyboard;
+    cover.fit_from = now;
+    if (window != (void *)0 && wnck.type(window) == WINDOW_NORMAL && !wnck.minimized(window)) {
+        cover.front = wnck.xid(window);
+        if (wnck.tall(window)) {
+            int x, y, width, height, screen = wnck.screen_height(wnck.screen);
+
+            /* As low as the window that had Android's keyboard: the window
+             * manager keeps every maximized window above the room
+             * trixie-text-focus keeps for the keyboard, and gives them
+             * their height back once the keyboard has closed, as it does
+             * when the focus leaves the text. Far above the screen's foot,
+             * where a panel there would end it. */
+            wnck.geometry(window, &x, &y, &width, &height);
+            cover.short_of = y + height < screen - screen / 8;
+        }
+    }
+    watch_drawing(cover.front);
+    TR("ready", cover.front, cover.short_of);
+}
+
+static int cover_tick(void *data)
+{
+    long long now = g_get_monotonic_time();
+
+    (void)data;
+    if (cover.phase == COVER_NONE) {
+        cover.timer = 0;
+        return 0;
+    }
+    /* The picture once more, twice: the compositor shows a window from the
+     * first time it is drawn on after it has heard of it, which the first
+     * time, in the same breath as the window was shown, is not. */
+    if (cover.again < 2 && cover.phase != COVER_FADE) {
+        cover.again++;
+        XCopyArea(gdk_x11_get_default_xdisplay(), cover.pixmap, cover.window, cover.gc, 0, 0,
+                  (unsigned int)cover.width, (unsigned int)cover.height, 0, 0);
+        XFlush(gdk_x11_get_default_xdisplay());
+        TR("again", cover.again, 0);
+    }
+    if (cover.phase == COVER_WAIT) {
+        /* A press that did nothing, or a change that never came: away, as
+         * unseen as it came. */
+        if ((cover.kind == FOR_PRESS && cover.released != 0 &&
+             now - cover.released > PRESS_MOST_US) ||
+            now - cover.up > WAIT_MOST_US + (cover.kind == FOR_PRESS ? WAIT_MOST_US : 0)) {
+            cover_down();
+            cover.timer = 0;
+            return 0;
+        }
+        return 1;
+    }
+    if (cover.phase == COVER_SETTLE) {
+        int waits = 0;
+
+        if (cover.front != 0) {
+            /* still drawing */
+            waits = now - cover.drawn < SETTLED_US;
+            /* given another size: not drawn at it yet */
+            if (cover.moved != 0 && cover.drawn <= cover.moved &&
+                now - cover.moved < REDRAWN_MOST_US)
+                waits = 1;
+            /* low, and may yet get the keyboard's room back */
+            if (cover.short_of && cover.moved == 0 && now - cover.ready < KEPT_US)
+                waits = 1;
+            /* low, and gets it back: the keyboard has closed. The window
+             * manager, busy, may not have given it its height by KEPT_US,
+             * and the panel, kept waiting, not have heard of it. */
+            if (cover.short_of && cover.moved == 0 && wnck.closed > cover.up - GROWS_MOST_US &&
+                now - (wnck.closed > cover.ready ? wnck.closed : cover.ready) < GROWS_MOST_US)
+                waits = 1;
+        }
+        /* the keyboard is open: the windows get other sizes yet */
+        if (cover.fits && (cover.fitted == 0 ? now - cover.fit_from < FIT_MOST_US
+                                             : now - cover.fitted < FITTED_US))
+            waits = 1;
+        if (!waits) {
+            /* a dissolve whose steps wait for each other loses none to a
+             * busy device */
+            if (wnck.shown_at > cover.up || busy(0) <= CALM_PERCENT ||
+                now - cover.calm > CALM_MOST_US)
+                waits = 0;
+            else
+                waits = 1;
+        } else {
+            cover.calm = now;
+            busy(0);
+        }
+        if (waits && now - cover.up < COVER_MOST_US)
+            return 1;
+        TR("fade", cover.front, cover.percent);
+        cover.phase = COVER_FADE;
+        /* The dissolve is FADE_MS long, in as many steps as the screen's
+         * viewer shows in that time, COVER_STEPS at least: none is left
+         * out, and none waits behind another. With the app's own client
+         * each step waits for the one before to be on the screen (the
+         * client says so, through trixie-fb), and a device that takes too
+         * long over one (COVER_SLOW_US) has no dissolve: the windows
+         * change at once. Another viewer is given COVER_REST times what
+         * the X server takes to draw the cover for each. */
+        cover.paced = wnck.shown_at > cover.up;
+        cover.gap = cover.paced ? wnck.cycle : COVER_REST * wnck.cost;
+        if (cover.gap < COVER_GAP_US)
+            cover.gap = COVER_GAP_US;
+        if (cover.gap > COVER_GAP_MOST_US)
+            cover.gap = COVER_GAP_MOST_US;
+        cover.steps = COVER_STEPS;
+        while ((cover.steps + 1) * cover.gap <= FADE_MS * 1000L)
+            cover.steps++;
+        if (cover.paced && wnck.cycle > COVER_SLOW_US)
+            cover.steps = 1;
+        if (cover.paced)
+            cover.gap = COVER_GAP_US;
+        cover.step = 0;
+        cover.painted = 0;
+        wnck.asked = 0;
+        unwatch_drawing();
+    }
+    if (cover.hurried)
+        ;
+    else if (now - cover.painted < cover.gap ||
+        (cover.paced && wnck.asked != 0 &&
+         now - cover.painted < (wnck.partly ? SHOWN_MOST_US / 4 : SHOWN_MOST_US)))
+        return 1;
+    if (++cover.step >= cover.steps || cover.hurried) {
+        cover_down();
+        cover.timer = 0;
+        return 0;
+    }
+    cover.painted = now;
+    cover_paint((unsigned long)(1000.0 * (cover.steps - cover.step) / cover.steps));
+    return 1;
+}
+
+/* With Android's keyboard open, the window in front ends above it, and the
+ * desktop's own picture is under the keyboard: seen in the cover as soon
+ * as the keyboard goes, which it does before the windows have their sizes
+ * back. The cover's picture has the window's last rows there instead, as
+ * if the window went on to the screen's foot. */
+static void below_window(void *display)
+{
+    void *window = wnck.screen != (void *)0 ? wnck.active(wnck.screen) : (void *)0;
+    int x, y, width, height, foot, rows;
+
+    if (!wnck.keyboard || window == (void *)0 || wnck.type(window) != WINDOW_NORMAL)
+        return;
+    /* one across the screen: maximized, or fitted to it as Chromium is */
+    wnck.geometry(window, &x, &y, &width, &height);
+    foot = y + height;
+    if (x > 0 || x + width < cover.width || foot < BELOW_ROWS + 1 || foot >= cover.height ||
+        cover.height - foot > cover.height / 2)
+        return;
+    /* a few rows up: above the window's border */
+    XCopyArea(display, cover.pixmap, cover.pixmap, cover.gc, 0, foot - BELOW_ROWS,
+              (unsigned int)cover.width, 1, 0, foot);
+    for (rows = 1; foot + rows < cover.height; rows *= 2)
+        XCopyArea(display, cover.pixmap, cover.pixmap, cover.gc, 0, foot, (unsigned int)cover.width,
+                  (unsigned int)(foot + 2 * rows <= cover.height ? rows : cover.height - foot - rows),
+                  0, foot + rows);
+}
+
+/* The picture of the screen put over it, for a change of KIND that AWAITED
+ * (a window's number) is part of. With a cover up already, the change it
+ * waits for is this one from now on: what it shows is still what was there
+ * before the windows changed. */
+static void cover_up(int kind, unsigned long awaited)
+{
+    void *display = gdk_x11_get_default_xdisplay();
+    void *visual;
+    struct window_attributes attributes;
+    struct picture_attributes repeat, shown;
+    unsigned long root = XDefaultRootWindow(display), dot, screen_picture, said;
+    int screen = XDefaultScreen(display);
+
+    if (wnck.composite == (void *)0 || wnck.shape == (void *)0 ||
+        g_get_monotonic_time() - wnck.since < SWITCH_QUIET_US)
+        return;
+    cover.kind = kind;
+    cover.awaited = awaited;
+    cover.released = 0;
+    cover.up = g_get_monotonic_time();
+    busy(1);
+    if (cover.phase == COVER_FADE || cover.window == 0) {
+        visual = gdk_screen_get_rgba_visual(gdk_screen_get_default());
+        if (visual == (void *)0)
+            return;
+        if (cover.window != 0)
+            cover_down();
+        visual = gdk_x11_visual_get_xvisual(visual);
+        gdk_x11_display_error_trap_push(gdk_display_get_default());
+        cover.width = XDisplayWidth(display, screen);
+        cover.height = XDisplayHeight(display, screen);
+        /* The screen as the compositor painted it, with an alpha channel
+         * (all of it opaque), as the cover's window has. */
+        shown.subwindow_mode = 1; /* IncludeInferiors */
+        screen_picture = wnck.picture(display, root,
+                                      wnck.visual_format(display, XDefaultVisual(display, screen)),
+                                      1UL << 8 /* CPSubwindowMode */, &shown);
+        cover.pixmap = XCreatePixmap(display, root, (unsigned int)cover.width,
+                                     (unsigned int)cover.height, 32);
+        cover.source = wnck.picture(display, cover.pixmap,
+                                    wnck.standard_format(display, 0 /* PictStandardARGB32 */),
+                                    0, (void *)0);
+        wnck.composite(display, SRC, screen_picture, 0, cover.source, 0, 0, 0, 0, 0, 0,
+                       (unsigned int)cover.width, (unsigned int)cover.height);
+        wnck.free_picture(display, screen_picture);
+        cover.gc = XCreateGC(display, cover.pixmap, 0, (void *)0);
+        below_window(display);
+        cover.buffer = XCreatePixmap(display, root, (unsigned int)cover.width,
+                                     (unsigned int)cover.height, 32);
+        cover.drawn_on = wnck.picture(display, cover.buffer,
+                                      wnck.standard_format(display, 0), 0, (void *)0);
+        cover.colormap = XCreateColormap(display, root, visual, 0 /* AllocNone */);
+        attributes.background_pixel = 0;
+        attributes.border_pixel = 0;
+        attributes.override_redirect = 1;
+        attributes.colormap = cover.colormap;
+        cover.window = XCreateWindow(display, root, 0, 0, (unsigned int)cover.width,
+                                     (unsigned int)cover.height, 0, 32, 1 /* InputOutput */,
+                                     visual,
+                                     (1UL << 1) | (1UL << 3) | (1UL << 9) | (1UL << 13),
+                                     &attributes);
+        /* no input: the windows under it get it */
+        wnck.shape(display, cover.window, 2 /* ShapeInput */, 0, 0, (void *)0, 0,
+                   0 /* ShapeSet */, 0);
+        dot = XCreatePixmap(display, root, 1, 1, 8);
+        repeat.repeat = 1;
+        cover.mask = wnck.picture(display, dot, wnck.standard_format(display, 2 /* PictStandardA8 */),
+                                  1 /* CPRepeat */, &repeat);
+        XFreePixmap(display, dot);
+        XMapRaised(display, cover.window);
+        /* the picture as it is: what the screen shows */
+        XCopyArea(display, cover.pixmap, cover.window, cover.gc, 0, 0,
+                  (unsigned int)cover.width, (unsigned int)cover.height, 0, 0);
+        if (gdk_x11_display_error_trap_pop(gdk_display_get_default()) != 0) {
+            cover_down();
+            return;
+        }
+        cover.painted = g_get_monotonic_time();
+        cover.again = 0;
+        /* for trixie-text-focus, which closes Android's keyboard once
+         * the cover shows: when, in microseconds, their low 32 bits */
+        said = (unsigned long)cover.up & 0xffffffffUL;
+        XChangeProperty(display, root, wnck.up_atom, XA_CARDINAL, 32, 0, &said, 1);
+    }
+    cover.phase = COVER_WAIT;
+    TR("up", cover.window, kind);
+    if (cover.timer == 0)
+        cover.timer = g_timeout_add(COVER_TICK_MS, cover_tick, (void *)0);
+}
+
+/* The window in front, if it is a program's own on the taskbar. */
+static void *front_window(void)
+{
+    void *window = wnck.active(wnck.screen);
+
+    if (window == (void *)0 || wnck.type(window) != WINDOW_NORMAL || wnck.skips(window))
+        return (void *)0;
+    return window;
+}
+
+static void window_moved(void *window, void *data)
+{
+    unsigned long xid = wnck.xid(window);
+
+    (void)data;
+    TR("moved", xid, cover.phase);
+    /* libwnck tells of it later than the X server did: by then the window
+     * may have drawn at its new size */
+    if (cover.phase == COVER_SETTLE && xid == cover.front)
+        cover.moved = cover.configured > cover.ready ? cover.configured : g_get_monotonic_time();
+    else if (cover.phase == COVER_WAIT && cover.kind == FOR_PRESS && xid == cover.awaited)
+        cover_ready(window); /* sized by its title bar's button */
+}
+
+static void state_changed(void *window, int changed, int state, void *data)
+{
+    (void)changed; (void)state; (void)data;
+    TR("state", wnck.xid(window), state);
+    if (cover.phase == COVER_WAIT && cover.kind != FOR_SWITCH &&
+        wnck.xid(window) == cover.awaited && wnck.minimized(window))
+        cover_ready(front_window());
+}
+
+/* A window's size and state are followed from when it is first seen. */
+static void follow(void *window)
+{
+    if (g_object_get_data(window, FOLLOWED) != (void *)0)
+        return;
+    g_object_set_data(window, FOLLOWED, window);
+    g_signal_connect_data(window, "geometry-changed", (void *)window_moved,
+                          (void *)0, (void *)0, 0);
+    g_signal_connect_data(window, "state-changed", (void *)state_changed,
+                          (void *)0, (void *)0, 0);
+}
+
+static void switched(void *screen, void *before, void *data)
+{
+    void *now = front_window();
+
+    (void)screen; (void)before; (void)data;
+    TR("switched", now != (void *)0 ? wnck.xid(now) : 0, cover.phase);
+    if (now == (void *)0)
+        return;
+    follow(now);
+    if (cover.phase == COVER_WAIT && cover.kind == FOR_SWITCH && wnck.xid(now) == cover.awaited)
+        cover_ready(now);
+    else if (cover.phase == COVER_SETTLE && cover.front == 0)
+        cover_ready(now); /* the one in front once another closed or was minimized */
+}
+
+static void window_closed(void *screen, void *window, void *data)
+{
+    (void)screen; (void)data;
+    TR("closed", wnck.xid(window), cover.phase);
+    if (cover.phase == COVER_WAIT && cover.kind != FOR_SWITCH &&
+        wnck.xid(window) == cover.awaited)
+        cover_ready((void *)0);
+    else if (cover.phase == COVER_SETTLE && wnck.xid(window) == cover.front)
+        cover_ready((void *)0);
+}
+
+/* The windows made and not open by MADE_MOST_US are opaque again: not
+ * windows the taskbar gets. */
+static int made_late(void *data)
+{
+    long long now = g_get_monotonic_time();
+    int n, left = 0;
+
+    (void)data;
+    for (n = 0; n < MADE; n++) {
+        if (wnck.made[n] == 0)
+            continue;
+        if (now - wnck.made_at[n] < MADE_MOST_US) {
+            left++;
+            continue;
+        }
+        gdk_x11_display_error_trap_push(gdk_display_get_default());
+        opacity(wnck.made[n], 1000);
+        gdk_x11_display_error_trap_pop(gdk_display_get_default());
+        wnck.made[n] = 0;
+    }
+    if (left == 0)
+        wnck.made_timer = 0;
+    return left != 0;
+}
+
+/* Whether WINDOW was made transparent as it was made; no longer kept
+ * track of. */
+static int was_made(unsigned long window)
+{
+    int n;
+
+    for (n = 0; n < MADE; n++)
+        if (wnck.made[n] == window) {
+            wnck.made[n] = 0;
+            return 1;
+        }
+    return 0;
+}
+
+static void window_opened(void *screen, void *window, void *data)
+{
+    unsigned long xid = wnck.xid(window);
+    int made = was_made(xid);
+
+    (void)screen; (void)data;
+    TR("opened", xid, made);
+    follow(window);
+    if (made && wnck.type(window) == WINDOW_NORMAL && !wnck.skips(window) &&
+        !wnck.minimized(window)) {
+        cover_up(FOR_SWITCH, xid);
+        if (cover.phase == COVER_WAIT)
+            cover_ready(window);
+    }
+    if (made) {
+        gdk_x11_display_error_trap_push(gdk_display_get_default());
+        opacity(xid, 1000);
+        gdk_x11_display_error_trap_pop(gdk_display_get_default());
+    }
+}
+
+/* A press on the title bar of the window in front, where its buttons are
+ * (the window manager's, which close, maximize and minimize it): the cover
+ * goes up, unseen, before the window manager acts as the press is let go. */
+static void pressed(void)
+{
+    void *display = gdk_x11_get_default_xdisplay(), *window = front_window();
+    unsigned long root, child, xid;
+    int x, y, wx, wy, left, top, width, height, in_left, in_top, in_width, in_height;
+    unsigned int mask;
+
+    if (window == (void *)0 || cover.phase != COVER_NONE || wnck.minimized(window))
+        return;
+    xid = wnck.xid(window);
+    if (!XQueryPointer(display, XDefaultRootWindow(display), &root, &child, &x, &y, &wx, &wy,
+                       &mask))
+        return;
+    wnck.geometry(window, &left, &top, &width, &height);
+    wnck.inside(window, &in_left, &in_top, &in_width, &in_height);
+    /* its title bar, the half its buttons are in, and nothing over it there */
+    if (in_top <= top || y < top || y >= in_top || x < left + width / 2 || x >= left + width)
+        return;
+    gdk_x11_display_error_trap_push(gdk_display_get_default());
+    if (child != frame_of(display, xid))
+        child = 0;
+    if (gdk_x11_display_error_trap_pop(gdk_display_get_default()) != 0 || child == 0)
+        return;
+    cover_up(FOR_PRESS, xid);
+}
+
+#define CONFIGURE_NOTIFY 22
+struct configure_event {
+    int type;
+    unsigned long serial;
+    int send_event;
+    void *display;
+    unsigned long event, window;
+};
+
+#define PROPERTY_NOTIFY 28
+struct property_event {
+    int type;
+    unsigned long serial;
+    int send_event;
+    void *display;
+    unsigned long window, atom, time;
+    int state;
+};
+
+/* The app's client has shown a picture of the screen that took it so long
+ * (trixie-fb): one begun after the cover was last drawn has the cover as
+ * it is now, or will have with the next. */
+static void frame_shown(void *display, unsigned long root)
+{
+    unsigned long type, items, left;
+    unsigned char *data = (void *)0;
+    long long now = g_get_monotonic_time(), took;
+    int format;
+
+    wnck.shown_at = now;
+    /* nothing was shown of it: the screen was the same after as before */
+    if (wnck.asked != 0 && now - wnck.asked > 2 * SHOWN_MOST_US)
+        wnck.asked = 0;
+    if (wnck.asked == 0)
+        return;
+    if (XGetWindowProperty(display, root, wnck.shown_atom, 0, 1, 0, XA_CARDINAL, &type, &format,
+                           &items, &left, &data) != 0 || data == (void *)0)
+        return;
+    if (type == XA_CARDINAL && format == 32 && items == 1) {
+        long long began = now - (long long)*(unsigned long *)(void *)data * 1000;
+
+        /* A picture taken while the cover was being drawn, or before the
+         * compositor had it on the screen, may not have it: the next one
+         * has. */
+        if (began >= wnck.drawn || (began >= wnck.asked && wnck.partly)) {
+            /* how long of late: at once as short as the shortest, longer
+             * only slowly, and one that took very long, as when the
+             * device was busy with something else, counts for little */
+            took = now - wnck.asked;
+            if (took > 2 * COVER_SLOW_US)
+                took = 2 * COVER_SLOW_US;
+            wnck.cycle = wnck.cycle == 0 || took < wnck.cycle ? took
+                                                              : wnck.cycle + (took - wnck.cycle) / 4;
+            wnck.asked = 0;
+            TR("shown", took, wnck.cycle);
+            /* for the Whisker menu's fades, in other programs */
+            if (wnck.cycle - wnck.told > 4000 || wnck.told - wnck.cycle > 4000) {
+                /* in ms; no more than twice COVER_SLOW_US */
+                unsigned long value = (unsigned long)wnck.cycle / 1000;
+
+                wnck.told = wnck.cycle;
+                XChangeProperty(display, root, wnck.cycle_atom, XA_CARDINAL, 32, 0, &value, 1);
+            }
+        } else if (began >= wnck.asked) {
+            wnck.partly = 1;
+            TR("partly", now - wnck.asked, 0);
+        }
+    }
+    XFree(data);
+}
+
+/* What the X server tells the panel: a window draws (XDamage), is made, or
+ * the pointer's button goes down or up anywhere (XInput 2's raw events). */
+static int x_event(void *xevent, void *event, void *data)
+{
+    const struct damage_event *damage = xevent;
+    const struct create_event *create = xevent;
+    const struct cookie_event *cookie = xevent;
+    const struct property_event *property = xevent;
+    const struct configure_event *configure = xevent;
+
+    (void)event; (void)data;
+    if (property->type == PROPERTY_NOTIFY && property->atom != 0 &&
+        property->atom == wnck.shown_atom) {
+        if (property->state == 0 /* PropertyNewValue */)
+            frame_shown(property->display, property->window);
+    } else if (property->type == PROPERTY_NOTIFY && property->atom != 0 &&
+        (property->atom == wnck.room_atom || property->atom == wnck.fit_atom)) {
+        /* A keyboard that opens for the window now in front is not
+         * waited for: it takes a second to be open and the window fitted
+         * above it. Nor does the cover dissolve while it opens, as Android
+         * slides the keyboard up at the same time and a slow device shows
+         * both in jerks: the windows change at once. */
+        if (property->atom == wnck.room_atom) {
+            if (property->state == 0 && !wnck.keyboard &&
+                (cover.phase == COVER_SETTLE || cover.phase == COVER_FADE))
+                cover.hurried = 1;
+            if (wnck.keyboard && property->state != 0)
+                wnck.closed = g_get_monotonic_time();
+            wnck.keyboard = property->state == 0 /* PropertyNewValue */;
+        }
+        if (cover.phase == COVER_SETTLE && cover.fitted == 0 &&
+            (property->atom == wnck.fit_atom || !wnck.keyboard))
+            cover.fitted = g_get_monotonic_time();
+        TR("fit", property->atom == wnck.fit_atom, wnck.keyboard);
+    } else if (wnck.damage != 0 && damage->type == wnck.damage_base /* XDamageNotify */ &&
+        damage->damage == wnck.damage) {
+        cover.drawn = g_get_monotonic_time();
+        TR("drew", 0, 0);
+        wnck.damage_subtract(damage->display, wnck.damage, 0, 0);
+    } else if (configure->type == CONFIGURE_NOTIFY) {
+        if (cover.phase == COVER_SETTLE && configure->window == cover.front) {
+            cover.configured = g_get_monotonic_time();
+            TR("configured", configure->window, 0);
+        }
+    } else if (create->type == CREATE_NOTIFY && !create->override_redirect &&
+               create->parent == XDefaultRootWindow(create->display) &&
+               create->window != cover.window &&
+               g_get_monotonic_time() - wnck.since > SWITCH_QUIET_US) {
+        int n, at = 0;
+
+        /* A program's window, or one it never shows: transparent before
+         * the window manager shows it, so that it is not seen before the
+         * cover is up (window_opened). */
+        for (n = 0; n < MADE; n++)
+            if (wnck.made[n] == 0 || wnck.made_at[n] < wnck.made_at[at])
+                at = n;
+        for (n = 0; n < MADE; n++)
+            if (wnck.made[n] == 0)
+                at = n;
+        gdk_x11_display_error_trap_push(gdk_display_get_default());
+        if (wnck.made[at] != 0)
+            opacity(wnck.made[at], 1000);
+        opacity(create->window, 0);
+        gdk_x11_display_error_trap_pop(gdk_display_get_default());
+        wnck.made[at] = create->window;
+        wnck.made_at[at] = g_get_monotonic_time();
+        if (wnck.made_timer == 0)
+            wnck.made_timer = g_timeout_add(500, made_late, (void *)0);
+    } else if (cookie->type == GENERIC_EVENT && wnck.input != 0 &&
+               cookie->extension == wnck.input) {
+        if (cookie->evtype == RAW_PRESS)
+            pressed();
+        else if (cookie->evtype == RAW_RELEASE && cover.phase == COVER_WAIT &&
+                 cover.kind == FOR_PRESS && cover.released == 0)
+            cover.released = g_get_monotonic_time();
+    }
+    return 0; /* GDK_FILTER_CONTINUE */
+}
+
+/* A button of the panel's taskbar is let go, before the taskbar hears of
+ * it and has the window manager bring its window to the front, or minimize
+ * the one in front: the cover goes up now. The button's tooltip is its
+ * window's name; the window that has it, if only one has. */
+static void taskbar_released(void *button, const struct button_event *event)
+{
+    static unsigned long taskbar;
+    struct list *window;
+    void *found = (void *)0;
+    char *name;
+    int same = 0;
+
+    if (wnck.screen == (void *)0 || event->button != 1 ||
+        !g_type_check_instance_is_a(button, gtk_toggle_button_get_type()))
+        return;
+    if (taskbar == 0)
+        taskbar = g_type_from_name("XfceTasklist");
+    if (taskbar == 0 || gtk_widget_get_ancestor(button, taskbar) == (void *)0 ||
+        event->x < 0 || event->y < 0 || event->x >= gtk_widget_get_allocated_width(button) ||
+        event->y >= gtk_widget_get_allocated_height(button))
+        return;
+    name = gtk_widget_get_tooltip_text(button);
+    if (name == (void *)0)
+        return;
+    for (window = wnck.windows(wnck.screen); window != (void *)0; window = window->next)
+        if (wnck.type(window->data) == WINDOW_NORMAL && !wnck.skips(window->data) &&
+            named(wnck.name(window->data), name)) {
+            found = window->data;
+            same++;
+        }
+    g_free(name);
+    if (same != 1)
+        return;
+    follow(found);
+    cover_up(wnck.active(wnck.screen) == found ? FOR_LEAVE : FOR_SWITCH, wnck.xid(found));
+}
+
+/* Once, in the panel, when its taskbar has loaded libwnck. */
+static void watch_switches(void)
+{
+    static int watching;
+    void *self, *(*screen)(void);
+    struct root_attributes root;
+    int (*query)(void *display, int *events, int *errors), errors, first;
+    int (*select_input)(void *display, unsigned long window, void *masks, int count);
+    void *display;
+    struct list *window;
+
+    if (watching || !named(g_get_prgname(), "xfce4-panel"))
+        return;
+    self = g_module_open((void *)0, 0);
+    if (self == (void *)0 || !g_module_symbol(self, "wnck_screen_get_default", (void **)&screen) ||
+        !g_module_symbol(self, "wnck_screen_get_active_window", (void **)&wnck.active) ||
+        !g_module_symbol(self, "wnck_window_get_xid", (void **)&wnck.xid) ||
+        !g_module_symbol(self, "wnck_window_get_window_type", (void **)&wnck.type) ||
+        !g_module_symbol(self, "wnck_window_is_skip_tasklist", (void **)&wnck.skips) ||
+        !g_module_symbol(self, "wnck_window_is_minimized", (void **)&wnck.minimized) ||
+        !g_module_symbol(self, "wnck_screen_get_windows", (void **)&wnck.windows) ||
+        !g_module_symbol(self, "wnck_window_get_name", (void **)&wnck.name) ||
+        !g_module_symbol(self, "wnck_window_is_maximized_vertically", (void **)&wnck.tall) ||
+        !g_module_symbol(self, "wnck_window_get_geometry", (void **)&wnck.geometry) ||
+        !g_module_symbol(self, "wnck_window_get_client_window_geometry",
+                         (void **)&wnck.inside) ||
+        !g_module_symbol(self, "wnck_screen_get_height", (void **)&wnck.screen_height) ||
+        screen() == (void *)0)
+        return;
+    watching = 1;
+    wnck.screen = screen();
+    display = gdk_x11_get_default_xdisplay();
+    /* what windows draw: libXdamage, which GTK has loaded */
+    self = g_module_open("libXdamage.so.1", 0);
+    if (self == (void *)0 ||
+        !g_module_symbol(self, "XDamageQueryExtension", (void **)&query) ||
+        !g_module_symbol(self, "XDamageCreate", (void **)&wnck.damage_create) ||
+        !g_module_symbol(self, "XDamageDestroy", (void **)&wnck.damage_destroy) ||
+        !g_module_symbol(self, "XDamageSubtract", (void **)&wnck.damage_subtract) ||
+        !query(display, &wnck.damage_base, &errors))
+        wnck.damage_create = (void *)0;
+    /* the cover, drawn by libXrender, which cairo has loaded */
+    self = g_module_open("libXrender.so.1", 0);
+    if (self == (void *)0 ||
+        !g_module_symbol(self, "XRenderFindVisualFormat", (void **)&wnck.visual_format) ||
+        !g_module_symbol(self, "XRenderFindStandardFormat", (void **)&wnck.standard_format) ||
+        !g_module_symbol(self, "XRenderCreatePicture", (void **)&wnck.picture) ||
+        !g_module_symbol(self, "XRenderFreePicture", (void **)&wnck.free_picture) ||
+        !g_module_symbol(self, "XRenderFillRectangle", (void **)&wnck.fill) ||
+        !g_module_symbol(self, "XRenderComposite", (void **)&wnck.composite))
+        wnck.composite = (void *)0;
+    /* its empty input shape: libXext, which GDK has loaded */
+    self = g_module_open("libXext.so.6", 0);
+    if (self == (void *)0 ||
+        !g_module_symbol(self, "XShapeCombineRectangles", (void **)&wnck.shape))
+        wnck.shape = (void *)0;
+    wnck.atom = XInternAtom(display, "_NET_WM_WINDOW_OPACITY", 0);
+    wnck.room_atom = XInternAtom(display, "_TRIXIE_KEYBOARD_ROOM", 0);
+    wnck.fit_atom = XInternAtom(display, "_TRIXIE_KEYBOARD_FIT", 0);
+    wnck.shown_atom = XInternAtom(display, "_TRIXIE_FB_SHOWN", 0);
+    wnck.cycle_atom = XInternAtom(display, "_TRIXIE_FB_CYCLE", 0);
+    wnck.up_atom = XInternAtom(display, "_TRIXIE_COVER_UP", 0);
+    wnck.since = g_get_monotonic_time();
+    /* opaque, should a panel stopped as one opened have left it not */
+    gdk_x11_display_error_trap_push(gdk_display_get_default());
+    for (window = wnck.windows(wnck.screen); window != (void *)0; window = window->next) {
+        opacity(wnck.xid(window->data), 1000);
+        follow(window->data);
+    }
+    gdk_x11_display_error_trap_pop(gdk_display_get_default());
+    /* The windows made: the root window's CreateNotify, with what the
+     * panel asks of the root window already (libwnck its properties, by
+     * which it knows the windows). */
+    if (XGetWindowAttributes(display, XDefaultRootWindow(display), &root))
+        XSelectInput(display, XDefaultRootWindow(display),
+                     root.your_event_mask | (1L << 19) | (1L << 22) /* SubstructureNotifyMask, PropertyChangeMask */);
+    /* presses anywhere: libXi, which GDK has loaded */
+    self = g_module_open("libXi.so.6", 0);
+    if (self != (void *)0 && g_module_symbol(self, "XISelectEvents", (void **)&select_input) &&
+        XQueryExtension(display, "XInputExtension", &wnck.input, &first, &errors)) {
+        unsigned char bits[4] = { 0, 0, 0, 0 };
+        struct input_mask mask;
+
+        bits[RAW_PRESS >> 3] |= (unsigned char)(1 << (RAW_PRESS & 7));
+        bits[RAW_RELEASE >> 3] |= (unsigned char)(1 << (RAW_RELEASE & 7));
+        mask.device = 1; /* XIAllMasterDevices */
+        mask.length = 4;
+        mask.mask = bits;
+        select_input(display, XDefaultRootWindow(display), &mask, 1);
+    } else {
+        wnck.input = 0;
+    }
+    gdk_window_add_filter((void *)0, (void *)x_event, (void *)0);
+    g_signal_connect_data(wnck.screen, "active-window-changed", (void *)switched,
+                          (void *)0, (void *)0, 0);
+    g_signal_connect_data(wnck.screen, "window-opened", (void *)window_opened,
+                          (void *)0, (void *)0, 0);
+    g_signal_connect_data(wnck.screen, "window-closed", (void *)window_closed,
+                          (void *)0, (void *)0, 0);
+}
+
+/* The Whisker menu framed as Thunar's window is: flush with the screen's
+ * edges where the panel's menu button opens it, its categories beside its
+ * programs with only a line between them, as Thunar's side pane is beside
+ * its files. Its window's frame holds a stack whose "contents" is a grid of
+ * the handles that resize the menu (6 pixels wide, around it) and, in its
+ * middle, a box of the menu's parts; one of them, the stack "contents", has
+ * a grid ("contents") with the categories and the pages of programs, 6
+ * pixels apart. The handles are hidden, the categories and the pages put
+ * together; the frame and the pages' own frames, but for the line beside the
+ * categories, are left out by the style sheet trixie-scale writes. */
+static void whisker_framed(void *window)
+{
+    void *frame = gtk_bin_get_child(window);
+    void *stack = frame != (void *)0 && g_type_check_instance_is_a(frame, gtk_bin_get_type()) ?
+                  gtk_bin_get_child(frame) : (void *)0;
+    void *grid = stack != (void *)0 && g_type_check_instance_is_a(stack, gtk_stack_get_type()) ?
+                 gtk_stack_get_child_by_name(stack, "contents") : (void *)0;
+    void *box, *parts;
+    struct list *part;
+    int column, row;
+
+    if (grid == (void *)0 || !g_type_check_instance_is_a(grid, gtk_grid_get_type()))
+        return;
+    for (column = 0; column < 3; column++) {
+        for (row = 0; row < 3; row++) {
+            void *handle = gtk_grid_get_child_at(grid, column, row);
+
+            if (handle != (void *)0 && (column != 1 || row != 1))
+                gtk_widget_hide(handle);
+        }
+    }
+    box = gtk_grid_get_child_at(grid, 1, 1);
+    if (box == (void *)0 || !g_type_check_instance_is_a(box, gtk_container_get_type()))
+        return;
+    parts = gtk_container_get_children(box);
+    for (part = parts; part != (void *)0; part = part->next) {
+        if (g_type_check_instance_is_a(part->data, gtk_stack_get_type()) &&
+            gtk_style_context_has_class(gtk_widget_get_style_context(part->data), "contents")) {
+            void *contents = gtk_stack_get_child_by_name(part->data, "contents");
+
+            if (contents != (void *)0 && g_type_check_instance_is_a(contents, gtk_grid_get_type()))
+                gtk_grid_set_column_spacing(contents, 0);
+        }
+    }
+    g_list_free(parts);
+}
+
+static int mapped(void *hint, unsigned int count, const void *values, void *data)
+{
+    void *widget = g_value_get_object(values);
+    static unsigned long thunar_window;
+
+    (void)hint; (void)count; (void)data;
+    if (thunar_window == 0)
+        thunar_window = g_type_from_name("ThunarWindow");
+    if (widget != (void *)0 && g_type_check_instance_is_a(widget, gtk_menu_get_type()))
+        tappable(widget);
+    watch_switches();
+    if (whisker_menu(widget)) {
+        whisker_framed(widget);
+    }
+    if (widget != (void *)0 && g_type_check_instance_is_a(widget, gtk_stack_sidebar_get_type()) &&
+        gtk_stack_sidebar_get_stack(widget) != (void *)0) {
+        gtk_stack_set_transition_type(gtk_stack_sidebar_get_stack(widget), CROSSFADE);
+        gtk_stack_set_transition_duration(gtk_stack_sidebar_get_stack(widget), FADE_MS);
+    }
+    if (widget != (void *)0 && thunar_window != 0 &&
+        g_type_check_instance_is_a(widget, gtk_toolbar_get_type()) &&
+        gtk_widget_get_ancestor(widget, thunar_window) != (void *)0)
+        g_timeout_add(0, toolbar_in, g_object_ref(widget));
+    if (widget != (void *)0 && g_type_check_instance_is_a(widget, gtk_paned_get_type()) &&
+        gtk_widget_get_ancestor(widget, gtk_file_chooser_widget_get_type()) != (void *)0)
+        g_timeout_add(100, divide, g_object_ref(widget));
+    /* a bar's buttons fitted again as the bar shows: as their labels were
+     * realized, the bar was hidden, and the window seemed to have room */
+    if (widget != (void *)0 && g_type_check_instance_is_a(widget, gtk_button_box_get_type()) &&
+        g_object_get_data(widget, FOLLOWED) != (void *)0) {
+        g_object_set_data(widget, REFITTED, (void *)0);
+        fit_bar(g_object_ref(widget));
+    }
+    if (volume_control(widget) && g_object_get_data(widget, FITTING) == (void *)0) {
+        if (g_object_get_data(widget, MOVES_SEEN) == (void *)0) {
+            g_object_set_data(widget, MOVES_SEEN, (void *)1L);
+            g_signal_connect_data(widget, "configure-event", (void *)configured,
+                                  (void *)0, (void *)0, 0);
+        }
+        g_object_set_data(widget, FITTING, (void *)1L);
+        g_timeout_add(SETTLE_MS, keep_fitted, g_object_ref(widget));
+    }
+    if (widget != (void *)0 && g_object_get_data(widget, HIDDEN) != (void *)0) {
+        g_object_set_data(widget, HIDDEN, (void *)0);
+        g_timeout_add(LATEST, show, g_object_ref(widget));
+    }
+    return 1;
+}
+
+/* GTK calls this as the program starts. */
+EXPORT void gtk_module_init(int *count, char ***arguments)
+{
+    unsigned long widget;
+
+    (void)count; (void)arguments;
+    /* A GTK 2 program (gksu, which is also the image's pkexec and gksudo)
+     * loads the modules of GTK_MODULES too. This one is for GTK 3: it uses
+     * what GTK 2 does not have, and the first such call would end the
+     * program ("symbol lookup error ... gtk_list_box_get_type"). There it
+     * does nothing. */
+    if (gtk_check_version(3, 0, 0) != (void *)0)
+        return;
+    widget = gtk_widget_get_type();
+    g_type_class_ref(widget);
+    g_signal_add_emission_hook(g_signal_lookup("realize", widget), 0, realized,
+                               (void *)0, (void *)0);
+    g_signal_add_emission_hook(g_signal_lookup("map", widget), 0, mapped,
+                               (void *)0, (void *)0);
+    g_signal_add_emission_hook(g_signal_lookup("hierarchy-changed", widget), 0, joined,
+                               (void *)0, (void *)0);
+    g_type_class_ref(gtk_window_get_type());
+    g_signal_override_class_handler("hide", gtk_window_get_type(), (void *)hide_slowly);
+    g_signal_add_emission_hook(g_signal_lookup("button-release-event", widget), 0,
+                               sidebar_released, (void *)0, (void *)0);
+    g_signal_add_emission_hook(g_signal_lookup("key-release-event", widget), 0,
+                               sidebar_released, (void *)0, (void *)0);
+    g_type_class_ref(gtk_list_box_get_type());
+    g_signal_add_emission_hook(g_signal_lookup("row-activated", gtk_list_box_get_type()), 0,
+                               row_activated, (void *)0, (void *)0);
+    g_type_class_ref(gtk_toggle_button_get_type());
+    g_signal_add_emission_hook(g_signal_lookup("toggled", gtk_toggle_button_get_type()), 0, picked,
+                               (void *)0, (void *)0);
+}

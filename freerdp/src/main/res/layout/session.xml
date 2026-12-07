@@ -67,6 +67,14 @@
         android:background="@android:color/black"
         android:visibility="gone" />
 
+    <!-- Trixie: a dot where a finger touches the desktop; takes no touches -->
+    <com.freerdp.freerdpcore.presentation.TapFeedbackView
+        android:id="@+id/tapFeedback"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_above="@id/extended_keyboard"
+        android:layout_alignParentTop="true" />
+
     <com.freerdp.freerdpcore.presentation.TouchPointerView
         android:id="@+id/touchPointerView"
         android:layout_width="match_parent"

@@ -28,21 +28,38 @@ kernels: the ones Trixie is tried on have 3.10 to 5.4.
 
 Only calls from systemd's own code (a file with "systemd" in its name) are
 answered; other programs keep the kernel's answer and their own fallbacks.
-On a kernel with `pidfd_open()` it only passes calls on. The init component
-(`app/src/main/assets/env/include/init/deploy.sh`) puts it in the container
-at every start when the kernel is older than 5.3, as
-`/usr/local/lib/libtrixie-pidfd.so`, and lists it in the container's
-`/etc/ld.so.preload`; on a newer kernel it takes both out again.
+On a kernel with `pidfd_open()` it only passes calls on, but for one.
+
+Android's kernels from 4.9 to 4.19 have `pidfd_open()`, Android's own
+backport, without `waitid(P_PIDFD)`, which Linux has from 5.4 on. GLib
+watches every child through a pidfd when `pidfd_open()` works, and its
+`waitid(P_PIDFD)` then fails with `EINVAL` ("waitid(pid:N, pidfd=M) failed:
+Invalid argument" in `~/.xsession-errors`): the child's status is never
+taken and it stays a zombie, so the desktop session, the settings daemon
+and GVfs each leave one for every program they ran, over a hundred in twenty
+minutes on a moto e20. So for any caller, a `waitid(P_PIDFD)` that the
+kernel refuses with `EINVAL` waits for the pidfd's process by its number
+instead, read from the "Pid:" line of `/proc/self/fdinfo/FD`.
+
+The image has it,
+as `/usr/local/lib/libtrixie-pidfd.so`; the init component
+(`app/src/main/assets/env/include/init/deploy.sh`) lists it in the
+container's `/etc/ld.so.preload` at every start when the kernel is older
+than 5.3, and takes it out again on a newer kernel.
 
 It is built without a C library (`-nostdlib`, its own system calls, those
 Linux 3.10 has); the only thing it takes from the program's C library is
-`dlsym()`, which glibc 2.34 and newer has in libc itself:
-
-    contrib/pidfd/build.sh /path/to/android-ndk-r28c
-
-`build.sh` uses the NDK's clang, builds it for armv7 and arm64, checks that
-it needs nothing but `dlsym()`, and puts it in
-`app/src/main/assets/env/include/init/files/{armv7,arm64}/usr/local/lib`.
+`dlsym()`, which glibc 2.34 and newer has in libc itself.
 
 A logind that restarts while the container runs loses the sessions it had:
 it keeps their pidfds in systemd's file store, which initd does not have.
+
+Its source is `app/src/main/assets/env/include/init/files/common/usr/local/src/trixie/trixie-pidfd.c`,
+with the lists of what the library takes (`trixie-pidfd.needs`) and gives
+(`trixie-pidfd.gives`). The app brings them to `/usr/local/src/trixie` in
+the container at every start. The image has the library: `to-initd.sh`
+(`contrib/image`) builds it there as the image is cut, and
+`sudo trixie-lib-build pidfd` builds it again in a container. It builds it
+with Debian's gcc, checks that it links no library and takes and gives
+what the lists say, and installs it in `/usr/local/lib` (gcc is installed
+for the build and removed again, unless `--keep`).

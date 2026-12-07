@@ -67,7 +67,7 @@ public class SessionActivity extends AppCompatActivity
 	// Trixie: the desktop's size as a percentage of the screen's, 25 to 100
 	public static final String PARAM_DISPLAY_SCALE = "display_scale";
 	// true: Home and Recents do nothing while the desktop is in front
-	public static final String PARAM_LOCK_NAVIGATION = "lock_navigation";
+	public static final String PARAM_FINGER_SCROLL = "finger_scroll";
 	// Trixie: at a new login the toolbar's button keeps out of sight until the
 	// desktop's panel is on the screen (the desktop says "panelshown"), at
 	// most BUTTON_WAIT_MS from the client's start. The app finds out whether
@@ -94,7 +94,6 @@ public class SessionActivity extends AppCompatActivity
 				a.floatingToolbar.hideFor(0);
 		});
 	}
-	private boolean lockNavigation = false;
 	private static final String TAG = "FreeRDP.SessionActivity";
 	static volatile SessionActivity activeSession;
 	private Bitmap bitmap;
@@ -334,14 +333,30 @@ public class SessionActivity extends AppCompatActivity
 		return covered;
 	}
 
+	/**
+	 * Whether the device navigates with gestures (Android 10 and later): the system's own
+	 * config_navBarInteractionMode, 2 for gestures, which the navigation mode's overlay sets.
+	 */
+	private boolean usesGestures()
+	{
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q)
+			return false;
+		// the activity's resources, which follow a mode changed while the app runs
+		int id = getResources().getIdentifier("config_navBarInteractionMode", "integer", "android");
+		return id != 0 && getResources().getInteger(id) == 2;
+	}
+
 	void hideSystemBars()
 	{
 		boolean hideStatusBar = ApplicationSettingsActivity.getHideStatusBar(this);
 		boolean hideNavBar = ApplicationSettingsActivity.getHideNavigationBar(this);
 
-		if (inputManager != null && inputManager.isSoftInputActive())
+		if (inputManager != null && inputManager.isSoftInputActive() && usesGestures())
 		{
 			// out of immersive mode while the IME is up, so the back gesture works right away
+			// (in immersive mode the first swipe only shows the bar). With buttons the bar
+			// stays hidden: there is no back gesture to keep, and the toolbar's keyboard
+			// button closes the keyboard. Android 7 shows the bar with the keyboard anyway.
 			hideNavBar = false;
 		}
 
@@ -635,6 +650,16 @@ public class SessionActivity extends AppCompatActivity
 			{
 				onDesktopTextFocusLost();
 			}
+			@Override public void onTitleBar(int id, boolean titleBar, boolean maximized)
+			{
+				if (sessionView != null)
+					sessionView.onTitleBar(id, titleBar, maximized);
+			}
+			@Override public void onTorn(int id)
+			{
+				if (sessionView != null)
+					sessionView.onTorn(id);
+			}
 			@Override public void onTextField(android.graphics.Rect field, boolean pan)
 			{
 				textField = field;
@@ -759,9 +784,21 @@ public class SessionActivity extends AppCompatActivity
 		watchingKeyboard = true;
 		getWindow().getDecorView().postDelayed(keyboardWatch, 250);
 		activeSession = this;
+		sessionView.setTitleBarAsker(new SessionView.TitleBarAsker() {
+			@Override public void ask(int id, int x, int y)
+			{
+				if (textFocus != null)
+					textFocus.askTitleBar(id, x, y);
+			}
+			@Override public void tear(int id, int x, int y)
+			{
+				if (textFocus != null)
+					textFocus.tearTitleBar(id, x, y);
+			}
+		});
 		textFocus.start();
 		// Android's quick settings and notifications stay off the desktop
-		BarGuard.set(this, true, lockNavigation);
+		BarGuard.set(this, true, ApplicationSettingsActivity.getHideNavigationBar(this));
 	}
 
 	@Override protected void onPause()
@@ -950,6 +987,101 @@ public class SessionActivity extends AppCompatActivity
 		return height >= screen_height ? height : screen_height;
 	}
 
+	// Trixie: the status bar a swipe from the screen's top brings in goes
+	// again REHIDE_STATUS_BAR_MS after the finger is lifted. A finger
+	// dragging a window by its title bar, at the top of the desktop, is that
+	// swipe, and the bar then stayed over the title bars, taking their
+	// touches. While it is in view a pull-down on it opens the notifications,
+	// which BarGuard keeps shut otherwise. Android brings it in by itself and
+	// does not tell the app (the window's insets do not change), so the app
+	// watches for the swipe as Android does: a finger going down on the
+	// bar's strip and moving down by its height. Only the status bar: the
+	// navigation bar is the way out.
+	private static final long REHIDE_STATUS_BAR_MS = 1000;
+	private float swipeFromTopY = -1;
+	private boolean statusBarSwiped;
+
+	@Override public boolean dispatchTouchEvent(MotionEvent event)
+	{
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
+			watchStatusBarSwipe(event);
+		return super.dispatchTouchEvent(event);
+	}
+
+	private void watchStatusBarSwipe(MotionEvent event)
+	{
+		View decor = getWindow().getDecorView();
+		switch (event.getActionMasked())
+		{
+			case MotionEvent.ACTION_DOWN:
+			{
+				swipeFromTopY = -1;
+				WindowInsets insets = decor.getRootWindowInsets();
+				int bar = insets == null ? 0
+				                         : insets.getInsetsIgnoringVisibility(
+				                               WindowInsets.Type.statusBars()).top;
+				if (ApplicationSettingsActivity.getHideStatusBar(this) && bar > 0 &&
+				    event.getRawY() < bar)
+					swipeFromTopY = event.getRawY();
+				if (statusBarSwiped)
+					decor.removeCallbacks(rehideStatusBar);
+				break;
+			}
+			case MotionEvent.ACTION_MOVE:
+			{
+				WindowInsets insets = decor.getRootWindowInsets();
+				int bar = insets == null ? 0
+				                         : insets.getInsetsIgnoringVisibility(
+				                               WindowInsets.Type.statusBars()).top;
+				if (swipeFromTopY >= 0 && !statusBarSwiped && bar > 0 &&
+				    event.getRawY() - swipeFromTopY > bar &&
+				    (insets.isVisible(WindowInsets.Type.ime()) == false))
+				{
+					statusBarSwiped = true;
+					BarGuard.allowShade(true);
+				}
+				break;
+			}
+			case MotionEvent.ACTION_UP:
+			case MotionEvent.ACTION_CANCEL:
+				swipeFromTopY = -1;
+				if (statusBarSwiped)
+				{
+					decor.removeCallbacks(rehideStatusBar);
+					decor.postDelayed(rehideStatusBar, REHIDE_STATUS_BAR_MS);
+				}
+				break;
+		}
+	}
+
+	private final Runnable rehideStatusBar = new Runnable() {
+		@Override public void run()
+		{
+			if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !statusBarSwiped)
+				return;
+			View decor = getWindow().getDecorView();
+			// the notifications pulled down over the desktop: once they are closed
+			if (!hasWindowFocus())
+			{
+				decor.postDelayed(this, REHIDE_STATUS_BAR_MS);
+				return;
+			}
+			statusBarSwiped = false;
+			BarGuard.allowShade(false);
+			if (!ApplicationSettingsActivity.getHideStatusBar(SessionActivity.this))
+				return;
+			WindowInsetsControllerCompat controller =
+			    WindowCompat.getInsetsController(getWindow(), decor);
+			controller.setSystemBarsBehavior(
+			    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+			// A bar a swipe brought in is shown for a moment while the app
+			// still asks for it hidden, so asking again changes nothing:
+			// asked for in view first, it is then hidden as asked.
+			controller.show(WindowInsetsCompat.Type.statusBars());
+			controller.hide(WindowInsetsCompat.Type.statusBars());
+		}
+	};
+
 	private WindowInsetsCompat onWindowInsetsChanged(View rootView, WindowInsetsCompat windowInsets)
 	{
 		boolean fitSafeArea = ApplicationSettingsActivity.getFitRoundedCorners(this);
@@ -1013,6 +1145,18 @@ public class SessionActivity extends AppCompatActivity
 			int inView = keyboardInView();
 			imeBottom = (inView == 0 && keyboardHeightTold && keyboardHeight != null)
 			                ? 0 : Math.max(imeBottom, inView);
+		}
+		if (imeBottom > 0 && BarGuard.barPastEdge())
+		{
+			// The navigation bar is past the screen's edge (BarGuard), and the keyboard's
+			// window reaches past it too, by the bar: the insets count that part. What the
+			// keyboard leaves of the window in view does not.
+			View decor = getWindow().getDecorView();
+			android.graphics.Rect inView = new android.graphics.Rect();
+			decor.getWindowVisibleDisplayFrame(inView);
+			int covered = decor.getHeight() - inView.bottom;
+			if (covered > 0 && covered < imeBottom)
+				imeBottom = covered;
 		}
 		lastImeBottom = imeBottom;
 		liftToolbar();
@@ -1275,7 +1419,7 @@ public class SessionActivity extends AppCompatActivity
 		{
 			int percent = bundle.getInt(PARAM_DISPLAY_SCALE, 100);
 			displayScale = (percent >= 25 && percent < 100) ? percent / 100.0f : 1.0f;
-			lockNavigation = bundle.getBoolean(PARAM_LOCK_NAVIGATION, false);
+			sessionView.setFingerScroll(bundle.getBoolean(PARAM_FINGER_SCROLL, false));
 		}
 		Uri openUri = intent.getData();
 		if (openUri != null)

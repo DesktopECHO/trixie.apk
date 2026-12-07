@@ -86,7 +86,7 @@
       <property name="menu-width" type="int" value="2560"/>
       <property name="menu-height" type="int" value="2560"/>
       <property name="recent-items-max" type="int" value="7"/>
-      <property name="show-command-logoutuser" type="bool" value="true"/>
+      <property name="show-command-logoutuser" type="bool" value="false"/>
       <property name="show-command-logout" type="bool" value="false"/>
       <property name="profile-shape" type="int" value="1"/>
       <property name="launcher-show-tooltip" type="bool" value="false"/>

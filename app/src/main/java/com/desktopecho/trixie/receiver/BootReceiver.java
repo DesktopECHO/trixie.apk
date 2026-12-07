@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
+import com.desktopecho.trixie.Battery;
 import com.desktopecho.trixie.EnvUtils;
 import com.desktopecho.trixie.PrefStore;
 
@@ -18,6 +19,9 @@ public class BootReceiver extends BroadcastReceiver {
 
         switch (action) {
             case Intent.ACTION_BOOT_COMPLETED:
+                // at once: a device on its charger must not charge past the
+                // limit while it waits for the container
+                Battery.start(context);
                 EnvUtils.execServices(context, new String[]{"telnetd", "httpd"}, "start", delay);
                 EnvUtils.execService(context, "start", "-m", delay);
                 break;

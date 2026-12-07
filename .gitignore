@@ -23,7 +23,7 @@ local.properties
 /app/src/main/assets/bin/arm/
 /app/src/main/assets/bin/arm_64/
 /app/src/main/assets/env/include/init/files/arm64/usr/local/bin/
-/app/src/main/assets/env/include/init/files/arm64/usr/local/lib/
 /app/src/main/assets/env/include/init/files/armv7/usr/local/bin/
-/app/src/main/assets/env/include/init/files/armv7/usr/local/lib/
 *.apk
+# The Trixie.apk theme's folders are no APKs
+!**/themes/Trixie.apk/

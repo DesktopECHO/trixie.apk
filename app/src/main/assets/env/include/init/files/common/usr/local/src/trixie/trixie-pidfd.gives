@@ -1,0 +1,6 @@
+fopen
+fopen64
+pidfd_open
+pidfd_send_signal
+syscall
+waitid

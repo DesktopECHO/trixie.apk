@@ -65,6 +65,11 @@ final class TextFocusListener
 		void onPanel(int height);
 		// the desktop's panel is on the screen
 		void onPanelShown();
+		// answer N to askTitleBar: that place is, or is not, a window's title bar,
+		// and the window is, or is not, maximized
+		void onTitleBar(int id, boolean titleBar, boolean maximized);
+		// answer N to tearTitleBar: the window is out of maximize
+		void onTorn(int id);
 	}
 
 	private static final String TAG = "TextFocusListener";
@@ -142,6 +147,21 @@ final class TextFocusListener
 			writer.execute(() -> write(c, line));
 	}
 
+	// Asks the script whether that place on the desktop is a window's title bar:
+	// Callback.onTitleBar answers, with the same id.
+	void askTitleBar(int id, int x, int y)
+	{
+		sendOnce("at " + id + " " + Math.max(0, x) + " " + Math.max(0, y));
+	}
+
+	// Has the script take the maximized window whose title bar is at that
+	// place out of maximize, to be dragged from there: Callback.onTorn
+	// answers, with the same id, once it is.
+	void tearTitleBar(int id, int x, int y)
+	{
+		sendOnce("tear " + id + " " + Math.max(0, x) + " " + Math.max(0, y));
+	}
+
 	private static void write(Socket c, String line)
 	{
 		try
@@ -217,6 +237,35 @@ final class TextFocusListener
 			catch (NumberFormatException e)
 			{
 				// not a height
+			}
+			return;
+		}
+		if (line.startsWith("title "))
+		{
+			final String[] word = line.split("\\s+");
+			try
+			{
+				final int id = Integer.parseInt(word[1]);
+				final boolean titleBar = word.length > 2 && !word[2].equals("0");
+				final boolean maximized = word.length > 2 && word[2].equals("2");
+				ui.post(() -> callback.onTitleBar(id, titleBar, maximized));
+			}
+			catch (NumberFormatException | ArrayIndexOutOfBoundsException e)
+			{
+				// not an answer
+			}
+			return;
+		}
+		if (line.startsWith("torn "))
+		{
+			try
+			{
+				final int id = Integer.parseInt(line.substring(5).trim());
+				ui.post(() -> callback.onTorn(id));
+			}
+			catch (NumberFormatException e)
+			{
+				// not an answer
 			}
 			return;
 		}

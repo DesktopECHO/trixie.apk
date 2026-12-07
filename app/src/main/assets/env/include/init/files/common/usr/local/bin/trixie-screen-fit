@@ -25,7 +25,7 @@
 # - Windows too large to maximize are fitted as they open and again when the
 #   screen changes (trixie-fit-window).
 # - Other dialogs are placed again as they were as they opened, centred
-#   across the screen and high up (trixie-place-window --all).
+#   across the screen at the top (trixie-place-window --all).
 #
 # - The title bars are kept as high as the panel: when the panel's size
 #   changes, "trixie-scale --title-bars" makes the window theme's copy again

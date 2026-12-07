@@ -68,6 +68,7 @@ MSG = struct.Struct("<6I")
 HELLO, FRAME, PING = 1, 2, 3
 MEM, ACK, MAPPED = 1, 2, 3
 
+XA_CARDINAL = 6
 RETRY = 1.0         # seconds between tries to connect
 PING_EVERY = 2.0    # seconds without a message to the client
 ACK_WAIT = 5.0      # seconds the client may take to show a frame
@@ -169,6 +170,9 @@ def libraries():
     sig(x11, "XSync", c_int, ptr, c_int)
     sig(x11, "XFlush", c_int, ptr)
     sig(x11, "XFree", c_int, ptr)
+    sig(x11, "XInternAtom", c_ulong, ptr, ctypes.c_char_p, c_int)
+    sig(x11, "XChangeProperty", c_int, ptr, c_ulong, c_ulong, c_ulong, c_int,
+        c_int, ptr, c_int)
     sig(x11, "XSetErrorHandler", ptr, ptr)
     sig(x11, "XGetEventData", c_int, ptr, ptr)
     sig(x11, "XFreeEventData", None, ptr, ptr)
@@ -229,6 +233,11 @@ class Grabber:
         self.last_input = time.monotonic()
         self.held = set()       # the keys, buttons and touches held down
         self.sees_input = self.select_input()
+        # written on the root window when the client has shown a picture of
+        # half the screen or more: how long that took, in ms. The panel's
+        # dissolve from one window to another (trixie-dialogs.c) draws its
+        # next step then, and has none on a device that takes too long.
+        self.shown = self.x11.XInternAtom(self.dpy, b"_TRIXIE_FB_SHOWN", 0)
 
     def xcb_libraries(self):
         """What attaching memory by its file descriptor takes, or None."""
@@ -466,6 +475,7 @@ class Grabber:
             whole = True        # all of the screen goes in the next frame
             changed = False
             waiting = None      # when the frame the client has yet to show was sent
+            began = None        # when that frame was begun, if it is a large one
             sent = time.monotonic()
             large = collections.deque()  # when the last second's large frames were sent
             not_before = 0.0    # the next frame's time, when capped
@@ -513,8 +523,10 @@ class Grabber:
                         sent = waiting = time.monotonic()
                         # a fast picture: over half the screen, many times
                         # in the last second
+                        began = None
                         if w * h * 2 >= width * height:
                             large.append(sent)
+                            began = now
                         while large and sent - large[0] > 1:
                             large.popleft()
                         capped = not_before > 0
@@ -546,6 +558,13 @@ class Grabber:
                     kind = receive(sock)[1]
                     if kind == ACK:
                         waiting = None
+                        if began is not None:
+                            took = ctypes.c_ulong(
+                                int((time.monotonic() - began) * 1000))
+                            self.x11.XChangeProperty(
+                                self.dpy, self.root, self.shown, XA_CARDINAL,
+                                32, 0, ctypes.byref(took), 1)
+                            began = None
         finally:
             if memory is not None:
                 memory.close()

@@ -1,0 +1,23 @@
+--- a/shell/ash.c	2026-12-08 03:23:17
++++ b/shell/ash.c	2026-12-08 03:23:18
+@@ -14653,6 +14653,20 @@
+ 	 */
+  again:
+ 	INTOFF;
++#if ENABLE_FEATURE_EDITING
++	/* The signal a trap was run for is still noted in bb_got_signal, which
++	 * only the line editor clears: with it set, shell_builtin_read() fails
++	 * with EINTR before it reads, and with no signal pending the loop
++	 * below calls it again, for ever. So "read" in a trap's action, or
++	 * after a trap that returned, never came back. Only a signal that
++	 * arrives from here on interrupts this read. */
++	bb_got_signal = 0;
++	if (pending_sig != 0) {
++		/* one arrived since the last command: as if it interrupted */
++		INTON;
++		return 1;
++	}
++#endif
+ 	r = shell_builtin_read(&params);
+ 	INTON;
+ 

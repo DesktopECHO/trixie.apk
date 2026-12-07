@@ -230,16 +230,6 @@ public class PrefStore {
      * @return font size
      */
     /**
-     * Whether Home and Recents do nothing while the desktop is in front.
-     *
-     * @param c context
-     * @return true if they are locked
-     */
-    public static boolean isLockNavigation(Context c) {
-        return "true".equals(SETTINGS.get(c, "locknavigation"));
-    }
-
-    /**
      * The desktop's size as a percentage of the display's own resolution:
      * 100 is every pixel, 50 half as many each way, drawn by the container
      * and enlarged by the display. 25 to 100; anything else is 100.
@@ -379,8 +369,8 @@ public class PrefStore {
     }
 
     /**
-     * Whether a start of the container opens the desktop: the checkbox
-     * beside "Desktop" in the menu, on by default. The container's start
+     * Whether a start of the container opens the desktop: "Desktop
+     * autostart" in Settings, on by default. The container's start
      * hook reads it from cli.conf (DESKTOP_AUTOSTART).
      *
      * @param c context
@@ -396,6 +386,16 @@ public class PrefStore {
     }
 
     /**
+     * Battery protection is on (its checkbox)
+     *
+     * @param c context
+     * @return true if on
+     */
+    public static boolean isBatteryOn(Context c) {
+        return SETTINGS.get(c, "battery_on").equals("true");
+    }
+
+    /**
      * Battery protection's maximum charge, as set
      *
      * @param c context
@@ -403,6 +403,16 @@ public class PrefStore {
      */
     public static String getBatteryMax(Context c) {
         return SETTINGS.get(c, "battery_max");
+    }
+
+    /**
+     * Battery protection's minimum charge, where charging resumes, as set
+     *
+     * @param c context
+     * @return percent
+     */
+    public static String getBatteryMin(Context c) {
+        return SETTINGS.get(c, "battery_min");
     }
 
     /**

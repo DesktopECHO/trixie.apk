@@ -16,8 +16,8 @@
 #   by the image's measure, 0.8 of its sizes, with the session's short side
 #   for the width.
 #
-# Which one: the session's client is the one connected to xrdp now (port
-# 3389), the phone itself (127.0.0.1) or another computer. xrdp gives a
+# Which one: the session's client is the one connected to xrdp now, the
+# phone itself (127.0.0.1, port 3390) or another computer (port 3389). xrdp gives a
 # session to one client at a time, and a session can move from one client to
 # the other without a new login. While both are connected, as for a moment
 # when the session moves, the screen's size tells: the phone's client makes
@@ -53,7 +53,7 @@ if [ -n "${scaled_width}" ] && [ "${short}" -ge $((scaled_width - 2)) ] &&
 fi
 here=0
 away=0
-for peer in $(ss -tnH state established '( sport = :3389 )' 2>/dev/null | awk '{ print $4 }'); do
+for peer in $(ss -tnH state established '( sport = :3389 or sport = :3390 )' 2>/dev/null | awk '{ print $4 }'); do
 	case "${peer}" in
 	127.*|"[::1]:"*|"[::ffff:127."*) here=1 ;;
 	*) away=1 ;;

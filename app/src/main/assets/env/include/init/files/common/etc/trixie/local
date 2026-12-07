@@ -13,8 +13,31 @@ PATH=/usr/sbin:/usr/bin:/sbin:/bin
 . /lib/init/vars.sh
 . /lib/lsb/init-functions
 
+# Pi-hole's status says its DNS service is not running until FTL has
+# written its pid file, and FTL opens its DNS socket only once it has loaded
+# its databases: on a slow device, seconds after it started. Wait for both,
+# so the status shows how Pi-hole is. If FTL ends, the wait ends with it;
+# if it hangs, a minute at most.
+ftl_ready() {
+        pid="$(cat /run/pihole-FTL.pid 2>/dev/null)"
+        [ -n "$pid" ] && [ "$(cat "/proc/$pid/comm" 2>/dev/null)" = "pihole-FTL" ] &&
+          awk -v p="$1\$" '$2 ~ p && $4 == "07" { found = 1 } END { exit !found }' /proc/net/udp /proc/net/udp6 2>/dev/null
+}
+
+wait_ftl() {
+        [ -x /usr/bin/pihole-FTL ] || return 0
+        port="$(/usr/bin/pihole-FTL --config dns.port 2>/dev/null)"
+        case "$port" in ''|0|*[!0-9]*) return 0 ;; esac
+        port="$(printf ':%04X' "$port")"
+        end=$(($(date +%s) + 60))
+        while [ "$(date +%s)" -lt "$end" ] && pgrep -x pihole-FTL >/dev/null && ! ftl_ready "$port"; do
+                sleep 0.1
+        done
+}
+
 do_start() {
         rm -f /var/run/xrdp/*.pid
+        wait_ftl
         echo " " ; /usr/local/bin/pihole status ; echo " "
 
         # A new container's first start (/etc/trixie/boot) updates Pi-hole
@@ -33,9 +56,10 @@ do_start() {
         desktop="$(unchroot sh -c 'grep -q "^DESKTOP_AUTOSTART=.false." /data/data/com.desktopecho.trixie/files/cli.conf 2>/dev/null || echo 1')"
         if [ "$desktop" = "1" ]; then
           # Open the desktop in the app's own client, which logs in by
-          # itself, once xrdp takes connections (5 seconds at most).
+          # itself, once xrdp takes its connections (port 3390,
+          # trixie-xrdp; 5 seconds at most).
           n=0
-          while [ "$n" -lt 50 ] && ! awk '$2 ~ /:0D3D$/ && $4 == "0A" { found = 1 } END { exit !found }' /proc/net/tcp /proc/net/tcp6 2>/dev/null; do
+          while [ "$n" -lt 50 ] && ! awk '$2 ~ /:0D3E$/ && $4 == "0A" { found = 1 } END { exit !found }' /proc/net/tcp /proc/net/tcp6 2>/dev/null; do
             sleep 0.1
             n=$((n + 1))
           done

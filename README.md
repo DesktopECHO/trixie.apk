@@ -4,20 +4,20 @@
 
 ### Project Goals
 
- - Trixie environment for Android behaves like a 'real' computer
+ - Trixie environment for Android behaves like a 'real' Debian server
  - Support 32 and 64 bit devices from Lollipop (Android 5.0) onward
  - Demonstrate performant XRDP with H.264 codec
- - Make 'dumb' speakers smart
  - Keep useful devices out of landfill
 
 ### Features
 
  - Debian 13 (Trixie) for use as a server or Xfce desktop
- - Desktop environment can be accessed on-device or remotely
+ - Preconfigured Pi-hole DNS ad-blocker with Unbound DoT forwarder
+ - Performant Xfce mobile desktop interface optimized for touch: Single click to open, one-finger scrolling in apps
+ - Desktop environment can be accessed on-device or remotely, and on-device sessions can be resumed over RDP
  - Available autostart feature to start Trixie at boot
  - Microphone and speakers (audio in/out) both work
- - Preconfigured Pi-hole DNS ad-blocker with Unbound DoT forwarder
- - AirPlay 2 (Shairplay-sync) makes any attached speaker visible in HomeKit
+ - AirPlay 2 (Shairplay-sync) makes any attached speaker visible to Apple devices on your network
  - Run Android studio on-device (requires at least 6GB RAM)
 
 ### Requirements:
@@ -31,20 +31,26 @@
 - Tap **More Options** (**Three dots** at the top right of screen).
 - Tap **Install**, and **OK** to confirm.
 - The container will generate a password for remote access, use it for Pi-hole admin, SSH, or RDP login.  
-- Default username is _android_ but you can change this in Properties (In the navigation panel at the top left) before you deploy.
-- **Note**: The password appears only once when Trixie is deployed, make sure you record this information.  You can also copy the password text to your clipboard for easier management. 
+- Default username is _android_ but you can change this in Container setup (in the menu at the top left) before you deploy.
+- **Note**: The password appears only once when Trixie is deployed, make sure you record this information.  It is also copied to Android's clipboard.
 
 <img width="1890" height="1364" alt="image" src="https://github.com/user-attachments/assets/6f05e7a4-34a7-4b5f-bdc8-7c63f8767ed7" />
 
-- In a few minutes the Trixie deployment will complete and the Xfce Desktop session will appeear.  If you receive a popup for SSL certificate or Device Access, no need to click 'Connect', the installer will continue past these warnings for you.
+- In a few minutes the Trixie deployment will complete and the Xfce Desktop session will appear.
 
 <img width="1890" height="1063" alt="image" src="https://github.com/user-attachments/assets/9bdbf9fc-55d4-45d6-884f-e18dc5bbb278" />
    
 ## Post-Deployment:
  
-- You can stop the Trixie instance by pressing **[ ■ STOP ]** and waiting a few seconds for services to terminate.  Sart the instance by pressing **[ ▸ START ]**
+- You can stop the Trixie instance by pressing **[ ■ STOP ]** and waiting a few seconds for services to terminate.  Start the instance by pressing **[ ▸ START ]**
 
-- If you are using Trixie as a server you can disable desktop autostart by running `sudo rm /etc/autogui`.  Re-enable with `sudo touch /etc/autogui`  
+- To open or reconnect the desktop, tap the **computer icon** near the top left, beside the menu (**≡**).  The icon will appear dimmed when the desktop session is not available.
+
+- To switch from Xfce to Android, click **Back to Trixie.apk** in the app menu.
+
+- To manage Pi-hole, tap the icon in the app menu named **Pi-hole web admin**.  Paste the clipboard's contents into the password field and tap **Log in**.
+
+- If you are using Trixie as a server you can stop the desktop from opening when the container starts: in the menu (**≡**) open **App settings** and untick **Desktop autostart**.
 
 **If your Android device has a battery and was unused for months or years, replace its battery.**  Old, worn, or abused Li-ion batteries can fail when pushed back into service.  Failure appears as a bulge in the battery, or worse a [**_thermal event_**](https://www.urbandictionary.com/define.php?term=unexpected+thermal+event).  A good battery provides [UPS](https://en.wikipedia.org/wiki/Uninterruptible_power_supply) protection for your device.
 

@@ -84,8 +84,8 @@ How it works
   desktop as it is shown, so the app's display is not resized and back.
 - A finger, a trackpad or a smooth wheel scrolls an app smoothly, a few
   pixels at a time, rather than in jumps of a whole step of the wheel.
-- Two fingers pinched on Trixie.apk's screen (or Ctrl and a mouse's wheel)
-  pinch the app under them, in and out, as far as the fingers go.
+- Two fingers pinched on Trixie.apk's screen reach the app as two fingers,
+  where they are; Ctrl and a mouse's wheel pinch it too.
 - A window goes as soon as it has nothing to show, and what ends then ends
   unseen. The server looks at the display's tasks every 100 ms: when it finds
   none twice in a row (Back on an app's last screen), the client hides the

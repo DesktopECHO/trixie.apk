@@ -306,8 +306,10 @@ Android device whose apps it shows (`contrib/scrcpy/README.md` there):
   buttons 4 to 7, a whole step each, so an app scrolled in jumps, a step at a
   time as a finger's small turns added up; once smooth scrolling comes, those
   buttons are dropped.
-- Ctrl and the smooth wheel over the window (Trixie.apk sends a pinch on its
-  screen as these) pinch the app: two fingers around the pointer, along the
+- Trixie.apk's pinches come as the X server's touches (its touch screen,
+  `contrib/xorgxrdp`), which SDL gives as fingers and the console passes to
+  the app as its own. Ctrl and the smooth wheel over the window (a mouse's,
+  or a pinch where the X server has no touch screen) pinch the app: two fingers around the pointer, along the
   display's longer side, at least 32 mm apart at the display's density, as
   Android pinches only with fingers 27 mm apart or more, and at most 90% of
   its length. Three steps up take them twice as far apart, three down half

@@ -664,6 +664,11 @@ public class SessionActivity extends AppCompatActivity
 				if (sessionView != null)
 					sessionView.onTitleBar(id, titleBar, maximized);
 			}
+			@Override public void onPinch(int id, boolean touch)
+			{
+				if (sessionView != null)
+					sessionView.onPinch(id, touch);
+			}
 			@Override public void onTorn(int id)
 			{
 				if (sessionView != null)
@@ -809,6 +814,15 @@ public class SessionActivity extends AppCompatActivity
 			{
 				if (textFocus != null)
 					textFocus.tearTitleBar(id, x, y);
+			}
+			@Override public boolean askPinch(int id, int x, int y)
+			{
+				return textFocus != null && textFocus.askPinch(id, x, y);
+			}
+			@Override public void touch(String line)
+			{
+				if (textFocus != null)
+					textFocus.sendOnce("touch " + line);
 			}
 		});
 		textFocus.start();

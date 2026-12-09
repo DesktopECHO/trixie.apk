@@ -83,6 +83,9 @@ final class TextFocusListener
 		void onTitleBar(int id, boolean titleBar, boolean maximized);
 		// answer N to tearTitleBar: the window is out of maximize
 		void onTorn(int id);
+		// answer N to askPinch: the window there takes touches, or not; N is
+		// -1 when the script went before it answered
+		void onPinch(int id, boolean touch);
 	}
 
 	private static final String TAG = "TextFocusListener";
@@ -175,6 +178,18 @@ final class TextFocusListener
 		sendOnce("tear " + id + " " + Math.max(0, x) + " " + Math.max(0, y));
 	}
 
+	// Asks the script whether the window at that place takes touches:
+	// Callback.onPinch answers, with the same id. False, and no answer, when
+	// the script is not connected.
+	boolean askPinch(int id, int x, int y)
+	{
+		Socket c = client;
+		if (c == null)
+			return false;
+		writer.execute(() -> write(c, "pinch " + id + " " + Math.max(0, x) + " " + Math.max(0, y)));
+		return true;
+	}
+
 	private static void write(Socket c, String line)
 	{
 		try
@@ -224,6 +239,8 @@ final class TextFocusListener
 				client = null;
 				// nothing says when the menu closes now
 				ui.post(() -> callback.onMenu(null, 0));
+				// nor answers a pinch's question
+				ui.post(() -> callback.onPinch(-1, false));
 			}
 		}
 		catch (IOException e)
@@ -260,6 +277,21 @@ final class TextFocusListener
 			catch (NumberFormatException e)
 			{
 				// not a height
+			}
+			return;
+		}
+		if (line.startsWith("pinch "))
+		{
+			final String[] word = line.split("\\s+");
+			try
+			{
+				final int id = Integer.parseInt(word[1]);
+				final boolean touch = word.length > 2 && word[2].equals("1");
+				ui.post(() -> callback.onPinch(id, touch));
+			}
+			catch (NumberFormatException | ArrayIndexOutOfBoundsException e)
+			{
+				// not an answer
 			}
 			return;
 		}

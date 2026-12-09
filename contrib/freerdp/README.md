@@ -90,20 +90,27 @@ changes to the rest:
   would restore it to the size it had before it was maximized, the whole
   screen for a window that opened maximized. The desktop is never zoomed:
   it always fills the screen (`SessionActivity` attaches no pinch detector).
-  Two fingers zoom the program under them instead, and never scroll (one
-  finger does): as they move apart or together (`DoubleGestureDetector`,
-  without a pinch detector, calls `onDoubleTouchPinch`), Ctrl goes down and
-  the wheel turns, three steps up as the fingers get twice as far apart and
-  three down as they get half as far (`PINCH_UNITS_PER_DOUBLING`), in RDP's
-  smallest parts, 1/120 of a step, which the container's mouse driver passes
-  on as they are (`contrib/xorgxrdp`): Chromium, GTK and Qt programs zoom, and
-  the console (`contrib/scrcpy`) turns it into two fingers pinching an
-  Android app, as far apart as the user's. Ctrl goes up as the fingers lift,
-  and the pointer moves a pixel and back, so the window under it learns that
-  without the keyboard's focus (`onSessionViewZoomEnd`). The pointer moves
-  between the fingers as they touch down (`onDoubleTouchDown`), so what is
-  under them zooms; upstream scrolls with two fingers, a whole step per 10
-  pixels, wherever the last tap left the pointer.
+  Two fingers pinch the program under them instead, and never scroll (one
+  finger does). As they touch down the pointer goes between them and the
+  app asks the session's script whether the window there takes touches
+  (`askPinch`, "pinch N X Y", answered "pinch N 1" or "0"). Where it does,
+  Chromium and Android apps' windows, the fingers go to the X server's touch
+  screen as they are, once they have moved (`touch d|m|u`, through the
+  script, `contrib/xorgxrdp`): the page or app pinches and pans smoothly
+  around them. Elsewhere Ctrl goes down and the wheel turns, three steps up
+  as the fingers get twice as far apart and three down as they get half as
+  far (`PINCH_UNITS_PER_DOUBLING`), in RDP's smallest parts, which the
+  container's mouse driver passes on as they are: GTK and Qt programs zoom.
+  Ctrl goes up as the fingers lift, and the pointer moves a pixel and back,
+  so the window under it learns that without the keyboard's focus
+  (`onSessionViewZoomEnd`). Until the script has answered the fingers wait,
+  and nothing is lost: the wheel turns from where they went down, and
+  touches start where the fingers are. Without the script (no answer can
+  come) the wheel zooms. `DoubleGestureDetector`, without a pinch detector,
+  hands every move of the two fingers to `onDoubleTouchMove`; once they are
+  touches, they are no two-finger tap (the right-click). Upstream scrolls
+  with two fingers, a whole step per 10 pixels, wherever the last tap left
+  the pointer.
 - One-finger scrolling (the app asks for it, passing `finger_scroll` to
   `SessionActivity`): a finger dragged scrolls what is
   under it, as on a phone, the page following the finger (a step of the

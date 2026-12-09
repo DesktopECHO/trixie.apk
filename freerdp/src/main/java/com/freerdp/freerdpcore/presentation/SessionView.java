@@ -89,6 +89,12 @@ public class SessionView extends View
 	public interface TitleBarAsker {
 		void ask(int id, int x, int y);
 		void tear(int id, int x, int y);
+		// Asks whether the window at that place takes touches: onPinch
+		// answers. False when nothing can answer (no session script).
+		boolean askPinch(int id, int x, int y);
+		// "d ID X Y", "m ID X Y" or "u ID": a finger for the desktop's
+		// touch screen
+		void touch(String line);
 	}
 	private static final long TEAR_WAIT_MS = 250;
 	private TitleBarAsker titleBarAsker;
@@ -103,6 +109,13 @@ public class SessionView extends View
 
 	/** The desktop's answer to question ID: the finger is on a title bar, or not,
 	 * of a maximized window, or not. */
+	/** The desktop's answer to pinch question ID (-1: no answer will
+	 * come): the window there takes touches, or not. */
+	public void onPinch(int id, boolean touch)
+	{
+		doubleListener.onPinchAnswer(id, touch);
+	}
+
 	public void onTitleBar(int id, boolean titleBar, boolean maximized)
 	{
 		if (id == titleBarAsked)
@@ -190,6 +203,8 @@ public class SessionView extends View
 
 	// private static final String TAG = "FreeRDP.SessionView";
 	private DoubleGestureDetector doubleGestureDetector;
+	private SessionDoubleGestureListener doubleListener;
+	private int touchSlop;
 	public SessionView(Context context)
 	{
 		super(context);
@@ -233,8 +248,9 @@ public class SessionView extends View
 		    Math.max(1.0f, ViewConfigurationCompat.getScaledHorizontalScrollFactor(vc, context));
 		notchPxY =
 		    Math.max(1.0f, ViewConfigurationCompat.getScaledVerticalScrollFactor(vc, context));
-		doubleGestureDetector =
-		    new DoubleGestureDetector(context, null, new SessionDoubleGestureListener());
+		doubleListener = new SessionDoubleGestureListener();
+		doubleGestureDetector = new DoubleGestureDetector(context, null, doubleListener);
+		touchSlop = vc.getScaledTouchSlop();
 		flinger = new OverScroller(context);
 		minFling = vc.getScaledMinimumFlingVelocity();
 		maxFling = vc.getScaledMaximumFlingVelocity();
@@ -668,7 +684,10 @@ public class SessionView extends View
 		boolean res = gestureDetector.onTouchEvent(event);
 		res |= doubleGestureDetector.onTouchEvent(event);
 		if (touchAction == MotionEvent.ACTION_UP || touchAction == MotionEvent.ACTION_CANCEL)
+		{
 			sessionViewListener.onSessionViewZoomEnd();
+			doubleListener.liftTouches();
+		}
 
 		if (fingerScroll && fingerVelocity != null &&
 		    (touchAction == MotionEvent.ACTION_UP || touchAction == MotionEvent.ACTION_CANCEL ||
@@ -1171,26 +1190,57 @@ public class SessionView extends View
 		}
 	}
 
+	// Two fingers pinch. Where the window under them takes touches (Chromium,
+	// an Android app's: the desktop answers askPinch), they go to the
+	// desktop's touch screen as they are, once they have moved, and the page
+	// or app pinches smoothly around them, as on a phone, and pans with them.
+	// Elsewhere Ctrl and the wheel zoom, as the fingers move apart or
+	// together. Until the desktop has answered, they wait: nothing is lost,
+	// as the wheel turns from where they went down and touches start where
+	// the fingers are.
 	private class SessionDoubleGestureListener
 	    implements DoubleGestureDetector.OnDoubleGestureListener
 	{
+		private static final int PINCH_ASKED = 0;
+		private static final int PINCH_TOUCH = 1;
+		private static final int PINCH_WHEEL = 2;
+
 		private MotionEvent prevEvent = null;
 		// The fingers' last distance apart, and the zoom not yet sent.
 		private float lastSpan;
 		private float pinchUnits;
+		private int pinchAsked;
+		private int pinchMode = PINCH_WHEEL;
+		private boolean fingersDown;
+		// the fingers, in the view's pixels: where they went down and are now
+		private final float[] downX = new float[2], downY = new float[2];
+		private final float[] nowX = new float[2], nowY = new float[2];
+		// whether they are touches on the desktop's touch screen
+		private boolean touching;
 
 		public boolean onDoubleTouchDown(MotionEvent e)
 		{
 			sessionViewListener.onSessionViewBeginTouch();
-			// A pinch zooms where the pointer is, as Ctrl and a mouse's wheel
-			// do: the pointer goes between the fingers first, so the page under
-			// them zooms, not the window the last tap was in.
-			if (e.getPointerCount() >= 2)
+			liftTouches();
+			fingersDown = e.getPointerCount() >= 2;
+			pinchMode = PINCH_WHEEL;
+			if (fingersDown)
 			{
+				for (int i = 0; i < 2; i++)
+				{
+					downX[i] = nowX[i] = e.getX(i);
+					downY[i] = nowY[i] = e.getY(i);
+				}
+				// A pinch zooms where the pointer is, as Ctrl and a mouse's wheel
+				// do: the pointer goes between the fingers first, so the page under
+				// them zooms, not the window the last tap was in.
 				MotionEvent mappedEvent = mapDoubleTouchEvent(e);
-				sessionViewListener.onSessionViewMouseMove((int)mappedEvent.getX(),
-				                                           (int)mappedEvent.getY());
+				int x = (int)mappedEvent.getX(), y = (int)mappedEvent.getY();
 				mappedEvent.recycle();
+				sessionViewListener.onSessionViewMouseMove(x, y);
+				if (titleBarAsker != null &&
+				    titleBarAsker.askPinch(++pinchAsked, Math.max(0, x), Math.max(0, y)))
+					pinchMode = PINCH_ASKED;
 			}
 			prevEvent = MotionEvent.obtain(e);
 			lastSpan = span(e);
@@ -1205,9 +1255,52 @@ public class SessionView extends View
 				prevEvent.recycle();
 				prevEvent = null;
 			}
+			fingersDown = false;
+			liftTouches();
 			sessionViewListener.onSessionViewZoomEnd();
 			sessionViewListener.onSessionViewEndTouch();
 			return true;
+		}
+
+		void onPinchAnswer(int id, boolean touch)
+		{
+			if (pinchMode != PINCH_ASKED || (id != pinchAsked && id != -1))
+				return;
+			pinchMode = touch ? PINCH_TOUCH : PINCH_WHEEL;
+			if (touch && fingersDown && moved())
+				startTouches();
+		}
+
+		// Whether the fingers have moved since they went down.
+		private boolean moved()
+		{
+			for (int i = 0; i < 2; i++)
+				if (Math.hypot(nowX[i] - downX[i], nowY[i] - downY[i]) > touchSlop)
+					return true;
+			return false;
+		}
+
+		private String place(int i)
+		{
+			float[] point = { nowX[i], nowY[i] };
+			invScaleMatrix.mapPoints(point);
+			return i + " " + Math.max(0, (int)point[0]) + " " + Math.max(0, (int)point[1]);
+		}
+
+		private void startTouches()
+		{
+			touching = true;
+			for (int i = 0; i < 2; i++)
+				titleBarAsker.touch("d " + place(i));
+		}
+
+		void liftTouches()
+		{
+			if (!touching)
+				return;
+			touching = false;
+			for (int i = 0; i < 2; i++)
+				titleBarAsker.touch("u " + i);
 		}
 
 		// How far apart the first two fingers are, in the view's pixels.
@@ -1218,12 +1311,30 @@ public class SessionView extends View
 			return (float)Math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1));
 		}
 
-		public boolean onDoubleTouchPinch(MotionEvent e)
+		public boolean onDoubleTouchMove(MotionEvent e, boolean pinching)
 		{
-			// Ctrl and the wheel zoom (Chromium, GTK, Qt, and Android's apps
-			// through the console): PINCH_UNITS_PER_DOUBLING (360, three
-			// steps) as the fingers get twice as far apart, the other way as
-			// half as far, sent as they add up to whole units of the wheel.
+			if (e.getPointerCount() < 2)
+				return touching;
+			for (int i = 0; i < 2; i++)
+			{
+				nowX[i] = e.getX(i);
+				nowY[i] = e.getY(i);
+			}
+			if (pinchMode == PINCH_TOUCH)
+			{
+				if (!touching && moved())
+					startTouches();
+				else if (touching)
+					for (int i = 0; i < 2; i++)
+						titleBarAsker.touch("m " + place(i));
+				return touching;
+			}
+			if (pinchMode != PINCH_WHEEL || !pinching)
+				return false;
+			// Ctrl and the wheel zoom (GTK, Qt, Firefox): PINCH_UNITS_PER_DOUBLING
+			// (360, three steps) as the fingers get twice as far apart, the
+			// other way as half as far, sent as they add up to whole units of
+			// the wheel.
 			float span = span(e);
 			if (span <= 0 || lastSpan <= 0)
 			{

@@ -113,6 +113,17 @@
 # under the finger (WindowFit.tear), and answers
 # "torn N", after which the client drags it.
 #
+# Two fingers that pinch send "pinch N X Y" as they start, at the place
+# between them, and are answered "pinch N 1" where the window there takes
+# touches (Chromium, and an Android app's, android-app's, whose console
+# passes them to the app) and "pinch N 0" elsewhere. Where it does, the
+# client sends the fingers, "touch d ID X Y" as one touches, "touch m ID X Y"
+# as it moves and "touch u ID" as it lifts, which go on to the X server's
+# touch screen, Trixie.apk's (/tmp/.trixie-touch-DISPLAY, contrib/xorgxrdp):
+# the page or app pinches smoothly, around the fingers. Elsewhere the client
+# zooms with Ctrl and the wheel. Fingers still down as the client goes are
+# lifted.
+#
 # The client answers on the same connection with "keyboard H": how much of
 # the desktop, from its top, Android's keyboard leaves in view, or 0 when it
 # closes. This writes the height the Whisker menu may then have to
@@ -239,6 +250,49 @@ def describe(obj):
         return "%s %s %r" % (app, obj.get_role_name(), (obj.get_name() or "")[:30])
     except GLib.Error:
         return app
+
+
+class TouchScreen:
+    """The X server's touch screen (Trixie.apk's, contrib/xorgxrdp): a socket
+    the session's X server listens on, /tmp/.trixie-touch-DISPLAY, which
+    takes "d ID X Y", "m ID X Y" and "u ID" lines."""
+
+    def __init__(self):
+        number = os.environ.get("DISPLAY", ":0").rpartition(":")[2].split(".")[0]
+        self.path = "/tmp/.trixie-touch-" + (number or "0")
+        self.sock = None
+        self.down = set()
+
+    def send(self, line):
+        words = line.split()
+        for attempt in (0, 1):
+            if self.sock is None:
+                try:
+                    self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    self.sock.connect(self.path)
+                except OSError:
+                    # an X server without Trixie.apk's touch screen
+                    log("no touch screen at " + self.path)
+                    self.sock = None
+                    return
+            try:
+                self.sock.sendall((line + "\n").encode())
+                break
+            except OSError:
+                # the X server started again: once more, on a new connection
+                self.sock.close()
+                self.sock = None
+        if words[0] == "u":
+            self.down.discard(words[1])
+        else:
+            self.down.add(words[1])
+
+    def lift_all(self):
+        for finger in sorted(self.down):
+            self.send("u " + finger)
+
+
+touch_screen = TouchScreen()
 
 
 def connect():
@@ -574,6 +628,7 @@ def on_reply(fd, condition, s):
         client_size = None
         menu_icon(False)
         room_changed(0)
+        touch_screen.lift_all()
         return False
     received += data
     *lines, received = received.split(b"\n")
@@ -602,6 +657,16 @@ def on_reply(fd, condition, s):
                 s.sendall(("title %s %d\n" % (words[1], title)).encode())
             except OSError:
                 pass
+        elif len(words) == 4 and words[0] == "pinch" and all(w.isdigit() for w in words[1:]):
+            touch = window_fit.takes_touch(int(words[2]), int(words[3]))
+            log("pinch at %s %s: %s" % (words[2], words[3], "touches" if touch else "the wheel"))
+            try:
+                s.sendall(("pinch %s %d\n" % (words[1], touch)).encode())
+            except OSError:
+                pass
+        elif len(words) >= 3 and words[0] == "touch" and words[1] in ("d", "m", "u") and \
+                all(w.isdigit() for w in words[2:]):
+            touch_screen.send(" ".join(words[1:]))
         elif len(words) == 4 and words[0] == "tear" and all(w.isdigit() for w in words[1:]):
             window_fit.tear(int(words[2]), int(words[3]))
             try:
@@ -2277,6 +2342,37 @@ class WindowFit:
             return window if sy.value - top <= py < sy.value else 0
         return window if 0 <= py - sy.value - shadow_top < own[0] else 0
 
+
+    def client_at(self, px, py):
+        """The window of the program in front at that place on the screen,
+        or 0."""
+        self.drain()
+        r = ctypes.byref
+        dx, dy, frame = ctypes.c_int(), ctypes.c_int(), ctypes.c_ulong()
+        if not self.x.XTranslateCoordinates(self.dpy, self.root, self.root, px, py, r(dx),
+                                            r(dy), r(frame)) or not frame.value:
+            return 0
+        clients = set(self.longs(self.root, self.CLIENT_LIST))
+        if frame.value in clients:
+            return frame.value
+        root, parent = ctypes.c_ulong(), ctypes.c_ulong()
+        children, n = ctypes.POINTER(ctypes.c_ulong)(), ctypes.c_uint()
+        if not self.x.XQueryTree(self.dpy, frame.value, r(root), r(parent), r(children), r(n)):
+            return 0
+        inside = [children[i] for i in range(n.value)]
+        if n.value:
+            self.x.XFree(children)
+        return next((w for w in inside if w in clients), 0)
+
+    def takes_touch(self, px, py):
+        """1 where the window at that place takes touches, which pinch it
+        smoothly: Chromium's, and an Android app's (android-app); 0
+        elsewhere, where Ctrl and the wheel zoom."""
+        window = self.client_at(px, py)
+        if not window:
+            return 0
+        program = self.program(window)
+        return 1 if program.startswith("android-") or "chromium" in program else 0
 
     def tear(self, px, py):
         """Takes the maximized window whose title bar is at that place out

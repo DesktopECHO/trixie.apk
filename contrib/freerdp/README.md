@@ -88,18 +88,22 @@ changes to the rest:
   window manager ignores a size for a window that is maximized), both
   before the button reaches the window manager. Xfce's window manager
   would restore it to the size it had before it was maximized, the whole
-  screen for a window that opened maximized. Pinch-to-zoom is off: the desktop always
-  fills the screen, and two fingers only scroll (`SessionActivity` attaches
-  no pinch detector, and `DoubleGestureDetector` treats fingers moving apart
-  as a scroll without one). Two fingers scroll smoothly: the wheel turns as they
-  move, in RDP's smallest parts, 1/120 of a step (xrdp sends a session's
-  wheel as smooth scrolling, and the container's mouse driver,
-  `contrib/xorgxrdp`, passes each part on instead of rounding it to a tenth
-  of a step), a step per 33 dp
-  (`TOUCH_SCROLL_DP`). Upstream sends a whole step per 10 pixels, under a
-  millimetre on a dense screen. The pointer moves between the fingers as they
-  touch down (`onDoubleTouchDown`), so what is under them scrolls; upstream
-  turns the wheel wherever the last tap left the pointer.
+  screen for a window that opened maximized. The desktop is never zoomed:
+  it always fills the screen (`SessionActivity` attaches no pinch detector).
+  Two fingers zoom the program under them instead, and never scroll (one
+  finger does): as they move apart or together (`DoubleGestureDetector`,
+  without a pinch detector, calls `onDoubleTouchPinch`), Ctrl goes down and
+  the wheel turns, three steps up as the fingers get twice as far apart and
+  three down as they get half as far (`PINCH_UNITS_PER_DOUBLING`), in RDP's
+  smallest parts, 1/120 of a step, which the container's mouse driver passes
+  on as they are (`contrib/xorgxrdp`): Chromium, GTK and Qt programs zoom, and
+  the console (`contrib/scrcpy`) turns it into two fingers pinching an
+  Android app, as far apart as the user's. Ctrl goes up as the fingers lift,
+  and the pointer moves a pixel and back, so the window under it learns that
+  without the keyboard's focus (`onSessionViewZoomEnd`). The pointer moves
+  between the fingers as they touch down (`onDoubleTouchDown`), so what is
+  under them zooms; upstream scrolls with two fingers, a whole step per 10
+  pixels, wherever the last tap left the pointer.
 - One-finger scrolling (the app asks for it, passing `finger_scroll` to
   `SessionActivity`): a finger dragged scrolls what is
   under it, as on a phone, the page following the finger (a step of the
@@ -110,7 +114,7 @@ changes to the rest:
   the long press drags instead, with the left button held, or, lifted
   without moving, right-clicks (`heldForDrag`), so windows still move by
   their title bars and text can be selected. The page moves a pixel or two
-  at a time, as with two fingers, up and down and sideways alike (the
+  at a time, up and down and sideways alike (the
   horizontal wheel, `onSessionViewHScrollAmount`). A drag keeps to the way
   it starts, as on a phone (`RAIL`): one that starts more than twice as far
   up or down as sideways scrolls only up and down, its flick too, and the
@@ -145,6 +149,19 @@ changes to the rest:
   leaves the session only the room above it, and the desktop would take that
   strip for its size and keep it once the keyboard closed. Opening or closing
   the keyboard never resizes the desktop.
+- Through a turn the desktop is covered (`SessionActivity.coverTurn`):
+  Android fades the old screen into a black view, and the view fades away,
+  in a quarter of a second, once the desktop has its new size, has said
+  that its windows are placed ("turned": `trixie-turn-windows` sets the
+  setting `/turned` of the xfconf channel `trixie`, which
+  `trixie-text-focus` passes on) and its picture has been still for a fifth
+  of a second since (xrdp's updates, or the time of the container's last
+  frame, `DirectDisplay.lastFrameAt`). A change of less than a hundredth of
+  the picture, as a clock's or a text cursor's, does not count. Without
+  "turned" the picture has to be still for half a second, and the cover
+  goes after four seconds at most. The button fades back with it. On a
+  OnePlus Nord N200 the screen is black for about a second: half until the
+  desktop has its new size, and the rest for the windows and their drawing.
 
 `./gradlew :freerdp:lintDebug` checks the module against API 21; it reports
 no errors.

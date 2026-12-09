@@ -1,0 +1,78 @@
+#ifndef SC_EVENTS_H
+#define SC_EVENTS_H
+
+#include "common.h"
+
+#include <stdbool.h>
+#include <stdint.h>
+#include <SDL3/SDL_events.h>
+#include <SDL3/SDL_init.h>
+
+enum {
+    SC_EVENT_NEW_FRAME = SDL_EVENT_USER,
+    SC_EVENT_OPEN_WINDOW,
+    SC_EVENT_DEVICE_DISCONNECTED,
+    SC_EVENT_SERVER_CONNECTION_FAILED,
+    SC_EVENT_SERVER_CONNECTED,
+    SC_EVENT_DEMUXER_ERROR,
+    SC_EVENT_DECODER_ERROR,
+    SC_EVENT_RECORDER_ERROR,
+    SC_EVENT_TIME_LIMIT_REACHED,
+    SC_EVENT_CONTROLLER_ERROR,
+    SC_EVENT_AOA_OPEN_ERROR,
+    SC_EVENT_DISCONNECTED_ICON_LOADED,
+    SC_EVENT_DISCONNECTED_TIMEOUT,
+    // The device display reached the size requested by the client (data1
+    // holds the size, see SC_EVENT_SIZE_PACK())
+    SC_EVENT_DISPLAY_READY,
+    // The app of the new virtual display is gone
+    SC_EVENT_APP_ENDED,
+    // The new virtual display has no activity for now (data1 is 1), which
+    // SC_EVENT_APP_ENDED follows unless one comes (data1 is 0)
+    SC_EVENT_APP_AWAY,
+    // Background color of the Android theme (data1 holds 0xAARRGGBB)
+    SC_EVENT_THEME_BACKGROUND,
+    // A flex display resize timer expired
+    SC_EVENT_FLEX_TIMER,
+    // The keyboard gamepad's ramp timer ticked (Ika)
+    SC_EVENT_GAMEKB_TIMER,
+    // Trixie.apk: Ctrl and the smooth wheel over the window, a pinch: code
+    // holds the steps up (zoom in) times SC_EVENT_PINCH_SCALE, data1 where
+    // the pointer is in the window (see SC_EVENT_SIZE_PACK())
+    SC_EVENT_PINCH,
+    // Trixie.apk: Ctrl is up again, the pinch is over
+    SC_EVENT_PINCH_END,
+};
+
+#define SC_EVENT_PINCH_SCALE 10000
+
+// Pack a 16-bit size into an event pointer, to avoid an allocation
+#define SC_EVENT_SIZE_PACK(W, H) \
+    ((void *) (uintptr_t) (((uint32_t) (W) << 16) | (uint16_t) (H)))
+#define SC_EVENT_SIZE_WIDTH(PTR) ((uint16_t) ((uintptr_t) (PTR) >> 16))
+#define SC_EVENT_SIZE_HEIGHT(PTR) ((uint16_t) (uintptr_t) (PTR))
+
+bool
+sc_push_event_impl(uint32_t type, void *ptr, const char *name);
+
+#define sc_push_event(TYPE) sc_push_event_impl(TYPE, NULL, # TYPE)
+#define sc_push_event_with_data(TYPE, PTR) sc_push_event_impl(TYPE, PTR, # TYPE)
+
+bool sc_dequeue_event(uint32_t type, SDL_Event *event);
+
+typedef SDL_MainThreadCallback sc_runnable_fn;
+
+bool
+sc_main_thread_init(void);
+
+void
+sc_main_thread_destroy(void);
+
+bool
+sc_run_on_main_thread(sc_runnable_fn run, void *userdata, bool wait_complete);
+
+// Reject new runnables after this call
+void
+sc_main_thread_stop(void);
+
+#endif

@@ -25,9 +25,17 @@ if [ -n "$PRI_USER" ]; then
     sleep 0.5
   fi
   deluser --remove-home "$PRI_USER"
+  # deluser leaves the user's ranges in /etc/subuid and /etc/subgid, and
+  # adduser on the next device would find them taken.
+  sed -i "/^${PRI_USER}:/d" /etc/subuid /etc/subgid
   rm -rf "/home/$PRI_USER"
 fi
-rm -rf /etc/pihole/pihole-FTL.db
+# Pi-hole's query log with its write-ahead log and shared memory, the
+# command-line password FTL makes for each install, and its copies of the
+# block lists and settings, which it makes again as it needs them.
+rm -f /etc/pihole/pihole-FTL.db*
+rm -f /etc/pihole/cli_pw
+rm -rf /etc/pihole/gravity_old.db /etc/pihole/gravity_backups /etc/pihole/config_backups
 rm -rf /etc/ssl/private/ssl-cert-snakeoil.key
 rm -rf /etc/ssl/certs/ssl-cert-snakeoil.pem
 # The link c_rehash made to that certificate, named after its hash.
@@ -50,12 +58,18 @@ rm -f /etc/trixie/first-run-done
 # What the app wrote for this device, and writes again on another: its own
 # uid, and the desktop's display scale.
 rm -f /etc/trixie/app-uid /etc/trixie/display-scale
+# The Android menu's entries and icons, the apps of this device
+# (trixie-android-apps writes them again from the apps of another).
+rm -f /usr/local/share/applications/android-*.desktop
+rm -rf /usr/local/share/trixie-android
 rm -rf /var/lib/trixie/airplay
 rm -rf /var/lib/pulse/*
 rm -rf /etc/xrdp/*.pem
 # The X server's lock (.X10-lock) too: on another device the process
 # number in it can be a running one, and Xorg then takes display :10 as taken.
 rm -rf /tmp/* /tmp/.x* /tmp/.X*-lock /tmp/.ICE-unix/* /tmp/.X11-unix/* /tmp/.o*
+# The device's name: /etc/trixie/boot writes the next device's at its start.
+echo "Trixie" > /etc/hostname
 echo "127.0.0.1  localhost"                  >  /etc/hosts
 echo "::1        ip6-localhost ip6-loopback" >> /etc/hosts
 cd /root ; rm -rf .cache .pcsc* .ssh .vnc .rnd .pki .local .Xauthority .xsession* *.sh

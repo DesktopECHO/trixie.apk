@@ -68,6 +68,13 @@ public class Mouse
 		return wheelEvent(PTRFLAGS_WHEEL, amount);
 	}
 
+	// Ctrl and the wheel zoom: AMOUNT in the wheel's units, positive zooms
+	// in. Never inverted, unlike scrolling.
+	public static int getZoomEvent(int amount)
+	{
+		return wheelEvent(PTRFLAGS_WHEEL, amount);
+	}
+
 	public static int getHScrollEvent(Context context, boolean right)
 	{
 		return getHScrollEvent(context, right ? WHEEL_DELTA : -WHEEL_DELTA);

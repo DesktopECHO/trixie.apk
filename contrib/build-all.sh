@@ -14,6 +14,9 @@
 # perl, bzip2, xz, patch, cmake, meson, ninja, pkg-config, Python 3, and Go
 # 1.24.3 or newer for initd. Each build checks its sources against fixed
 # SHA-256 sums. The README of each part in contrib/ says what it builds.
+#
+# What the Debian image carries is built apart, when the image is made:
+# contrib/shm/build.sh and contrib/scrcpy/build.sh (see contrib/image).
 
 set -e
 

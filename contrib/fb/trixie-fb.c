@@ -53,6 +53,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 #define TAG "trixie-fb"
@@ -89,6 +90,9 @@ static uint32_t width, height;
 static int rotation;   /* quarter turns of the screen from the panel: Display.getRotation() */
 static int have_frame; /* the memory holds a whole picture */
 static int shown;      /* a frame reached the surface since it was set */
+/* when the last frame that changed a hundredth of the picture or more was drawn, as SystemClock.uptimeMillis() counts: the session waits for
+ * the picture to stop changing before it shows the desktop again after a turn */
+static volatile int64_t last_frame_ms;
 
 static pthread_t thread;
 static int running;
@@ -519,7 +523,7 @@ static void serve(JNIEnv* env, int fd)
 			close(passed);
 		if (m[1] == MSG_FRAME)
 		{
-			int drawn = 0, first = 0;
+			int drawn = 0, first = 0, large = 0;
 			pthread_mutex_lock(&lock);
 			if (pixels && m[2] < width && m[3] < height && m[4] <= width - m[2] &&
 			    m[5] <= height - m[3])
@@ -528,14 +532,26 @@ static void serve(JNIEnv* env, int fd)
 				{
 					/* the first one is the whole picture */
 					have_frame = 1;
+					large = 1;
 					drawn = draw(0, 0, (int32_t)width, (int32_t)height);
 				}
 				else
+				{
+					/* a small change, as a clock's or a text cursor's, is not the desktop
+					 * settling after a turn */
+					large = (uint64_t)m[4] * m[5] * 100 >= (uint64_t)width * height;
 					drawn = draw((int32_t)m[2], (int32_t)m[3], (int32_t)m[4], (int32_t)m[5]);
+				}
 				if (drawn && !shown)
 					shown = first = 1;
 			}
 			pthread_mutex_unlock(&lock);
+			if (drawn && large)
+			{
+				struct timespec now;
+				clock_gettime(CLOCK_MONOTONIC, &now);
+				last_frame_ms = (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+			}
 			if (!send_message(fd, MSG_ACK, 0, -1))
 				break;
 			if (first || (drawn && !told_shown))
@@ -647,6 +663,15 @@ Java_com_freerdp_freerdpcore_presentation_DirectDisplay_nativeStop(JNIEnv* env, 
 	(*env)->DeleteGlobalRef(env, callback);
 	callback = NULL;
 	running = 0;
+}
+
+/* When the last frame was drawn (SystemClock.uptimeMillis()), 0 before the first. */
+JNIEXPORT jlong JNICALL
+Java_com_freerdp_freerdpcore_presentation_DirectDisplay_nativeLastFrame(JNIEnv* env, jobject self)
+{
+	(void)env;
+	(void)self;
+	return (jlong)last_frame_ms;
 }
 
 /* The surface to draw on, or none. True when the picture is on it. */

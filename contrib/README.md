@@ -35,6 +35,7 @@ libtrixie-pidfd.so: Trixie.apk's own, in the image (built in the container by tr
 libtrixie-random.so: Trixie.apk's own, in the image (built in the container by trixie-lib-build)
 libtrixie-shm.so: Trixie.apk's own, in the image (built by contrib/shm/build.sh)
 libtrixie-fb.so: Trixie.apk's own (built by contrib/fb/build.sh)
+trixie-scrcpy: Ika's scrcpy, https://github.com/DesktopECHO/ika (from https://github.com/Genymobile/scrcpy), with Trixie.apk's changes, in the image (built by contrib/scrcpy/build.sh)
 xrdpmouse_drv.so: xorgxrdp's mouse driver, https://github.com/neutrinolabs/xorgxrdp, with Trixie.apk's patch, in the image (built in the container by trixie-xrdp-build)
 
 initd: https://github.com/EdwardLab/initd (built by tools/initd/build.sh with tools/initd/initd-trixie.patch)

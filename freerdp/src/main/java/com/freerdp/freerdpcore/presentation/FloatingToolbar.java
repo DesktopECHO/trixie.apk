@@ -81,6 +81,19 @@ public class FloatingToolbar
 		container.postDelayed(reshow, ms);
 	}
 
+	/**
+	 * The button goes with the desktop while a turn of the device covers it,
+	 * and comes back with it, in MS milliseconds.
+	 */
+	public void setCovered(boolean covered, long ms)
+	{
+		container.animate().cancel();
+		if (covered)
+			container.setAlpha(0f);
+		else
+			container.animate().alpha(1f).setDuration(ms).start();
+	}
+
 	private final Runnable reshow = new Runnable() {
 		@Override public void run()
 		{

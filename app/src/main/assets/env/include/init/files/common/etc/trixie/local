@@ -51,6 +51,14 @@ do_start() {
            rm -f /var/tmp/pihole-update
         fi
 
+        # The desktop's Android menu: Android's apps and their icons, as they
+        # are now (trixie-android-apps, which cron then runs every 10
+        # minutes). Meanwhile the start goes on: the menu of a new container
+        # fills while its desktop opens.
+        if [ -x /usr/local/sbin/trixie-android-apps ] && [ -e /usr/lib/trixie-scrcpy/share/trixie-applist.jar ]; then
+          /usr/local/sbin/trixie-android-apps >/dev/null 2>&1 </dev/null &
+        fi
+
         # The checkbox beside "Desktop" in the app's menu, which the app writes to its
         # cli.conf; it is on unless the file says it was switched off.
         desktop="$(unchroot sh -c 'grep -q "^DESKTOP_AUTOSTART=.false." /data/data/com.desktopecho.trixie/files/cli.conf 2>/dev/null || echo 1')"

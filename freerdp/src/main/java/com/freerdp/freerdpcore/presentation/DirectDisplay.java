@@ -94,6 +94,12 @@ final class DirectDisplay implements SurfaceHolder.Callback, DisplayManager.Disp
 		return connected;
 	}
 
+	// when the container's last frame was drawn (SystemClock.uptimeMillis()), 0 without one
+	long lastFrameAt()
+	{
+		return started ? nativeLastFrame() : 0;
+	}
+
 	void setOnSized(Runnable onSized)
 	{
 		this.onSized = onSized;
@@ -212,4 +218,6 @@ final class DirectDisplay implements SurfaceHolder.Callback, DisplayManager.Disp
 	private native boolean nativeSetSurface(Object surface);
 
 	private native boolean nativeSetRotation(int turns);
+
+	private native long nativeLastFrame();
 }

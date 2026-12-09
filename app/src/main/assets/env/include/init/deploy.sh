@@ -113,6 +113,20 @@ init_install()
         init_copy "${src}" "${src#"${INIT_FILES}/common"}" 644 || return 1
     done
     init_copy "${INIT_FILES}/common/etc/xrdp/startwm.sh" /etc/xrdp/startwm.sh 755 || return 1
+    # Android apps in windows: the desktop's user starts scrcpy's server on
+    # Android through sudo, and hears which apps ask for the keyboard, and
+    # the menu follows the apps Android has.
+    init_copy "${INIT_FILES}/common/etc/sudoers.d/trixie-scrcpy" /etc/sudoers.d/trixie-scrcpy 440 || return 1
+    init_copy "${INIT_FILES}/common/etc/cron.d/trixie-android-apps" /etc/cron.d/trixie-android-apps 644 || return 1
+    # Windows that are not maximized turn with the device, which only root
+    # can ask Android about (trixie-turn-windows, trixie-android-rotation).
+    init_copy "${INIT_FILES}/common/etc/sudoers.d/trixie-rotation" /etc/sudoers.d/trixie-rotation 440 || return 1
+    # The menu's Android category (etc/xdg/menus in the image) and the icon
+    # of the category and of an app that has none.
+    init_copy "${INIT_FILES}/common/usr/local/share/desktop-directories/trixie-android.directory" \
+        /usr/local/share/desktop-directories/trixie-android.directory 644 || return 1
+    init_copy "${INIT_FILES}/common/usr/local/share/icons/hicolor/256x256/apps/trixie-android.png" \
+        /usr/local/share/icons/hicolor/256x256/apps/trixie-android.png 644 || return 1
     # The session's own helpers start as soon as its bus does, not with
     # the other autostart entries after Xfce's programs.
     init_copy "${INIT_FILES}/common/etc/X11/Xsession.d/96trixie-early" /etc/X11/Xsession.d/96trixie-early 644 || return 1

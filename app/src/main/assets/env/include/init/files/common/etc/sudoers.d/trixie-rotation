@@ -1,0 +1,4 @@
+# The desktop's user (uid 1100, whatever its name) asks which way the device
+# is turned, so that windows turn with it (trixie-turn-windows); the script
+# takes no argument and prints one digit.
+#1100 ALL=(root) NOPASSWD: /usr/local/sbin/trixie-android-rotation

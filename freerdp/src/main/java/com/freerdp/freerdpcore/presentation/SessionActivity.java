@@ -125,6 +125,7 @@ public class SessionActivity extends AppCompatActivity
 					applyDirectDisplay();
 					// the views take the desktop's new size from this
 					turnLaidOut = true;
+					turnLaidOutAt = SystemClock.uptimeMillis();
 					uncoverTurn();
 					break;
 				}
@@ -650,6 +651,14 @@ public class SessionActivity extends AppCompatActivity
 			{
 				onDesktopTextFocusLost();
 			}
+			@Override public void onFrontWindowNoText()
+			{
+				onDesktopFrontWindowNoText();
+			}
+			@Override public void onFrontWindowHadKeyboard()
+			{
+				onDesktopFrontWindowHadKeyboard();
+			}
 			@Override public void onTitleBar(int id, boolean titleBar, boolean maximized)
 			{
 				if (sessionView != null)
@@ -673,6 +682,11 @@ public class SessionActivity extends AppCompatActivity
 			}
 			// the panel's height on the desktop, 0 until the desktop has said
 			private int panel;
+			@Override public void onTurned()
+			{
+				turnPlacedAt = SystemClock.uptimeMillis();
+			}
+
 			@Override public void onPanelShown()
 			{
 				if (awaitingButton != null && awaitingButton.get() == SessionActivity.this)
@@ -736,8 +750,9 @@ public class SessionActivity extends AppCompatActivity
 		inputManager.setTapListener(this::onDesktopTap);
 		sessionView.setSessionViewListener(inputManager);
 		touchPointerView.setTouchPointerListener(inputManager);
-		// No pinch-to-zoom: the desktop always fills the screen, and two
-		// fingers scroll (and tap for a right-click).
+		// No pinch-to-zoom of the desktop: it always fills the screen. Two
+		// fingers zoom the program under them instead (Ctrl and the wheel),
+		// and tap for a right-click; one finger scrolls.
 
 		mClipboardManager = ClipboardManagerProxy.getClipboardManager(this);
 		mClipboardManager.addClipboardChangedListener(this);
@@ -913,46 +928,100 @@ public class SessionActivity extends AppCompatActivity
 		}
 	}
 
-	// Trixie: from a turn of the device until the desktop has its new size, the desktop is
-	// covered. It would show at its old size in a corner of the turned screen, and then every
-	// step the desktop takes to its new one: the screen's size, the panel, the windows. The
-	// cover goes shortly after two things have happened, when those steps are mostly done, and
-	// after two and a half seconds without them: xrdp said the desktop has its new size, from
-	// which the views take theirs (until then a picture of the new size is drawn squeezed into
-	// a view of the old one), and, when the container sends the picture itself, the first of
-	// the new size is on its surface.
-	private static final int TURN_SETTLE_MS = 150;
-	private static final int TURN_FADE_MS = 100;
-	private static final int TURN_GIVE_UP_MS = 2500;
+	// Trixie: from a turn of the device until the desktop has settled at its new size, the
+	// desktop is covered: Android fades the old screen into the cover (black), and the cover
+	// fades away over the settled desktop. Uncovered sooner, the desktop would show at its old
+	// size in a corner of the turned screen, and then every step it takes to its new one: the
+	// screen's size, the wallpaper, the panel, the windows. The cover goes once three things
+	// have happened, and after four seconds without them: xrdp said the desktop has its new
+	// size, from which the views take theirs (until then a picture of the new size is drawn
+	// squeezed into a view of the old one); when the container sends the picture itself, the
+	// first of the new size is on its surface; and the desktop has done. It says when its
+	// windows are in their new places ("turned", from trixie-turn-windows), and has done when
+	// its picture has not changed for a fifth of a second since, so that no window jumps
+	// after the cover has gone. A desktop that does not say so has done when its picture has
+	// not changed for half a second. Small changes, as a clock's, do not count.
+	private static final int TURN_QUIET_MS = 500;
+	// The desktop said its windows are placed ("turned"): what is left is their drawing.
+	private static final int TURN_PLACED_QUIET_MS = 200;
+	private static final int TURN_POLL_MS = 50;
+	private static final int TURN_FADE_MS = 250;
+	private static final int TURN_GIVE_UP_MS = 4000;
 	private View turnCover;
 	private boolean turnLaidOut;
 	private boolean turnDrawn;
+	// when both of the above were true (uptimeMillis), 0 before
+	private long turnReadyAt;
+	// when the cover came, and when the desktop had its new size, for the log
+	private long turnCoveredAt;
+	// when the desktop said its windows are placed, 0 before
+	private long turnPlacedAt;
+	private long turnLaidOutAt;
+	// when xrdp's picture last changed: the container's own says so itself (DirectDisplay)
+	private volatile long pictureChangedAt;
 	private final Runnable turnUncover = () ->
 	{
+		uiHandler.removeCallbacks(this.turnQuiet);
 		if (turnCover.getVisibility() != View.VISIBLE)
 			return;
 		turnCover.animate().alpha(0f).setDuration(TURN_FADE_MS).withEndAction(
 		    () -> turnCover.setVisibility(View.GONE));
+		if (floatingToolbar != null)
+			floatingToolbar.setCovered(false, TURN_FADE_MS);
+	};
+	private final Runnable turnGiveUp = () ->
+	{
+		Log.i(TAG, "the turn's cover goes without a settled desktop: size " + turnLaidOut +
+		               ", picture " + turnDrawn);
+		this.turnUncover.run();
+	};
+	private final Runnable turnQuiet = new Runnable() {
+		@Override public void run()
+		{
+			long last = Math.max(Math.max(turnReadyAt, pictureChangedAt), turnPlacedAt);
+			if (directDisplay != null)
+				last = Math.max(last, directDisplay.lastFrameAt());
+			int quiet = turnPlacedAt != 0 ? TURN_PLACED_QUIET_MS : TURN_QUIET_MS;
+			long left = last + quiet - SystemClock.uptimeMillis();
+			if (left > 0)
+			{
+				uiHandler.postDelayed(this, Math.min(left, TURN_POLL_MS));
+				return;
+			}
+			uiHandler.removeCallbacks(turnGiveUp);
+			long now = SystemClock.uptimeMillis();
+			Log.i(TAG, "turn: size after " + (turnLaidOutAt - turnCoveredAt) + " ms, its picture " +
+			               (turnReadyAt - turnCoveredAt) + ", windows " +
+			               (turnPlacedAt != 0 ? turnPlacedAt - turnCoveredAt : -1) + ", still from " +
+			               (last - turnCoveredAt) +
+			               ", shown " + (now - turnCoveredAt));
+			turnUncover.run();
+		}
 	};
 
 	private void coverTurn()
 	{
-		uiHandler.removeCallbacks(turnUncover);
+		uiHandler.removeCallbacks(turnGiveUp);
+		uiHandler.removeCallbacks(turnQuiet);
 		turnCover.animate().cancel();
 		turnCover.setAlpha(1f);
 		turnCover.setVisibility(View.VISIBLE);
+		if (floatingToolbar != null)
+			floatingToolbar.setCovered(true, 0);
 		turnLaidOut = turnDrawn = false;
-		uiHandler.postDelayed(turnUncover, TURN_GIVE_UP_MS);
+		turnReadyAt = turnPlacedAt = 0;
+		turnCoveredAt = SystemClock.uptimeMillis();
+		uiHandler.postDelayed(turnGiveUp, TURN_GIVE_UP_MS);
 	}
 
 	private void uncoverTurn()
 	{
-		if (turnCover == null || turnCover.getVisibility() != View.VISIBLE)
+		if (turnCover == null || turnCover.getVisibility() != View.VISIBLE || turnReadyAt != 0)
 			return;
 		if (!turnLaidOut || (directDisplay != null && directDisplay.isConnected() && !turnDrawn))
 			return;
-		uiHandler.removeCallbacks(turnUncover);
-		uiHandler.postDelayed(turnUncover, TURN_SETTLE_MS);
+		turnReadyAt = SystemClock.uptimeMillis();
+		uiHandler.post(turnQuiet);
 	}
 
 	// Trixie: tells the desktop the session view's size after a change of configuration, once the
@@ -1263,6 +1332,29 @@ public class SessionActivity extends AppCompatActivity
 		if (inputManager != null && keyboardForTextFocus && inputManager.isKeyboardShown())
 			inputManager.hideKeyboards();
 		keyboardForTextFocus = false;
+	}
+
+	// Another program's window came to the front, and it takes no text: the keyboard closes,
+	// whatever opened it, as Android's does for an app that goes to the back.
+	private void onDesktopFrontWindowNoText()
+	{
+		textCaret = null;
+		caretIsField = false;
+		textField = null;
+		keyboardForTextFocus = false;
+		if (inputManager != null && inputManager.isKeyboardShown())
+			inputManager.hideKeyboards();
+	}
+
+	// A window came back to the front that had the keyboard open as it went to the back: the
+	// keyboard opens again, as one opened by hand, which stays as the focus leaves text.
+	private void onDesktopFrontWindowHadKeyboard()
+	{
+		if (inputManager == null || hasPhysicalKeyboard())
+			return;
+		keyboardForTextFocus = false;
+		if (!inputManager.isKeyboardShown())
+			inputManager.toggleKeyboard();
 	}
 
 	// A tap in the desktop's focused text field opens the keyboard, as a tap in a text field
@@ -1759,6 +1851,9 @@ public class SessionActivity extends AppCompatActivity
 			}
 		}
 
+		// a small change, as a clock's or a text cursor's, is not the desktop settling
+		if (!directShown && (long)width * height * 100 >= (long)bitmap.getWidth() * bitmap.getHeight())
+			pictureChangedAt = SystemClock.uptimeMillis();
 		LibFreeRDP.updateGraphics(session.getInstance(), bitmap, x, y, width, height);
 
 		sessionView.addInvalidRegion(new Rect(x, y, x + width, y + height));

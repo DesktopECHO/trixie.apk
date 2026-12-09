@@ -113,6 +113,31 @@ grep -qx "/${shm}" /etc/ld.so.preload 2>/dev/null || {
     { cat /etc/ld.so.preload 2>/dev/null; echo "/${shm}"; } > /etc/ld.so.preload.new &&
         chmod 644 /etc/ld.so.preload.new && mv -f /etc/ld.so.preload.new /etc/ld.so.preload
 }
+# Android's apps in windows of the desktop: trixie-scrcpy, Ika's scrcpy
+# packaged for the image's architecture (arm64/ or armhf/ in FOLDER, from
+# contrib/scrcpy/build.sh), with what it needs from Debian (SDL 3, FFmpeg,
+# socat). The scripts that use it (android-app, trixie-adb,
+# trixie-scrcpy-server, trixie-android-apps) come with the app. The package
+# file is kept beside it, so a run with the same one installs nothing.
+scrcpy=usr/local/share/trixie/trixie-scrcpy.deb
+scrcpysrc="${SRC}/$(dpkg --print-architecture)/${scrcpy}"
+[ -f "${scrcpysrc}" ] || { echo "${scrcpysrc} is missing" >&2; exit 1; }
+if ! cmp -s "${scrcpysrc}" "/${scrcpy}" || ! dpkg-query -W -f '${Status}' trixie-scrcpy 2>/dev/null | grep -q "ok installed"; then
+    say "trixie-scrcpy"
+    # apt installs a file only by a name that ends in .deb
+    new=usr/local/share/trixie/trixie-scrcpy-new.deb
+    mkdir -p /usr/local/share/trixie &&
+        cp "${scrcpysrc}" "/${new}" && chown 0:0 "/${new}" &&
+        chmod 644 "/${new}" || exit 1
+    # sysprep empties the package lists
+    apt-get -q update &&
+        apt-get install -y -q --no-install-recommends "/${new}" &&
+        mv -f "/${new}" "/${scrcpy}" || {
+            rm -f "/${new}"
+            echo "trixie-scrcpy could not be installed" >&2
+            exit 1
+        }
+fi
 # No SSH login as root, by password or key.
 sed -i -e 's/^#*PermitRootLogin .*/PermitRootLogin no/' /etc/ssh/sshd_config
 put etc/chromium.d/default-flags 644
@@ -212,8 +237,9 @@ rm -f /usr/bin/qemu-arm-static /usr/share/backgrounds/AndroidInit.sh \
       /root/*.pre-* /root/.lesshst /root/.wget-hsts /root/.bash_history /.bash_history /bash_history
 rm -rf /etc/adjtime /root/.gconf /etc/pihole/versions.??????
 # Style rules an earlier Trixie.apk put in a container at every start, which
-# are the image's own now (gtk.css, below).
-rm -rf /usr/local/share/trixie
+# are the image's own now (gtk.css, below). The folder stays: it keeps the
+# trixie-scrcpy package installed above.
+rm -f /usr/local/share/trixie/gtk-3.0.css /usr/local/share/trixie/gtk-4.0.css
 # A range of sub-ids for D-Bus's user, which only one image had.
 sed -i -e '/^messagebus:/d' /etc/subuid /etc/subgid
 # A line that kept Avahi to one network interface, from a test.
@@ -431,6 +457,14 @@ for menu in /etc/skel/.config/menus/xfce-applications.menu \
     sed -i -e '/<Filename>xfce4-about.desktop<\/Filename>/{n;s|^\([[:space:]]*\)<Filename>xfce4-session-logout.desktop</Filename>|\1<Filename>trixie-disconnect.desktop</Filename>\n&|}' "${menu}" &&
         grep -q 'trixie-disconnect.desktop' "${menu}" && echo "   ${menu}: Disconnect"
 done
+# Their categories too: Android, the phone's apps, after Accessories.
+for menu in /etc/skel/.config/menus/xfce-applications.menu \
+            /home/*/.config/menus/xfce-applications.menu; do
+    [ -f "${menu}" ] || continue
+    grep -q '<Menuname>Android</Menuname>' "${menu}" && continue
+    sed -i -e 's|^\([[:space:]]*\)<Menuname>Accessories</Menuname>|&\n\1<Menuname>Android</Menuname>|' "${menu}" &&
+        grep -q '<Menuname>Android</Menuname>' "${menu}" && echo "   ${menu}: Android"
+done
 # Root's settings are a new user's: everything in /etc/skel, as it is now,
 # over root's own files of the same names (.bashrc and .profile too). Then
 # what root has besides, the same in both images: the file manager's keys
@@ -561,11 +595,24 @@ else
     arm64) all="dialogs settings statx pidfd random" ;;
     *) all="dialogs settings statx pidfd uname random" ;;
     esac
+    # A library is built when the image lacks it, or when its source (which
+    # the app copies only when it changed) is newer than it: a library the
+    # image has from an older release stays otherwise as it was.
     for name in ${all}; do
-        [ -f "/usr/local/lib/libtrixie-${name}.so" ] || names="${names} ${name}"
+        lib="/usr/local/lib/libtrixie-${name}.so"
+        if [ ! -f "${lib}" ]; then
+            names="${names} ${name}"
+            continue
+        fi
+        for src in /usr/local/src/trixie/trixie-"${name}".*; do
+            if [ "${src}" -nt "${lib}" ]; then
+                names="${names} ${name}"
+                break
+            fi
+        done
     done
     if [ -z "${names}" ]; then
-        echo "   the image has the libraries already"
+        echo "   the image has the libraries already, built from their sources"
     elif /usr/local/bin/trixie-lib-build ${names} >/var/tmp/trixie-lib-build.log 2>&1; then
         echo "   built and installed${names}"
         rm -f /var/tmp/trixie-lib-build.log

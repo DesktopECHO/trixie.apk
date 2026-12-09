@@ -1,0 +1,123 @@
+#!/bin/bash
+# trixie-android-apps: puts every Android app with a launcher icon in the
+# desktop's Android menu (Categories=X-Android), each started in a window of
+# its own by android-app, with the name and icon Android's launcher shows.
+# Runs as root: trixie-applist.jar asks Android's PackageManager for them.
+# Entries of apps that are gone are removed.
+set -u
+ROOT=/proc/1/cwd
+SHARE=/usr/local/share/trixie-android
+# Built with the package (contrib/scrcpy/applist)
+JAR=/usr/lib/trixie-scrcpy/share/trixie-applist.jar
+APPS=/usr/local/share/applications
+ICONS=${SHARE}/icons
+PREFIX=android-
+# Android's side of the files, under /data/local/tmp
+DEVICE_JAR=/data/local/tmp/trixie-applist.jar
+DEVICE_ICONS=/data/local/tmp/trixie-android-icons
+SIZE=192
+# Not offered: Trixie itself, whose window would show this desktop again.
+SKIP=" com.desktopecho.trixie "
+
+[ "$(id -u)" = 0 ] || { echo "trixie-android-apps: run as root" >&2; exit 1; }
+# The desktop's user reads all it writes, whatever started it
+umask 022
+mkdir -p "${APPS}" "${ICONS}"
+
+# A user's own xfce-applications.menu (menulibre's, from an older image)
+# lists the top level's categories one by one, so the Android category of
+# /etc/xdg/menus/xfce-applications.menu, which it merges, stays hidden
+# there: it goes in after Accessories, as to-initd.sh does when an image is
+# cut. sed -i keeps the file's owner and mode.
+for menu in /etc/skel/.config/menus/xfce-applications.menu \
+	/root/.config/menus/xfce-applications.menu \
+	/home/*/.config/menus/xfce-applications.menu; do
+	[ -f "${menu}" ] || continue
+	grep -q '<Menuname>Android</Menuname>' "${menu}" && continue
+	sed -i -e 's|^\([[:space:]]*\)<Menuname>Accessories</Menuname>|&\n\1<Menuname>Android</Menuname>|' "${menu}"
+done
+
+if ! cmp -s "${JAR}" "${ROOT}${DEVICE_JAR}"; then
+	cp "${JAR}" "${ROOT}${DEVICE_JAR}.new" &&
+		mv -f "${ROOT}${DEVICE_JAR}.new" "${ROOT}${DEVICE_JAR}" &&
+		chmod 644 "${ROOT}${DEVICE_JAR}" || exit 1
+fi
+
+# app_process needs Android's own environment, which zygote is started with.
+zygote=$(pgrep -o -x zygote64 || pgrep -o -x zygote || pgrep -o -f '^zygote')
+env=$(tr '\0' '\n' <"/proc/${zygote}/environ" |
+	grep -E '^(ANDROID_[A-Z0-9_]*|BOOTCLASSPATH|DEX2OATBOOTCLASSPATH|SYSTEMSERVERCLASSPATH|PATH)=[A-Za-z0-9_.,:/@+-]*$')
+[ -n "${env}" ] || { echo "trixie-android-apps: no Android environment" >&2; exit 1; }
+
+rm -rf "${ROOT}${DEVICE_ICONS}"
+# shellcheck disable=SC2086 # one word per variable, checked above
+list=$(timeout 60 chroot "${ROOT}" /system/bin/env -i ${env} CLASSPATH="${DEVICE_JAR}" \
+	/system/bin/app_process / com.desktopecho.trixie.apps.AppList "${DEVICE_ICONS}" "${SIZE}")
+[ -n "${list}" ] || { echo "trixie-android-apps: Android listed no apps" >&2; exit 1; }
+
+# Moves FILE.new over FILE unless they are the same, so that an unchanged
+# app does not make the menu load again.
+changed=
+replace() {
+	if cmp -s "$1.new" "$1"; then rm -f "$1.new"; else mv -f "$1.new" "$1"; changed=$1; fi
+}
+
+keep=" "
+while IFS=$'\t' read -r pkg label; do
+	case "${pkg}" in ''|*[!A-Za-z0-9_.]*) continue ;; esac
+	case "${SKIP}" in *" ${pkg} "*) continue ;; esac
+	[ -n "${label}" ] || label=${pkg}
+	# The icon's file name carries a hash of it, so that a changed icon
+	# changes the entry, and the menu shows it instead of a cached one.
+	icon=
+	src=${ROOT}${DEVICE_ICONS}/${pkg}.png
+	if [ -s "${src}" ]; then
+		sum=$(md5sum <"${src}" | cut -c1-8)
+		icon=${ICONS}/${pkg}-${sum}.png
+		# cp keeps the source's mode, and Android 10 writes the icons
+		# for root alone; the desktop's user has to read them.
+		[ -e "${icon}" ] || cp "${src}" "${icon}"
+		chmod 644 "${icon}" 2>/dev/null
+		for old in "${ICONS}/${pkg}"-*.png; do
+			[ "${old}" = "${icon}" ] || rm -f "${old}"
+		done
+	fi
+	label=$(printf '%s' "${label}" | tr -d '\000-\037')
+	{
+		echo "[Desktop Entry]"
+		echo "Type=Application"
+		echo "Name=${label}"
+		echo "Comment=Android app (${pkg})"
+		echo "Exec=android-app ${pkg}"
+		echo "Icon=${icon:-trixie-android}"
+		echo "Terminal=false"
+		echo "Categories=X-Android;"
+		echo "StartupNotify=false"
+		echo "StartupWMClass=android-${pkg}"
+	} >"${APPS}/${PREFIX}${pkg}.desktop.new"
+	replace "${APPS}/${PREFIX}${pkg}.desktop"
+	keep="${keep}${pkg} "
+done <<<"${list}"
+
+rm -rf "${ROOT}${DEVICE_ICONS}"
+for f in "${APPS}/${PREFIX}"*.desktop; do
+	[ -e "${f}" ] || continue
+	pkg=$(basename "${f}" .desktop)
+	pkg=${pkg#"${PREFIX}"}
+	case "${keep}" in
+	*" ${pkg} "*) ;;
+	*) rm -f "${f}" "${ICONS}/${pkg}"-*.png; changed=${f} ;;
+	esac
+done
+
+# The menu reloads as the entries change, and one that reloads while they
+# are being written (at the desktop's start) shows only the first few:
+# one more change, once they are all there, has it load them all.
+if [ -n "${changed}" ]; then
+	sleep 2
+	for f in "${APPS}/${PREFIX}"*.desktop; do
+		[ -e "${f}" ] && touch "${f}"
+		break
+	done
+fi
+exit 0

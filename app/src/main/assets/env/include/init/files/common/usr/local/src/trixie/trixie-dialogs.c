@@ -2036,7 +2036,8 @@ static int row_activated(void *hint, unsigned int count, const void *values, voi
  * The cover goes up where the change starts, before the window manager
  * hears of it:
  * - a button of the panel's taskbar is let go (taskbar_released): its
- *   window comes to the front, or is minimized if it is in front;
+ *   window comes to the front, or, already in front, is minimized, as a
+ *   desktop's taskbar does;
  * - the title bar's buttons of the window in front are pressed (pressed):
  *   it is closed, minimized or sized; a press that does none of them takes
  *   the cover away again, which nobody saw, as it showed what the screen
@@ -2799,13 +2800,18 @@ static void window_opened(void *screen, void *window, void *data)
     }
 }
 
-/* A press on the title bar of the window in front, where its buttons are
- * (the window manager's, which close, maximize and minimize it): the cover
- * goes up, unseen, before the window manager acts as the press is let go. */
+/* A press on a button in the title bar of the window in front (the window
+ * manager's, which close, maximize and minimize it): the cover goes up,
+ * unseen, before the window manager acts as the press is let go. A press on
+ * the bar beside the buttons drags the window: under the cover the window
+ * would stay where it was, as the cover is a picture of the screen, until
+ * the cover gave up waiting. The frame's windows tell the two apart: a
+ * button's is about as wide as it is high, the bar's is the window's width. */
 static void pressed(void)
 {
     void *display = gdk_x11_get_default_xdisplay(), *window = front_window();
-    unsigned long root, child, xid;
+    unsigned long root, child, xid, button = 0;
+    struct root_attributes part;
     int x, y, wx, wy, left, top, width, height, in_left, in_top, in_width, in_height;
     unsigned int mask;
 
@@ -2822,6 +2828,10 @@ static void pressed(void)
         return;
     gdk_x11_display_error_trap_push(gdk_display_get_default());
     if (child != frame_of(display, xid))
+        child = 0;
+    if (child != 0 &&
+        (!XQueryPointer(display, child, &root, &button, &x, &y, &wx, &wy, &mask) || button == 0 ||
+         !XGetWindowAttributes(display, button, &part) || part.width > part.height * 2))
         child = 0;
     if (gdk_x11_display_error_trap_pop(gdk_display_get_default()) != 0 || child == 0)
         return;
@@ -2980,7 +2990,8 @@ static int x_event(void *xevent, void *event, void *data)
 
 /* A button of the panel's taskbar is let go, before the taskbar hears of
  * it and has the window manager bring its window to the front, or minimize
- * the one in front: the cover goes up now. The button's tooltip is its
+ * it if it is the one in front: the cover goes up now, and comes down on
+ * the window then in front. The button's tooltip is its
  * window's name; the window that has it, if only one has. */
 static void taskbar_released(void *button, const struct button_event *event)
 {

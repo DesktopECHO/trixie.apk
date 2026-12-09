@@ -13,9 +13,9 @@ Repo: https://github.com/DesktopECHO/trixie.apk.git
 Binaries: https://github.com/DesktopECHO/trixie.apk/releases/download/%v/trixie.apk
 
 Builds:
-  - versionName: 1.2.2
-    versionCode: 122
-    commit: 1.2.2
+  - versionName: 1.3.0
+    versionCode: 130
+    commit: 1.3.0
     subdir: app
     sudo:
       - apt-get update
@@ -40,5 +40,5 @@ AllowedAPKSigningKeys: 9a76c340fcd4eea56c6a47c274cb1de7cb5ea63be865c2859678bcca4
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: 1.2.2
-CurrentVersionCode: 122
+CurrentVersion: 1.3.0
+CurrentVersionCode: 130

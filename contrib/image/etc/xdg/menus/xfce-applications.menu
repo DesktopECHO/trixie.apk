@@ -54,6 +54,16 @@
         </Exclude>
     </Menu>
 
+    <!-- Trixie: the phone's own apps, each in a window of its own
+         (trixie-android-apps, android-app). -->
+    <Menu>
+        <Name>Android</Name>
+        <Directory>trixie-android.directory</Directory>
+        <Include>
+            <Category>X-Android</Category>
+        </Include>
+    </Menu>
+
     <Menu>
         <Name>Development</Name>
         <Directory>xfce-development.directory</Directory>

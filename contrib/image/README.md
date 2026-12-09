@@ -25,9 +25,9 @@ The app brings these files at every start (its `init` component, from
     /usr/local/bin/coverart, trixie-airplay-volume (AirPlay)
     /etc/xrdp/startwm.sh              (the desktop session)
     /usr/local/bin/trixie-scale, trixie-scale-inputs, trixie-screen-fit,
-        trixie-text-focus, trixie-fit-dialog, trixie-place-window,
-        trixie-qt, trixie-session-sound, trixie-fb, chromium-fs,
-        chromium-mfs
+        trixie-text-focus, trixie-fit-dialog, trixie-fit-window,
+        trixie-place-window, trixie-turn-windows, trixie-qt,
+        trixie-session-sound, trixie-fb, chromium-fs, chromium-mfs
                                       (the desktop session's scripts)
     /usr/local/bin/qterminal, qt6ct, x-terminal-emulator (links to trixie-qt)
     /usr/local/bin/trixie-xrdp-build  (builds and installs the newest
@@ -84,7 +84,8 @@ packages, and deletes the image's own boot script, the `/etc/rc?.d` links,
 `/etc/inittab` and `/etc/rc.local`, and builds xorgxrdp and Trixie's
 libraries with `trixie-xrdp-build` and `trixie-lib-build` (it needs the
 network, and a container the app has started once, which brought the
-scripts). A library the image has already is kept, and a second run
+scripts). A library the image has already is kept unless its source is
+newer (the app brought a changed one), and a second run
 changes nothing. Run the
 image's `sysprep` afterwards, with the container stopped, to make the image
 ready for its first start.
@@ -95,6 +96,13 @@ these exceptions, in `arm64/` and `armhf/`:
 - `arm64/usr/local/lib/libtrixie-shm.so` and
   `armhf/usr/local/lib/libtrixie-shm.so` are one library built for each
   architecture (see "Shared memory").
+- `arm64/usr/local/share/trixie/trixie-scrcpy.deb` and
+  `armhf/usr/local/share/trixie/trixie-scrcpy.deb` are the package that
+  shows Android's apps in windows of the desktop, built for each architecture
+  by `contrib/scrcpy/build.sh` (see `contrib/scrcpy/README.md`). `to-initd.sh`
+  installs it with apt, which brings SDL 3, FFmpeg and socat from Debian, and
+  keeps the file at `/usr/local/share/trixie/trixie-scrcpy.deb`: a run with
+  the same file installs nothing.
 - `armhf/usr/local/lib/libgetentropy_shim.so` is only on the armhf image, as
   `/usr/local/lib/libgetentropy_shim.so` and the first line of
   `/etc/ld.so.preload`. It gives every program `getentropy()`.
@@ -126,11 +134,19 @@ written at every start, as the address can change.
 
 `usr/local/sbin/sysprep` is the image's script that makes it ready to be
 archived: it stops the services when the container runs, removes the user
-with uid 1100 and its home, the host keys, certificates, machine id, logs and
-apt's files, root's PulseAudio cookie (a secret made for each install) and
+with uid 1100, its home and its lines in `/etc/subuid` and `/etc/subgid`,
+the host keys, certificates, machine id, logs and apt's files, Pi-hole's
+query log (with its `-wal` and `-shm`), its command-line password `cli_pw`
+and its copies (`gravity_old.db`, `gravity_backups`, `config_backups`), the
+device's name in `/etc/hostname` (it becomes `Trixie` until the next start),
+root's PulseAudio cookie (a secret made for each install) and
 what programs run as root left in `/root/.dbus` and `/root/.gvfs`, and the
 mark of the first start, and what the app wrote for the device
-(`/etc/trixie/app-uid`, `/etc/trixie/display-scale`). The user comes back with
+(`/etc/trixie/app-uid`, `/etc/trixie/display-scale`), and the Android menu's
+entries and icons, which are the device's own apps
+(`/usr/local/share/applications/android-*.desktop`,
+`/usr/local/share/trixie-android`; `trixie-android-apps` writes them again
+on the next device). The user comes back with
 Install or Configure in Trixie.apk, so a start on the same device needs one
 of the two first.
 
@@ -538,7 +554,12 @@ thin glyphs and a red close button under the pointer.
   The Whisker menu shows its categories as icons without names, as large as
   its applications' icons. Ristretto is in Accessories and Volume Control in
   System, where each would otherwise have a category of its own, Graphics and
-  Multimedia (`etc/xdg/menus/xfce-applications.menu`).
+  Multimedia, and the phone's own apps are in Android, each opened in a window
+  of its own (`etc/xdg/menus/xfce-applications.menu`; the category's entries,
+  its folder entry and its icon come with the app, `trixie-android-apps`,
+  which `/etc/trixie/local` runs at every start and cron every 10 minutes).
+  `to-initd.sh` adds Android to the menus menulibre left in `/etc/skel` and
+  the users' homes, which list the categories one by one.
 - Chromium has the window manager's title bar, as every other window: a new
   profile takes `"custom_chrome_frame": false` from
   `/etc/chromium/master_preferences`, which `to-initd.sh` sets ("Use system
@@ -779,7 +800,59 @@ it opens. A GTK 3 program's dialog is not drawn until then, so it is not
 seen in the middle of the screen first: `libtrixie-dialogs.so`, a GTK module
 the session names in `GTK_MODULES` (`contrib/dialogs`), has it transparent
 before it is shown, and the rule has it drawn again once it has moved it
-(`trixie-fit-dialog`, once it has maximized it). The menu's Chromium entries run
+(`trixie-fit-dialog`, once it has maximized it).
+
+A window taken out of being maximized stays so when the device is turned,
+and turns on its own centre: `/usr/local/bin/trixie-turn-windows`, which
+`trixie-screen-fit` runs, moves it to where it was on the glass, at the size
+it had, so two windows one above the other upright are side by side with the
+device on its side, and an Android app's window keeps its display. A window
+that does not fit the turned desktop takes its height for its width
+(810x1622 becomes 1622x810), and one that would reach out of the desktop is
+moved back in. It notes the windows' places as they change, since the window
+manager has moved them by the time the screen has its new size, and asks
+Android which way the device turned (`/usr/local/sbin/trixie-android-rotation`,
+as root through `/etc/sudoers.d/trixie-rotation`); a screen that changes size
+without a turn, as when the session moves to another computer, moves nothing.
+Maximized and full-screen windows, Chromium, Volume Control and a window too
+large to maximize keep their own fitting.
+
+The app uses only touches on the desktop's picture: one that starts on the
+glass around it, as beside the camera, does nothing, and a drag that goes
+there stays where it left the picture.
+
+A finger on a title bar drags the window, and elsewhere scrolls, so
+`trixie-text-focus` tells the app where title bars are: the window manager's,
+an Android app's window's own, and a GTK program's header bar, as gedit's,
+which is as high as the panel at the top of a window that names the shadow
+it draws (`_GTK_FRAME_EXTENTS`). Chromium's row of tabs is not one.
+
+A maximized window whose title bar a finger drags leaves maximize at a size
+`trixie-text-focus` gives it (the window manager would give it the size it
+had before, the whole screen): on an upright screen as wide as the desktop
+and 45% of its height, on one on its side three quarters of the desktop each
+way, or the window's smallest size where that is larger.
+
+The app asks where title bars are as a finger goes down, and a finger that
+moves off at once is neither scrolling nor dragging until the answer has
+come (a quarter of a second at most). While a finger is down the keyboard
+stays open, though the text loses the focus for as long as a window is
+dragged, and a window fitted above the keyboard keeps the place it is
+dragged to.
+
+A dragged window sticks to the desktop's edges, the panel's and other
+windows' once it is within a third of the panel's height of them
+(`trixie-screen-fit` sets the window manager's `snap_width`, 5 pixels as Xfce
+has it, and `snap_to_windows`, when the session starts and when the panel's
+size changes).
+
+A window that leaves being maximized in its first seconds is maximized again
+(`trixie-fit-window`), as a program does that sets the size it saved last;
+not one with a finger on its title bar, which `trixie-text-focus` marks
+(`_TRIXIE_HANDLED`), so a window torn from the top just after it opened
+stays as it is left.
+
+The menu's Chromium entries run
 `/usr/local/bin/chromium-fs` (and `chromium-mfs`, with a phone's user agent
 and pages at 150%), which maximizes its window when it can be: when it has the window manager's
 title bar (see "Look") and its smallest width fits the screen, which on

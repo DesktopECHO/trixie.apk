@@ -4,7 +4,9 @@
 # the other is as small as the window allows, centred, so it overflows
 # equally on both sides. A window fitted like this that fits again after the
 # screen changes (the device turns) is maximized again. So is a new window
-# that fits but whose program took it out of being maximized as it opened.
+# that fits but whose program took it out of being maximized as it opened;
+# a window taken out of being maximized later stays so when the screen
+# changes.
 #
 # Run by trixie-screen-fit for each new window, and with --all when the
 # screen changes.
@@ -73,11 +75,14 @@ fit() {
 			xprop -id "${win}" -remove _TRIXIE_OVERSIZED
 			wmctrl -i -r "${win}" -b add,maximized_vert,maximized_horz
 		elif [ -n "${opening}" ] && ! xprop -id "${win}" _NET_WM_STATE 2>/dev/null |
-			grep -q _NET_WM_STATE_MAXIMIZED_VERT
+			grep -q _NET_WM_STATE_MAXIMIZED_VERT &&
+			! xprop -id "${win}" _TRIXIE_HANDLED 2>/dev/null | grep -q "= 1"
 		then
 			# Maximized as it opened (maximize_all.lua), then taken out of it by
 			# the program itself, setting the size it saved last, as Volume
-			# Control does: maximized again. Settings is not maximized.
+			# Control does: maximized again. Settings is not maximized. Not one
+			# the user took out of it, a finger on its title bar
+			# (_TRIXIE_HANDLED, trixie-text-focus).
 			case "$(xprop -id "${win}" WM_CLASS 2>/dev/null)" in
 			*[Xx]fce4-settings-manager*) ;;
 			*) wmctrl -i -r "${win}" -b add,maximized_vert,maximized_horz ;;
@@ -112,8 +117,19 @@ if [ "$1" = --all ]
 then
 	wmctrl -l 2>/dev/null | while read -r win rest
 	do
-		"$0" "${win}" &
+		"$0" --again "${win}" &
 	done
+	exit 0
+fi
+
+# A window that was open already, looked at again as the screen changes: one
+# that is not maximized stays so (trixie-turn-windows turns it with the
+# device).
+if [ "$1" = --again ]
+then
+	[ -n "$2" ] || exit 1
+	opening=
+	fit "$2"
 	exit 0
 fi
 

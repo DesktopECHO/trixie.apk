@@ -107,6 +107,7 @@ public class SessionInputManager
 		this.keyboardMapper.init(context);
 
 		keyboard.setListener(this);
+		sessionView.setKeyBar(keyboard);
 	}
 
 	// Binds this manager to a live FreeRDP session. Until called, all input events are dropped.
@@ -303,6 +304,7 @@ public class SessionInputManager
 
 	private void setSoftInputState(boolean state)
 	{
+		final boolean wasVisible = softInputVisible;
 		softInputRequested = state;
 		scrollView.removeCallbacks(imeGoneCheck);
 		imeGoing = false;
@@ -315,12 +317,12 @@ public class SessionInputManager
 		if (state)
 		{
 			sessionView.requestFocus();
-			if (!imeAtOnce(true))
+			if (!imeAtOnce(true, wasVisible))
 				mgr.showSoftInput(sessionView, InputMethodManager.SHOW_IMPLICIT);
 			scrollView.removeCallbacks(imeShowCheck);
 			scrollView.postDelayed(imeShowCheck, IME_SHOW_TIMEOUT_MS);
 		}
-		else if (!imeAtOnce(false))
+		else if (!imeAtOnce(false, wasVisible))
 		{
 			mgr.hideSoftInputFromWindow(sessionView.getWindowToken(), 0);
 		}
@@ -330,21 +332,52 @@ public class SessionInputManager
 
 	// Trixie: the keyboard opens and closes at once, without sliding (Android 11 and newer):
 	// the app takes over the keyboard's animation and ends it straight away. Should Android
-	// refuse it, the keyboard is opened or closed as before. False before Android 11.
-	private boolean imeAtOnce(boolean show)
+	// refuse it, or not answer within IME_AT_ONCE_WAIT_MS, the keyboard is opened or closed as
+	// before: a take-over Android leaves unanswered (as one asked to close a keyboard that had
+	// gone already) holds back every later one, and the keyboard would open no more. A keyboard
+	// that is not on the screen is closed as before. False before Android 11.
+	private static final long IME_AT_ONCE_WAIT_MS = 300;
+
+	private boolean imeAtOnce(boolean show, boolean visible)
 	{
 		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
+			return false;
+		if (!show && !visible)
 			return false;
 		android.view.WindowInsetsController controller = sessionView.getWindowInsetsController();
 		if (controller == null)
 			return false;
+		final android.os.CancellationSignal cancel = new android.os.CancellationSignal();
+		// answered by Android, or given up on: the keyboard is opened or closed once
+		final boolean[] settled = { false };
+		final Runnable asBefore = () -> {
+			if (softInputRequested != show)
+				return;
+			InputMethodManager mgr =
+			    (InputMethodManager)context.getSystemService(Context.INPUT_METHOD_SERVICE);
+			if (show)
+				mgr.showSoftInput(sessionView, InputMethodManager.SHOW_IMPLICIT);
+			else
+				mgr.hideSoftInputFromWindow(sessionView.getWindowToken(), 0);
+		};
+		final Runnable unanswered = () -> {
+			if (settled[0])
+				return;
+			settled[0] = true;
+			cancel.cancel();
+			asBefore.run();
+		};
 		controller.controlWindowInsetsAnimation(
-		    android.view.WindowInsets.Type.ime(), 0, null, null,
+		    android.view.WindowInsets.Type.ime(), 0, null, cancel,
 		    new android.view.WindowInsetsAnimationControlListener() {
 			    @Override
 			    public void onReady(@NonNull android.view.WindowInsetsAnimationController animation,
 			                        int types)
 			    {
+				    scrollView.removeCallbacks(unanswered);
+				    if (settled[0])
+					    return;
+				    settled[0] = true;
 				    animation.finish(show);
 			    }
 
@@ -356,17 +389,15 @@ public class SessionInputManager
 			    @Override
 			    public void onCancelled(android.view.WindowInsetsAnimationController animation)
 			    {
+				    scrollView.removeCallbacks(unanswered);
 				    // not taken over (as when the keyboard is already moving): as before
-				    if (animation != null || softInputRequested != show)
+				    if (settled[0] || animation != null)
 					    return;
-				    InputMethodManager mgr =
-				        (InputMethodManager)context.getSystemService(Context.INPUT_METHOD_SERVICE);
-				    if (show)
-					    mgr.showSoftInput(sessionView, InputMethodManager.SHOW_IMPLICIT);
-				    else
-					    mgr.hideSoftInputFromWindow(sessionView.getWindowToken(), 0);
+				    settled[0] = true;
+				    asBefore.run();
 			    }
 		    });
+		scrollView.postDelayed(unanswered, IME_AT_ONCE_WAIT_MS);
 		return true;
 	}
 
@@ -554,7 +585,44 @@ public class SessionInputManager
 	{
 		if (instance == 0)
 			return;
-		LibFreeRDP.sendCursorEvent(instance, insideX(x), insideY(y), Mouse.getMoveEvent());
+		pointerX = insideX(x);
+		pointerY = insideY(y);
+		LibFreeRDP.sendCursorEvent(instance, pointerX, pointerY, Mouse.getMoveEvent());
+	}
+
+	// Where onSessionViewMouseMove put the pointer last, and whether a pinch
+	// holds Ctrl.
+	private int pointerX, pointerY;
+	private boolean zoomCtrl;
+	private static final int VK_LCONTROL = 0xA2;
+
+	@Override public void onSessionViewZoom(int amount)
+	{
+		if (instance == 0)
+			return;
+		if (!zoomCtrl)
+		{
+			zoomCtrl = true;
+			LibFreeRDP.sendKeyEvent(instance, VK_LCONTROL, true);
+		}
+		LibFreeRDP.sendCursorEvent(instance, 0, 0, Mouse.getZoomEvent(amount));
+	}
+
+	@Override public void onSessionViewZoomEnd()
+	{
+		if (!zoomCtrl)
+			return;
+		zoomCtrl = false;
+		if (instance == 0)
+			return;
+		LibFreeRDP.sendKeyEvent(instance, VK_LCONTROL, false);
+		// The pointer moves a pixel and back: the window under it learns that
+		// Ctrl is up even without the keyboard's focus, as X tells a window
+		// the keys held with each move. The console lifts an Android app's
+		// two fingers then.
+		int nudgeX = pointerX > 0 ? pointerX - 1 : pointerX + 1;
+		LibFreeRDP.sendCursorEvent(instance, nudgeX, pointerY, Mouse.getMoveEvent());
+		LibFreeRDP.sendCursorEvent(instance, pointerX, pointerY, Mouse.getMoveEvent());
 	}
 
 	@Override public void onSessionViewScroll(boolean down)

@@ -1,0 +1,340 @@
+#!/usr/bin/python3
+# Turns the windows that are not maximized with the device. When the device
+# is turned, the desktop becomes as wide as it was high, and the window
+# manager only pushes back in what no longer fits: two windows one above the
+# other ended one on the other. Here each window turns on its own centre: it
+# stays where it is on the glass and keeps its size, so the one above
+# becomes the one at the left (or right), beside the other. An Android app's
+# window keeps its display so, and its app draws nothing again.
+#
+# - A window that does not fit the turned desktop takes its height for its
+#   width (810x1622 becomes 1622x810), and one that still does not fit is
+#   made as large as the desktop.
+# - A window that would reach out of the desktop is moved back in.
+# - Maximized and full-screen windows follow the screen by themselves, and
+#   Chromium, Volume Control, a window too large to maximize and one kept
+#   above Android's keyboard have their own fitting (trixie-screen-fit).
+#
+# The windows' places are noted as they change, since the window manager
+# has moved them by the time the screen's new size is known. Which way the
+# device turned is Android's to tell (trixie-android-rotation, through
+# sudo); a screen that changes size without a turn, as when the session
+# moves to another computer, moves nothing.
+#
+# Run by trixie-screen-fit, for the length of the session.
+
+import ctypes
+import os
+import select
+import subprocess
+import sys
+import time
+
+ROTATION = ["sudo", "-n", "/usr/local/sbin/trixie-android-rotation"]
+# The windows are noted once nothing has moved for this long, and placed
+# once the window manager has done with the new screen for as long. The app
+# covers the desktop from the turn until its picture has been still for half
+# a second (SessionActivity's TURN_QUIET_MS), or until this says the windows
+# are placed (told()), so that none moves after the desktop shows again:
+# the sooner they are placed, the shorter the screen stays black.
+SETTLE = 0.15
+PLACE_AFTER = 0.1
+PLACE_LATEST = 1.5
+
+x11 = ctypes.CDLL("libX11.so.6")
+c_ulong_p = ctypes.POINTER(ctypes.c_ulong)
+x11.XOpenDisplay.restype = ctypes.c_void_p
+x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+x11.XDefaultRootWindow.restype = ctypes.c_ulong
+x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+x11.XInternAtom.restype = ctypes.c_ulong
+x11.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+x11.XSelectInput.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_long]
+x11.XPending.argtypes = [ctypes.c_void_p]
+x11.XNextEvent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+x11.XConnectionNumber.argtypes = [ctypes.c_void_p]
+x11.XFlush.argtypes = [ctypes.c_void_p]
+x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+x11.XFree.argtypes = [ctypes.c_void_p]
+x11.XGetWindowProperty.argtypes = [
+    ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_long, ctypes.c_long, ctypes.c_int, ctypes.c_ulong,
+    c_ulong_p, ctypes.POINTER(ctypes.c_int), c_ulong_p, c_ulong_p, ctypes.POINTER(ctypes.c_void_p)]
+x11.XGetGeometry.argtypes = [
+    ctypes.c_void_p, ctypes.c_ulong, c_ulong_p, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+    ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint), ctypes.POINTER(ctypes.c_uint),
+    ctypes.POINTER(ctypes.c_uint)]
+x11.XTranslateCoordinates.argtypes = [
+    ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_int),
+    ctypes.POINTER(ctypes.c_int), c_ulong_p]
+x11.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_long, ctypes.c_void_p]
+ERROR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
+x11.XSetErrorHandler.argtypes = [ERROR_HANDLER]
+
+
+# A window that goes while it is asked about is no error to end on
+@ERROR_HANDLER
+def ignore_error(display, event):
+    return 0
+
+
+class XClientMessageEvent(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong), ("send_event", ctypes.c_int),
+                ("display", ctypes.c_void_p), ("window", ctypes.c_ulong), ("message_type", ctypes.c_ulong),
+                ("format", ctypes.c_int), ("l", ctypes.c_long * 5)]
+
+
+class XEvent(ctypes.Union):
+    _fields_ = [("type", ctypes.c_int), ("client", XClientMessageEvent), ("pad", ctypes.c_long * 24)]
+
+
+class XConfigureEvent(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong), ("send_event", ctypes.c_int),
+                ("display", ctypes.c_void_p), ("event", ctypes.c_ulong), ("window", ctypes.c_ulong),
+                ("x", ctypes.c_int), ("y", ctypes.c_int), ("width", ctypes.c_int), ("height", ctypes.c_int)]
+
+
+CONFIGURE_NOTIFY = 22
+CLIENT_MESSAGE = 33
+STRUCTURE_NOTIFY = 1 << 17
+SUBSTRUCTURE_NOTIFY = 1 << 19
+SUBSTRUCTURE_REDIRECT = 1 << 20
+PROPERTY_CHANGE = 1 << 22
+
+
+def atom(dpy, name):
+    return x11.XInternAtom(dpy, name.encode(), 0)
+
+
+def prop(dpy, win, name, max_items=1024):
+    """The property's 32-bit items, or its text for a string; None without."""
+    kind, fmt = ctypes.c_ulong(), ctypes.c_int()
+    count, left = ctypes.c_ulong(), ctypes.c_ulong()
+    data = ctypes.c_void_p()
+    if x11.XGetWindowProperty(dpy, win, atom(dpy, name), 0, max_items, 0, 0, ctypes.byref(kind),
+                              ctypes.byref(fmt), ctypes.byref(count), ctypes.byref(left),
+                              ctypes.byref(data)) != 0 or not data:
+        return None
+    try:
+        if fmt.value == 32:
+            return list(ctypes.cast(data, c_ulong_p)[:count.value])
+        if fmt.value == 8:
+            return ctypes.string_at(data, count.value).decode("utf-8", "replace")
+        return None
+    finally:
+        x11.XFree(data)
+
+
+def signed(values):
+    return [ctypes.c_long(v).value for v in values]
+
+
+def geometry(dpy, root, win):
+    """The window's place on the screen and its size: x, y, width, height."""
+    r, x, y = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_int()
+    w, h, border, depth = ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint(), ctypes.c_uint()
+    if not x11.XGetGeometry(dpy, win, ctypes.byref(r), ctypes.byref(x), ctypes.byref(y), ctypes.byref(w),
+                            ctypes.byref(h), ctypes.byref(border), ctypes.byref(depth)):
+        return None
+    child = ctypes.c_ulong()
+    if not x11.XTranslateCoordinates(dpy, win, root, 0, 0, ctypes.byref(x), ctypes.byref(y),
+                                     ctypes.byref(child)):
+        return None
+    return x.value, y.value, w.value, h.value
+
+
+def turning(dpy, root, win):
+    """What is seen of a window this turns (x, y, width, height) and what
+    lies around that: the window manager's frame and the program's own
+    shadow, each left, right, top, bottom. None for a window left alone."""
+    kinds = prop(dpy, win, "_NET_WM_WINDOW_TYPE")
+    if kinds and atom(dpy, "_NET_WM_WINDOW_TYPE_NORMAL") not in kinds:
+        return None
+    states = prop(dpy, win, "_NET_WM_STATE") or []
+    for state in ("_NET_WM_STATE_MAXIMIZED_VERT", "_NET_WM_STATE_MAXIMIZED_HORZ", "_NET_WM_STATE_FULLSCREEN"):
+        if atom(dpy, state) in states:
+            return None
+    name = (prop(dpy, win, "WM_CLASS") or "").lower()
+    if "chromium" in name or "pavucontrol" in name:
+        return None
+    for own in ("_TRIXIE_OVERSIZED", "_TRIXIE_KEYBOARD_FITTED"):
+        if (prop(dpy, win, own) or [0])[0] == 1:
+            return None
+    place = geometry(dpy, root, win)
+    if not place:
+        return None
+    frame = signed((prop(dpy, win, "_NET_FRAME_EXTENTS") or []) + [0, 0, 0, 0])[:4]
+    shadow = signed((prop(dpy, win, "_GTK_FRAME_EXTENTS") or []) + [0, 0, 0, 0])[:4]
+    x, y, w, h = place
+    seen = (x - frame[0] + shadow[0], y - frame[2] + shadow[2],
+            w + frame[0] + frame[1] - shadow[0] - shadow[1], h + frame[2] + frame[3] - shadow[2] - shadow[3])
+    if seen[2] <= 0 or seen[3] <= 0:
+        return None
+    return seen, frame, shadow
+
+
+def note(dpy, root):
+    windows = {}
+    for win in prop(dpy, root, "_NET_CLIENT_LIST", 4096) or []:
+        found = turning(dpy, root, win)
+        if found:
+            windows[win] = found
+    return windows
+
+
+def screen_size(dpy, root):
+    place = geometry(dpy, root, root)
+    return (place[2], place[3]) if place else None
+
+
+def ask_rotation():
+    """Starts asking Android how the screen is turned: rotation() has the
+    answer. Asked as soon as the screen's size changes, so that the answer,
+    a tenth of a second away and more on a slow device, is there by the time
+    the windows are placed."""
+    try:
+        return subprocess.Popen(ROTATION, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    except OSError:
+        return None
+
+
+def rotation(asked=None):
+    asked = asked or ask_rotation()
+    if asked is None:
+        return None
+    try:
+        out = asked.communicate(timeout=10)[0].strip()
+        return int(out) if out in ("0", "1", "2", "3") else None
+    except (OSError, subprocess.SubprocessError):
+        asked.kill()
+        return None
+
+
+TOLD = 0
+
+
+def told():
+    """Tells the app that the windows are where they stay after a turn: a
+    setting trixie-text-focus hears and passes on ("turned"). The app then
+    shows the desktop again without waiting to see whether more moves."""
+    global TOLD
+    TOLD += 1
+    try:
+        subprocess.Popen(["xfconf-query", "-c", "trixie", "-p", "/turned", "-n", "-t", "int", "-s",
+                          str(int(time.time() * 10) % 1000000000 + TOLD)],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        pass
+
+
+def turned(point, old_size, old_rotation, new_size, new_rotation):
+    """Where a point of the old screen is on the turned one: the same place
+    on the glass."""
+    x, y = point[0] / old_size[0], point[1] / old_size[1]
+    # across and down the device as it is held by nature
+    fx, fy = ((x, y), (1 - y, x), (1 - x, 1 - y), (y, 1 - x))[old_rotation]
+    x, y = ((fx, fy), (fy, 1 - fx), (1 - fx, 1 - fy), (1 - fy, fx))[new_rotation]
+    return x * new_size[0], y * new_size[1]
+
+
+def placed(seen, old_size, old_rotation, new_size, new_rotation, area):
+    """What is seen of the window on the turned screen."""
+    x, y, w, h = seen
+    cx, cy = turned((x + w / 2, y + h / 2), old_size, old_rotation, new_size, new_rotation)
+    ax, ay, aw, ah = area
+    if w > aw or h > ah:
+        if h <= aw and w <= ah:
+            w, h = h, w
+        else:
+            w, h = min(w, aw), min(h, ah)
+    x = min(max(round(cx - w / 2), ax), ax + aw - w)
+    y = min(max(round(cy - h / 2), ay), ay + ah - h)
+    return x, y, w, h
+
+
+def move(dpy, root, win, seen, frame, shadow):
+    x, y, w, h = seen
+    event = XEvent()
+    event.client.type = CLIENT_MESSAGE
+    event.client.window = win
+    event.client.message_type = atom(dpy, "_NET_MOVERESIZE_WINDOW")
+    event.client.format = 32
+    # Gravity north-west (the frame's corner), x, y, width and height given,
+    # asked by a pager (2): the window manager does as it is told
+    event.client.l[0] = 1 | (0xF << 8) | (2 << 12)
+    event.client.l[1] = x - shadow[0]
+    event.client.l[2] = y - shadow[2]
+    event.client.l[3] = w - frame[0] - frame[1] + shadow[0] + shadow[1]
+    event.client.l[4] = h - frame[2] - frame[3] + shadow[2] + shadow[3]
+    x11.XSendEvent(dpy, root, 0, SUBSTRUCTURE_NOTIFY | SUBSTRUCTURE_REDIRECT, ctypes.byref(event))
+
+
+def main():
+    dpy = x11.XOpenDisplay(None)
+    if not dpy:
+        sys.exit("trixie-turn-windows: no X display")
+    x11.XSetErrorHandler(ignore_error)
+    root = x11.XDefaultRootWindow(dpy)
+    x11.XSelectInput(dpy, root, STRUCTURE_NOTIFY | SUBSTRUCTURE_NOTIFY | PROPERTY_CHANGE)
+    fd = x11.XConnectionNumber(dpy)
+    verbose = os.environ.get("TRIXIE_TURN_DEBUG") == "1"
+
+    size = screen_size(dpy, root)
+    turn = rotation()
+    windows = note(dpy, root)
+    dirty = None      # when the windows last moved, to note them again
+    pending = None    # (windows, size, turn, since, last move) of a turn under way
+    event = XEvent()
+    while True:
+        while x11.XPending(dpy):
+            x11.XNextEvent(dpy, ctypes.byref(event))
+            now = time.monotonic()
+            if event.type == CONFIGURE_NOTIFY:
+                configure = ctypes.cast(ctypes.byref(event), ctypes.POINTER(XConfigureEvent)).contents
+                if configure.window == root:
+                    new_size = (configure.width, configure.height)
+                    if new_size != size and pending is None:
+                        pending = [windows, size, turn, now, now, ask_rotation()]
+                    elif pending is not None and new_size == pending[1]:
+                        pending = None  # back to what it was
+                    size = new_size
+                    continue
+            if pending is not None:
+                pending[4] = now
+            else:
+                dirty = now
+
+        now = time.monotonic()
+        wait = None
+        if pending is not None:
+            due = min(pending[4] + PLACE_AFTER, pending[3] + PLACE_LATEST)
+            if now >= due:
+                old_windows, old_size, old_turn = pending[:3]
+                asked = pending[5]
+                pending = None
+                turn = rotation(asked)
+                area = (prop(dpy, root, "_NET_WORKAREA") or [])[:4]
+                if (old_turn is not None and turn is not None and turn != old_turn and old_size and size
+                        and len(area) == 4):
+                    for win, (seen, frame, shadow) in old_windows.items():
+                        if not turning(dpy, root, win):
+                            continue  # gone, or maximized meanwhile
+                        to = placed(seen, old_size, old_turn, size, turn, signed(area))
+                        if verbose:
+                            print("0x%x: %s -> %s" % (win, seen, to), flush=True)
+                        move(dpy, root, win, to, frame, shadow)
+                    x11.XSync(dpy, 0)
+                told()
+                dirty = time.monotonic()
+            else:
+                wait = due - now
+        elif dirty is not None:
+            if now >= dirty + SETTLE:
+                windows = note(dpy, root)
+                dirty = None
+            else:
+                wait = dirty + SETTLE - now
+        select.select([fd], [], [], wait)
+
+
+if __name__ == "__main__":
+    main()

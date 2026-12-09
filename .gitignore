@@ -27,3 +27,6 @@ local.properties
 *.apk
 # The Trixie.apk theme's folders are no APKs
 !**/themes/Trixie.apk/
+
+# The packages contrib/scrcpy/build.sh builds (it copies them to contrib/image)
+/contrib/scrcpy/out/

@@ -29,12 +29,9 @@ public class DoubleGestureDetector
 	// different detection modes
 	private static final int MODE_UNKNOWN = 0;
 	private static final int MODE_PINCH_ZOOM = 1;
-	private static final int MODE_SCROLL = 2;
-	private static final int SCROLL_SCORE_TO_REACH = 20;
 	private final OnDoubleGestureListener mListener;
 	private int mPointerDistanceSquare;
 	private int mCurrentMode;
-	private int mScrollDetectionScore;
 	private ScaleGestureDetector scaleGestureDetector;
 	private boolean mCancelDetection;
 	private boolean mDoubleInProgress;
@@ -115,7 +112,6 @@ public class DoubleGestureDetector
 				mCurrentDownEvent = MotionEvent.obtain(ev);
 				mCancelDetection = false;
 				mDoubleInProgress = false;
-				mScrollDetectionScore = 0;
 				handled = true;
 				break;
 
@@ -159,44 +155,30 @@ public class DoubleGestureDetector
 				if (mCancelDetection || !mDoubleInProgress || ev.getPointerCount() != 2)
 					break;
 
-				// determine mode
+				// determine mode: two fingers that move apart or together pinch
+				// (they do not scroll: one finger does)
 				if (mCurrentMode == MODE_UNKNOWN)
 				{
-					// did the pointer distance change? Without a pinch detector
-					// (pinch-to-zoom is off) two fingers only scroll.
-					if (scaleGestureDetector != null &&
-					    pointerDistanceChanged(mCurrentDoubleDownEvent, ev))
+					if (!pointerDistanceChanged(mCurrentDoubleDownEvent, ev))
+					{
+						handled = true;
+						break;
+					}
+					mCurrentMode = MODE_PINCH_ZOOM;
+					if (scaleGestureDetector != null)
 					{
 						handled |= scaleGestureDetector.onTouchEvent(mCurrentDownEvent);
 						MotionEvent e = MotionEvent.obtain(ev);
 						e.setAction(mCurrentDoubleDownEvent.getAction());
 						handled |= scaleGestureDetector.onTouchEvent(e);
-						mCurrentMode = MODE_PINCH_ZOOM;
 						break;
-					}
-					else
-					{
-						mScrollDetectionScore++;
-						if (mScrollDetectionScore >= SCROLL_SCORE_TO_REACH)
-							mCurrentMode = MODE_SCROLL;
 					}
 				}
 
-				switch (mCurrentMode)
-				{
-					case MODE_PINCH_ZOOM:
-						if (scaleGestureDetector != null)
-							handled |= scaleGestureDetector.onTouchEvent(ev);
-						break;
-
-					case MODE_SCROLL:
-						handled = mListener.onDoubleTouchScroll(mCurrentDownEvent, ev);
-						break;
-
-					default:
-						handled = true;
-						break;
-				}
+				if (scaleGestureDetector != null)
+					handled |= scaleGestureDetector.onTouchEvent(ev);
+				else
+					handled = mListener.onDoubleTouchPinch(ev);
 
 				break;
 
@@ -292,21 +274,13 @@ public class DoubleGestureDetector
 		boolean onDoubleTouchSingleTap(MotionEvent e);
 
 		/**
-		 * Notified when a scroll occurs with the initial on down {@link MotionEvent} and the
-		 * current move {@link MotionEvent}. The distance in x and y is also supplied for
-		 * convenience.
+		 * Notified as two fingers pinch (without a scale gesture detector), with
+		 * each move of theirs once they have moved apart or together.
 		 *
-		 * @param e1        The first down motion event that started the scrolling.
-		 * @param e2        The move motion event that triggered the current onScroll.
-		 * @param distanceX The distance along the X axis that has been scrolled since the last
-		 *                  call to onScroll. This is NOT the distance between {@code e1}
-		 *                  and {@code e2}.
-		 * @param distanceY The distance along the Y axis that has been scrolled since the last
-		 *                  call to onScroll. This is NOT the distance between {@code e1}
-		 *                  and {@code e2}.
+		 * @param e The move motion event, with both fingers
 		 * @return true if the event is consumed, else false
 		 */
-		boolean onDoubleTouchScroll(MotionEvent e1, MotionEvent e2);
+		boolean onDoubleTouchPinch(MotionEvent e);
 	}
 
 	/*

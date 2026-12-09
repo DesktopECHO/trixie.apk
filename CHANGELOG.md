@@ -1,40 +1,55 @@
 # Changelog
 
-## [1.2.2] - 2026-12-07
+## [1.3.0] - 2026-12-09
 
 ### Added
-- Battery protection, in the app's settings: while a charger is in, the battery stays between a minimum and a maximum charge (30% and 50% by default), so a device left on its charger is not held at 100%; a device above it comes down to it. Its checkbox turns it on and off, and a tap on it sets both limits in one dialog. On a device without a battery, a TV box whose kernel makes up a test battery included, it is off and greyed out. It starts with the device, keeps working when Android closes the app or the app is updated, and works on most devices, MediaTek ones such as the Fire 7 included.
-- Dragging a finger on the desktop scrolls what is under it, up and down or sideways, as on a phone, smoothly and with a flick that carries on. A drag that starts up or down stays up and down, and one that starts sideways stays sideways. Hold the finger still a moment to select text or drag; hold and lift to right-click. A small gray dot shows where the finger is.
-- The desktop gets the room under Android's keyboard with gesture navigation (Android 12 and later), and "Hide navigation bar" keeps the navigation bar hidden, also with the keyboard open.
+- Android's apps in the desktop: the Android menu opens each app of the device in a window of its own, on an Android display made for the window that has its size and follows it, and the window sends the app the pointer and the keyboard. The menu follows the apps installed on Android, with their names and icons.
 - Windows dissolve into one another: a window brought to the front from the taskbar, opened, closed or minimized fades over the one before it instead of being drawn in pieces. Each step of the dissolve waits until the app has shown the last, so an old device shows fewer steps in the same time, and one too slow for a dissolve gets the new window at once.
 - A tap on the desktop shows a tiny drop of water where the finger landed: a bead with a ring spreading from it.
 
 ### Changed
-- The app's menu is simpler: Settings is now App settings and Properties is Container setup. "Desktop autostart" in App settings decides whether the desktop opens when the container starts.
-- File dialogs, Thunar and menus are easier to use with a finger: larger text, buttons and rows. Programs and Chromium's pages show no scrollbars, as a finger drags the view itself. Dialogs open with their title bar at the top, and the window in front stays above Android's keyboard.
-- Chromium (Mobile) shows pages at 150%, and comes first in the menu's favourites.
-- Qt programs such as QTerminal change scale with the rest of the desktop.
-- Export suggests trixie32.tar.gz for a 32-bit Debian container and trixie.tar.gz for a 64-bit one, the names of the release's images.
-- Status clears the console first, and shows battery protection's state: the battery, whether protection is on and its limits, the charging switch in use and whether charging is paused.
+- Battery protection keeps the battery between a minimum and a maximum charge while a charger is in (30% and 50% by default), instead of pausing charging at 60%. Its checkbox turns it on and off, and a tap on it sets both limits in one dialog. On a device without a battery, a TV box whose kernel makes up a test battery included, it is off and greyed out. It starts with the device, and keeps working when Android closes the app or the app is updated.
+- Status shows whether battery protection is on and its limits.
 - The Whisker menu fades in and out at the device's own pace, and opens sooner on an old device: about a quarter of a second sooner on a Fire 7 (2017). On that device it used to close a second after it was asked to.
 - With Android's keyboard open, a window brought to the front takes the keyboard's room over from the window before it, instead of every maximized window getting its height back and losing it again. Where the keyboard closes, the desktop's picture no longer shows for a moment where the keyboard was.
 - The app's own desktop client connects to a port of its own, open to the device alone (127.0.0.1:3390), without encryption: the picture never went through it, and the device did the work of TLS for its own keys and sound. Other computers connect to port 3389 as before, with TLS.
 - Volume Control opens as high as its content, across the top of the desktop, instead of maximized.
 - The Whisker menu is framed as the File Manager is: its categories start at the screen's edge, with a line between them and the programs.
 - Thunar's status bar (the count of files and the free space) has its text at the right and the colour of the side pane.
-
-### Removed
-- The Lock Home and Recents setting.
+- When the device turns, the screen fades to black and the desktop fades back in once it has settled at its new size: the wallpaper is drawn and the windows are in their new places, so nothing moves after it shows again. The cover used to go as soon as the desktop had its new size.
+- An Android app's window keeps its picture as it was, unscaled, while it is resized, instead of a stretched and blurred one, and an app opens in its window without Android's opening animation.
+- An Android app's window closes when Back at the app's first screen sends the app to the background.
+- An Android app's window sticks to the desktop's edges as it is dragged near them, as other windows do, and its border has the colour of its title bar.
 
 ### Fixed
 - SSH logins work on devices with a kernel older than 3.17 (Android 5 and 6 boxes, older phones). OpenSSH 10 closed every connection before the key exchange there, as glibc could not get randomness inside sshd's sandbox without the kernel's `getrandom()`. `libtrixie-random.so` gives sshd and other programs `arc4random()` on those kernels only (`contrib/random`). A container made from an earlier image gets it with `sudo trixie-lib-build random` and a restart of the container.
-- Dragging windows works as expected again: to the top to maximize, to a side for half the screen, and down from maximized to a usable size.
-- Android's status bar no longer stays over the desktop after a swipe from the top.
 - A container set up before this version also gets no scrollbars in programs and Chromium's pages, and the wide button for Xfce's settings in the Whisker menu: they came only with a new Debian image.
 - Message dialogs, menus, drop-down lists, popovers and tooltips have square corners too, in GTK and Qt programs, like windows.
 - A tap in the Whisker menu's search field opens the keyboard also when the menu was already open as the desktop came back (after the app was updated or Android closed it, or the menu the desktop opens with).
 - Battery protection, stopped while charging was paused, could leave a shell running for ever on a whole processor (a Fire 7 stayed warm and drained): BusyBox's shell, in a script that had caught a signal, read nothing and never waited again. The shell is fixed, and a protection that does not stop is ended.
 - Programs that have ended no longer stay behind as zombies on devices with an Android kernel from 4.9 to 4.19 (a moto e20, a Razer Phone 2): the desktop left one for every program it ran, over a hundred in twenty minutes. Those kernels have `pidfd_open()` without the `waitid()` that goes with it, which GLib relies on; `libtrixie-pidfd.so` now does that wait itself. A container made from an earlier image gets it with `sudo trixie-lib-build pidfd` and a restart of the container.
+
+## [1.2.2] - 2026-12-07
+
+### Added
+- Battery protection, in the app's settings: charging pauses at a maximum charge (60% by default), so a device left on its charger is not held at 100%; a device already at 100% comes down to it. It works on most devices, MediaTek ones such as the Fire 7 included.
+- Dragging a finger on the desktop scrolls what is under it, up and down or sideways, as on a phone, smoothly and with a flick that carries on. A drag that starts up or down stays up and down, and one that starts sideways stays sideways. Hold the finger still a moment to select text or drag; hold and lift to right-click. A small gray dot shows where the finger is.
+- The desktop gets the room under Android's keyboard with gesture navigation (Android 12 and later), and "Hide navigation bar" keeps the navigation bar hidden, also with the keyboard open.
+
+### Changed
+- The desktop opens from a computer icon near the top left of the app's screen, and the app's menu is simpler: Profiles is gone, Settings is now App settings and Properties is Container setup. "Desktop autostart" in App settings decides whether the desktop opens when the container starts.
+- File dialogs, Thunar and menus are easier to use with a finger: larger text, buttons and rows. Programs and Chromium's pages show no scrollbars, as a finger drags the view itself. Dialogs open with their title bar at the top, and the window in front stays above Android's keyboard.
+- Chromium (Mobile) shows pages at 150%, and comes first in the menu's favourites.
+- Qt programs such as QTerminal change scale with the rest of the desktop.
+- Export suggests trixie32.tar.gz for a 32-bit Debian container and trixie.tar.gz for a 64-bit one, the names of the release's images.
+- Status clears the console first, and ends with battery protection's state: the battery, the limit, the charging switch in use and whether charging is paused.
+
+### Removed
+- The Lock Home and Recents setting.
+
+### Fixed
+- Dragging windows works as expected again: to the top to maximize, to a side for half the screen, and down from maximized to a usable size.
+- Android's status bar no longer stays over the desktop after a swipe from the top.
 
 ## [1.2.1] - 2026-12-04
 

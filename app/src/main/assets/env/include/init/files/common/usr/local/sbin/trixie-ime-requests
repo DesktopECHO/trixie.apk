@@ -1,0 +1,47 @@
+#!/bin/sh
+# trixie-ime-requests: prints the package of each Android app that asks for
+# Android's keyboard and is refused it, one per line, from now on, for
+# trixie-text-focus. Run through sudo by the desktop's user; it takes no
+# arguments.
+#
+# An app in a window of the desktop (android-app) is on a display of its own,
+# while Android's keyboard belongs to the app's client, Trixie.apk, whose
+# window has Android's focus: Android refuses the app the keyboard it asks
+# for as a text field of its is tapped, and says so in its log
+# ("Ignoring showSoftInput of uid UID"), as it has since Android 9. The
+# desktop opens Trixie.apk's keyboard for the app then, as Android would
+# have opened its own.
+#
+# Android's log is read as Android's shell user, which may read it, as adb
+# would; the package comes from Android's list of packages (a shared user
+# ID gives each of its packages).
+set -e
+[ $# -eq 0 ] || { echo "trixie-ime-requests: no arguments" >&2; exit 2; }
+ANDROID=/proc/1/cwd
+PACKAGES=${ANDROID}/data/system/packages.list
+SHELL_GROUPS=1004,1007,1011,1015,1028,1078,1079,3001,3002,3003,3006,3009,3011
+now=$(chroot "${ANDROID}" /system/bin/date +%s)
+case "${now}" in ''|*[!0-9]*) echo "trixie-ime-requests: no Android clock" >&2; exit 1 ;; esac
+# It ends with its client, which runs it through sudo: sudo's parent.
+client=$(ps -o ppid= -p "${PPID}" | tr -d ' ')
+chroot --userspec=2000:2000 --groups="${SHELL_GROUPS}" "${ANDROID}" \
+	/system/bin/logcat -v brief -T "${now}.000" -s InputMethodManagerService:W 2>/dev/null |
+	while IFS= read -r line; do
+		case "${line}" in
+		*"Ignoring showSoftInput of uid "*) ;;
+		*) continue ;;
+		esac
+		uid=${line#*Ignoring showSoftInput of uid }
+		uid=${uid%%[!0-9]*}
+		[ -n "${uid}" ] || continue
+		awk -v uid="${uid}" '$2 == uid && $1 ~ /^[A-Za-z0-9_.]+$/ { print $1 }' "${PACKAGES}"
+	done &
+reader=$!
+# the reader and Android's logcat are this script's children: they end with it
+trap 'trap - EXIT; pkill -P $$ 2>/dev/null; exit 0' EXIT HUP INT TERM
+while kill -0 "${reader}" 2>/dev/null; do
+	if [ -z "${client}" ] || [ "${client}" -le 1 ] || ! kill -0 "${client}" 2>/dev/null; then
+		break
+	fi
+	sleep 1
+done

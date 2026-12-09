@@ -6,7 +6,7 @@ RDP's units: 120 a step of the wheel. xorgxrdp's mouse driver
 (`xrdpmouse_drv.so`) divides each turn by 10 and rounds it to a whole number,
 at least 1, so the smallest turn it passes on is a tenth of a step: in
 Chromium, about 24 pixels of the page on a phone. A finger dragged on the
-desktop (One-Finger Scrolling, two fingers) turns the wheel as it moves, so
+desktop (One-Finger Scrolling) turns the wheel as it moves, so
 the page moved in jumps of that size, every other frame when the finger was
 slow.
 

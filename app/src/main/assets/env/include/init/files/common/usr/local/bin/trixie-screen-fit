@@ -27,6 +27,9 @@
 # - Other dialogs are placed again as they were as they opened, centred
 #   across the screen at the top (trixie-place-window --all).
 #
+# - Windows that are not maximized turn with the device, each on its own
+#   centre (trixie-turn-windows, which runs beside this).
+#
 # - The title bars are kept as high as the panel: when the panel's size
 #   changes, "trixie-scale --title-bars" makes the window theme's copy again
 #   for its new height, once the size has rested for a second (a drag of the
@@ -130,6 +133,24 @@ title_bars() {
 	) &
 }
 
+# A dragged window sticks to the desktop's edges, the panel's and other
+# windows' once it is within a third of the panel's height of them: the
+# window manager's own 5 pixels are less than a finger can tell.
+snap_edges() {
+	scale=$(xfconf-query -c xsettings -p /Gdk/WindowScalingFactor 2>/dev/null)
+	[ "${scale:-0}" -ge 1 ] 2>/dev/null || scale=1
+	panel=$(xfconf-query -c xfce4-panel -p /panels -l 2>/dev/null | grep '/size$' | sort | head -n 1)
+	size=$(xfconf-query -c xfce4-panel -p "${panel:-/panels/panel-1/size}" 2>/dev/null)
+	[ "${size:-0}" -ge 1 ] 2>/dev/null || return 0
+	width=$(( size * scale / 3 ))
+	# the window manager takes no more
+	[ "${width}" -le 100 ] || width=100
+	xfconf-query -c xfwm4 -p /general/snap_to_border -n -t bool -s true 2>/dev/null
+	xfconf-query -c xfwm4 -p /general/snap_to_windows -n -t bool -s true 2>/dev/null
+	[ "$(xfconf-query -c xfwm4 -p /general/snap_width 2>/dev/null)" = "${width}" ] ||
+		xfconf-query -c xfwm4 -p /general/snap_width -n -t int -s "${width}" 2>/dev/null
+}
+
 if [ "$1" = --menu ]
 then
 	fit_menu
@@ -148,6 +169,9 @@ while xprop -root _NET_WORKAREA _NET_CLIENT_LIST 2>/dev/null | grep -q "no such 
 do
 	sleep 0.5
 done
+
+# Windows that are not maximized turn with the device.
+/usr/local/bin/trixie-turn-windows 9>&- &
 
 # xprop prints the work area now and again at each change. The work area
 # changes with the screen, and also while Android's keyboard is open, as
@@ -214,7 +238,14 @@ own_theme() {
 		-n -t string -s xfce4-popup-whiskermenu 2>/dev/null
 ) &
 
+# Title bars have no maximize button: a window dragged to the top of the
+# screen is maximized, and a maximized one dragged down is restored. Both
+# xfwm4's title bars and the header bars of GTK programs.
+xfconf-query -c xfwm4 -p /general/button_layout -n -t string -s 'O|HC' 2>/dev/null
+xfconf-query -c xsettings -p /Gtk/DecorationLayout -n -t string -s 'menu:minimize,close' 2>/dev/null
+
 own_theme
+snap_edges
 xfconf-query -c xfwm4 -m 2>/dev/null |
 while read -r line
 do
@@ -228,6 +259,6 @@ while read -r line
 do
 	case "${line}" in
 	*/menu-width|*/menu-height|*/plugins) fit_menu ;;
-	*/panels/panel-*/size) title_bars ;;
+	*/panels/panel-*/size) title_bars; snap_edges ;;
 	esac
 done

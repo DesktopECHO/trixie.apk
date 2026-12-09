@@ -1,0 +1,8 @@
+# The desktop's user (uid 1100, whatever its name) starts scrcpy's server on
+# Android for the Android apps' windows; the script takes scrcpy's options
+# and nothing else.
+#1100 ALL=(root) NOPASSWD: /usr/local/sbin/trixie-scrcpy-server
+# It also hears which of those apps ask for Android's keyboard, from Android's
+# log, so that the desktop opens Trixie.apk's for them (trixie-ime-requests,
+# which takes no arguments).
+#1100 ALL=(root) NOPASSWD: /usr/local/sbin/trixie-ime-requests

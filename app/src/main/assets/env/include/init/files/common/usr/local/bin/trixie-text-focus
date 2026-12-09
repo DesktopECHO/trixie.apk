@@ -14,6 +14,12 @@
 #                     open the keyboard and keep the cursor in view; again as
 #                     the cursor moves
 #     hide            the focus went to something that takes no text
+#     close           a window of another program came to the front, and
+#                     takes no text: close the keyboard, even one opened by
+#                     hand (FrontWindow)
+#     open            a window came back to the front that had the keyboard
+#                     open as it went to the back: open the keyboard, as if
+#                     by hand (FrontWindow)
 #     fitted          the window in front ends above the keyboard (it was
 #                     fitted there, or was that small already): the client
 #                     lets the desktop be moved up and down no longer
@@ -48,6 +54,41 @@
 # Chromium reports to the bus only with its accessibility switched on, which
 # /etc/chromium.d/trixie-keyboard does for its pages' form fields.
 #
+# Android apps in windows of the desktop (android-app) are no Linux programs:
+# what has the focus in them is not on the bus. Android refuses such an app
+# the keyboard it asks for, as Trixie.apk's window has Android's focus;
+# trixie-ime-requests says which app asked, and when it is the app in front,
+# it gets a bare "show", as a text field of a program would (FrontWindow).
+#
+# As a window of another program comes to the front (from the panel, or as
+# the one in front closes or is minimized), the keyboard closes unless the
+# new window takes text, as Android closes it for an app that goes to the
+# back: the client gets "close", which closes even a keyboard opened with its
+# button, where "hide" closes only one opened for text. A program's window
+# takes text when its focus goes to something editable within CLOSE_WAIT;
+# an Android app's window gets "close" at once, and its app asks for the
+# keyboard again if it wants it. A dialog of the same program, the panel,
+# its menus and the desktop change nothing (FrontWindow). A window that goes
+# to the back with the keyboard open, however it was opened, gets it back as
+# it comes to the front again: the client gets "open", as Android gives an
+# app its keyboard back. The window is fitted above the keyboard at once, to
+# the room the keyboard left last, while the keyboard is still coming: so it
+# comes back at the size it went with, rather than shown at its whole size
+# and made smaller as the keyboard rises, which an Android app's window
+# shows as its content stretched until the app has drawn it again
+# (WindowFit.expect).
+#
+# Every window keeps its own size as others come and go: the room kept for
+# the keyboard (a strut) would otherwise make each maximized window smaller,
+# and let each grow again as it went. While it is kept, the maximized windows
+# behind the one in front are taken out of being maximized at their whole
+# size (WindowFit.keep_whole), and as it goes, those that went to the back
+# with the keyboard open keep the size they have above it (keep_minimized);
+# each is maximized again, at that size, as the room goes or as it comes back
+# with the keyboard. Such a window is marked _TRIXIE_PINNED (and
+# _TRIXIE_KEYBOARD_FITTED, which trixie-fit-window leaves alone) until then,
+# and one still marked as this starts is maximized again.
+#
 # The Whisker menu is opened once as a desktop session starts (FirstMenu),
 # so that what is on the desktop is in view at once.
 #
@@ -60,12 +101,16 @@
 # panel fades out, and fades in again where the button is put down.
 # With one-finger scrolling it sends "at N X Y" as a finger touches the
 # desktop there, and is answered "title N 1" where that is a window's title
-# bar, the window manager's, of the window in front there, and "title N 0"
-# anywhere else, "title N 2" where it is a maximized window's: a finger moved
+# bar, the window manager's or one the window draws itself (_TRIXIE_TITLE_BAR),
+# of the window in front there, and "title N 0"
+# anywhere else, "title N 2" where it is a maximized window's (one whose
+# title bar is the window's own is answered 1: it leaves maximize itself as
+# it is dragged): a finger moved
 # from a title bar drags the window at once, where elsewhere it scrolls. A
 # finger that starts to drag a maximized window's sends "tear N X Y" first:
-# this takes that window out of maximize, to 3/4 of the desktop or the
-# smallest size it allows, under the finger (WindowFit.tear), and answers
+# this takes that window out of maximize, across an upright desktop at 45%
+# of its height, to 3/4 of one on its side, or the smallest size it allows,
+# under the finger (WindowFit.tear), and answers
 # "torn N", after which the client drags it.
 #
 # The client answers on the same connection with "keyboard H": how much of
@@ -343,7 +388,7 @@ def look_for_client():
 def send(line):
     """Sends one line to the client; drops it when the client is not listening."""
     global sock, last_sent, last_text
-    if line.split(" ", 1)[0] in ("field", "show", "hide"):
+    if line.split(" ", 1)[0] in ("field", "show", "hide", "close", "open"):
         last_text = line
     if line.split(" ", 1)[0] == "show":
         # the keyboard stays: text has it again
@@ -389,10 +434,29 @@ def hide_soon(hide=True):
     if keyboard_room > 0 and up is not None:
         since = ((int(time.monotonic() * 1000000) - up) & 0xffffffff) // 1000
         wait = HIDE_AFTER + min(HIDE_SHOWN if took is None else took, HIDE_SHOWN_MOST) - since
-    if wait > 0:
+    fit = globals().get("window_fit")
+    if fit is not None and fit.button_down():
+        # A finger is down, as one that drags a window by its title bar,
+        # which takes the text's focus for as long: the keyboard stays until
+        # it is lifted, and then only if the focus has not come back by
+        # HIDE_LIFTED. Closed at once, it came back as the finger lifted, and
+        # the window dragged was fitted to its room twice meanwhile.
+        hide_timer = GLib.timeout_add(50, hide_lifted, max(wait, HIDE_LIFTED))
+    elif wait > 0:
         hide_timer = GLib.timeout_add(wait, hide_now)
     else:
         send("hide")
+
+
+HIDE_LIFTED = 250
+
+
+def hide_lifted(wait):
+    global hide_timer
+    if window_fit.button_down():
+        return True
+    hide_timer = GLib.timeout_add(wait, hide_now)
+    return False
 
 
 def hide_now():
@@ -871,6 +935,13 @@ def on_setting(connection, sender, path, interface, signal, parameters):
         height = panel_height()
         if height:
             send_menu("panel %d" % height)
+    elif channel == "trixie" and name == "/turned":
+        # trixie-turn-windows has placed the windows after a turn
+        try:
+            if sock:
+                sock.sendall(b"turned\n")
+        except OSError:
+            pass
 
 
 def close_menu():
@@ -1932,6 +2003,9 @@ class WindowFit:
         self.saved = None
         self.visible = None
         self.room = 0
+        # the room fitted to before the keyboard came (expect)
+        self.expected = 0
+        self.expected_until = 0.0
         self.program_name = ""
         self.shadow = [0, 0, 0, 0]
         self.shadows = {}
@@ -1956,10 +2030,17 @@ class WindowFit:
         self.FRAME = atom("_NET_FRAME_EXTENTS")
         # the shadow a program draws around its own window, as Chromium does
         self.SHADOW = atom("_GTK_FRAME_EXTENTS")
+        # the height of a title bar a window draws itself across its top
+        # (an Android app's window, android-app), in pixels
+        self.OWN_TITLE_BAR = atom("_TRIXIE_TITLE_BAR")
+        self.HANDLED = atom("_TRIXIE_HANDLED")
         self.CLASS = atom("WM_CLASS")
         # set on the window this keeps above the keyboard: trixie-fit-dialog
         # leaves it alone while it is there
         self.FITTED_MARK = atom("_TRIXIE_KEYBOARD_FITTED")
+        # a maximized window taken out of it at its size (pin), maximized
+        # again as this starts if this ended before it did
+        self.PINNED = atom("_TRIXIE_PINNED")
         # on the root window, for the panel's dissolve from one window to
         # another (trixie-dialogs.c), which waits for the windows to have
         # their sizes: the first while the keyboard is open, the second
@@ -1973,6 +2054,7 @@ class WindowFit:
         self.load_shadows()
         self.MOVERESIZE = atom("_NET_MOVERESIZE_WINDOW")
         self.TYPE = atom("_NET_WM_WINDOW_TYPE")
+        self.NORMAL = atom("_NET_WM_WINDOW_TYPE_NORMAL")
         # the panel, the desktop and menus are left as they are
         self.FITTED_TYPES = {atom("_NET_WM_WINDOW_TYPE_NORMAL"),
                              atom("_NET_WM_WINDOW_TYPE_DIALOG")}
@@ -1993,6 +2075,13 @@ class WindowFit:
         self.check_timer = 0
         # maximized windows taken out of it for being too high (maximized_follow)
         self.shrunk = set()
+        # minimized windows that had the keyboard, kept at the size they had
+        # above it rather than maximized (keep_minimized)
+        self.kept = set()
+        # maximized windows behind kept at their whole size while the room is
+        # kept for the keyboard (keep_whole)
+        self.whole = set()
+        self.placed = None
         self.CLIENT_LIST = atom("_NET_CLIENT_LIST")
         self.HIDDEN = atom("_NET_WM_STATE_HIDDEN")
         # the screen's size when the window fitted was saved, and for each
@@ -2117,18 +2206,35 @@ class WindowFit:
 
     def title_at(self, px, py):
         """Whether that place on the screen is a title bar: 0 where it is
-        not, 1 where it is, 2 where it is a maximized window's."""
+        not, 1 where it is, 2 where it is a maximized window's. A window
+        that draws its own title bar (_TRIXIE_TITLE_BAR) takes itself out of
+        maximize as it is dragged, under the pointer: 1 for it, so that the
+        client drags it at once rather than ask for tear first."""
         window = self.title_window(px, py)
         if not window:
             return 0
+        # A finger is on its title bar: from here on the window is as the
+        # user leaves it. trixie-fit-window, which maximizes again a window
+        # that left maximize just after it opened, as a program does that
+        # sets the size it saved, leaves one with this alone: a window torn
+        # from the top in its first seconds went back to maximized.
+        one = ctypes.c_ulong(1)
+        self.x.XChangeProperty(self.dpy, window, self.HANDLED, 6, 32, 0, ctypes.byref(one), 1)
+        self.x.XFlush(self.dpy)
+        if self.longs(window, self.OWN_TITLE_BAR)[:1]:
+            return 1
+        # (a GTK program's header bar is torn as the window manager's title
+        # bar is: dragged, the window manager would give the window the size
+        # it had before it was maximized, the whole screen)
         state = self.longs(window, self.STATE)
         return 2 if self.MAX_VERT in state and self.MAX_HORZ in state else 1
 
     def title_window(self, px, py):
         """The window whose title bar is at that place on the screen, or 0:
         the top of the frame the window manager gives the window in front
-        there. A window that draws its own title bar, as Chromium's row of
-        tabs, has none."""
+        there, or the title bar a window without one draws itself and names
+        (_TRIXIE_TITLE_BAR, its height). Another window that draws its own
+        title bar, as Chromium's row of tabs, has none."""
         self.drain()
         r = ctypes.byref
         dx, dy, frame = ctypes.c_int(), ctypes.c_int(), ctypes.c_ulong()
@@ -2148,20 +2254,36 @@ class WindowFit:
         if not window:
             return 0
         extents = self.longs(window, self.FRAME)
-        if len(extents) < 4 or not extents[2]:
-            return 0
+        top = extents[2] if len(extents) >= 4 else 0
+        own = self.longs(window, self.OWN_TITLE_BAR)[:1] if not top else []
+        shadow_top = 0
+        if not top and not (own and own[0]):
+            # A GTK program that draws its own title bar, a header bar as
+            # gedit's, says what shadow it draws around its window
+            # (_GTK_FRAME_EXTENTS), and its header bar is as high as the
+            # panel (trixie-scale's style rule), below the shadow. Chromium
+            # says so too, with its row of tabs there.
+            shadow = self.longs(window, self.SHADOW)
+            if len(shadow) < 4 or "chromium" in self.program(window):
+                return 0
+            own, shadow_top = [panel_height()], shadow[2]
+            if own[0] <= 0:
+                return 0
         sx, sy, child = ctypes.c_int(), ctypes.c_int(), ctypes.c_ulong()
         if not self.x.XTranslateCoordinates(self.dpy, window, self.root, 0, 0, r(sx), r(sy),
                                             r(child)):
             return 0
-        return window if sy.value - extents[2] <= py < sy.value else 0
+        if top:
+            return window if sy.value - top <= py < sy.value else 0
+        return window if 0 <= py - sy.value - shadow_top < own[0] else 0
 
 
     def tear(self, px, py):
         """Takes the maximized window whose title bar is at that place out
-        of maximize, as a finger starts to drag it from there: to 3/4 of the
-        work area each way, or the smallest size the window allows where
-        that is larger, its top where it was, its middle under the finger,
+        of maximize, as a finger starts to drag it from there: on an upright
+        screen as wide as the work area and 45% of its height, on one on its
+        side 3/4 of the work area each way, or the smallest size the window
+        allows where that is larger, its top where it was, its middle under the finger,
         and clear of both sides of the screen (TEAR_GAP of the work area's
         width, less where the window is too wide for that); a finger near a
         side moves it as far as that allows. Xfce's window manager would restore it to the size it had
@@ -2180,8 +2302,13 @@ class WindowFit:
         fl, fr, ft, fb = (self.longs(window, self.FRAME) + [0, 0, 0, 0])[:4]
         hints = self.longs(window, self.NORMAL_HINTS)
         least = hints[5:7] if len(hints) >= 7 and hints[0] & (1 << 4) else [0, 0]
-        width = min(max(aw * 3 // 4 - fl - fr, least[0]), aw - fl - fr)
-        height = min(max(ah * 3 // 4 - ft - fb, least[1]), ah - ft - fb)
+        if ah > aw:
+            # upright: across the work area, 45% of its height
+            width, height = aw, ah * 45 // 100
+        else:
+            width, height = aw * 3 // 4, ah * 3 // 4
+        width = min(max(width - fl - fr, least[0]), aw - fl - fr)
+        height = min(max(height - ft - fb, least[1]), ah - ft - fb)
         outer = width + fl + fr
         gap = min(int(aw * TEAR_GAP), max(0, (aw - outer) // 2))
         x = min(max(px - outer // 2, ax + gap), ax + aw - gap - outer)
@@ -2193,6 +2320,36 @@ class WindowFit:
         self.send(window, self.STATE, 0, self.MAX_VERT, self.MAX_HORZ, 2, 0)
         self.move(window, x, y, width, height)
         self.x.XSync(self.dpy, 0)
+
+    def button_down(self):
+        """Whether a pointer button is held, as while a finger is down."""
+        r = ctypes.byref
+        root, child = ctypes.c_ulong(), ctypes.c_ulong()
+        rx, ry, wx, wy, mask = (ctypes.c_int(), ctypes.c_int(), ctypes.c_int(), ctypes.c_int(),
+                                ctypes.c_uint())
+        if not self.x.XQueryPointer(self.dpy, self.root, r(root), r(child), r(rx), r(ry), r(wx),
+                                    r(wy), r(mask)):
+            return False
+        return bool(mask.value & 0x1f00)
+
+    def follow_user(self, window):
+        """The window fitted above the keyboard is where the user dragged it
+        since: that is its place from here on, the one it is fitted at and
+        the one it gets back with its size."""
+        if not self.placed or self.by_strut or self.window != window or not self.saved:
+            return
+        now = self.place(window)
+        if now is None:
+            return
+        dx, dy = now[0] - self.placed[0], now[1] - self.placed[1]
+        if abs(dx) <= 8 and abs(dy) <= 8:
+            return
+        log("the window 0x%x was moved by %d,%d: its place from here on" % (window, dx, dy))
+        left, top, width, height = self.visible
+        self.visible = (left + dx, top + dy, width, height)
+        vert, horz, frame_left, frame_top, width, height = self.saved
+        self.saved = (vert, horz, frame_left + dx, frame_top + dy, width, height)
+        self.placed = (now[0], now[1])
 
     def move(self, window, x, y, width, height):
         # NorthWest gravity, all four given, from a pager (2): x and y are the
@@ -2211,16 +2368,22 @@ class WindowFit:
         screen_size = tuple(size[:2]) if len(size) >= 2 else None
         if height == self.strut_height and (height <= 0 or screen_size == self.strut_screen):
             return
+        had_room = self.strut_height > 0
         self.strut_height = height
         self.strut_screen = screen_size
         self.check_maximized()
         if height <= 0:
+            self.keep_minimized()
             if self.strut_window:
                 self.x.XUnmapWindow(self.dpy, self.strut_window)
-                self.x.XFlush(self.dpy)
+            # after the room went, in the order the window manager reads
+            self.maximize_whole()
+            self.x.XFlush(self.dpy)
             return
         if not screen_size:
             return
+        if not had_room:
+            self.keep_whole()
         width, screen = screen_size
         if not self.strut_window:
             # one pixel in the corner, behind the keyboard while it is there
@@ -2240,6 +2403,95 @@ class WindowFit:
         self.x.XChangeProperty(self.dpy, self.strut_window, self.STRUT, 6, 32, 0, strut, 4)
         self.x.XMapWindow(self.dpy, self.strut_window)
         self.x.XFlush(self.dpy)
+
+    def keep_minimized(self):
+        """The room kept for the keyboard goes: a maximized window behind the
+        one in front, or minimized, that went with the keyboard open, and
+        gets it back as it comes back (FrontWindow), keeps the size it has
+        above the keyboard, no longer maximized, rather than grow to the
+        whole desktop now and get smaller again as it comes back; an Android
+        app's window showed that as its content stretched and drawn again.
+        It is maximized again as it comes back, above the keyboard's room
+        kept again by then, at that size."""
+        active = self.longs(self.root, self.ACTIVE)
+        for window in front_window.had_keyboard:
+            if active and window == active[0]:
+                continue
+            if self.pin(window):
+                log("the window 0x%x behind keeps its size above the keyboard" % window)
+                self.kept.add(window)
+
+    def pin(self, window):
+        """Takes the maximized window WINDOW out of being maximized, at the
+        size it has. True if it was maximized. Marked as fitted here until it
+        is maximized again, so that trixie-fit-window, which maximizes again
+        a window taken out of it, leaves it alone."""
+        state = self.longs(window, self.STATE)
+        if not (self.MAX_VERT in state and self.MAX_HORZ in state):
+            return False
+        place = self.place(window)
+        if place is None:
+            return False
+        frame = self.longs(window, self.FRAME) or [0, 0, 0, 0]
+        self.mark(window, True)
+        one = ctypes.c_ulong(1)
+        self.x.XChangeProperty(self.dpy, window, self.PINNED, 6, 32, 0, ctypes.byref(one), 1)
+        self.send(window, self.STATE, 0, self.MAX_VERT, self.MAX_HORZ, 2, 0)
+        self.move(window, place[0] - frame[0], place[1] - frame[2], place[2], place[3])
+        return True
+
+    def keep_whole(self):
+        """The room is kept for the keyboard of the window in front: each
+        other maximized window keeps its whole size, no longer maximized,
+        rather than get smaller behind it now and grow again in front as the
+        keyboard goes for it (it is maximized again then, at that size). Not
+        Chromium's, which chromium-fs fits."""
+        active = self.longs(self.root, self.ACTIVE)
+        clients = self.longs(self.root, self.CLIENT_LIST)
+        self.whole &= set(clients)
+        for window in clients:
+            if (active and window == active[0]) or window in self.kept:
+                continue
+            types = self.longs(window, self.TYPE)
+            if types and self.NORMAL not in types:
+                continue
+            if "chromium" in self.program(window).lower():
+                continue
+            if self.pin(window):
+                log("the window 0x%x behind keeps its whole size" % window)
+                self.whole.add(window)
+
+    def maximize_whole(self):
+        """The room for the keyboard went: the windows kept at their whole
+        size are maximized again, at that size."""
+        clients = set(self.longs(self.root, self.CLIENT_LIST))
+        for window in self.whole & clients:
+            log("the window 0x%x is maximized again" % window)
+            self.unpin(window)
+        self.whole.clear()
+
+    def unpin(self, window):
+        """Maximizes again a window pin() took out of it."""
+        self.x.XDeleteProperty(self.dpy, window, self.PINNED)
+        self.mark(window, False)
+        self.send(window, self.STATE, 1, self.MAX_VERT, self.MAX_HORZ, 2, 0)
+
+    def unpin_left(self):
+        """Maximizes again the windows a run of this before took out of it
+        and ended before it maximized them again."""
+        for window in self.longs(self.root, self.CLIENT_LIST):
+            if 1 in self.longs(window, self.PINNED):
+                log("the window 0x%x left out of being maximized is maximized again" % window)
+                self.unpin(window)
+
+    def maximize_kept(self, window):
+        """A window kept at its size above the keyboard while minimized is
+        maximized again."""
+        if window not in self.kept:
+            return
+        self.kept.discard(window)
+        log("the window 0x%x is maximized again" % window)
+        self.unpin(window)
 
     def check_maximized(self):
         """Once the window manager has taken the room's change: see
@@ -2342,7 +2594,59 @@ class WindowFit:
         if room > 0 and time.monotonic() >= closing_until:
             self.say_fit()
 
+    EXPECT_S = 1.5
+
+    def expect(self, window):
+        """The window WINDOW comes back to the front with the keyboard it
+        went with: it is fitted to the room the keyboard left last, before
+        the keyboard is up. Until the keyboard leaves that room, within
+        EXPECT_S, the room it leaves as it rises (its key bar first) changes
+        nothing; if it has not come by then, the window gets its size back."""
+        if self.room <= 0:
+            return
+        self.expected = self.room
+        self.expected_until = time.monotonic() + self.EXPECT_S
+        log("fit the window 0x%x to the keyboard's room %d before it comes" % (window, self.room))
+        if window in self.kept:
+            # the room first, so that the window maximized again ends above
+            # it, at the size it kept; fitted once the window manager has
+            # maximized it
+            # The window manager reads the room before it reads the request
+            # to maximize, sent after it on this connection.
+            self.keep_room(max(self.screen_height() - self.room, 0))
+            self.maximize_kept(window)
+            GLib.timeout_add(self.KEPT_MAXIMIZED_MS, self.expect_fit)
+        else:
+            self.fit_window(self.room)
+        GLib.timeout_add(int(self.EXPECT_S * 1000) + 100, self.expect_ended)
+
+    KEPT_MAXIMIZED_MS = 150
+
+    def expect_fit(self):
+        if self.expected:
+            self.fit_window(self.expected)
+        return False
+
+    def expect_ended(self):
+        if not self.expected or time.monotonic() < self.expected_until:
+            return False
+        self.expected = 0
+        if keyboard_room <= 0:
+            log("the keyboard did not come: the window gets its size back")
+            self.fit_window(0)
+        else:
+            self.fit_window(keyboard_room)
+        return False
+
     def fit_window(self, room):
+        if self.expected:
+            if room == self.expected or time.monotonic() >= self.expected_until:
+                self.expected = 0
+            elif room > self.expected or room <= 0:
+                # the keyboard on its way (its key bar first), or not yet
+                return
+            else:
+                self.expected = 0
         if room <= 0:
             self.restore()
             tell_fitted(False)
@@ -2354,12 +2658,20 @@ class WindowFit:
         if not window:
             tell_fitted(False)
             return
+        # One kept at its size behind is maximized again, above the room
+        # kept: seen as maximized here before the window manager says so.
+        maximizing = window in self.whole or window in self.kept
+        if maximizing:
+            self.whole.discard(window)
+            self.kept.discard(window)
+            log("the window 0x%x is maximized again for the keyboard" % window)
+            self.unpin(window)
         types = self.longs(window, self.TYPE)
         if window != self.window:
             state = ()
             if self.window and self.by_strut and \
                (not types or self.FITTED_TYPES.intersection(types)):
-                state = self.longs(window, self.STATE)
+                state = self.state_of(window, maximizing)
             if self.MAX_VERT in state and self.MAX_HORZ in state:
                 # One maximized window to another: the room kept for the
                 # keyboard stays, and so does every window's size. Given
@@ -2387,7 +2699,7 @@ class WindowFit:
             return
         left, top, width, height = place
         if self.window != window:
-            state = self.longs(window, self.STATE)
+            state = self.state_of(window, maximizing)
             maximized = [self.MAX_VERT in state, self.MAX_HORZ in state]
             # A dialog to open or save a file belongs maximized
             # (fit_dialogs.lua, trixie-fit-dialog), whatever size it has now:
@@ -2409,6 +2721,7 @@ class WindowFit:
             drawn = self.longs(window, self.SHADOW)
             shadow = drawn or [0, 0, 0, 0]
             self.window = window
+            self.placed = None
             self.program_name = self.program(window)
             # A maximized window that draws its own shadow shows it only once
             # it is not maximized any more: it is placed with the shadow it
@@ -2427,10 +2740,11 @@ class WindowFit:
             # been placed on the new screen yet
             size = tuple(self.longs(self.root, self.DESKTOP_GEOMETRY)[:2])
             self.saved_screen = self.screens.pop(window, size)
+        self.follow_user(window)
         moved = self.follow_screen(window, types)
         vert, horz = self.saved[0], self.saved[1]
         seen_top, seen_height = self.visible[1], self.visible[3]
-        now = self.longs(window, self.STATE)
+        now = self.state_of(window, maximizing)
         if self.by_strut or (vert and horz and self.MAX_VERT in now and self.MAX_HORZ in now):
             # maximized: it stays so, and ends above the room kept for the keyboard
             size = self.longs(self.root, self.DESKTOP_GEOMETRY)
@@ -2446,12 +2760,13 @@ class WindowFit:
         if not vert and seen_top + seen_height <= room:
             if moved:
                 self.mark(window, False)
+                self.placed = None
                 self.move(window, *self.saved[2:])
             tell_fitted(True)
             return
         log("fit the window 0x%x above the keyboard" % window)
         self.mark(window, True)
-        now = self.longs(window, self.STATE)
+        now = self.state_of(window, maximizing)
         if (vert or horz) and (self.MAX_VERT in now or self.MAX_HORZ in now):
             # Xfce's window manager toggles each of the two it is given, so
             # both go, and come back together. Only a window that is
@@ -2464,6 +2779,10 @@ class WindowFit:
         # longer maximized: it is placed again when it has.
         for delay in (300, 1000):
             GLib.timeout_add(delay, self.place_seen_again, window, room)
+
+    def state_of(self, window, maximizing):
+        state = self.longs(window, self.STATE)
+        return list(state) + [self.MAX_VERT, self.MAX_HORZ] if maximizing else state
 
     def follow_screen(self, window, types):
         """The screen has changed since the window was fitted, as when the
@@ -2486,6 +2805,7 @@ class WindowFit:
         log("the screen is %dx%d: the dialog 0x%x is placed on it" % (size + (window,)))
         self.saved = (vert, horz, left, top, width, height)
         shadow = self.shadow
+        self.placed = None
         self.visible = (left + frame[0] + shadow[0], top + frame[2] + shadow[2],
                         self.visible[2], self.visible[3])
         return True
@@ -2523,6 +2843,10 @@ class WindowFit:
             seen_top = max(self.room - frame[3] - least, highest)
             seen_height = self.room - seen_top - frame[3]
         height = max(seen_height, 100) + shadow[2] + shadow[3]
+        # no higher than it was, one dragged up since
+        if self.saved and not self.saved[0]:
+            height = min(height, self.saved[5])
+        self.placed = (seen_left - shadow[0], seen_top - shadow[2])
         self.move(window, seen_left - shadow[0] - frame[0], seen_top - shadow[2] - frame[2],
                   seen_width + shadow[0] + shadow[1], height)
 
@@ -2582,6 +2906,7 @@ class WindowFit:
         # The keyboard closes for a moment as the device turns: a dialog goes
         # back to its place on the new screen, not the old one.
         if not self.by_strut:
+            self.follow_user(self.window)
             self.follow_screen(self.window, self.longs(self.window, self.TYPE))
         window, (vert, horz, frame_left, frame_top, width, height) = self.window, self.saved
         if len(self.screens) > 50:
@@ -2708,10 +3033,16 @@ def on_focus(event):
     on_focused(event.source)
 
 
+# when the focus last went to something that takes text, outside the panel
+text_focus_at = 0.0
+
+
 def on_focused(obj):
-    global focused, menu_search, closing_until
+    global focused, menu_search, closing_until, text_focus_at
     text = takes_text(obj)
     log("focus %s, takes text: %s, ignored: %s" % (describe(obj), text, ignored(obj)))
+    if not ignored(obj):
+        text_focus_at = time.monotonic() if text else 0.0
     if ignored(obj):
         # The panel's menu moves the focus by itself, into its search field
         # when it opens and to the first result as a search is typed: that
@@ -2776,6 +3107,221 @@ def on_caret(event):
     show(event.source)
 
 
+class FrontWindow:
+    """Closes the keyboard as a window of another program comes to the
+    front, unless it takes text (front_changed). Opens the keyboard for the
+    Android app in front (android-app, whose
+    windows' class is "android-PACKAGE") when the app asks Android for it:
+    trixie-ime-requests, run through sudo, names each app Android refused
+    the keyboard, which it does for an app on a display of its own. One that
+    is not in front asked for no tap of the user's, and gets none."""
+
+    HELPER = "/usr/local/sbin/trixie-ime-requests"
+    PROPERTY_CHANGE_MASK = 1 << 22
+    PROPERTY_NOTIFY = 28
+
+    class Event(ctypes.Structure):
+        _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong),
+                    ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+                    ("window", ctypes.c_ulong), ("atom", ctypes.c_ulong),
+                    ("time", ctypes.c_ulong), ("state", ctypes.c_int),
+                    ("pad", ctypes.c_long * 24)]
+    RETRY_S = 30
+    CLOSE_WAIT = 700   # ms: a window come to the front reports its focus
+    FOCUS_BEFORE = 0.5  # s: a focus that came just before the window did
+    REMEMBERED = 32     # windows that had the keyboard, at most
+    QUICK_S = 5      # a helper that ends this soon failed to start
+    TRIES = 3        # and is not started again after so many such ends
+
+    def __init__(self):
+        self.process = None
+        self.buffer = b""
+        self.started = 0.0
+        self.quick_ends = 0
+        self.program = None
+        self.window = 0
+        # the windows that went to the back with the keyboard open, the
+        # last one last
+        self.had_keyboard = []
+        self.switched_at = 0.0
+        self.close_timer = 0
+        self.follow_front()
+        if os.access(self.HELPER, os.X_OK):
+            self.start()
+
+    def follow_front(self):
+        """The root window's _NET_ACTIVE_WINDOW, on a connection of its own
+        that reads nothing but its changes."""
+        x = ctypes.CDLL("libX11.so.6")
+        vp, ul = ctypes.c_void_p, ctypes.c_ulong
+        x.XOpenDisplay.restype = vp
+        x.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x.XDefaultRootWindow.restype = ul
+        x.XDefaultRootWindow.argtypes = [vp]
+        x.XInternAtom.restype = ul
+        x.XInternAtom.argtypes = [vp, ctypes.c_char_p, ctypes.c_int]
+        x.XConnectionNumber.argtypes = [vp]
+        x.XSelectInput.argtypes = [vp, ul, ctypes.c_long]
+        x.XPending.argtypes = [vp]
+        x.XNextEvent.argtypes = [vp, vp]
+        x.XFlush.argtypes = [vp]
+        self.x = x
+        self.dpy = x.XOpenDisplay(None)
+        if not self.dpy:
+            return
+        self.active_atom = x.XInternAtom(self.dpy, b"_NET_ACTIVE_WINDOW", 0)
+        x.XSelectInput(self.dpy, x.XDefaultRootWindow(self.dpy), self.PROPERTY_CHANGE_MASK)
+        x.XFlush(self.dpy)
+        GLib.io_add_watch(x.XConnectionNumber(self.dpy), GLib.PRIORITY_DEFAULT,
+                          GLib.IO_IN, self.on_root)
+        self.window, self.program = self.front_program()
+
+    def front_program(self):
+        """The window in front and its program, if it is a program's window
+        (a normal window or a dialog), or (0, None): the panel, its menus
+        and the desktop are none."""
+        active = window_fit.longs(window_fit.root, window_fit.ACTIVE)
+        window = active[0] if active else 0
+        if not window:
+            return 0, None
+        types = window_fit.longs(window, window_fit.TYPE)
+        if types and not window_fit.FITTED_TYPES.intersection(types):
+            return 0, None
+        program = window_fit.program(window)
+        return (window, program) if program else (0, None)
+
+    def front_changed(self):
+        """FrontWindow: a window of another program in front closes the
+        keyboard, unless its focus goes to text within CLOSE_WAIT, or it had
+        the keyboard open as it went to the back."""
+        window, program = self.front_program()
+        if not window or window == self.window:
+            return
+        left, self.window = self.window, window
+        if window in window_fit.kept and window not in self.had_keyboard:
+            window_fit.maximize_kept(window)
+        if left in self.had_keyboard:
+            self.had_keyboard.remove(left)
+        # The window that went to the back remembers an open keyboard, but
+        # not one left from the window before it, which had not closed yet.
+        if left and keyboard_room > 0 and not self.close_timer:
+            self.had_keyboard.append(left)
+            del self.had_keyboard[:-self.REMEMBERED]
+        if program == self.program:
+            return
+        self.program = program
+        if self.close_timer:
+            GLib.source_remove(self.close_timer)
+            self.close_timer = 0
+        if window in self.had_keyboard:
+            log("%s is in front again, and had the keyboard" % program)
+            self.had_keyboard.remove(window)
+            window_fit.expect(window)
+            self.say("open")
+            return
+        if program.startswith("android-"):
+            log("%s is in front" % program)
+            self.close()
+            return
+        self.switched_at = time.monotonic()
+        self.close_timer = GLib.timeout_add(self.CLOSE_WAIT, self.close_unless_text)
+
+    def close_unless_text(self):
+        self.close_timer = 0
+        # the focus of the window now in front: text, as it came to the front
+        # (a focus event may come just before the window manager says so)
+        if text_focus_at >= self.switched_at - self.FOCUS_BEFORE:
+            return False
+        log("%s is in front, with no text" % self.program)
+        self.close()
+        return False
+
+    def close(self):
+        self.say("close")
+
+    def say(self, line):
+        global last_sent
+        # again, though it was the last line: the keyboard may have been
+        # opened or closed since
+        last_sent = None
+        send(line)
+
+    def on_root(self, fd, condition):
+        event = self.Event()
+        changed = False
+        while self.x.XPending(self.dpy):
+            self.x.XNextEvent(self.dpy, ctypes.byref(event))
+            if event.type == self.PROPERTY_NOTIFY and event.atom == self.active_atom:
+                changed = True
+        if changed:
+            self.front_changed()
+        return True
+
+    def start(self):
+        try:
+            self.process = subprocess.Popen(["sudo", "-n", self.HELPER],
+                                            stdin=subprocess.DEVNULL,
+                                            stdout=subprocess.PIPE,
+                                            stderr=subprocess.DEVNULL)
+        except OSError as e:
+            log("no trixie-ime-requests: %s" % e)
+            return False
+        self.started = time.monotonic()
+        self.buffer = b""
+        GLib.io_add_watch(self.process.stdout.fileno(), GLib.PRIORITY_DEFAULT,
+                          GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, self.on_output)
+        return False
+
+    def on_output(self, fd, condition):
+        data = b""
+        if condition & GLib.IO_IN:
+            try:
+                data = os.read(fd, 4096)
+            except OSError:
+                data = b""
+        if data:
+            self.buffer += data
+            while b"\n" in self.buffer:
+                line, self.buffer = self.buffer.split(b"\n", 1)
+                self.asked(line.decode(errors="replace").strip())
+            return True
+        # the helper ended: started again a while later, unless it cannot run
+        self.process.stdout.close()
+        self.process.wait()
+        if time.monotonic() - self.started < self.QUICK_S:
+            self.quick_ends += 1
+        else:
+            self.quick_ends = 0
+        if self.quick_ends < self.TRIES:
+            GLib.timeout_add_seconds(self.RETRY_S, self.start)
+        else:
+            log("trixie-ime-requests does not run")
+        return False
+
+    def asked(self, package):
+        global last_sent
+        if not package:
+            return
+        active = window_fit.longs(window_fit.root, window_fit.ACTIVE)
+        window = active[0] if active else 0
+        front = window_fit.program(window) if window else ""
+        if not front.startswith("android-"):
+            return
+        wanted = "android-" + package.lower()
+        # An app's activity can run in another app's window, as Settings'
+        # search (com.android.settings.intelligence) in Settings': a package
+        # with no window of its own asks from the one in front.
+        if front != wanted and any(
+                window_fit.program(w) == wanted
+                for w in window_fit.longs(window_fit.root, window_fit.CLIENT_LIST)):
+            return
+        log("%s asks for the keyboard" % package)
+        # again, though "show" was the last line: the keyboard may have been
+        # closed on the client since
+        last_sent = None
+        send("show")
+
+
 # One copy per user: a second one would queue behind the first at the client
 # and send it stale lines. The name is released when this ends.
 instance_lock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -2800,8 +3346,10 @@ else:
 menu_window = MenuWindow()
 panel_follow = PanelFollow()
 window_fit = WindowFit(menu_window)
+window_fit.unpin_left()
 window_fit.say_room(0)
 first_menu = FirstMenu()
+front_window = FrontWindow()
 # The connection is kept: the session bus's is closed when nothing holds it,
 # and what it was subscribed to goes with it.
 session_bus = None

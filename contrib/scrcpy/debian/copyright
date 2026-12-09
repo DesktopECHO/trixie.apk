@@ -1,0 +1,11 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: scrcpy
+Source: https://github.com/Genymobile/scrcpy
+
+Files: *
+Copyright: 2018 Genymobile
+           2018-2025 Romain Vimont
+           Ika's and Trixie.apk's changes: DesktopECHO
+License: Apache-2.0
+ On Debian systems, the full text of the Apache License 2.0 is in
+ /usr/share/common-licenses/Apache-2.0.

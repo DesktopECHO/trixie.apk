@@ -1,6 +1,6 @@
-- Battery protection: keeps the battery between 30% and 50% on its charger (adjustable)
+- Battery protection: charging pauses at a maximum charge (60% by default)
 - A finger drag scrolls the desktop up, down or sideways, with a flick; a gray dot shows the touch
-- A simpler menu (App settings, Container setup)
+- The desktop opens from an icon; a simpler menu (App settings, Container setup)
 - Dialogs, Thunar and menus are easier to use with a finger; no scrollbars
 - The desktop gets the room under the keyboard with gesture navigation
-- Fixes: window dragging, the status bar over the desktop, SSH on old kernels
+- Fixes: window dragging, Android's status bar staying over the desktop

@@ -6,7 +6,11 @@
    "field X Y W H", the place of the text field that has the focus, where a
    tap opens the keyboard; "show X Y W H", the text cursor's place (the
    numbers can be missing), to open the keyboard and keep the cursor in
-   view; and "hide" when the focus goes to something that takes no text. All
+   view; "hide" when the focus goes to something that takes no text; and
+   "close" when a window of another program, which takes no text, comes to
+   the front, which closes even a keyboard the user opened; and "open" when a
+   window comes back to the front that had the keyboard open as it went to
+   the back. All
    are in desktop pixels. A terminal gets "field X Y W H fixed" and a bare
    "show": the keyboard opens for it, but the desktop does not move. This
    listens on that port while the session is on the screen and hands the
@@ -21,6 +25,9 @@
 
    "panelshown" says that the desktop's panel is on the screen: sent once
    for each connection, as soon as it is.
+
+   "turned" says that the desktop has placed its windows after a turn of the
+   device (trixie-turn-windows): the session shows the desktop again.
 
    This also sends "size W H", the desktop's size the client asked xrdp
    for, at each connection: the script opens the session's first menu once
@@ -52,6 +59,10 @@ final class TextFocusListener
 		// caret: the text cursor's place on the desktop, or null when it is not known
 		void onTextFocus(Rect caret);
 		void onTextFocusLost();
+		// a window of another program came to the front and takes no text
+		void onFrontWindowNoText();
+		// a window came back to the front that had the keyboard open as it went to the back
+		void onFrontWindowHadKeyboard();
 		// the text field that has the focus, on the desktop: a tap in it opens the keyboard;
 		// with pan false, as for a terminal, the desktop does not move to it
 		void onTextField(Rect field, boolean pan);
@@ -65,6 +76,8 @@ final class TextFocusListener
 		void onPanel(int height);
 		// the desktop's panel is on the screen
 		void onPanelShown();
+		// the desktop's windows are in their places after a turn of the device
+		void onTurned();
 		// answer N to askTitleBar: that place is, or is not, a window's title bar,
 		// and the window is, or is not, maximized
 		void onTitleBar(int id, boolean titleBar, boolean maximized);
@@ -227,6 +240,16 @@ final class TextFocusListener
 			ui.post(callback::onTextFocusLost);
 			return;
 		}
+		if (line.equals("close"))
+		{
+			ui.post(callback::onFrontWindowNoText);
+			return;
+		}
+		if (line.equals("open"))
+		{
+			ui.post(callback::onFrontWindowHadKeyboard);
+			return;
+		}
 		if (line.startsWith("panel "))
 		{
 			try
@@ -267,6 +290,11 @@ final class TextFocusListener
 			{
 				// not an answer
 			}
+			return;
+		}
+		if (line.equals("turned"))
+		{
+			ui.post(callback::onTurned);
 			return;
 		}
 		if (line.equals("panelshown"))

@@ -1,0 +1,29 @@
+Source: trixie-scrcpy
+Section: x11
+Priority: optional
+Maintainer: Trixie.apk <root@localhost>
+Build-Depends: debhelper-compat (= 13),
+               meson,
+               ninja-build,
+               pkgconf,
+               libavcodec-dev,
+               libavdevice-dev,
+               libavformat-dev,
+               libavutil-dev,
+               libswresample-dev,
+               libsdl3-dev (>= 3.2.0),
+               libusb-1.0-0-dev
+Standards-Version: 4.7.0
+Homepage: https://github.com/DesktopECHO/trixie.apk
+Rules-Requires-Root: no
+
+Package: trixie-scrcpy
+Architecture: arm64 armhf
+Depends: ${shlibs:Depends}, ${misc:Depends}, socat
+Description: Android apps in windows of their own on Trixie.apk's desktop
+ Ika's scrcpy, for the Debian container of Trixie.apk: it shows an Android
+ app of the device the container runs on in a window of the desktop, on an
+ Android display made for that window, which follows the window's size.
+ .
+ It is installed in /usr/lib/trixie-scrcpy, apart from Debian's scrcpy, and
+ talks to Android through trixie-adb instead of adb.

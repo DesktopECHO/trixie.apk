@@ -1,0 +1,6 @@
+- Android apps in windows of the desktop, from its new Android menu
+- Battery protection keeps the battery between two limits (30% and 50% by default)
+- Windows dissolve into one another; a tap shows a small drop of water
+- Two fingers pinch to zoom the program under them; one finger scrolls
+- Smoother rotation, and the Whisker menu opens sooner on old devices
+- Fixes: SSH on kernels older than 3.17, zombie programs on 4.9 to 4.19 kernels, a battery script that could keep a CPU busy

@@ -1,0 +1,2 @@
+# The menu's Android apps follow the apps installed on Android.
+*/10 * * * * root /usr/local/sbin/trixie-android-apps >/dev/null 2>&1

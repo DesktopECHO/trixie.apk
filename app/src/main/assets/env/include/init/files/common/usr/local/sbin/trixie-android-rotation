@@ -1,0 +1,10 @@
+#!/bin/sh
+# trixie-android-rotation: prints how the device's screen is turned, as
+# Android counts it: 0 (as the device is held by nature), 1 (a quarter turn
+# to the left: its top is at the left), 2 (upside down) or 3 (its top at the
+# right). The desktop's size tells portrait from landscape, not which way
+# the device was turned. Run as root, by trixie-turn-windows through sudo:
+# only root reaches Android's side.
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+timeout 5 chroot /proc/1/cwd /system/bin/dumpsys input 2>/dev/null |
+	sed -n 's/^.*Viewport INTERNAL: displayId=0,.* orientation=\([0-3]\),.*$/\1/p' | head -n 1

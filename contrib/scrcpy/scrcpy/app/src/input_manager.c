@@ -1,0 +1,1381 @@
+#include "input_manager.h"
+
+#include "ika/keyboard_gamepad.h"
+
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+#include <SDL3/SDL.h>
+
+#include "android/input.h"
+#include "android/keycodes.h"
+#include "events.h"
+#include "input_events.h"
+#include "screen.h"
+#include "shortcut_mod.h"
+#include "util/log.h"
+#include "util/sdl.h"
+
+void
+sc_input_manager_init(struct sc_input_manager *im,
+                      const struct sc_input_manager_params *params) {
+    // A processor must have ops initialized
+    assert(!params->kp || params->kp->ops);
+    assert(!params->mp || params->mp->ops);
+    assert(!params->gp || params->gp->ops);
+
+    im->controller = params->controller;
+    im->fp = params->fp;
+    im->screen = params->screen;
+    im->kp = params->kp;
+    im->mp = params->mp;
+    im->gp = params->gp;
+    im->kg = params->kg;
+    im->gf = params->gf;
+    im->camera = params->camera;
+
+    im->mouse_bindings = params->mouse_bindings;
+    im->legacy_paste = params->legacy_paste;
+    im->clipboard_autosync = params->clipboard_autosync;
+
+    im->sdl_shortcut_mods = sc_shortcut_mods_to_sdl(params->shortcut_mods);
+
+    const char *touch = getenv("IKA_TOUCH");
+    im->touch_mode = touch && *touch && strcmp(touch, "0");
+
+    im->vfinger_down = false;
+    im->vfinger_invert_x = false;
+    im->vfinger_invert_y = false;
+
+    im->pinch_down = false;
+    im->display_dpi = params->display_dpi;
+
+    im->mouse_buttons_state = 0;
+
+    im->last_keycode = SDLK_UNKNOWN;
+    im->last_mod = 0;
+    im->key_repeat = 0;
+
+    im->next_sequence = 1; // 0 is reserved for SC_SEQUENCE_INVALID
+
+    im->disconnected = false;
+    im->kg_took_key = false;
+}
+
+static void
+send_keycode(struct sc_input_manager *im, enum android_keycode keycode,
+             enum sc_action action, const char *name) {
+    assert(im->controller && im->kp && !im->camera);
+
+    // send DOWN event
+    struct sc_control_msg msg;
+    msg.type = SC_CONTROL_MSG_TYPE_INJECT_KEYCODE;
+    msg.inject_keycode.action = action == SC_ACTION_DOWN
+                              ? AKEY_EVENT_ACTION_DOWN
+                              : AKEY_EVENT_ACTION_UP;
+    msg.inject_keycode.keycode = keycode;
+    msg.inject_keycode.metastate = 0;
+    msg.inject_keycode.repeat = 0;
+
+    if (!sc_controller_push_msg(im->controller, &msg)) {
+        LOGW("Could not request 'inject %s'", name);
+    }
+}
+
+static inline void
+action_home(struct sc_input_manager *im, enum sc_action action) {
+    send_keycode(im, AKEYCODE_HOME, action, "HOME");
+}
+
+static inline void
+action_back(struct sc_input_manager *im, enum sc_action action) {
+    send_keycode(im, AKEYCODE_BACK, action, "BACK");
+}
+
+static inline void
+action_app_switch(struct sc_input_manager *im, enum sc_action action) {
+    send_keycode(im, AKEYCODE_APP_SWITCH, action, "APP_SWITCH");
+}
+
+static inline void
+action_power(struct sc_input_manager *im, enum sc_action action) {
+    send_keycode(im, AKEYCODE_POWER, action, "POWER");
+}
+
+static inline void
+action_volume_up(struct sc_input_manager *im, enum sc_action action) {
+    send_keycode(im, AKEYCODE_VOLUME_UP, action, "VOLUME_UP");
+}
+
+static inline void
+action_volume_down(struct sc_input_manager *im, enum sc_action action) {
+    send_keycode(im, AKEYCODE_VOLUME_DOWN, action, "VOLUME_DOWN");
+}
+
+static inline void
+action_menu(struct sc_input_manager *im, enum sc_action action) {
+    send_keycode(im, AKEYCODE_MENU, action, "MENU");
+}
+
+// turn the screen on if it was off, press BACK otherwise
+// If the screen is off, it is turned on only on ACTION_DOWN
+static void
+press_back_or_turn_screen_on(struct sc_input_manager *im,
+                             enum sc_action action) {
+    assert(im->controller && im->kp && !im->camera);
+
+    struct sc_control_msg msg;
+    msg.type = SC_CONTROL_MSG_TYPE_BACK_OR_SCREEN_ON;
+    msg.back_or_screen_on.action = action == SC_ACTION_DOWN
+                                 ? AKEY_EVENT_ACTION_DOWN
+                                 : AKEY_EVENT_ACTION_UP;
+
+    if (!sc_controller_push_msg(im->controller, &msg)) {
+        LOGW("Could not request 'press back or turn screen on'");
+    }
+}
+
+static void
+expand_notification_panel(struct sc_input_manager *im) {
+    assert(im->controller && !im->camera);
+
+    struct sc_control_msg msg;
+    msg.type = SC_CONTROL_MSG_TYPE_EXPAND_NOTIFICATION_PANEL;
+
+    if (!sc_controller_push_msg(im->controller, &msg)) {
+        LOGW("Could not request 'expand notification panel'");
+    }
+}
+
+static void
+expand_settings_panel(struct sc_input_manager *im) {
+    assert(im->controller && !im->camera);
+
+    struct sc_control_msg msg;
+    msg.type = SC_CONTROL_MSG_TYPE_EXPAND_SETTINGS_PANEL;
+
+    if (!sc_controller_push_msg(im->controller, &msg)) {
+        LOGW("Could not request 'expand settings panel'");
+    }
+}
+
+static void
+collapse_panels(struct sc_input_manager *im) {
+    assert(im->controller && !im->camera);
+
+    struct sc_control_msg msg;
+    msg.type = SC_CONTROL_MSG_TYPE_COLLAPSE_PANELS;
+
+    if (!sc_controller_push_msg(im->controller, &msg)) {
+        LOGW("Could not request 'collapse notification panel'");
+    }
+}
+
+static bool
+get_device_clipboard(struct sc_input_manager *im, enum sc_copy_key copy_key) {
+    assert(im->controller && im->kp && !im->camera);
+
+    struct sc_control_msg msg;
+    msg.type = SC_CONTROL_MSG_TYPE_GET_CLIPBOARD;
+    msg.get_clipboard.copy_key = copy_key;
+
+    if (!sc_controller_push_msg(im->controller, &msg)) {
+        LOGW("Could not request 'get device clipboard'");
+        return false;
+    }
+
+    return true;
+}
+
+static bool
+set_device_clipboard(struct sc_input_manager *im, bool paste,
+                     uint64_t sequence) {
+    assert(im->controller && im->kp && !im->camera);
+
+    char *text = SDL_GetClipboardText();
+    if (!text) {
+        LOGW("Could not get clipboard text: %s", SDL_GetError());
+        return false;
+    }
+
+    char *text_dup = strdup(text);
+    SDL_free(text);
+    if (!text_dup) {
+        LOGW("Could not strdup input text");
+        return false;
+    }
+
+    struct sc_control_msg msg;
+    msg.type = SC_CONTROL_MSG_TYPE_SET_CLIPBOARD;
+    msg.set_clipboard.sequence = sequence;
+    msg.set_clipboard.text = text_dup;
+    msg.set_clipboard.paste = paste;
+
+    if (!sc_controller_push_msg(im->controller, &msg)) {
+        free(text_dup);
+        LOGW("Could not request 'set device clipboard'");
+        return false;
+    }
+
+    return true;
+}
+
+static void
+set_display_power(struct sc_input_manager *im, bool on) {
+    assert(im->controller && !im->camera);
+
+    struct sc_control_msg msg;
+    msg.type = SC_CONTROL_MSG_TYPE_SET_DISPLAY_POWER;
+    msg.set_display_power.on = on;
+
+    if (!sc_controller_push_msg(im->controller, &msg)) {
+        LOGW("Could not request 'set screen power mode'");
+    }
+}
+
+static void
+switch_fps_counter_state(struct sc_input_manager *im) {
+    struct sc_fps_counter *fps_counter = &im->screen->fps_counter;
+
+    // the started state can only be written from the current thread, so there
+    // is no ToCToU issue
+    if (sc_fps_counter_is_started(fps_counter)) {
+        sc_fps_counter_stop(fps_counter);
+    } else {
+        sc_fps_counter_start(fps_counter);
+        // Any error is already logged
+    }
+}
+
+static void
+clipboard_paste(struct sc_input_manager *im) {
+    assert(im->controller && im->kp && !im->camera);
+
+    char *text = SDL_GetClipboardText();
+    if (!text) {
+        LOGW("Could not get clipboard text: %s", SDL_GetError());
+        return;
+    }
+    if (!*text) {
+        // empty text
+        SDL_free(text);
+        return;
+    }
+
+    char *text_dup = strdup(text);
+    SDL_free(text);
+    if (!text_dup) {
+        LOGW("Could not strdup input text");
+        return;
+    }
+
+    struct sc_control_msg msg;
+    msg.type = SC_CONTROL_MSG_TYPE_INJECT_TEXT;
+    msg.inject_text.text = text_dup;
+    if (!sc_controller_push_msg(im->controller, &msg)) {
+        free(text_dup);
+        LOGW("Could not request 'paste clipboard'");
+    }
+}
+
+static void
+open_hard_keyboard_settings(struct sc_input_manager *im) {
+    assert(im->controller && !im->camera);
+
+    struct sc_control_msg msg;
+    msg.type = SC_CONTROL_MSG_TYPE_OPEN_HARD_KEYBOARD_SETTINGS;
+
+    if (!sc_controller_push_msg(im->controller, &msg)) {
+        LOGW("Could not request opening hard keyboard settings");
+    }
+}
+
+static void
+reset_video(struct sc_input_manager *im) {
+    assert(im->controller);
+
+    struct sc_control_msg msg;
+    msg.type = SC_CONTROL_MSG_TYPE_RESET_VIDEO;
+
+    if (!sc_controller_push_msg(im->controller, &msg)) {
+        LOGW("Could not request reset video");
+    }
+}
+
+static void
+camera_set_torch(struct sc_input_manager *im, bool on) {
+    assert(im->controller && im->camera);
+
+    struct sc_control_msg msg;
+    msg.type = SC_CONTROL_MSG_TYPE_CAMERA_SET_TORCH;
+    msg.camera_set_torch.on = on;
+
+    if (!sc_controller_push_msg(im->controller, &msg)) {
+        LOGW("Could not request setting camera torch");
+    }
+}
+
+static void
+camera_zoom_in(struct sc_input_manager *im) {
+    assert(im->controller && im->camera);
+
+    struct sc_control_msg msg;
+    msg.type = SC_CONTROL_MSG_TYPE_CAMERA_ZOOM_IN;
+
+    if (!sc_controller_push_msg(im->controller, &msg)) {
+        LOGW("Could not request camera zoom in");
+    }
+}
+
+static void
+camera_zoom_out(struct sc_input_manager *im) {
+    assert(im->controller && im->camera);
+
+    struct sc_control_msg msg;
+    msg.type = SC_CONTROL_MSG_TYPE_CAMERA_ZOOM_OUT;
+
+    if (!sc_controller_push_msg(im->controller, &msg)) {
+        LOGW("Could not request camera zoom out");
+    }
+}
+
+static void
+sc_input_manager_process_text_input(struct sc_input_manager *im,
+                                    const SDL_TextInputEvent *event) {
+    if (im->camera || !im->kp || im->screen->paused || im->disconnected) {
+        return;
+    }
+
+    if (!im->kp->ops->process_text) {
+        // The key processor does not support text input
+        return;
+    }
+
+    if (im->kg_took_key) {
+        // Ika: the text of a key that drove the keyboard gamepad
+        return;
+    }
+
+    uint16_t mod = sc_sdl_mod_normalize(SDL_GetModState());
+    if (sc_shortcut_mods_is_shortcut_mod(im->sdl_shortcut_mods, mod)) {
+        // A shortcut must never generate text events
+        return;
+    }
+
+    struct sc_text_event evt = {
+        .text = event->text,
+    };
+
+    im->kp->ops->process_text(im->kp, &evt);
+}
+
+static bool
+simulate_virtual_finger(struct sc_input_manager *im,
+                        enum android_motionevent_action action,
+                        struct sc_point point) {
+    bool up = action == AMOTION_EVENT_ACTION_UP;
+
+    struct sc_control_msg msg;
+    msg.type = SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT;
+    msg.inject_touch_event.action = action;
+    msg.inject_touch_event.position.screen_size = sc_screen_get_device_size(im->screen);
+    msg.inject_touch_event.position.point = point;
+    msg.inject_touch_event.pointer_id = SC_POINTER_ID_VIRTUAL_FINGER;
+    msg.inject_touch_event.pressure = up ? 0.0f : 1.0f;
+    msg.inject_touch_event.action_button = 0;
+    msg.inject_touch_event.buttons = 0;
+
+    if (!sc_controller_push_msg(im->controller, &msg)) {
+        LOGW("Could not request 'inject virtual finger event'");
+        return false;
+    }
+
+    return true;
+}
+
+// Trixie.apk: one of the two fingers of a pinch (SC_POINTER_ID_VIRTUAL_FINGER
+// and SC_POINTER_ID_GENERIC_FINGER)
+static bool
+sc_input_manager_pinch_finger(struct sc_input_manager *im,
+                              enum android_motionevent_action action,
+                              uint64_t pointer_id, struct sc_point point) {
+    struct sc_control_msg msg;
+    msg.type = SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT;
+    msg.inject_touch_event.action = action;
+    msg.inject_touch_event.position.screen_size =
+        sc_screen_get_device_size(im->screen);
+    msg.inject_touch_event.position.point = point;
+    msg.inject_touch_event.pointer_id = pointer_id;
+    msg.inject_touch_event.pressure =
+        action == AMOTION_EVENT_ACTION_UP ? 0.0f : 1.0f;
+    msg.inject_touch_event.action_button = 0;
+    msg.inject_touch_event.buttons = 0;
+    if (!sc_controller_push_msg(im->controller, &msg)) {
+        LOGW("Could not request 'inject pinch finger event'");
+        return false;
+    }
+    return true;
+}
+
+// Both fingers of the pinch, each half its span from its center
+static void
+sc_input_manager_pinch_fingers(struct sc_input_manager *im,
+                               enum android_motionevent_action action) {
+    int32_t half = (int32_t) (im->pinch_span / 2);
+    struct sc_point a = im->pinch_center;
+    struct sc_point b = im->pinch_center;
+    if (im->pinch_vertical) {
+        a.y -= half;
+        b.y += half;
+    } else {
+        a.x -= half;
+        b.x += half;
+    }
+    if (action == AMOTION_EVENT_ACTION_UP) {
+        // the second finger first, as the server counts them
+        sc_input_manager_pinch_finger(im, action,
+                                      SC_POINTER_ID_GENERIC_FINGER, b);
+        sc_input_manager_pinch_finger(im, action,
+                                      SC_POINTER_ID_VIRTUAL_FINGER, a);
+    } else {
+        sc_input_manager_pinch_finger(im, action,
+                                      SC_POINTER_ID_VIRTUAL_FINGER, a);
+        sc_input_manager_pinch_finger(im, action,
+                                      SC_POINTER_ID_GENERIC_FINGER, b);
+    }
+}
+
+static void
+sc_input_manager_pinch_end(struct sc_input_manager *im) {
+    if (im->pinch_down) {
+        sc_input_manager_pinch_fingers(im, AMOTION_EVENT_ACTION_UP);
+        im->pinch_down = false;
+    }
+}
+
+// Trixie.apk: Ctrl and the wheel over the window (a pinch on Trixie.apk's
+// screen, or Ctrl and a mouse's wheel) pinch the app: two fingers around the
+// pointer, along the display's longer side; three steps up take them twice
+// as far apart, three down half as far. Android pinches only with fingers
+// at least 27 mm apart (config_minScalingSpan), which is most of a phone's
+// width: they go between that, with some room, and the display's length,
+// starting halfway (in proportion) so a pinch can go both ways, and are
+// lifted and put down halfway again as they reach either end, so a pinch
+// goes on as far as the user's. They lift as Ctrl goes up
+// (SC_EVENT_PINCH_END).
+#define SC_PINCH_MIN_SPAN_MM 32.0f
+#define SC_PINCH_DEFAULT_DPI 420
+static void
+sc_input_manager_pinch(struct sc_input_manager *im, float steps,
+                       int32_t x, int32_t y) {
+    if (im->camera || im->screen->paused || im->disconnected
+            || !im->controller || im->mp->relative_mode) {
+        return;
+    }
+    struct sc_size size = sc_screen_get_device_size(im->screen);
+    if (!size.width || !size.height) {
+        return;
+    }
+
+    bool vertical = size.height >= size.width;
+    int32_t length = vertical ? size.height : size.width;
+    float dpi = im->display_dpi ? im->display_dpi : SC_PINCH_DEFAULT_DPI;
+    float min_span = dpi * SC_PINCH_MIN_SPAN_MM / 25.4f;
+    float max_span = length * 0.9f;
+    if (max_span < min_span * 1.2f) {
+        // a display too small to pinch on
+        return;
+    }
+
+    if (!im->pinch_down) {
+        struct sc_point c = sc_screen_convert_window_to_frame_coords(
+            im->screen, x, y);
+        if (c.x < 0 || c.y < 0 || c.x >= size.width || c.y >= size.height) {
+            return;
+        }
+        // the fingers stay on the display: the center moves from its edges
+        int32_t half = (int32_t) (max_span / 2) + 1;
+        int32_t *along = vertical ? &c.y : &c.x;
+        if (*along < half) {
+            *along = half;
+        } else if (*along > length - 1 - half) {
+            *along = length - 1 - half;
+        }
+        im->pinch_center = c;
+        im->pinch_vertical = vertical;
+    }
+
+    float first_span = SDL_sqrtf(min_span * max_span);
+    float factor = SDL_powf(2.0f, steps / 3.0f);
+    if (!im->pinch_down) {
+        im->pinch_span = first_span;
+        sc_input_manager_pinch_fingers(im, AMOTION_EVENT_ACTION_DOWN);
+        im->pinch_down = true;
+    }
+    float span = im->pinch_span * factor;
+    if (span > max_span || span < min_span) {
+        sc_input_manager_pinch_fingers(im, AMOTION_EVENT_ACTION_UP);
+        im->pinch_span = first_span;
+        sc_input_manager_pinch_fingers(im, AMOTION_EVENT_ACTION_DOWN);
+        span = first_span * factor;
+        if (span > max_span) {
+            span = max_span;
+        } else if (span < min_span) {
+            span = min_span;
+        }
+    }
+    im->pinch_span = span;
+    sc_input_manager_pinch_fingers(im, AMOTION_EVENT_ACTION_MOVE);
+}
+
+static struct sc_point
+inverse_point(struct sc_point point, struct sc_size size,
+              bool invert_x, bool invert_y) {
+    if (invert_x) {
+        point.x = size.width - point.x;
+    }
+    if (invert_y) {
+        point.y = size.height - point.y;
+    }
+    return point;
+}
+
+static void
+sc_input_manager_process_key(struct sc_input_manager *im,
+                             const SDL_KeyboardEvent *event) {
+    // some key events do not interact with the device, so process the event
+    // even if control is disabled
+
+    // controller is NULL if --no-control is requested
+    bool control = im->controller;
+    bool paused = im->screen->paused;
+    bool video = im->screen->video;
+    bool disconnected = im->disconnected;
+
+    SDL_Keycode sdl_keycode = event->key;
+    uint16_t mod = sc_sdl_mod_normalize(event->mod);
+    bool down = event->type == SDL_EVENT_KEY_DOWN;
+    bool ctrl = mod & SDL_KMOD_CTRL;
+    bool shift = mod & SDL_KMOD_SHIFT;
+    bool repeat = event->repeat;
+
+    if (down) {
+        im->kg_took_key = false;
+    }
+
+    // Either the modifier includes a shortcut modifier, or the key
+    // press/release is a modifier key.
+    // The second condition is necessary to ignore the release of the modifier
+    // key (because in this case mod is 0).
+    uint16_t mods = im->sdl_shortcut_mods;
+    bool is_shortcut = sc_shortcut_mods_is_shortcut_mod(mods, mod)
+                    || sc_shortcut_mods_is_shortcut_key(mods, sdl_keycode);
+
+    if (down && !repeat && !disconnected) {
+        if (sdl_keycode == im->last_keycode && mod == im->last_mod) {
+            ++im->key_repeat;
+        } else {
+            im->key_repeat = 0;
+            im->last_keycode = sdl_keycode;
+            im->last_mod = mod;
+        }
+    }
+
+    // Ika: the release of a held gamepad key reaches the gamepad before the
+    // shortcuts and the modifier check, whatever modifier is down by now,
+    // so that a modifier pressed meanwhile (or Alt+Tab, which releases the
+    // keys with Alt still down) cannot leave the button pressed on the device
+    if (im->kg && !down && sc_keyboard_gamepad_handle_key(im->kg, event)) {
+        return;
+    }
+
+    // Shortcuts that do not involve the MOD key
+    switch (sdl_keycode) {
+        case SDLK_F11:
+            if (video && !repeat && down) {
+                bool alt = mod & SDL_KMOD_ALT;
+                bool super = mod & SDL_KMOD_GUI;
+                if (!ctrl && !shift && !alt && !super) {
+                    sc_screen_toggle_fullscreen(im->screen);
+                }
+            }
+            return;
+    }
+
+    if (is_shortcut) {
+        enum sc_action action = down ? SC_ACTION_DOWN : SC_ACTION_UP;
+        switch (sdl_keycode) {
+            case SDLK_Z:
+                if (video && down && !repeat) {
+                    sc_screen_set_paused(im->screen, !shift);
+                }
+                return;
+            case SDLK_F:
+                if (video && !shift && !repeat && down) {
+                    sc_screen_toggle_fullscreen(im->screen);
+                }
+                return;
+            case SDLK_W:
+                if (video && !shift && !repeat && down) {
+                    sc_screen_resize_to_fit(im->screen);
+                }
+                return;
+            case SDLK_G:
+                if (video && !shift && !repeat && down) {
+                    sc_screen_resize_to_pixel_perfect(im->screen);
+                }
+                return;
+            case SDLK_I:
+                if (video && !shift && !repeat && down) {
+                    switch_fps_counter_state(im);
+                }
+                return;
+            case SDLK_Q:
+                sc_push_event(SDL_EVENT_QUIT);
+                return;
+        }
+
+        if (disconnected) {
+            // Only handle shortcuts that do not interact with the device (since
+            // it is disconnected)
+            return;
+        }
+
+        // Flatten conditions to avoid additional indentation levels
+        if (control) {
+            // Controls for all sources
+            switch (sdl_keycode) {
+                case SDLK_R:
+                    // Only capture if shift is set
+                    if (shift) {
+                        if (!repeat && down && !paused) {
+                            reset_video(im);
+                        }
+                        return;
+                    }
+                    break;
+            }
+        }
+
+        if (control && !im->camera) {
+            switch (sdl_keycode) {
+                case SDLK_H:
+                    if (im->kp && !shift && !repeat && !paused) {
+                        action_home(im, action);
+                    }
+                    return;
+                case SDLK_B: // fall-through
+                case SDLK_BACKSPACE:
+                    if (im->kp && !shift && !repeat && !paused) {
+                        action_back(im, action);
+                    }
+                    return;
+                case SDLK_S:
+                    if (im->kp && !shift && !repeat && !paused) {
+                        action_app_switch(im, action);
+                    }
+                    return;
+                case SDLK_M:
+                    if (im->kp && !shift && !repeat && !paused) {
+                        action_menu(im, action);
+                    }
+                    return;
+                case SDLK_P:
+                    if (im->kp && !shift && !repeat && !paused) {
+                        action_power(im, action);
+                    }
+                    return;
+                case SDLK_O:
+                    if (control && !repeat && down && !paused) {
+                        bool on = shift;
+                        set_display_power(im, on);
+                    }
+                    return;
+                case SDLK_DOWN:
+                    if (im->kp && !shift && !paused) {
+                        // forward repeated events
+                        action_volume_down(im, action);
+                    }
+                    return;
+                case SDLK_UP:
+                    if (im->kp && !shift && !paused) {
+                        // forward repeated events
+                        action_volume_up(im, action);
+                    }
+                    return;
+                case SDLK_C:
+                    if (im->kp && !shift && !repeat && down && !paused) {
+                        get_device_clipboard(im, SC_COPY_KEY_COPY);
+                    }
+                    return;
+                case SDLK_X:
+                    if (im->kp && !shift && !repeat && down && !paused) {
+                        get_device_clipboard(im, SC_COPY_KEY_CUT);
+                    }
+                    return;
+                case SDLK_V:
+                    if (im->kp && !repeat && down && !paused) {
+                        if (shift || im->legacy_paste) {
+                            // inject the text as input events
+                            clipboard_paste(im);
+                        } else {
+                            // store the text in the device clipboard and paste,
+                            // without requesting an acknowledgment
+                            set_device_clipboard(im, true, SC_SEQUENCE_INVALID);
+                        }
+                    }
+                    return;
+                case SDLK_N:
+                    if (!repeat && down && !paused) {
+                        if (shift) {
+                            collapse_panels(im);
+                        } else if (im->key_repeat == 0) {
+                            expand_notification_panel(im);
+                        } else {
+                            expand_settings_panel(im);
+                        }
+                    }
+                    return;
+                case SDLK_K:
+                    if (!shift && !repeat && down && !paused
+                            && im->kp && im->kp->hid) {
+                        // Only if the current keyboard is hid
+                        open_hard_keyboard_settings(im);
+                    }
+                    return;
+            }
+        }
+
+        if (control && im->camera) {
+            switch (sdl_keycode) {
+                case SDLK_T:
+                    if (!repeat && down) {
+                        camera_set_torch(im, !shift);
+                    }
+                    return;
+                case SDLK_DOWN:
+                    if (!shift && down && !paused) {
+                        // forward repeated events
+                        camera_zoom_out(im);
+                    }
+                    return;
+                case SDLK_UP:
+                    if (!shift && down && !paused) {
+                        // forward repeated events
+                        camera_zoom_in(im);
+                    }
+                    return;
+            }
+        }
+
+        return;
+    }
+
+    // Ika: a key of the keyboard gamepad drives the gamepad instead of typing
+    if (im->kg && control && !paused && !disconnected
+            && sc_keyboard_gamepad_handle_key(im->kg, event)) {
+        // Nor does its text event, which follows (letters and Space are sent
+        // as text with --prefer-text)
+        im->kg_took_key = down;
+        return;
+    }
+
+    if (!im->kp || paused) {
+        return;
+    }
+
+    assert(!im->camera);
+
+    uint64_t ack_to_wait = SC_SEQUENCE_INVALID;
+    bool is_ctrl_v = ctrl && !shift && sdl_keycode == SDLK_V && down && !repeat;
+    if (im->clipboard_autosync && is_ctrl_v) {
+        if (im->legacy_paste) {
+            // inject the text as input events
+            clipboard_paste(im);
+            return;
+        }
+
+        // Request an acknowledgement only if necessary
+        uint64_t sequence = im->kp->async_paste ? im->next_sequence
+                                                : SC_SEQUENCE_INVALID;
+
+        // Synchronize the computer clipboard to the device clipboard before
+        // sending Ctrl+v, to allow seamless copy-paste.
+        bool ok = set_device_clipboard(im, false, sequence);
+        if (!ok) {
+            LOGW("Clipboard could not be synchronized, Ctrl+v not injected");
+            return;
+        }
+
+        if (im->kp->async_paste) {
+            // The key processor must wait for this ack before injecting Ctrl+v
+            ack_to_wait = sequence;
+            // Increment only when the request succeeded
+            ++im->next_sequence;
+        }
+    }
+
+    enum sc_keycode keycode = sc_keycode_from_sdl(sdl_keycode);
+    // Accept SC_KEYCODE_UNKNOWN, as long as the physical scancode is known
+
+    enum sc_scancode scancode = sc_scancode_from_sdl(event->scancode);
+    if (scancode == SC_SCANCODE_UNKNOWN) {
+        return;
+    }
+
+    struct sc_key_event evt = {
+        .action = sc_action_from_sdl_keyboard_type(event->type),
+        .keycode = keycode,
+        .scancode = scancode,
+        .repeat = event->repeat,
+        .mods_state = sc_mods_state_from_sdl(mod),
+    };
+
+    assert(im->kp->ops->process_key);
+    im->kp->ops->process_key(im->kp, &evt, ack_to_wait);
+}
+
+// Ika: whether the keyboard gamepad has the mouse right now: it takes it
+// (mouse_stick) and the window holds the pointer captured
+static bool
+sc_input_manager_gamepad_has_mouse(struct sc_input_manager *im) {
+    return im->kg && sc_keyboard_gamepad_takes_mouse(im->kg)
+        && sc_mouse_capture_is_active(&im->screen->mc);
+}
+
+static struct sc_position
+sc_input_manager_get_position(struct sc_input_manager *im, int32_t x,
+                                                           int32_t y) {
+    if (im->mp->relative_mode) {
+        // No absolute position
+        return (struct sc_position) {
+            .screen_size = {0, 0},
+            .point = {0, 0},
+        };
+    }
+
+    return (struct sc_position) {
+        .screen_size = sc_screen_get_device_size(im->screen),
+        .point = sc_screen_convert_window_to_frame_coords(im->screen, x, y),
+    };
+}
+
+static void
+sc_input_manager_process_mouse_motion(struct sc_input_manager *im,
+                                      const SDL_MouseMotionEvent *event) {
+    if (im->camera || im->screen->paused || im->disconnected) {
+        return;
+    }
+
+    if (event->which == SDL_TOUCH_MOUSEID) {
+        // simulated from touch events, so it's a duplicate
+        return;
+    }
+
+    // Ika: captured, the mouse moves the keyboard gamepad's stick
+    if (sc_input_manager_gamepad_has_mouse(im)) {
+        sc_keyboard_gamepad_handle_mouse_motion(im->kg, event->xrel,
+                                                event->yrel,
+                                                event->timestamp / 1000000);
+        return;
+    }
+
+    if (!im->mp) {
+        return;
+    }
+
+    struct sc_mouse_motion_event evt = {
+        .position = sc_input_manager_get_position(im, event->x, event->y),
+        .pointer_id = im->vfinger_down
+                   || (im->touch_mode
+                       && (im->mouse_buttons_state & SC_MOUSE_BUTTON_LEFT))
+                    ? SC_POINTER_ID_GENERIC_FINGER
+                                       : SC_POINTER_ID_MOUSE,
+        .xrel = event->xrel,
+        .yrel = event->yrel,
+        .buttons_state = im->mouse_buttons_state,
+    };
+
+    assert(im->mp->ops->process_mouse_motion);
+    im->mp->ops->process_mouse_motion(im->mp, &evt);
+
+    // vfinger must never be used in relative mode
+    assert(!im->mp->relative_mode || !im->vfinger_down);
+
+    if (im->vfinger_down) {
+        assert(!im->mp->relative_mode); // assert one more time
+        struct sc_point mouse =
+           sc_screen_convert_window_to_frame_coords(im->screen, event->x,
+                                                    event->y);
+        struct sc_point vfinger = inverse_point(mouse, sc_screen_get_device_size(im->screen),
+                                                im->vfinger_invert_x,
+                                                im->vfinger_invert_y);
+        simulate_virtual_finger(im, AMOTION_EVENT_ACTION_MOVE, vfinger);
+    }
+}
+
+static void
+sc_input_manager_process_touch(struct sc_input_manager *im,
+                               const SDL_TouchFingerEvent *event) {
+    if (im->camera || !im->mp || im->screen->paused || im->disconnected) {
+        return;
+    }
+
+    if (!im->mp->ops->process_touch) {
+        // The mouse processor does not support touch events
+        return;
+    }
+
+    struct sc_size window_size = sc_sdl_get_window_size(im->screen->window);
+
+    // SDL touch event coordinates are normalized in the range [0; 1]
+    int32_t x = event->x * (int32_t) window_size.width;
+    int32_t y = event->y * (int32_t) window_size.height;
+
+    struct sc_touch_event evt = {
+        .position = {
+            .screen_size = sc_screen_get_device_size(im->screen),
+            .point =
+                sc_screen_convert_window_to_frame_coords(im->screen, x, y),
+        },
+        .action = sc_touch_action_from_sdl(event->type),
+        .pointer_id = event->fingerID,
+        .pressure = event->pressure,
+    };
+
+    im->mp->ops->process_touch(im->mp, &evt);
+}
+
+static enum sc_mouse_binding
+sc_input_manager_get_binding(const struct sc_mouse_binding_set *bindings,
+                             uint8_t sdl_button) {
+    switch (sdl_button) {
+        case SDL_BUTTON_LEFT:
+            return SC_MOUSE_BINDING_CLICK;
+        case SDL_BUTTON_RIGHT:
+            return bindings->right_click;
+        case SDL_BUTTON_MIDDLE:
+            return bindings->middle_click;
+        case SDL_BUTTON_X1:
+            return bindings->click4;
+        case SDL_BUTTON_X2:
+            return bindings->click5;
+        default:
+            return SC_MOUSE_BINDING_DISABLED;
+    }
+}
+
+static void
+sc_input_manager_process_mouse_button(struct sc_input_manager *im,
+                                      const SDL_MouseButtonEvent *event) {
+    // some mouse events do not interact with the device, so process the event
+    // even if control is disabled
+
+    if (im->camera || im->disconnected) {
+        return;
+    }
+
+    if (event->which == SDL_TOUCH_MOUSEID) {
+        // simulated from touch events, so it's a duplicate
+        return;
+    }
+
+    bool control = im->controller;
+    bool paused = im->screen->paused;
+    bool down = event->type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+
+    enum sc_mouse_button button = sc_mouse_button_from_sdl(event->button);
+    if (button == SC_MOUSE_BUTTON_UNKNOWN) {
+        return;
+    }
+
+    // Ika: captured, the mouse's buttons are the keyboard gamepad's; a
+    // button it does not hold is released where it was pressed, and one it
+    // holds is released on the gamepad even while the display is paused
+    if ((!paused || !down) && sc_input_manager_gamepad_has_mouse(im)
+            && sc_keyboard_gamepad_handle_mouse_button(
+                   im->kg, button, down, event->timestamp / 1000000)) {
+        return;
+    }
+
+    if (!down) {
+        // Mark the button as released
+        im->mouse_buttons_state &= ~button;
+    }
+
+    SDL_Keymod keymod = SDL_GetModState();
+    bool ctrl_pressed = keymod & SDL_KMOD_CTRL;
+    bool shift_pressed = keymod & SDL_KMOD_SHIFT;
+
+    if (control && !paused) {
+        enum sc_action action = down ? SC_ACTION_DOWN : SC_ACTION_UP;
+
+        struct sc_mouse_binding_set *bindings = !shift_pressed
+                                              ? &im->mouse_bindings.pri
+                                              : &im->mouse_bindings.sec;
+        enum sc_mouse_binding binding =
+            sc_input_manager_get_binding(bindings, event->button);
+        assert(binding != SC_MOUSE_BINDING_AUTO);
+        switch (binding) {
+            case SC_MOUSE_BINDING_DISABLED:
+                // ignore click
+                return;
+            case SC_MOUSE_BINDING_BACK:
+                if (im->kp) {
+                    press_back_or_turn_screen_on(im, action);
+                }
+                return;
+            case SC_MOUSE_BINDING_HOME:
+                if (im->kp) {
+                    action_home(im, action);
+                }
+                return;
+            case SC_MOUSE_BINDING_APP_SWITCH:
+                if (im->kp) {
+                    action_app_switch(im, action);
+                }
+                return;
+            case SC_MOUSE_BINDING_EXPAND_NOTIFICATION_PANEL:
+                if (down) {
+                    if (event->clicks < 2) {
+                        expand_notification_panel(im);
+                    } else {
+                        expand_settings_panel(im);
+                    }
+                }
+                return;
+            default:
+                assert(binding == SC_MOUSE_BINDING_CLICK);
+                break;
+        }
+    }
+
+    // double-click on black borders resizes to fit the device screen
+    bool video = im->screen->video;
+    bool mouse_relative_mode = im->mp && im->mp->relative_mode;
+    if (video && !mouse_relative_mode && event->button == SDL_BUTTON_LEFT
+            && event->clicks == 2) {
+        int32_t x = event->x;
+        int32_t y = event->y;
+        SDL_FRect *r = &im->screen->rect;
+        bool outside = x < r->x || x >= r->x + r->w
+                    || y < r->y || y >= r->y + r->h;
+        if (outside) {
+            if (down) {
+                sc_screen_resize_to_fit(im->screen);
+            }
+            return;
+        }
+    }
+
+    if (!im->mp || paused) {
+        return;
+    }
+
+    if (down) {
+        // Mark the button as pressed
+        im->mouse_buttons_state |= button;
+    }
+
+    bool change_vfinger = event->button == SDL_BUTTON_LEFT &&
+            ((down && !im->vfinger_down && (ctrl_pressed || shift_pressed)) ||
+             (!down && im->vfinger_down));
+    bool use_finger = im->vfinger_down || change_vfinger
+                   || (im->touch_mode && event->button == SDL_BUTTON_LEFT);
+
+    struct sc_mouse_click_event evt = {
+        .position = sc_input_manager_get_position(im, event->x, event->y),
+        .action = sc_action_from_sdl_mousebutton_type(event->type),
+        .button = button,
+        .pointer_id = use_finger ? SC_POINTER_ID_GENERIC_FINGER
+                                 : SC_POINTER_ID_MOUSE,
+        .buttons_state = im->mouse_buttons_state,
+    };
+
+    assert(im->mp->ops->process_mouse_click);
+    im->mp->ops->process_mouse_click(im->mp, &evt);
+
+    if (im->mp->relative_mode) {
+        assert(!im->vfinger_down); // vfinger must not be used in relative mode
+        // No pinch-to-zoom simulation
+        return;
+    }
+
+    // Pinch-to-zoom, rotate and tilt simulation.
+    //
+    // If Ctrl is hold when the left-click button is pressed, then
+    // pinch-to-zoom mode is enabled: on every mouse event until the left-click
+    // button is released, an additional "virtual finger" event is generated,
+    // having a position inverted through the center of the screen.
+    //
+    // In other words, the center of the rotation/scaling is the center of the
+    // screen.
+    //
+    // To simulate a vertical tilt gesture (a vertical slide with two fingers),
+    // Shift can be used instead of Ctrl. The "virtual finger" has a position
+    // inverted with respect to the vertical axis of symmetry in the middle of
+    // the screen.
+    //
+    // To simulate a horizontal tilt gesture (a horizontal slide with two
+    // fingers), Ctrl+Shift can be used. The "virtual finger" has a position
+    // inverted with respect to the horizontal axis of symmetry in the middle
+    // of the screen. It is expected to be less frequently used, that's why the
+    // one-mod shortcuts are assigned to rotation and vertical tilt.
+    if (change_vfinger) {
+        struct sc_point mouse =
+            sc_screen_convert_window_to_frame_coords(im->screen, event->x,
+                                                                 event->y);
+        if (down) {
+            // Ctrl  Shift     invert_x  invert_y
+            // ----  ----- ==> --------  --------
+            //   0     0           0         0      -
+            //   0     1           1         0      vertical tilt
+            //   1     0           1         1      rotate
+            //   1     1           0         1      horizontal tilt
+            im->vfinger_invert_x = ctrl_pressed ^ shift_pressed;
+            im->vfinger_invert_y = ctrl_pressed;
+        }
+        struct sc_point vfinger = inverse_point(mouse, sc_screen_get_device_size(im->screen),
+                                                im->vfinger_invert_x,
+                                                im->vfinger_invert_y);
+        enum android_motionevent_action action = down
+                                               ? AMOTION_EVENT_ACTION_DOWN
+                                               : AMOTION_EVENT_ACTION_UP;
+        if (!simulate_virtual_finger(im, action, vfinger)) {
+            return;
+        }
+        im->vfinger_down = down;
+    }
+}
+
+static void
+sc_input_manager_process_mouse_wheel(struct sc_input_manager *im,
+                                     const SDL_MouseWheelEvent *event) {
+    if (im->camera || im->screen->paused || im->disconnected) {
+        return;
+    }
+
+    // Ika: captured, the wheel is the keyboard gamepad's
+    if (sc_input_manager_gamepad_has_mouse(im)) {
+        sc_keyboard_gamepad_handle_mouse_wheel(im->kg, event->x, event->y,
+                                               event->timestamp / 1000000);
+        return;
+    }
+
+    if (!im->kp) {
+        return;
+    }
+
+    if (!im->mp->ops->process_mouse_scroll) {
+        // The mouse processor does not support scroll events
+        return;
+    }
+
+    // mouse_x and mouse_y are expressed in pixels relative to the window
+    float mouse_x;
+    float mouse_y;
+    uint32_t buttons = SDL_GetMouseState(&mouse_x, &mouse_y);
+    (void) buttons; // Actual buttons are tracked manually to ignore shortcuts
+
+    struct sc_mouse_scroll_event evt = {
+        .position = sc_input_manager_get_position(im, mouse_x, mouse_y),
+        .hscroll = event->x,
+        .vscroll = event->y,
+        .buttons_state = im->mouse_buttons_state,
+    };
+
+    im->mp->ops->process_mouse_scroll(im->mp, &evt);
+}
+
+static void
+sc_input_manager_process_gamepad_device(struct sc_input_manager *im,
+                                       const SDL_GamepadDeviceEvent *event) {
+    // Handle device added or removed even if paused
+
+    if (im->camera || !im->gp || im->disconnected) {
+        return;
+    }
+
+    if (event->type == SDL_EVENT_GAMEPAD_ADDED) {
+        SDL_Gamepad *sdl_gamepad = SDL_OpenGamepad(event->which);
+        if (!sdl_gamepad) {
+            LOGW("Could not open gamepad: %s", SDL_GetError());
+            return;
+        }
+
+        SDL_Joystick *joystick = SDL_GetGamepadJoystick(sdl_gamepad);
+        if (!joystick) {
+            LOGW("Could not get gamepad joystick: %s", SDL_GetError());
+            SDL_CloseGamepad(sdl_gamepad);
+            return;
+        }
+
+        struct sc_gamepad_device_event evt = {
+            .gamepad_id = SDL_GetJoystickID(joystick),
+        };
+        im->gp->ops->process_gamepad_added(im->gp, &evt);
+    } else if (event->type == SDL_EVENT_GAMEPAD_REMOVED) {
+        SDL_JoystickID id = event->which;
+
+        SDL_Gamepad *sdl_gamepad = SDL_GetGamepadFromID(id);
+        if (sdl_gamepad) {
+            SDL_CloseGamepad(sdl_gamepad);
+        } else {
+            LOGW("Unknown gamepad device removed");
+        }
+
+        struct sc_gamepad_device_event evt = {
+            .gamepad_id = id,
+        };
+        im->gp->ops->process_gamepad_removed(im->gp, &evt);
+    } else {
+        // Nothing to do
+        return;
+    }
+}
+
+static void
+sc_input_manager_process_gamepad_axis(struct sc_input_manager *im,
+                                      const SDL_GamepadAxisEvent *event) {
+    if (im->camera || !im->gp || im->screen->paused || im->disconnected) {
+        return;
+    }
+
+    enum sc_gamepad_axis axis = sc_gamepad_axis_from_sdl(event->axis);
+    if (axis == SC_GAMEPAD_AXIS_UNKNOWN) {
+        return;
+    }
+
+    struct sc_gamepad_axis_event evt = {
+        .gamepad_id = event->which,
+        .axis = axis,
+        .value = event->value,
+    };
+    im->gp->ops->process_gamepad_axis(im->gp, &evt);
+}
+
+static void
+sc_input_manager_process_gamepad_button(struct sc_input_manager *im,
+                                       const SDL_GamepadButtonEvent *event) {
+    if (im->camera || !im->gp || im->screen->paused || im->disconnected) {
+        return;
+    }
+
+    enum sc_gamepad_button button = sc_gamepad_button_from_sdl(event->button);
+    if (button == SC_GAMEPAD_BUTTON_UNKNOWN) {
+        return;
+    }
+
+    struct sc_gamepad_button_event evt = {
+        .gamepad_id = event->which,
+        .action = sc_action_from_sdl_gamepad_button_type(event->type),
+        .button = button,
+    };
+    im->gp->ops->process_gamepad_button(im->gp, &evt);
+}
+
+static bool
+is_apk(const char *file) {
+    const char *ext = strrchr(file, '.');
+    return ext && !strcmp(ext, ".apk");
+}
+
+static void
+sc_input_manager_process_file(struct sc_input_manager *im,
+                              const SDL_DropEvent *event) {
+    if (im->camera || !im->controller || im->disconnected) {
+        return;
+    }
+
+    assert(event->type == SDL_EVENT_DROP_FILE);
+    char *file = strdup(event->data);
+    if (!file) {
+        LOG_OOM();
+        return;
+    }
+
+    enum sc_file_pusher_action action;
+    if (is_apk(file)) {
+        action = SC_FILE_PUSHER_ACTION_INSTALL_APK;
+    } else {
+        action = SC_FILE_PUSHER_ACTION_PUSH_FILE;
+    }
+    bool ok = sc_file_pusher_request(im->fp, action, file);
+    if (!ok) {
+        free(file);
+    }
+}
+
+static void
+sc_input_manager_on_device_disconnected(struct sc_input_manager *im) {
+    im->disconnected = true;
+
+    struct sc_fps_counter *fps_counter = &im->screen->fps_counter;
+    if (sc_fps_counter_is_started(fps_counter)) {
+        sc_fps_counter_stop(fps_counter);
+    }
+}
+
+void
+sc_input_manager_handle_event(struct sc_input_manager *im,
+                              const SDL_Event *event) {
+    switch (event->type) {
+        case SDL_EVENT_TEXT_INPUT:
+            sc_input_manager_process_text_input(im, &event->text);
+            break;
+        case SDL_EVENT_KEY_DOWN:
+        case SDL_EVENT_KEY_UP:
+            sc_input_manager_process_key(im, &event->key);
+            break;
+        case SDL_EVENT_MOUSE_MOTION:
+            sc_input_manager_process_mouse_motion(im, &event->motion);
+            break;
+        case SDL_EVENT_MOUSE_WHEEL:
+            sc_input_manager_process_mouse_wheel(im, &event->wheel);
+            break;
+        case SC_EVENT_PINCH:
+            sc_input_manager_pinch(im,
+                (float) event->user.code / SC_EVENT_PINCH_SCALE,
+                SC_EVENT_SIZE_WIDTH(event->user.data1),
+                SC_EVENT_SIZE_HEIGHT(event->user.data1));
+            break;
+        case SC_EVENT_PINCH_END:
+            sc_input_manager_pinch_end(im);
+            break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+            sc_input_manager_process_mouse_button(im, &event->button);
+            break;
+        case SDL_EVENT_FINGER_MOTION:
+        case SDL_EVENT_FINGER_DOWN:
+        case SDL_EVENT_FINGER_UP:
+            sc_input_manager_process_touch(im, &event->tfinger);
+            break;
+        case SDL_EVENT_GAMEPAD_ADDED:
+        case SDL_EVENT_GAMEPAD_REMOVED:
+            sc_input_manager_process_gamepad_device(im, &event->gdevice);
+            break;
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+            sc_input_manager_process_gamepad_axis(im, &event->gaxis);
+            break;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        case SDL_EVENT_GAMEPAD_BUTTON_UP:
+            sc_input_manager_process_gamepad_button(im, &event->gbutton);
+            break;
+        case SDL_EVENT_DROP_FILE:
+            sc_input_manager_process_file(im, &event->drop);
+            break;
+        case SC_EVENT_DEVICE_DISCONNECTED:
+            sc_input_manager_on_device_disconnected(im);
+            break;
+    }
+}
+
+void
+sc_input_manager_press_back(struct sc_input_manager *im) {
+    if (!im->controller || !im->kp || im->camera) {
+        return;
+    }
+    press_back_or_turn_screen_on(im, SC_ACTION_DOWN);
+    press_back_or_turn_screen_on(im, SC_ACTION_UP);
+}

@@ -1,0 +1,83 @@
+#!/bin/sh
+# trixie-scrcpy-server DEVICE-JAR VERSION KEY=VALUE...: starts scrcpy's server on
+# Android, as its shell user (its system user before Android 13), for
+# trixie-adb. Run through sudo by the desktop's user, so it takes scrcpy's
+# options and nothing else: no shell, no path.
+set -e
+DST=$1
+version=$2
+shift 2
+case "${DST}" in
+/data/local/tmp/scrcpy-server.jar|/data/local/tmp/scrcpy-server-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f].jar) ;;
+*) echo "trixie-scrcpy-server: bad server path" >&2; exit 2 ;;
+esac
+case "${version}" in ''|*[!0-9.]*) echo "trixie-scrcpy-server: bad version" >&2; exit 2 ;; esac
+# The server of the client that asks: Debian's scrcpy or trixie-scrcpy's.
+if [ "${version}" = "$(dpkg-query -W -f '${Version}' scrcpy 2>/dev/null | sed 's/[-+~].*//')" ]; then
+	JAR=/usr/share/scrcpy/scrcpy-server
+else
+	JAR=/usr/lib/trixie-scrcpy/share/scrcpy/scrcpy-server
+fi
+for arg in "$@"; do
+	case "${arg}" in
+	*[!A-Za-z0-9_=.,:/+x-]*|=*|[!a-z]*) echo "trixie-scrcpy-server: bad option: ${arg}" >&2; exit 2 ;;
+	*=*) ;;
+	*) echo "trixie-scrcpy-server: bad option: ${arg}" >&2; exit 2 ;;
+	esac
+done
+if ! cmp -s "${JAR}" "/proc/1/cwd${DST}"; then
+	cp "${JAR}" "/proc/1/cwd${DST}.new"
+	mv -f "/proc/1/cwd${DST}.new" "/proc/1/cwd${DST}"
+	chmod 644 "/proc/1/cwd${DST}"
+fi
+# app_process needs Android's own environment (ANDROID_ART_ROOT,
+# ANDROID_I18N_ROOT, BOOTCLASSPATH...): without one of them it exits at once,
+# silently. Take it from zygote, which every Android version starts with it.
+zygote=$(pgrep -o -x zygote64 || pgrep -o -x zygote || pgrep -o -f '^zygote')
+env=$(tr '\0' '\n' <"/proc/${zygote}/environ" |
+        grep -E '^(ANDROID_[A-Z0-9_]*|BOOTCLASSPATH|DEX2OATBOOTCLASSPATH|SYSTEMSERVERCLASSPATH|PATH)=[A-Za-z0-9_.,:/@+-]*$')
+[ -n "${env}" ] || { echo "trixie-scrcpy-server: no Android environment" >&2; exit 1; }
+# The server ends with its client, as adb's would: adb stops a command when
+# its client goes, but scrcpy's client runs this through sudo and may kill it
+# (SIGKILL), which sudo cannot pass on, and a server whose client never
+# connected waits for it forever. The client is sudo's parent; while it runs,
+# so does the server.
+client=$(ps -o ppid= -p "${PPID}" | tr -d ' ')
+# As Android's shell user and groups, as adb starts it, from the start: a
+# server started as root that turns itself into the shell user still reaches
+# Android's services as root on some kernels (binder keeps the user the
+# process opened it with), and Android 11 refuses root a display of its own.
+# Android 10 to 12 open an app on a display of its own only if that display
+# is trusted, which there only the system user may make (the server then
+# names the system's package, "android"): before Android 13, as the system.
+SHELL_GROUPS=1004,1007,1011,1015,1028,1078,1079,3001,3002,3003,3006,3009,3011
+sdk=$(sed -n 's/^ro\.build\.version\.sdk=//p' /proc/1/cwd/system/build.prop | head -n 1)
+user=2000
+case "${sdk}" in
+''|*[!0-9]*) ;;
+*) [ "${sdk}" -lt 33 ] && user=1000 ;;
+esac
+# shellcheck disable=SC2086 # one word per variable, checked above
+chroot --userspec="${user}:${user}" --groups="${SHELL_GROUPS}" /proc/1/cwd \
+	/system/bin/env -i ${env} CLASSPATH="${DST}" /system/bin/app_process / \
+	com.genymobile.scrcpy.Server "${version}" "$@" &
+server=$!
+trap 'kill "${server}" 2>/dev/null' EXIT HUP INT TERM
+# Meanwhile this waits for the server itself, so that it ends with it at
+# once: the client gives its server a moment to end by itself before it
+# kills it.
+(
+	while kill -0 "${server}" 2>/dev/null; do
+		if [ -z "${client}" ] || [ "${client}" -le 1 ] || ! kill -0 "${client}" 2>/dev/null; then
+			kill "${server}" 2>/dev/null
+			break
+		fi
+		sleep 1
+	done
+) </dev/null >/dev/null 2>&1 &
+watch=$!
+wait "${server}"
+status=$?
+trap - EXIT
+kill "${watch}" 2>/dev/null
+exit "${status}"

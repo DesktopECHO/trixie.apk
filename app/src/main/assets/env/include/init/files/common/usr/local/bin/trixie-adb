@@ -1,0 +1,109 @@
+#!/bin/sh
+# trixie-adb: the adb commands scrcpy uses, answered for this device itself,
+# with no adbd: scrcpy runs with ADB=/usr/local/bin/trixie-adb.
+#
+#   devices, start-server, kill-server, get-state   one device, "trixie"
+#   push SRC DST     only scrcpy's server; the helper puts it in place
+#   reverse ...      refused, so scrcpy uses forward
+#   forward tcp:PORT localabstract:NAME   a relay (socat) from 127.0.0.1:PORT
+#                    to the server's abstract socket, which the container
+#                    reaches as it shares Android's network
+#   forward --remove tcp:PORT             ends that relay
+#   shell CLASSPATH=... app_process / com.genymobile.scrcpy.Server VERSION
+#                    KEY=VALUE...   starts the server as root on Android
+#                    through trixie-scrcpy-server (sudo); nothing else runs
+SERIAL=trixie
+STATE=${XDG_RUNTIME_DIR:-/tmp}/trixie-adb
+mkdir -p "${STATE}"
+
+while [ $# -gt 0 ]; do
+	case "$1" in
+	-s) shift 2 ;;
+	-d|-e) shift ;;
+	*) break ;;
+	esac
+done
+
+cmd=$1
+[ $# -gt 0 ] && shift
+case "${cmd}" in
+start-server|kill-server) exit 0 ;;
+devices)
+	echo "List of devices attached"
+	if [ "$1" = -l ]; then
+		printf '%s\tdevice product:trixie model:Trixie device:trixie transport_id:1\n' "${SERIAL}"
+	else
+		printf '%s\tdevice\n' "${SERIAL}"
+	fi
+	echo
+	;;
+get-state) echo device ;;
+get-serialno) echo "${SERIAL}" ;;
+push)
+	case "$1" in
+	/usr/lib/trixie-scrcpy/share/scrcpy/scrcpy-server|/usr/share/scrcpy/scrcpy-server) ;;
+	*) echo "trixie-adb: only scrcpy's server is pushed" >&2; exit 1 ;;
+	esac
+	echo "$1: 1 file pushed."
+	;;
+reverse)
+	[ "$1" = --remove ] || [ "$1" = --remove-all ] && exit 0
+	echo "trixie-adb: reverse is not supported" >&2
+	exit 1
+	;;
+forward)
+	if [ "$1" = --remove ]; then
+		port=${2#tcp:}
+		[ -f "${STATE}/forward-${port}" ] && kill "$(cat "${STATE}/forward-${port}")" 2>/dev/null
+		rm -f "${STATE}/forward-${port}"
+		exit 0
+	fi
+	case "$1:$2" in
+	tcp:*:localabstract:*) ;;
+	*) echo "trixie-adb: forward tcp:PORT localabstract:NAME only" >&2; exit 1 ;;
+	esac
+	port=${1#tcp:} name=${2#localabstract:}
+	case "${port}${name}" in *[!A-Za-z0-9_.-]*) exit 1 ;; esac
+	# One at a time: two apps opened together would both find the port free
+	# and one would reach the other's server.
+	exec 8>"${STATE}/forward.lock"
+	flock 8
+	# a port still in use (another app's window, or a forward left behind)
+	# fails, so that scrcpy tries its next one instead of reaching another
+	# server
+	if ss -ltn "sport = :${port}" | grep -q LISTEN; then
+		echo "trixie-adb: port ${port} is in use" >&2
+		exit 1
+	fi
+	setsid socat "TCP-LISTEN:${port},bind=127.0.0.1,reuseaddr,fork" \
+		"ABSTRACT-CONNECT:${name}" </dev/null >/dev/null 2>&1 8>&- &
+	forward=$!
+	# listening before scrcpy connects, and before the next one looks
+	i=0
+	while [ $i -lt 40 ] && kill -0 "${forward}" 2>/dev/null &&
+		! ss -ltn "sport = :${port}" | grep -q LISTEN; do
+		sleep 0.05; i=$((i + 1))
+	done
+	if ! kill -0 "${forward}" 2>/dev/null; then
+		echo "trixie-adb: port ${port} could not be listened on" >&2
+		exit 1
+	fi
+	echo "${forward}" > "${STATE}/forward-${port}"
+	;;
+shell)
+	# scrcpy's server, and nothing else
+        case "$1 $2 $3 $4" in
+	"CLASSPATH=/data/local/tmp/scrcpy-server"*".jar app_process / com.genymobile.scrcpy.Server")
+		jar=${1#CLASSPATH=}
+		shift 4
+		exec sudo -n /usr/local/sbin/trixie-scrcpy-server "${jar}" "$@"
+		;;
+	esac
+	echo "trixie-adb: shell runs only scrcpy's server" >&2
+	exit 1
+	;;
+*)
+	echo "trixie-adb: ${cmd}: not supported" >&2
+	exit 1
+	;;
+esac

@@ -1,0 +1,124 @@
+#!/bin/sh
+# android-app PACKAGE [SCRCPY-OPTION...]: opens an Android app of this device
+# in a window of its own on the desktop, maximized, on an Android display made
+# for that window, which follows the window's size (trixie-scrcpy, Ika's
+# scrcpy: contrib/scrcpy). The Android menu's entries (trixie-android-apps)
+# run it.
+#
+#   ANDROID_APP_LOG=FILE    where scrcpy's messages go, "-" for the terminal
+#                           (~/.cache/trixie/android-PACKAGE.log)
+#   ANDROID_APP_DPI=N       the display's density
+#   ANDROID_APP_FPS=N       the most frames per second (60)
+#   ANDROID_APP_VIDEO=h264  the display as a video stream (see below)
+pkg=${1:?usage: android-app PACKAGE}
+shift
+scrcpy=/usr/lib/trixie-scrcpy/bin/scrcpy
+if [ ! -x "${scrcpy}" ]; then
+	echo "android-app: trixie-scrcpy is not installed" >&2
+	exit 1
+fi
+# scrcpy's adb commands are answered for this device itself (trixie-adb), and
+# its server runs on Android through trixie-scrcpy-server.
+export ADB=/usr/local/bin/trixie-adb
+# The desktop is scaled 2x on a phone (Xft.dpi 193), which SDL would apply to
+# the window; the display, which follows the window's size, then flips
+# between two sizes and redraws without end. Window sizes are in pixels, as
+# the desktop has them.
+export SDL_VIDEO_X11_SCALING_FACTOR=1
+# The window and its taskbar button show the app's own icon (as
+# trixie-android-apps saved it) and are grouped per app.
+for icon in /usr/local/share/trixie-android/icons/"${pkg}"-*.png; do
+	[ -e "${icon}" ] && export IKA_WINDOW_ICON="${icon}"
+done
+export SDL_APP_ID="android-${pkg}"
+# The window draws its own title bar, with the window theme's images, and a
+# Back button where other windows have Close (back-*.png, which the theme
+# has from this version on).
+theme="${HOME}/.local/share/themes/Trixie.apk-scaled/xfwm4"
+bar=
+if [ -e "${theme}/back-active.png" ]; then
+	export IKA_TITLE_BAR="${theme}"
+	bar=--window-borderless
+fi
+# A dragged window sticks to the desktop's edges within the window manager's
+# own distance (trixie-screen-fit sets it): the window moves itself by its
+# title bar, so the window manager's attraction does not reach it.
+snap=$(xfconf-query -c xfwm4 -p /general/snap_width 2>/dev/null)
+case "${snap}" in
+''|*[!0-9]*) ;;
+*) export IKA_SNAP_WIDTH="${snap}" ;;
+esac
+# The window's title: the app's name, as the menu has it
+title=$(sed -n 's/^Name=//p' "/usr/local/share/applications/android-${pkg}.desktop" 2>/dev/null | head -n 1)
+# The work area (the screen less the panel): x, y, width, height
+area=$(xprop -root _NET_WORKAREA 2>/dev/null | sed 's/.*= //; s/,//g')
+ax=$(echo "${area}" | awk '{print $1 + 0}') ay=$(echo "${area}" | awk '{print $2 + 0}')
+w=$(echo "${area}" | awk '{print $3 + 0}') h=$(echo "${area}" | awk '{print $4 + 0}')
+[ "${w}" -gt 0 ] && [ "${h}" -gt 0 ] || { w=1280; h=720; }
+# The window opens maximized, and this is the size and place it has when
+# taken out of being maximized: three quarters of the work area's width and
+# two thirds of its height, at the top, centred across: it comes away from
+# the top smaller, and the user drags it further if need be.
+export IKA_WINDOW_MAXIMIZED=1
+ww=$(( w * 3 / 4 / 2 * 2 )) wh=$(( h * 2 / 3 / 2 * 2 ))
+wx=$(( ax + (w - ww) / 2 )) wy=${ay}
+# The density: on the device's own screen, a bit under its own (/run/trixie,
+# as trixie-scale-inputs reads it), so that apps look nearly as they do on the
+# device while a window still fits a little more. On another computer's
+# screen, through RDP, one for a PC's display, as Ika works it out from the
+# screen's width: 168 at 1920 pixels, 232 at 2560.
+if [ -z "${ANDROID_APP_DPI}" ]; then
+	inputs=$(/usr/local/bin/trixie-scale-inputs 2>/dev/null)
+	case "${inputs}" in
+	remote\ *)
+		sw=$(xdpyinfo | sed -n 's/.*dimensions: *\([0-9]*\)x.*/\1/p')
+		ANDROID_APP_DPI=$(( (${sw:-1920} / 10 - 24) / 8 * 8 ))
+		;;
+	phone\ *)
+		density=$(echo "${inputs}" | awk '{print $2}')
+		case "${density}" in
+		''|*[!0-9]*) ;;
+		*) ANDROID_APP_DPI=$(( density * 9 / 10 )) ;;
+		esac
+		;;
+	esac
+	[ "${ANDROID_APP_DPI:-0}" -ge 96 ] || ANDROID_APP_DPI=
+fi
+dpi=${ANDROID_APP_DPI:-400}
+case "${ANDROID_APP_VIDEO}" in
+h264)
+	# The display as a video stream, encoded on Android and decoded here: a
+	# resize restarts the encoder, and the display is at most 1920 pixels a
+	# side. Some encoders (Qualcomm's c2.qti.avc.encoder) fail to start at
+	# the real-time priority the server asks for (normal priority), and
+	# declare stricter limits (1920x1088, in one orientation) than what they
+	# encode, so the server's search for a size within them is off.
+	video="--video-codec=h264 --video-bit-rate=8M --video-codec-options=priority:int=1"
+	video="${video} --ignore-video-encoder-constraints --max-size=${ANDROID_APP_MAX_SIZE:-1920}"
+	fps=${ANDROID_APP_FPS:-30}
+	;;
+*)
+	# The display's frames as they are, through shared memory: the server is
+	# on this device. The window is drawn without OpenGL, straight to the X
+	# server: the desktop's OpenGL (virgl) hands every frame it draws back
+	# to the X server through a socket, which halves the frames per second.
+	video=--raw-frames
+	fps=${ANDROID_APP_FPS:-60}
+	: "${ANDROID_APP_RENDER:=software}"
+	export SDL_FRAMEBUFFER_ACCELERATION=0
+	;;
+esac
+log=${ANDROID_APP_LOG:-${XDG_CACHE_HOME:-${HOME}/.cache}/trixie/android-${pkg}.log}
+if [ "${log}" != - ]; then
+	mkdir -p "$(dirname "${log}")" 2>/dev/null && exec >"${log}" 2>&1
+fi
+# A right-click (a long-press on a touchscreen) goes to the app, as a desktop
+# app's would; scrcpy would make it Back, which closes an app on its first
+# screen. Shift and a right-click are Back.
+# shellcheck disable=SC2086 # video and bar are lists of options
+exec "${scrcpy}" --mouse-bind=++++:bhsn --new-display="$(( w / 2 * 2 ))x$(( h / 2 * 2 ))/${dpi}" --flex-display \
+	--no-vd-system-decorations ${video} --max-fps="${fps}" \
+	--start-app="${pkg}" --no-audio --force-adb-forward \
+	--window-title="${title:-${pkg}}" ${bar} \
+	--window-x="${wx}" --window-y="${wy}" --window-width="${ww}" --window-height="${wh}" \
+	--render-driver="${ANDROID_APP_RENDER:-opengles2}" "$@"

@@ -1,0 +1,34 @@
+#!/usr/bin/make -f
+# The client is built here; the server and trixie-applist.jar (run on
+# Android) are built beforehand by contrib/scrcpy/build.sh, with the Android
+# SDK, and given as debian/scrcpy-server and debian/trixie-applist.jar.
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+# no -dbgsym package
+export DEB_BUILD_OPTIONS += noddebs
+
+%:
+	dh $@ --buildsystem=meson
+
+override_dh_auto_configure:
+	dh_auto_configure -- \
+		--prefix=/usr/lib/trixie-scrcpy \
+		--bindir=bin \
+		--datadir=share \
+		-Dcompile_server=true \
+		-Dprebuilt_server=$(CURDIR)/debian/scrcpy-server \
+		-Dv4l2=false
+
+# The client, the server and the client's own images (scrcpy's blue icon,
+# for a window with no app icon, and its disconnected image), in its own
+# folder: no menu entry, manual or shell completion, which Debian's scrcpy
+# has.
+override_dh_auto_install:
+	dh_auto_install
+	cd debian/trixie-scrcpy/usr/lib/trixie-scrcpy && \
+		find . -mindepth 1 -maxdepth 1 ! -name bin ! -name share -exec rm -rf {} + && \
+		find share -mindepth 1 -maxdepth 1 ! -name scrcpy ! -name icons -exec rm -rf {} +
+	install -m 644 debian/trixie-applist.jar \
+		debian/trixie-scrcpy/usr/lib/trixie-scrcpy/share/trixie-applist.jar
+
+# meson's test needs the device
+override_dh_auto_test:

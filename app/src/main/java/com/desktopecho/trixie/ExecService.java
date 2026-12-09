@@ -58,9 +58,6 @@ public class ExecService extends JobIntentService {
                 case "telnetd":
                     EnvUtils.telnetd(getBaseContext(), args);
                     break;
-                case "httpd":
-                    EnvUtils.httpd(getBaseContext(), args);
-                    break;
                 case "deploy":
                     PrefStore.showNotification(getBaseContext(), null);
                     // After successful deployment, start the debian instance,

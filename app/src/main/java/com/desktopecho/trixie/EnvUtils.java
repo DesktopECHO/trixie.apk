@@ -312,7 +312,7 @@ public class EnvUtils {
      */
     static boolean updateEnv(final Context c) {
         // stop services
-        execServices(c, new String[]{"telnetd", "httpd"}, "stop");
+        execServices(c, new String[]{"telnetd"}, "stop");
 
         // extract env assets
         if (!extractDir(c, PrefStore.getEnvDir(c), "env", "")) return false;
@@ -339,9 +339,6 @@ public class EnvUtils {
                 if (!extractDir(c, PrefStore.getBinDir(c), "bin/x86_64", "")) return false;
                 break;
         }
-
-        // extract web assets
-        if (!extractDir(c, PrefStore.getWebDir(c), "web", "")) return false;
 
         // make trixie script
         if (!makeMainScript(c)) return false;
@@ -372,7 +369,6 @@ public class EnvUtils {
             return false;
         }
         setPermissions(new File(PrefStore.getBinDir(c)), true);
-        setPermissions(new File(PrefStore.getWebDir(c)), true);
         setPermissions(configDir, true);
         setPermissions(tmpDir, true);
 
@@ -386,16 +382,6 @@ public class EnvUtils {
         List<String> params = new ArrayList<>();
         // install busybox applets
         params.add("busybox --install -s " + PrefStore.getBinDir(c));
-        // replace shell interpreter in some scripts
-        String[] scripts = {
-                PrefStore.getBinDir(c) + "/websocket.sh",
-                PrefStore.getWebDir(c) + "/cgi-bin/resize",
-                PrefStore.getWebDir(c) + "/cgi-bin/sync",
-                PrefStore.getWebDir(c) + "/cgi-bin/terminal"
-        };
-        for (String f : scripts) {
-            params.add("sed -i 's|^#!/.*|#!" + PrefStore.getShell(c) + "|' " + f);
-        }
         exec(c, "sh", params);
 
         // update cli.conf
@@ -407,7 +393,7 @@ public class EnvUtils {
         if (!setVersion(c)) return false;
 
         // start services
-        execServices(c, new String[]{"telnetd", "httpd"}, "start");
+        execServices(c, new String[]{"telnetd"}, "start");
 
         return true;
     }
@@ -451,7 +437,7 @@ public class EnvUtils {
      */
     static boolean removeEnv(Context c) {
         // stop services
-        execServices(c, new String[]{"telnetd", "httpd"}, "stop");
+        execServices(c, new String[]{"telnetd"}, "stop");
 
         // clean env directory
         File envDir = new File(PrefStore.getEnvDir(c));
@@ -492,12 +478,6 @@ public class EnvUtils {
         if (args == null) args = "";
         else args = " " + args;
         params.add("printf '>>> " + cmd + "\n'");
-        // After ">>> start" or ">>> stop", blank lines push the last output
-        // up.
-        if ("start".equals(cmd) || "stop".equals(cmd)) {
-            String busybox = PrefStore.getBinDir(c) + "/busybox";
-            params.add(busybox + " yes ' ' | " + busybox + " sed 80q");
-        }
         params.add(PrefStore.getBinDir(c) + "/trixie " + opts + cmd + args + "; rc=$?");
         params.add("printf '<<< " + cmd + "\n'");
         // The command's result, not printf's, is the shell's
@@ -591,53 +571,6 @@ public class EnvUtils {
                 params.add("telnetd" + args);
         }
         return params.size() > 0 && exec(c, "sh", params);
-    }
-
-    /**
-     * Start/stop httpd daemon
-     *
-     * @param c   context
-     * @param cmd command: start, stop or restart
-     * @return true if success
-     */
-    static boolean httpd(Context c, String cmd) {
-        List<String> params = new ArrayList<>();
-        if (cmd == null) cmd = PrefStore.isHttp(c) ? "start" : "stop";
-        switch (cmd) {
-            case "restart":
-            case "stop":
-                // Only when one runs, and without output: the line is run
-                // at every start of the app, and what it prints is shown.
-                params.add("pgrep -x httpd >/dev/null 2>&1 && pkill -9 -x httpd >/dev/null 2>&1");
-                if (cmd.equals("stop")) break;
-            case "start":
-                if (!PrefStore.isHttp(c)) break;
-                makeHttpdConf(c, PrefStore.getEnvDir(c) + "/httpd.conf");
-                params.add("pgrep httpd >/dev/null && exit");
-                params.add("export WS_SHELL=\"telnet 127.0.0.1 " + PrefStore.getTelnetPort(c) + "\"");
-                params.add("export ENV_DIR=\"" + PrefStore.getEnvDir(c) + "\"");
-                params.add("export HOME=\"" + PrefStore.getEnvDir(c) + "\"");
-                params.add("cd " + PrefStore.getWebDir(c));
-                params.add("httpd " + " -p " + PrefStore.getHttpPort(c) + " -c " + PrefStore.getEnvDir(c) + "/httpd.conf");
-        }
-        return params.size() > 0 && exec(c, "sh", params);
-    }
-
-    /**
-     * Make httpd.conf file
-     *
-     * @param c context
-     * @return true if success
-     */
-    private static boolean makeHttpdConf(Context c, String f) {
-        try (BufferedWriter bw = new BufferedWriter(new FileWriter(f))) {
-            for (String part : PrefStore.getHttpConf(c).split(" ")) {
-                bw.write(part + "\n");
-            }
-            return true;
-        } catch (IOException e) {
-            return false;
-        }
     }
 
     /**

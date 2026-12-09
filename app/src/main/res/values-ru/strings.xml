@@ -9,6 +9,17 @@
     <string name="nav_desktop">Рабочий стол</string>
     <string name="nav_settings">Настройки приложения</string>
     <string name="nav_about">О программе</string>
+    <string name="nav_android_settings">Настройки Android</string>
+    <string name="nav_device">Устройство</string>
+    <string name="nav_maintenance">Обслуживание</string>
+    <string name="status_cpu">Процессор</string>
+    <string name="status_memory">Память</string>
+    <string name="status_network">Сеть</string>
+    <string name="status_swap">Подкачка</string>
+    <string name="status_system">Система</string>
+    <string name="status_cores">Ядер: %d</string>
+    <string name="status_total">Всего</string>
+    <string name="status_filesystems">Файловые системы</string>
     <string name="nav_exit">Выход</string>
     <string name="navigation_drawer_open">Открыть панель навигации</string>
     <string name="navigation_drawer_close">Закрыть панель навигации</string>
@@ -16,7 +27,6 @@
     <string name="menu_configure">Конфигурировать</string>
     <string name="menu_export">Экспортировать</string>
     <string name="menu_status">Состояние</string>
-    <string name="menu_clear">Очистить</string>
     <string name="menu_add">Добавить</string>
     <string name="menu_edit">Изменить</string>
     <string name="menu_delete">Удалить</string>
@@ -130,13 +140,6 @@
     <string name="dialog_title_telnet_port_preference">Порт TELNET</string>
     <string name="title_telnet_localhost_preference">Локальный доступ</string>
     <string name="summary_telnet_localhost_preference">Разрешить только локальные подключения</string>
-    <!-- HTTP -->
-    <string name="title_is_http_preference">HTTP</string>
-    <string name="summary_is_http_preference">Включить встроенный веб-сервер httpd</string>
-    <string name="title_http_port_preference">Порт</string>
-    <string name="dialog_title_http_port_preference">Порт HTTP</string>
-    <string name="title_http_conf_preference">Ограничение доступа</string>
-    <string name="dialog_title_http_conf_preference">Ограничение доступа</string>
 
     <!-- DEBUG -->
     <string name="debug_preferences">Отладка</string>
@@ -186,6 +189,7 @@
     <string name="title_fs_type_preference">Файловая система</string>
     <string name="dialog_title_fs_type_preference">Файловая система</string>
     <!-- USER_NAME -->
+    <string name="title_host_name_preference">Имя хоста</string>
     <string name="title_user_name_preference">Имя пользователя</string>
     <string name="dialog_title_user_name_preference">Имя пользователя</string>
     <!-- USER_PASSWORD -->
@@ -251,16 +255,17 @@
 
 
     <!-- HELP -->
+    <string name="status_running">Работает</string>
+    <string name="status_stopped">Остановлен</string>
+    <string name="status_not_installed">Не установлен</string>
+    <string name="status_working">Выполняется…</string>
     <string name="help_text">
 \n Приложение устанавливает Debian 13\n (Trixie) в chroot-контейнере.\n\n\n
 " Чтобы развернуть новый экземпляр:"\n\n
 "  1. Получите права суперпользователя"\n
 "     (root)."\n\n
 "  2. Проверьте подключение к Интернету."\n\n
-"  3. Начните установку:"\n
-"     Откройте меню справа вверху (три"\n
-"     вертикальные точки ⋮ ) и нажмите"\n
-"     \"Установить\"."\n\n
+"  3. Нажмите \"Установить\" внизу."\n\n
 "  4. Подождите несколько минут, пока"\n
 "     установка завершится."\n\n\n
 " Окружение рабочего стола запустится"\n
@@ -270,8 +275,7 @@
 " Автозапуск рабочего стола."\n\n
 " Чтобы открыть сеанс рабочего стола"\n
 " или подключиться к нему снова:"\n\n
-"  - Нажмите значок рабочего стола слева"\n
-"    вверху, рядом с меню ( ≡ )."
+"  - Нажмите \"Рабочий стол\" внизу."
     </string>
     <!-- ABOUT -->
     <string name="about_text">Приложение устанавливает Debian 13\nв chroot-контейнере.\n\nЗа дополнительной информацией обращайтесь на <a href="https://github.com/desktopecho/trixie.apk">страницу проекта</a>.\n\n&#169; 2012&#8211;2019 Антон Скшидлевский, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>

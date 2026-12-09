@@ -9,6 +9,17 @@
     <string name="nav_desktop">Bureau</string>
     <string name="nav_settings">Paramètres de l\'appli</string>
     <string name="nav_about">À propos</string>
+    <string name="nav_android_settings">Paramètres Android</string>
+    <string name="nav_device">Appareil</string>
+    <string name="nav_maintenance">Maintenance</string>
+    <string name="status_cpu">Processeur</string>
+    <string name="status_memory">Mémoire</string>
+    <string name="status_network">Réseau</string>
+    <string name="status_swap">Swap</string>
+    <string name="status_system">Système</string>
+    <string name="status_cores">%d cœurs</string>
+    <string name="status_total">Total</string>
+    <string name="status_filesystems">Systèmes de fichiers</string>
     <string name="nav_exit">Quitter</string>
     <string name="navigation_drawer_open">Ouvrir le menu de navigation</string>
     <string name="navigation_drawer_close">Fermer le menu de navigation</string>
@@ -16,7 +27,6 @@
     <string name="menu_configure">Configurer</string>
     <string name="menu_export">Exporter</string>
     <string name="menu_status">État</string>
-    <string name="menu_clear">Effacer</string>
     <string name="menu_add">Nouveau</string>
     <string name="menu_edit">Modifier</string>
     <string name="menu_delete">Supprimer</string>
@@ -130,13 +140,6 @@
     <string name="dialog_title_telnet_port_preference">Port TELNET</string>
     <string name="title_telnet_localhost_preference">Localhost</string>
     <string name="summary_telnet_localhost_preference">Autoriser uniquement les connexions depuis localhost</string>
-    <!-- HTTP -->
-    <string name="title_is_http_preference">HTTP</string>
-    <string name="summary_is_http_preference">Activer le démon httpd</string>
-    <string name="title_http_port_preference">Port</string>
-    <string name="dialog_title_http_port_preference">Port HTTP</string>
-    <string name="title_http_conf_preference">Restriction d\'accès</string>
-    <string name="dialog_title_http_conf_preference">Restriction d\'accès</string>
 
     <!-- DEBUG -->
     <string name="debug_preferences">Débogage</string>
@@ -186,6 +189,7 @@
     <string name="title_fs_type_preference">Système de fichiers</string>
     <string name="dialog_title_fs_type_preference">Système de fichiers</string>
     <!-- USER_NAME -->
+    <string name="title_host_name_preference">Nom d\'hôte</string>
     <string name="title_user_name_preference">Nom d\'utilisateur</string>
     <string name="dialog_title_user_name_preference">Nom d\'utilisateur</string>
     <!-- USER_PASSWORD -->
@@ -251,16 +255,17 @@
 
 
     <!-- HELP -->
+    <string name="status_running">En marche</string>
+    <string name="status_stopped">Arrêté</string>
+    <string name="status_not_installed">Non installé</string>
+    <string name="status_working">En cours…</string>
     <string name="help_text">
 \n Cette application installe Debian 13\n (Trixie) dans un conteneur chroot.\n\n\n
 " Pour déployer une nouvelle instance :"\n\n
 "  1. Obtenez les privilèges"\n
 "     superutilisateur (root)."\n\n
 "  2. Vérifiez votre connexion Internet."\n\n
-"  3. Lancez l\'installation :"\n
-"     Touchez le menu d\'options, en haut"\n
-"     à droite (trois points ⋮ ), puis"\n
-"     \"Installer\"."\n\n
+"  3. Touchez \"Installer\", en bas."\n\n
 "  4. Patientez quelques minutes, le"\n
 "     temps que l\'installation se"\n
 "     termine."\n\n\n
@@ -272,8 +277,7 @@
 " Démarrage auto du bureau."\n\n
 " Pour ouvrir une session de bureau ou"\n
 " s\'y reconnecter :"\n\n
-"  - Touchez l\'icône du bureau, en haut"\n
-"    à gauche, à côté du menu ( ≡ )."
+"  - Touchez \"Bureau\", en bas."
     </string>
     <!-- ABOUT -->
     <string name="about_text">Cette application installe Debian 13\ndans un conteneur chroot.\n\nPour plus d\'informations, consultez la <a href="https://github.com/desktopecho/trixie.apk">page du projet</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>

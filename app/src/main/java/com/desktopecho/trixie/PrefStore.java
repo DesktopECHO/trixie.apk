@@ -87,7 +87,7 @@ public class PrefStore {
      * @param c context
      * @return path, e.g. ${ENV_DIR}/bin
      */
-    static String getBinDir(Context c) {
+    public static String getBinDir(Context c) {
         return getEnvDir(c) + "/bin";
     }
 
@@ -99,16 +99,6 @@ public class PrefStore {
      */
     static String getTmpDir(Context c) {
         return getEnvDir(c) + "/tmp";
-    }
-
-    /**
-     * Get web directory
-     *
-     * @param c context
-     * @return path, e.g. ${ENV_DIR}/web
-     */
-    static String getWebDir(Context c) {
-        return getEnvDir(c) + "/web";
     }
 
     /**
@@ -580,39 +570,6 @@ public class PrefStore {
     }
 
     /**
-     * HTTP is enabled
-     *
-     * @param c context
-     * @return true if enabled
-     */
-    static Boolean isHttp(Context c) {
-        return SETTINGS.get(c, "is_http").equals("true");
-    }
-
-    /**
-     * Get http port
-     *
-     * @param c context
-     * @return port
-     */
-    public static String getHttpPort(Context c) {
-        return SETTINGS.get(c, "http_port");
-    }
-
-    /**
-     * Get http authentication
-     *
-     * @param c context
-     * @return authentication string, e.g. /:user:password (for crypt password use httpd -m password)
-     */
-    public static String getHttpConf(Context c) {
-        String auth = SETTINGS.get(c, "http_conf");
-        if (auth.isEmpty()) auth = "/:android:" + generatePassword();
-        return auth;
-    }
-
-
-    /**
      * Get global configuration file path
      *
      * @param c context
@@ -695,6 +652,23 @@ public class PrefStore {
     }
 
     /**
+     * A host name as it may be written: letters, digits and hyphens, at most
+     * 63, neither first nor last a hyphen. Without one, the device's name.
+     *
+     * @param value what was typed, or nothing
+     * @return the host name
+     */
+    public static String hostName(String value) {
+        if (value == null || value.trim().isEmpty()) value = android.os.Build.DEVICE;
+        if (value == null) value = "";
+        value = value.trim().replaceAll("[ _]", "-").replaceAll("[^A-Za-z0-9-]", "")
+                .replaceAll("-+", "-").replaceAll("^-", "");
+        if (value.length() > 63) value = value.substring(0, 63);
+        value = value.replaceAll("-$", "");
+        return value.isEmpty() ? "Trixie" : value;
+    }
+
+    /**
      * Generate password
      *
      * @return plain password
@@ -730,6 +704,50 @@ public class PrefStore {
      */
     public static String getArch() {
         return getArch(System.getProperty("os.arch"));
+    }
+
+    /**
+     * The device's address as others on its network reach it: an IPv4
+     * address of a connected Wi-Fi or Ethernet network, else of the network
+     * Android uses, else of any interface; null when there is none. A
+     * mobile network's or a VPN's address comes after the local network's,
+     * as that is where the container's services are used from. (All of it
+     * exists on Android 5.)
+     *
+     * @param c context
+     * @return ip address, or null
+     */
+    @SuppressWarnings("deprecation")
+    public static String getLocalIpAddress(Context c) {
+        try {
+            android.net.ConnectivityManager cm =
+                    (android.net.ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE);
+            android.net.NetworkInfo active = cm.getActiveNetworkInfo();
+            String ofActive = null;
+            for (android.net.Network network : cm.getAllNetworks()) {
+                android.net.NetworkInfo info = cm.getNetworkInfo(network);
+                android.net.LinkProperties properties = cm.getLinkProperties(network);
+                if (info == null || !info.isConnected() || properties == null) continue;
+                String found = null;
+                for (android.net.LinkAddress link : properties.getLinkAddresses()) {
+                    InetAddress a = link.getAddress();
+                    if (a instanceof Inet4Address && !a.isLoopbackAddress()) {
+                        found = a.getHostAddress();
+                        break;
+                    }
+                }
+                if (found == null) continue;
+                int type = info.getType();
+                if (type == android.net.ConnectivityManager.TYPE_WIFI
+                        || type == android.net.ConnectivityManager.TYPE_ETHERNET) return found;
+                if (ofActive == null && active != null && type == active.getType()) ofActive = found;
+            }
+            if (ofActive != null) return ofActive;
+        } catch (RuntimeException e) {
+            // the interfaces say
+        }
+        String ip = getLocalIpAddress();
+        return "127.0.0.1".equals(ip) ? null : ip;
     }
 
     /**

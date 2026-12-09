@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What is shown while the app updates its own files: a spinner and a line
+     of text in a panel that looks like the console and, on the main screen,
+     covers it (UpdateEnvTask). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/console_frame"
+    android:gravity="center"
+    android:minWidth="260dp"
+    android:minHeight="160dp"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <ProgressBar
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:indeterminate="true" />
+
+    <TextView
+        android:id="@+id/working_text"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="18dp"
+        android:gravity="center"
+        android:textColor="?attr/color_console_text"
+        android:textSize="16sp" />
+
+</LinearLayout>

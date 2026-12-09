@@ -9,6 +9,17 @@
     <string name="nav_desktop">데스크톱</string>
     <string name="nav_settings">앱 설정</string>
     <string name="nav_about">정보</string>
+    <string name="nav_android_settings">Android 설정</string>
+    <string name="nav_device">기기</string>
+    <string name="nav_maintenance">유지 관리</string>
+    <string name="status_cpu">프로세서</string>
+    <string name="status_memory">메모리</string>
+    <string name="status_network">네트워크</string>
+    <string name="status_swap">스왑</string>
+    <string name="status_system">시스템</string>
+    <string name="status_cores">코어 %d개</string>
+    <string name="status_total">합계</string>
+    <string name="status_filesystems">파일 시스템</string>
     <string name="nav_exit">나가기</string>
     <string name="navigation_drawer_open">네비게이션 바 열기</string>
     <string name="navigation_drawer_close">네비게이션 바 닫기</string>
@@ -16,7 +27,6 @@
     <string name="menu_configure">구성</string>
     <string name="menu_export">내보내기</string>
     <string name="menu_status">상태</string>
-    <string name="menu_clear">지우기</string>
     <string name="menu_add">추가</string>
     <string name="menu_edit">편집</string>
     <string name="menu_delete">삭제</string>
@@ -130,13 +140,6 @@
     <string name="dialog_title_telnet_port_preference">TELNET 포트</string>
     <string name="title_telnet_localhost_preference">Localhost</string>
     <string name="summary_telnet_localhost_preference">내부 연결로만 연결 허용</string>
-    <!-- HTTP -->
-    <string name="title_is_http_preference">HTTP</string>
-    <string name="summary_is_http_preference">HTTPD 데몬 활성화</string>
-    <string name="title_http_port_preference">포트</string>
-    <string name="dialog_title_http_port_preference">HTTP 포트</string>
-    <string name="title_http_conf_preference">접근 제한</string>
-    <string name="dialog_title_http_conf_preference">접근 제한</string>
 
     <!-- DEBUG -->
     <string name="debug_preferences">디버그</string>
@@ -186,6 +189,7 @@
     <string name="title_fs_type_preference">파일 시스템</string>
     <string name="dialog_title_fs_type_preference">파일 시스템</string>
     <!-- USER_NAME -->
+    <string name="title_host_name_preference">호스트 이름</string>
     <string name="title_user_name_preference">사용자 이름</string>
     <string name="dialog_title_user_name_preference">사용자 이름</string>
     <!-- USER_PASSWORD -->
@@ -251,14 +255,16 @@
 
 
     <!-- HELP -->
+    <string name="status_running">실행 중</string>
+    <string name="status_stopped">정지됨</string>
+    <string name="status_not_installed">설치 안 됨</string>
+    <string name="status_working">처리 중…</string>
     <string name="help_text">
 \n 이 앱은 chroot 컨테이너에\n Debian 13 (Trixie)를 설치합니다.\n\n\n
 " 새 인스턴스를 설치하려면:"\n\n
 "  1. 슈퍼유저 권한(root)을 얻습니다."\n\n
 "  2. 인터넷 연결을 확인합니다."\n\n
-"  3. 설치를 시작합니다:"\n
-"     오른쪽 위의 옵션 메뉴를 누르고"\n
-"     (점 3개 ⋮ ) \"설치\"를 누릅니다."\n\n
+"  3. 아래의 \"설치\" 버튼을 누릅니다."\n\n
 "  4. 설치가 끝날 때까지 몇 분"\n
 "     기다립니다."\n\n\n
 " 설치가 끝나면 데스크톱 환경이"\n
@@ -266,8 +272,7 @@
 " 끄려면: 메뉴( ≡ ), 앱 설정,"\n
 " 데스크톱 자동 시작."\n\n
 " 데스크톱 세션을 열거나 다시 연결하려면:"\n\n
-"  - 왼쪽 위 네비게이션 바( ≡ ) 옆의"\n
-"    데스크톱 아이콘을 누릅니다"
+"  - 아래의 \"데스크톱\" 버튼을 누릅니다."
     </string>
     <!-- ABOUT -->
     <string name="about_text">이 앱은 chroot 컨테이너에\nDebian 13을 설치합니다.\n\n자세한 내용은 <a href="https://github.com/desktopecho/trixie.apk">프로젝트 페이지</a>를 참고하세요.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>

@@ -22,12 +22,12 @@ public class BootReceiver extends BroadcastReceiver {
                 // at once: a device on its charger must not charge past the
                 // limit while it waits for the container
                 Battery.start(context);
-                EnvUtils.execServices(context, new String[]{"telnetd", "httpd"}, "start", delay);
+                EnvUtils.execServices(context, new String[]{"telnetd"}, "start", delay);
                 EnvUtils.execService(context, "start", "-m", delay);
                 break;
             case Intent.ACTION_SHUTDOWN:
                 EnvUtils.execService(context, "stop", "-u", delay);
-                EnvUtils.execServices(context, new String[]{"telnetd", "httpd"}, "stop", delay);
+                EnvUtils.execServices(context, new String[]{"telnetd"}, "stop", delay);
                 break;
         }
     }

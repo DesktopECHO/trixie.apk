@@ -9,6 +9,17 @@
     <string name="nav_desktop">Desktop</string>
     <string name="nav_settings">Cài đặt ứng dụng</string>
     <string name="nav_about">Thông tin</string>
+    <string name="nav_android_settings">Cài đặt Android</string>
+    <string name="nav_device">Thiết bị</string>
+    <string name="nav_maintenance">Bảo trì</string>
+    <string name="status_cpu">Bộ xử lý</string>
+    <string name="status_memory">Bộ nhớ</string>
+    <string name="status_network">Mạng</string>
+    <string name="status_swap">Swap</string>
+    <string name="status_system">Hệ thống</string>
+    <string name="status_cores">%d nhân</string>
+    <string name="status_total">Tổng</string>
+    <string name="status_filesystems">Hệ thống tệp</string>
     <string name="nav_exit">Thoát</string>
     <string name="navigation_drawer_open">Mở ngăn điều hướng</string>
     <string name="navigation_drawer_close">Đóng ngăn điều hướng</string>
@@ -16,7 +27,6 @@
     <string name="menu_configure">Cấu hình</string>
     <string name="menu_export">Xuất</string>
     <string name="menu_status">Trạng thái</string>
-    <string name="menu_clear">Xoá màn hình</string>
     <string name="menu_add">Mới</string>
     <string name="menu_edit">Sửa</string>
     <string name="menu_delete">Xoá</string>
@@ -130,13 +140,6 @@
     <string name="dialog_title_telnet_port_preference">Cổng TELNET</string>
     <string name="title_telnet_localhost_preference">Máy cục bộ</string>
     <string name="summary_telnet_localhost_preference">Chỉ cho phép kết nối từ máy cục bộ (localhost)</string>
-    <!-- HTTP -->
-    <string name="title_is_http_preference">HTTP</string>
-    <string name="summary_is_http_preference">Bật trình nền httpd</string>
-    <string name="title_http_port_preference">Cổng</string>
-    <string name="dialog_title_http_port_preference">Cổng HTTP</string>
-    <string name="title_http_conf_preference">Giới hạn truy cập</string>
-    <string name="dialog_title_http_conf_preference">Giới hạn truy cập</string>
 
     <!-- DEBUG -->
     <string name="debug_preferences">Gỡ lỗi</string>
@@ -186,6 +189,7 @@
     <string name="title_fs_type_preference">Hệ thống tệp</string>
     <string name="dialog_title_fs_type_preference">Hệ thống tệp</string>
     <!-- USER_NAME -->
+    <string name="title_host_name_preference">Tên máy</string>
     <string name="title_user_name_preference">Tên người dùng</string>
     <string name="dialog_title_user_name_preference">Tên người dùng</string>
     <!-- USER_PASSWORD -->
@@ -251,15 +255,16 @@
 
 
     <!-- HELP -->
+    <string name="status_running">Đang chạy</string>
+    <string name="status_stopped">Đã dừng</string>
+    <string name="status_not_installed">Chưa cài đặt</string>
+    <string name="status_working">Đang xử lý…</string>
     <string name="help_text">
 \n Ứng dụng này cài đặt Debian 13\n (Trixie) trong một container chroot.\n\n\n
 " Để triển khai một bản cài đặt mới:"\n\n
 "  1. Lấy quyền siêu người dùng (root)."\n\n
 "  2. Kiểm tra kết nối Internet."\n\n
-"  3. Bắt đầu cài đặt:"\n
-"     Chạm vào menu tuỳ chọn ở góc trên"\n
-"     bên phải (ba chấm dọc ⋮ ) rồi chọn"\n
-"     \"Cài đặt\"."\n\n
+"  3. Chạm \"Cài đặt\" ở bên dưới."\n\n
 "  4. Chờ vài phút để quá trình cài đặt"\n
 "     hoàn tất."\n\n\n
 " Môi trường màn hình nền sẽ tự khởi"\n
@@ -268,8 +273,7 @@
 " Cài đặt ứng dụng, Tự mở màn hình nền."\n\n
 " Để mở hoặc kết nối lại một phiên"\n
 " màn hình nền:"\n\n
-"  - Chạm vào biểu tượng màn hình nền ở"\n
-"    góc trên bên trái, cạnh menu ( ≡ )."
+"  - Chạm \"Desktop\" ở bên dưới."
     </string>
     <!-- ABOUT -->
     <string name="about_text">Ứng dụng này cài đặt Debian 13\ntrong một container chroot.\n\nĐể biết thêm thông tin, hãy truy cập <a href="https://github.com/desktopecho/trixie.apk">trang dự án</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- a dialog's main button: filled, like the main screen's -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:insetBottom="6dp"
+    android:insetTop="6dp">
+    <ripple android:color="#40FFFFFF">
+        <item>
+            <shape android:shape="rectangle">
+                <solid android:color="@color/action" />
+                <corners android:radius="10dp" />
+            </shape>
+        </item>
+    </ripple>
+</inset>

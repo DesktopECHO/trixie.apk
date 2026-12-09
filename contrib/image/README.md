@@ -141,8 +141,11 @@ missing. `sysprep` takes the file away. The set-up also leaves
 every service runs, before the desktop opens, printing only "Pi-hole update,
 this will take a moment..." (the updater's output goes to `/tmp/p4a.log`).
 
-The line in `/etc/hosts` that gives the host name the device's address is
-written at every start, as the address can change.
+The host name is not set in the image: the app sets it at every start, before
+`/etc/trixie/boot` runs (its `core/hostname` component, from **Host name** in
+Container setup, or without one the device's name). It gives the name to the
+device, and writes `/etc/hostname` and the line in `/etc/hosts` that gives the
+name the device's address, as the address can change.
 
 `usr/local/sbin/sysprep` is the image's script that makes it ready to be
 archived: it stops the services when the container runs, removes the user
@@ -169,8 +172,8 @@ The image's services run from the units their packages install in
 `/usr/lib/systemd/system`, unchanged: dbus (with `dbus.socket`),
 avahi-daemon, cron, ssh (OpenSSH), unbound, nqptp, xrdp and xrdp-sesman.
 
-The phone's host name on mDNS, `NAME.local` (the phone's model, which
-`/etc/trixie/boot` sets), is published by `etc/systemd/system/android-mdns.service`
+The phone's host name on mDNS, `NAME.local` (the host name the app
+sets), is published by `etc/systemd/system/android-mdns.service`
 and `/usr/local/sbin/android-mdns`, not by avahi-daemon, which the
 image tool sets to `publish-addresses=no` in `/etc/avahi/avahi-daemon.conf`.
 With each address avahi publishes its reverse name too

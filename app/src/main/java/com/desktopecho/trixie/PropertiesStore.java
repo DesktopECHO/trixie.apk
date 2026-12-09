@@ -14,7 +14,7 @@ class PropertiesStore extends ParamUtils {
 
     public static final String name = "properties_conf";
     private static final String[] params = {"distrib", "arch", "suite", "source_path",
-            "target_type", "target_path", "disk_size", "fs_type", "user_name", "user_password",
+            "target_type", "target_path", "disk_size", "fs_type", "host_name", "user_name", "user_password",
             "privileged_users", "locale", "dns", "net_trigger", "power_trigger", "pulse_host", "pulse_port", "mounts", "include"};
 
     // An image of one of our releases (older versions saved these)
@@ -48,6 +48,9 @@ class PropertiesStore extends ParamUtils {
         switch (key) {
             case "user_password":
                 if (value.isEmpty()) value = PrefStore.generatePassword();
+                break;
+            case "host_name":
+                value = PrefStore.hostName(value);
                 break;
             case "source_path":
                 value = currentSourcePath(c, value);

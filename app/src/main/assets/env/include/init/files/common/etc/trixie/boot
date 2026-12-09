@@ -47,15 +47,6 @@ do_start() {
         rm -f /usr/sbin/halt /usr/sbin/poweroff /usr/sbin/shutdown /usr/sbin/telinit
         rm -f /usr/sbin/reboot ; echo  "unchroot am start -a android.intent.action.REBOOT" > /usr/sbin/reboot ; chmod +x /usr/sbin/reboot
 
-	# Derive hostname from device name (or set to your preference)
-	hostname=$(unchroot getprop ro.product.device); [ -z "$hostname" ] && hostname="Trixie"
-	hstnm=$(echo $hostname | sed -e 's/ /-/g' |  sed -e 's/_/-/g'| sed -e 's/--//g') ; echo $hstnm > /proc/sys/kernel/hostname ; echo $hstnm > /etc/hostname
-
-        # The device's address can change from one start to the next, so the
-        # line that gives the hostname its address is written on every start.
-        hosts=$(grep -v "^[0-9.]*[[:space:]][[:space:]]*$hstnm\$" /etc/hosts)
-        printf '%s\n%s\n' "$hosts" "$IP $hstnm" > /etc/hosts
-
         # The first start of an image: the mark is written when the set-up
         # below is through, and "sysprep" takes it away again. (It used to
         # be a missing SSH host key, which a package upgrade can make.)

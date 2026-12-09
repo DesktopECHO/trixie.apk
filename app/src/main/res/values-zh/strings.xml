@@ -9,6 +9,17 @@
     <string name="nav_desktop">桌面</string>
     <string name="nav_settings">应用设置</string>
     <string name="nav_about">关于</string>
+    <string name="nav_android_settings">Android 设置</string>
+    <string name="nav_device">设备</string>
+    <string name="nav_maintenance">维护</string>
+    <string name="status_cpu">处理器</string>
+    <string name="status_memory">内存</string>
+    <string name="status_network">网络</string>
+    <string name="status_swap">交换空间</string>
+    <string name="status_system">系统</string>
+    <string name="status_cores">%d 核</string>
+    <string name="status_total">总计</string>
+    <string name="status_filesystems">文件系统</string>
     <string name="nav_exit">退出</string>
     <string name="navigation_drawer_open">打开导航栏</string>
     <string name="navigation_drawer_close">关闭导航栏</string>
@@ -16,7 +27,6 @@
     <string name="menu_configure">配置</string>
     <string name="menu_export">导出</string>
     <string name="menu_status">状态</string>
-    <string name="menu_clear">清空</string>
     <string name="menu_add">新建</string>
     <string name="menu_edit">编辑</string>
     <string name="menu_delete">删除</string>
@@ -130,13 +140,6 @@
     <string name="dialog_title_telnet_port_preference">设置 TELNET 端口</string>
     <string name="title_telnet_localhost_preference">本地主机</string>
     <string name="summary_telnet_localhost_preference">仅允许从本地主机连接</string>
-    <!-- HTTP -->
-    <string name="title_is_http_preference">HTTP</string>
-    <string name="summary_is_http_preference">启用 httpd 守护进程</string>
-    <string name="title_http_port_preference">端口</string>
-    <string name="dialog_title_http_port_preference">设置 HTTP 端口</string>
-    <string name="title_http_conf_preference">访问限制</string>
-    <string name="dialog_title_http_conf_preference">访问限制</string>
 
     <!-- DEBUG -->
     <string name="debug_preferences">调试</string>
@@ -186,6 +189,7 @@
     <string name="title_fs_type_preference">文件系统</string>
     <string name="dialog_title_fs_type_preference">选择文件系统</string>
     <!-- USER_NAME -->
+    <string name="title_host_name_preference">主机名</string>
     <string name="title_user_name_preference">用户名</string>
     <string name="dialog_title_user_name_preference">输入用户名</string>
     <!-- USER_PASSWORD -->
@@ -251,14 +255,16 @@
 
 
     <!-- HELP -->
+    <string name="status_running">运行中</string>
+    <string name="status_stopped">已停止</string>
+    <string name="status_not_installed">未安装</string>
+    <string name="status_working">处理中…</string>
     <string name="help_text">
 \n 本应用在 chroot 容器中安装\n Debian 13 (Trixie)。\n\n\n
 " 部署新实例的步骤："\n\n
 "  1. 获取超级用户权限 (root)。"\n\n
 "  2. 确认互联网连接正常。"\n\n
-"  3. 开始安装："\n
-"     点击右上角的选项菜单"\n
-"     (三个竖点 ⋮ )，然后点击 \"安装\"。"\n\n
+"  3. 点击下方的 \"安装\"。"\n\n
 "  4. 等待几分钟，"\n
 "     直到安装完成。"\n\n\n
 " 安装完成后，"\n
@@ -266,7 +272,7 @@
 " 如需关闭：菜单( ≡ )，应用设置，"\n
 " 桌面自动启动。"\n\n
 " 打开或重新连接桌面会话："\n\n
-"  - 点击左上角导航栏( ≡ )旁的桌面图标"
+"  - 点击下方的 \"桌面\"。"
     </string>
     <!-- ABOUT -->
     <string name="about_text">本应用在 chroot 容器中\n安装 Debian 13。\n\n更多信息请访问<a href="https://github.com/desktopecho/trixie.apk">项目页面</a>。\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>

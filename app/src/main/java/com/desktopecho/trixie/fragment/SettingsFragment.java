@@ -31,6 +31,29 @@ import com.freerdp.freerdpcore.presentation.ApplicationSettingsActivity;
 public class SettingsFragment extends PreferenceFragmentCompat implements
         OnSharedPreferenceChangeListener, Preference.OnPreferenceClickListener {
 
+    /**
+     * How every setting of the app is laid out: its text starts at the
+     * screen's edge (no room kept for an icon none of them has), and a
+     * checkbox stands clear of the text.
+     */
+    public static void layOut(androidx.preference.PreferenceGroup group) {
+        for (int i = 0; i < group.getPreferenceCount(); i++) {
+            androidx.preference.Preference p = group.getPreference(i);
+            p.setIconSpaceReserved(false);
+            if (p instanceof androidx.preference.CheckBoxPreference
+                    && p.getWidgetLayoutResource() != R.layout.preference_widget_battery)
+                p.setWidgetLayoutResource(R.layout.preference_widget_checkbox);
+            if (p instanceof androidx.preference.PreferenceGroup)
+                layOut((androidx.preference.PreferenceGroup) p);
+        }
+    }
+
+    @Override
+    public void setPreferenceScreen(androidx.preference.PreferenceScreen screen) {
+        if (screen != null) layOut(screen);
+        super.setPreferenceScreen(screen);
+    }
+
     @Override
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
         getPreferenceManager().setSharedPreferencesName(PrefStore.getSettingsSharedName());
@@ -188,21 +211,10 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
             case "telnet_port":
                 // restart telnetd
                 EnvUtils.execService(getContext(), "telnetd", "restart");
-                // restart httpd
-                EnvUtils.execService(getContext(), "httpd", "restart");
                 break;
             case "telnet_localhost":
                 // restart telnetd
                 EnvUtils.execService(getContext(), "telnetd", "restart");
-                break;
-            case "is_http":
-                // start/stop httpd
-                EnvUtils.execService(getContext(), "httpd", null);
-                break;
-            case "http_port":
-            case "http_conf":
-                // restart httpd
-                EnvUtils.execService(getContext(), "httpd", "restart");
                 break;
             case "autostart":
                 // set autostart settings
@@ -260,12 +272,6 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
                         pref.setSummary(editPref.getText());
                     }
                     break;
-                case "http_conf":
-                    if (editPref.getText().isEmpty()) {
-                        editPref.setText(PrefStore.getHttpConf(getContext()));
-                        pref.setSummary(editPref.getText());
-                    }
-                    break;
                 case "logfile":
                     if (!init) {
                         editPref.setText(PrefStore.getLogFile(getContext()));
@@ -294,7 +300,7 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
         new AlertDialog.Builder(getContext())
                 .setTitle(R.string.title_installenv_preference)
                 .setMessage(R.string.message_installenv_confirm_dialog)
-                .setIcon(android.R.drawable.ic_dialog_alert)
+                .setIcon(R.drawable.ic_warning_24dp)
                 .setCancelable(false)
                 .setPositiveButton(android.R.string.yes,
                         (dialog, id) -> new UpdateEnvTask(context).execute())
@@ -307,7 +313,7 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
         new AlertDialog.Builder(getContext())
                 .setTitle(R.string.title_removeenv_preference)
                 .setMessage(R.string.message_removeenv_confirm_dialog)
-                .setIcon(android.R.drawable.ic_dialog_alert)
+                .setIcon(R.drawable.ic_warning_24dp)
                 .setCancelable(false)
                 .setPositiveButton(android.R.string.yes,
                         (dialog, id) -> new RemoveEnvTask(context).execute())

@@ -9,6 +9,17 @@
     <string name="nav_desktop">"Desktop"</string>
     <string name="nav_settings">"Pengaturan aplikasi"</string>
     <string name="nav_about">"Tentang"</string>
+    <string name="nav_android_settings">Setelan Android</string>
+    <string name="nav_device">Perangkat</string>
+    <string name="nav_maintenance">Pemeliharaan</string>
+    <string name="status_cpu">Prosesor</string>
+    <string name="status_memory">Memori</string>
+    <string name="status_network">Jaringan</string>
+    <string name="status_swap">Swap</string>
+    <string name="status_system">Sistem</string>
+    <string name="status_cores">%d inti</string>
+    <string name="status_total">Total</string>
+    <string name="status_filesystems">Sistem berkas</string>
     <string name="nav_exit">"Keluar"</string>
     <string name="navigation_drawer_open">"Buka navigasi"</string>
     <string name="navigation_drawer_close">"Tutup navigasi"</string>
@@ -16,7 +27,6 @@
     <string name="menu_configure">"Konfigurasi"</string>
     <string name="menu_export">"Ekspor"</string>
     <string name="menu_status">"Status"</string>
-    <string name="menu_clear">"Bersihkan"</string>
     <string name="menu_add">"Baru"</string>
     <string name="menu_edit">"Edit"</string>
     <string name="menu_delete">"Hapus"</string>
@@ -130,13 +140,6 @@
     <string name="dialog_title_telnet_port_preference">"Port TELNET"</string>
     <string name="title_telnet_localhost_preference">"Localhost"</string>
     <string name="summary_telnet_localhost_preference">"Izinkan koneksi hanya dari localhost"</string>
-    <!-- HTTP -->
-    <string name="title_is_http_preference">"HTTP"</string>
-    <string name="summary_is_http_preference">"Aktifkan daemon httpd"</string>
-    <string name="title_http_port_preference">"Port"</string>
-    <string name="dialog_title_http_port_preference">"Port HTTP"</string>
-    <string name="title_http_conf_preference">"Pembatasan akses"</string>
-    <string name="dialog_title_http_conf_preference">"Pembatasan akses"</string>
 
     <!-- DEBUG -->
     <string name="debug_preferences">"Debug"</string>
@@ -186,6 +189,7 @@
     <string name="title_fs_type_preference">"Sistem berkas"</string>
     <string name="dialog_title_fs_type_preference">"Sistem berkas"</string>
     <!-- USER_NAME -->
+    <string name="title_host_name_preference">Nama host</string>
     <string name="title_user_name_preference">"Nama pengguna"</string>
     <string name="dialog_title_user_name_preference">"Nama pengguna"</string>
     <!-- USER_PASSWORD -->
@@ -251,14 +255,16 @@
 
 
     <!-- HELP -->
+    <string name="status_running">Berjalan</string>
+    <string name="status_stopped">Berhenti</string>
+    <string name="status_not_installed">Belum terpasang</string>
+    <string name="status_working">Memproses…</string>
     <string name="help_text">
 \n Aplikasi ini memasang Debian 13\n (Trixie) dalam container chroot.\n\n\n
 " Untuk memasang instance baru:"\n\n
 "  1. Dapatkan hak superuser (root)."\n\n
 "  2. Periksa koneksi Internet Anda."\n\n
-"  3. Mulai pemasangan:"\n
-"     Ketuk menu opsi di kanan atas"\n
-"     (tiga titik ⋮ ) lalu \"Pasang\"."\n\n
+"  3. Ketuk \"Pasang\" di bawah."\n\n
 "  4. Tunggu beberapa menit sampai"\n
 "     pemasangan selesai."\n\n\n
 " Lingkungan desktop akan dimulai"\n
@@ -267,8 +273,7 @@
 " Pengaturan aplikasi, Desktop otomatis."\n\n
 " Untuk membuka atau menyambung kembali"\n
 " sesi desktop:"\n\n
-"  - Ketuk ikon desktop di kiri atas,"\n
-"    di samping laci navigasi ( ≡ )."
+"  - Ketuk \"Desktop\" di bawah."
     </string>
     <!-- ABOUT -->
     <string name="about_text">Aplikasi ini memasang Debian 13\ndalam container chroot.\n\nUntuk informasi lebih lanjut, kunjungi <a href="https://github.com/desktopecho/trixie.apk">halaman proyek</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>

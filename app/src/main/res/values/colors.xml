@@ -1,7 +1,45 @@
 <resources>
-    <color name="toolbarDark">#333</color>
+    <!-- The dark theme has the colours of the desktop's own (the Trixie.apk
+         GTK theme): the console and the menu are its windows' colour, the
+         Whisker menu's (#222226); the bar and the screen around the console
+         its header bars' (#2E2E32); dialogs its dialogs' (#36363A). -->
+    <color name="toolbarDark">#3D3D42</color>
+    <color name="windowDark">#2E2E32</color>
+    <color name="barDark">#2E2E32</color>
+    <color name="statusBarDark">#1D1D20</color>
     <color name="toolbarLight">#CCC</color>
     <color name="colorPrimary">#3F51B5</color>
     <color name="colorPrimaryDark">#303F9F</color>
     <color name="colorAccent">#FF4081</color>
+    <!-- the main screen -->
+    <color name="consoleDark">#222226</color>
+    <color name="consoleLight">#F6F6F6</color>
+    <!-- the console's text: the dark theme's off-white, the light
+         theme's near black -->
+    <color name="consoleTextDark">#DEDEE0</color>
+    <color name="consoleTextLight">#E6000000</color>
+    <color name="surroundDark">#2E2E32</color>
+    <color name="surroundLight">#CECECE</color>
+    <color name="frameLight">#A8A8A8</color>
+    <color name="action">#4F86D9</color>
+    <color name="statusRunning">#3DB489</color>
+    <color name="statusBusy">#E0A030</color>
+    <color name="statusIdle">#888888</color>
+    <color name="logOk">#3DB489</color>
+    <color name="logSkip">#D09020</color>
+    <color name="logFail">#E0554F</color>
+    <color name="logMark">#5B93E6</color>
+    <!-- Status: the network graph (the processor's is action, the memory's statusRunning) -->
+    <color name="graphNetwork">#A07BE0</color>
+    <!-- the main screen's menu -->
+    <color name="dialogDark">#36363A</color>
+    <color name="drawerDark">#222226</color>
+    <color name="drawerIconDark">#85B7EB</color>
+    <color name="drawerIconLight">#1F66B5</color>
+    <color name="drawerAndroidDark">#5DCAA5</color>
+    <color name="drawerAndroidLight">#0F6E56</color>
+    <color name="drawerMaintenanceDark">#E8A33A</color>
+    <color name="drawerMaintenanceLight">#8A560D</color>
+    <color name="drawerExitDark">#F09595</color>
+    <color name="drawerExitLight">#A32D2D</color>
 </resources>

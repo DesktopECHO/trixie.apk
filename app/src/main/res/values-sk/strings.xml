@@ -9,6 +9,17 @@
     <string name="nav_desktop">Pracovná plocha</string>
     <string name="nav_settings">Nastavenia aplikácie</string>
     <string name="nav_about">O aplikácii</string>
+    <string name="nav_android_settings">Nastavenia Androidu</string>
+    <string name="nav_device">Zariadenie</string>
+    <string name="nav_maintenance">Údržba</string>
+    <string name="status_cpu">Procesor</string>
+    <string name="status_memory">Pamäť</string>
+    <string name="status_network">Sieť</string>
+    <string name="status_swap">Swap</string>
+    <string name="status_system">Systém</string>
+    <string name="status_cores">Jadrá: %d</string>
+    <string name="status_total">Spolu</string>
+    <string name="status_filesystems">Súborové systémy</string>
     <string name="nav_exit">Skončiť</string>
     <string name="navigation_drawer_open">Otvoriť navigačný panel</string>
     <string name="navigation_drawer_close">Zavrieť navigačný panel</string>
@@ -16,7 +27,6 @@
     <string name="menu_configure">Konfigurácia</string>
     <string name="menu_export">Exportovať</string>
     <string name="menu_status">Stav</string>
-    <string name="menu_clear">Vymazať</string>
     <string name="menu_add">Nový</string>
     <string name="menu_edit">Upraviť</string>
     <string name="menu_delete">Odstrániť</string>
@@ -130,13 +140,6 @@
     <string name="dialog_title_telnet_port_preference">Port TELNET</string>
     <string name="title_telnet_localhost_preference">Lokálny hostiteľ</string>
     <string name="summary_telnet_localhost_preference">Povolí pripojenia iba z lokálneho hostiteľa (localhost)</string>
-    <!-- HTTP -->
-    <string name="title_is_http_preference">HTTP</string>
-    <string name="summary_is_http_preference">Povolí démona httpd</string>
-    <string name="title_http_port_preference">Port</string>
-    <string name="dialog_title_http_port_preference">Port HTTP</string>
-    <string name="title_http_conf_preference">Obmedzenie prístupu</string>
-    <string name="dialog_title_http_conf_preference">Obmedzenie prístupu</string>
 
     <!-- DEBUG -->
     <string name="debug_preferences">Ladenie</string>
@@ -186,6 +189,7 @@
     <string name="title_fs_type_preference">Systém súborov</string>
     <string name="dialog_title_fs_type_preference">Systém súborov</string>
     <!-- USER_NAME -->
+    <string name="title_host_name_preference">Názov hostiteľa</string>
     <string name="title_user_name_preference">Meno používateľa</string>
     <string name="dialog_title_user_name_preference">Meno používateľa</string>
     <!-- USER_PASSWORD -->
@@ -251,15 +255,17 @@
 
 
     <!-- HELP -->
+    <string name="status_running">Beží</string>
+    <string name="status_stopped">Zastavený</string>
+    <string name="status_not_installed">Nenainštalované</string>
+    <string name="status_working">Prebieha…</string>
     <string name="help_text">
 \n Táto aplikácia nainštaluje Debian 13\n (Trixie) v kontajneri chroot.\n\n\n
 " Nasadenie novej inštancie:"\n\n
 "  1. Získajte práva superpoužívateľa"\n
 "     (root)."\n\n
 "  2. Overte pripojenie na internet."\n\n
-"  3. Spustite inštaláciu:"\n
-"     Vpravo hore ťuknite na ponuku (tri"\n
-"     zvislé bodky ⋮ ) a \"Inštalácia\"."\n\n
+"  3. Ťuknite dole na \"Inštalácia\"."\n\n
 "  4. Počkajte niekoľko minút, kým sa"\n
 "     inštalácia dokončí."\n\n\n
 " Pracovné prostredie sa spustí"\n
@@ -269,8 +275,7 @@
 " Automatické spustenie plochy."\n\n
 " Otvorenie relácie pracovnej plochy"\n
 " alebo opätovné pripojenie k nej:"\n\n
-"  - Ťuknite na ikonu pracovnej plochy"\n
-"    vľavo hore, vedľa ponuky ( ≡ )."
+"  - Ťuknite dole na \"Pracovná plocha\"."
     </string>
     <!-- ABOUT -->
     <string name="about_text">Táto aplikácia nainštaluje Debian 13\nv kontajneri chroot.\n\nViac informácií nájdete na <a href="https://github.com/desktopecho/trixie.apk">stránke projektu</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>

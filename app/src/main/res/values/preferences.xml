@@ -24,10 +24,6 @@
     <string name="is_telnet" translatable="false">false</string>
     <string name="telnet_port" translatable="false">5023</string>
     <string name="telnet_localhost" translatable="false">true</string>
-    <string name="is_http" translatable="false">false</string>
-    <string name="http_port" translatable="false">5080</string>
-    <!-- https://wiki.openwrt.org/doc/howto/http.httpd -->
-    <string name="http_conf" translatable="false">A:127.0.0.1 D:*</string>
     <string name="profile" translatable="false">Debian</string>
     <string name="debug_mode" translatable="false">false</string>
     <string name="trace_mode" translatable="false">false</string>
@@ -47,10 +43,11 @@
     <string name="target_path_partition" translatable="false">/dev/block/mmcblkXpY</string>
     <string name="target_path_ram" translatable="false">/data/local/ram</string>
     <string name="target_path_custom" translatable="false"></string>
-    <string name="rootfs_archive" translatable="false">/data/local/tmp/trixie.tar.gz</string>
-    <string name="rootfs_archive32" translatable="false">/data/local/tmp/trixie32.tar.gz</string>
+    <string name="rootfs_archive" translatable="false">trixie.tar.gz</string>
+    <string name="rootfs_archive32" translatable="false">trixie32.tar.gz</string>
     <string name="disk_size" translatable="false">2040</string>
     <string name="fs_type" translatable="false">ext4</string>
+    <string name="host_name" translatable="false" />
     <string name="user_name" translatable="false">android</string>
     <string name="user_password" translatable="false"></string>
     <string name="privileged_users" translatable="false">android:aid_inet android:aid_sdcard_rw android:aid_graphics</string>

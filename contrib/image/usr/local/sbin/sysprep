@@ -68,7 +68,7 @@ rm -rf /etc/xrdp/*.pem
 # The X server's lock (.X10-lock) too: on another device the process
 # number in it can be a running one, and Xorg then takes display :10 as taken.
 rm -rf /tmp/* /tmp/.x* /tmp/.X*-lock /tmp/.ICE-unix/* /tmp/.X11-unix/* /tmp/.o*
-# The device's name: /etc/trixie/boot writes the next device's at its start.
+# The device's name: the app writes the next device's at its start.
 echo "Trixie" > /etc/hostname
 echo "127.0.0.1  localhost"                  >  /etc/hosts
 echo "::1        ip6-localhost ip6-loopback" >> /etc/hosts

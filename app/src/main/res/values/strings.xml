@@ -11,6 +11,27 @@
     <string name="nav_desktop_autostart">Open the desktop when the container starts</string>
     <string name="nav_settings">App settings</string>
     <string name="nav_about">About</string>
+    <string name="nav_android_settings">Android settings</string>
+    <string name="nav_device">Device</string>
+    <string name="nav_maintenance">Maintenance</string>
+    <string name="status_cpu">Processor</string>
+    <string name="status_memory">Memory</string>
+    <string name="status_network">Network</string>
+    <string name="status_swap">Swap</string>
+    <string name="status_system">System</string>
+    <string name="status_battery_temperature">Temperature</string>
+    <string name="status_battery_current">Current</string>
+    <string name="status_battery_voltage">Voltage</string>
+    <string name="status_battery_source">Power</string>
+    <string name="status_battery_wireless">Wireless</string>
+    <string name="status_battery_none">Battery</string>
+    <string name="status_battery_paused">Charging paused</string>
+    <string name="status_battery_off">Protection off</string>
+    <string name="status_battery_on">Protection on: charges to %1$d%%, resumes at %2$d%%</string>
+    <string name="status_battery_not_running">Protection is not running</string>
+    <string name="status_cores">%d cores</string>
+    <string name="status_total">Total</string>
+    <string name="status_filesystems">File systems</string>
     <string name="nav_exit">Exit</string>
     <string name="navigation_drawer_open">Open navigation drawer</string>
     <string name="navigation_drawer_close">Close navigation drawer</string>
@@ -18,7 +39,6 @@
     <string name="menu_configure">Configure</string>
     <string name="menu_export">Export</string>
     <string name="menu_status">Status</string>
-    <string name="menu_clear">Clear</string>
     <string name="menu_add">New</string>
     <string name="menu_edit">Edit</string>
     <string name="menu_delete">Delete</string>
@@ -145,13 +165,6 @@
     <string name="dialog_title_telnet_port_preference">TELNET port</string>
     <string name="title_telnet_localhost_preference">Localhost</string>
     <string name="summary_telnet_localhost_preference">Allow connections only from localhost</string>
-    <!-- HTTP -->
-    <string name="title_is_http_preference">HTTP</string>
-    <string name="summary_is_http_preference">Enable httpd daemon</string>
-    <string name="title_http_port_preference">Port</string>
-    <string name="dialog_title_http_port_preference">HTTP port</string>
-    <string name="title_http_conf_preference">Access restriction</string>
-    <string name="dialog_title_http_conf_preference">Access restriction</string>
 
     <!-- DEBUG -->
     <string name="debug_preferences">Debug</string>
@@ -204,6 +217,7 @@
     <string name="title_fs_type_preference">File system</string>
     <string name="dialog_title_fs_type_preference">File system</string>
     <!-- USER_NAME -->
+    <string name="title_host_name_preference">Host name</string>
     <string name="title_user_name_preference">User name</string>
     <string name="dialog_title_user_name_preference">User name</string>
     <!-- USER_PASSWORD -->
@@ -269,14 +283,16 @@
 
 
     <!-- HELP -->
+    <string name="status_running">Running</string>
+    <string name="status_stopped">Stopped</string>
+    <string name="status_not_installed">Not installed</string>
+    <string name="status_working">Working…</string>
     <string name="help_text">
 \n This application installs Debian 13\n (Trixie) in a chroot container.\n\n\n
 " To deploy a new instance:"\n\n
 "  1. Get superuser privileges (root)."\n\n
 "  2. Verify your Internet connectivity."\n\n
-"  3. Begin the installation:"\n
-"     Tap the options menu, top right"\n
-"     (three vertical dots ⋮ ) and \"Install\"."\n\n
+"  3. Tap \"Install\", below."\n\n
 "  4. Wait a few minutes for the"\n
 "     installation to complete."\n\n\n
 " The desktop environment will start up"\n
@@ -284,8 +300,7 @@
 " To turn that off: menu ( ≡ ),"\n
 " App settings, Desktop autostart."\n\n
 " To open or reconnect a desktop session:"\n\n
-"  - Tap the desktop icon, top left,"\n
-"    beside the menu ( ≡ )."
+"  - Tap \"Desktop\", below."
     </string>
     <!-- ABOUT -->
     <string name="about_text">This application installs Debian 13\nin a chroot container.\n\nFor more information visit the <a href="https://github.com/desktopecho/trixie.apk">project page</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>

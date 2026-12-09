@@ -1,11 +1,128 @@
 <resources>
     <style name="DarkTheme" parent="Theme.AppCompat">
+        <item name="colorPrimary">@color/barDark</item>
+        <item name="colorPrimaryDark">@color/statusBarDark</item>
+        <item name="android:windowBackground">@color/windowDark</item>
+        <item name="android:colorBackground">@color/windowDark</item>
+        <item name="colorAccent">@color/drawerIconDark</item>
+        <item name="alertDialogTheme">@style/DialogDark</item>
+        <item name="android:alertDialogTheme">@style/PlatformDialogDark</item>
         <item name="color_toolbar_border">@color/toolbarDark</item>
+        <item name="color_console">@color/consoleDark</item>
+        <item name="color_frame">@color/toolbarDark</item>
+        <item name="color_surround">@color/surroundDark</item>
+        <item name="color_console_text">@color/consoleTextDark</item>
+        <item name="color_drawer">@color/drawerDark</item>
+        <item name="color_drawer_icon">@color/drawerIconDark</item>
+        <item name="color_drawer_android">@color/drawerAndroidDark</item>
+        <item name="color_drawer_exit">@color/drawerExitDark</item>
+        <item name="color_drawer_maintenance">@color/drawerMaintenanceDark</item>
+        <item name="color_action_border">@color/surroundDark</item>
         <item name="ic_color">?android:attr/colorControlNormal</item>
     </style>
 
     <style name="LightTheme" parent="Theme.AppCompat.Light">
+        <item name="colorAccent">@color/drawerIconLight</item>
+        <item name="alertDialogTheme">@style/DialogLight</item>
+        <item name="android:alertDialogTheme">@style/PlatformDialogLight</item>
         <item name="color_toolbar_border">@color/toolbarLight</item>
+        <item name="color_console">@color/consoleLight</item>
+        <item name="color_frame">@color/frameLight</item>
+        <item name="color_surround">@color/surroundLight</item>
+        <item name="color_console_text">@color/consoleTextLight</item>
+        <item name="color_drawer">@color/consoleLight</item>
+        <item name="color_drawer_icon">@color/drawerIconLight</item>
+        <item name="color_drawer_android">@color/drawerAndroidLight</item>
+        <item name="color_drawer_exit">@color/drawerExitLight</item>
+        <item name="color_drawer_maintenance">@color/drawerMaintenanceLight</item>
+        <item name="color_action_border">@color/surroundLight</item>
         <item name="ic_color">?android:attr/colorControlNormal</item>
+    </style>
+
+    <!-- Dialogs: a rounded card in the console's colours, the title in the
+         medium face, the main button filled and the others plain, in the
+         app's blue. The Platform ones are for Android's own dialogs (the
+         progress dialog). -->
+    <style name="DialogDark" parent="Theme.AppCompat.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dialog_dark</item>
+        <item name="colorAccent">@color/drawerIconDark</item>
+        <item name="ic_color">?android:attr/colorControlNormal</item>
+        <item name="android:windowTitleStyle">@style/DialogTitle</item>
+        <item name="buttonBarStyle">@style/DialogButtons</item>
+        <item name="buttonBarPositiveButtonStyle">@style/DialogPositive</item>
+        <item name="buttonBarNegativeButtonStyle">@style/DialogPlain</item>
+        <item name="buttonBarNeutralButtonStyle">@style/DialogPlain</item>
+    </style>
+
+    <style name="DialogLight" parent="Theme.AppCompat.Light.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dialog_light</item>
+        <item name="colorAccent">@color/drawerIconLight</item>
+        <item name="ic_color">?android:attr/colorControlNormal</item>
+        <item name="android:windowTitleStyle">@style/DialogTitle</item>
+        <item name="buttonBarStyle">@style/DialogButtons</item>
+        <item name="buttonBarPositiveButtonStyle">@style/DialogPositive</item>
+        <item name="buttonBarNegativeButtonStyle">@style/DialogPlain</item>
+        <item name="buttonBarNeutralButtonStyle">@style/DialogPlain</item>
+    </style>
+
+    <style name="PlatformDialogDark" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dialog_dark</item>
+        <item name="android:colorAccent">@color/drawerIconDark</item>
+    </style>
+
+    <style name="PlatformDialogLight" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/dialog_light</item>
+        <item name="android:colorAccent">@color/drawerIconLight</item>
+    </style>
+
+    <style name="DialogTitle" parent="RtlOverlay.DialogWindowTitle.AppCompat">
+        <item name="android:textAppearance">@style/DialogTitleText</item>
+    </style>
+
+    <style name="DialogTitleText" parent="TextAppearance.AppCompat.Title">
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textSize">23sp</item>
+    </style>
+
+    <!-- the row of buttons: as far from the card's edges as its text is -->
+    <style name="DialogButtons" parent="Widget.AppCompat.ButtonBar.AlertDialog">
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">20dp</item>
+        <item name="android:paddingTop">8dp</item>
+        <item name="android:paddingBottom">14dp</item>
+    </style>
+
+    <style name="DialogPositive" parent="Widget.AppCompat.Button.ButtonBar.AlertDialog">
+        <item name="android:background">@drawable/dialog_positive</item>
+        <item name="android:textColor">@android:color/white</item>
+        <item name="android:minWidth">88dp</item>
+        <item name="android:layout_marginStart">8dp</item>
+    </style>
+
+    <style name="DialogPlain" parent="Widget.AppCompat.Button.ButtonBar.AlertDialog">
+        <item name="android:textColor">?attr/colorAccent</item>
+    </style>
+
+    <!-- a row of the main screen's menu, and a label over a group of them -->
+    <style name="DrawerRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:background">@drawable/drawer_row</item>
+        <item name="android:clickable">true</item>
+        <item name="android:focusable">true</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:paddingStart">10dp</item>
+        <item name="android:paddingEnd">10dp</item>
+    </style>
+
+    <style name="DrawerLabel">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:paddingStart">10dp</item>
+        <item name="android:paddingTop">10dp</item>
+        <item name="android:paddingBottom">4dp</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:textAppearance">@style/TextAppearance.AppCompat.Caption</item>
     </style>
 </resources>

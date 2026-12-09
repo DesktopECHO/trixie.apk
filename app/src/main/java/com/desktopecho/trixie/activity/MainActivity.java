@@ -14,12 +14,10 @@ import android.os.Build;
 import android.os.Bundle;
 import android.text.method.LinkMovementMethod;
 import android.util.TypedValue;
-import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.CheckBox;
-import android.widget.ImageButton;
 import android.widget.EditText;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -35,8 +33,6 @@ import androidx.core.content.ContextCompat;
 import androidx.core.view.GravityCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
 
-import com.google.android.material.navigation.NavigationView;
-
 import com.desktopecho.trixie.DesktopClient;
 import com.desktopecho.trixie.EnvUtils;
 import com.desktopecho.trixie.Logger;
@@ -47,8 +43,7 @@ import com.desktopecho.trixie.UpdateEnvTask;
 import com.desktopecho.trixie.receiver.NetworkReceiver;
 import com.desktopecho.trixie.receiver.PowerReceiver;
 
-public class MainActivity extends AppCompatActivity implements
-        NavigationView.OnNavigationItemSelectedListener {
+public class MainActivity extends AppCompatActivity {
 
     private static final int REQUEST_WRITE_STORAGE = 112;
     private static TextView output;
@@ -56,30 +51,15 @@ public class MainActivity extends AppCompatActivity implements
 
     private DrawerLayout drawer;
 
-    // The desktop's button in the bar, beside the menu's, and whether a
-    // look at xrdp-sesman is under way.
-    private ImageButton desktopButton;
+    // In the bar after the title: what the container does, and the device's
+    // address. Whether a look at the container is under way.
     private TextView titleView;
+    private TextView statusView;
     private volatile boolean desktopCheck = false;
 
     /**
-     * The bar's desktop button can be tapped only while the container's
-     * xrdp-sesman runs, as there is no desktop to open without it; it is
-     * grey while it cannot. The process is root's, which the app itself
-     * cannot see, so a root shell looks through /proc; that works on every
-     * Android, with no tool that some lack. The answer comes a moment
-     * later, from another thread.
-     */
-    private void showDesktopItem(final boolean enabled) {
-        if (desktopButton == null) return;
-        desktopButton.setEnabled(enabled);
-        // the icon has no grey of its own
-        desktopButton.setAlpha(enabled ? 1.0f : 0.4f);
-    }
-
-    /**
-     * The title is shown by the bar's own view (action_bar_main), after the
-     * desktop's button: the bar puts a view of its own after its title.
+     * The title is shown by the bar's own view (action_bar_main), which
+     * also holds the status.
      */
     @Override
     protected void onTitleChanged(CharSequence title, int color) {
@@ -90,33 +70,179 @@ public class MainActivity extends AppCompatActivity implements
     private volatile boolean desktopGone = false;
 
     /**
-     * START can be pressed only while the container does not run, and STOP
-     * only while it does: the one that would do nothing is grey. The
-     * container runs while its init (initd) or its xrdp-sesman does, which
-     * the look for the desktop reports as well. While that is not known (no
-     * answer yet, or no root), both can be pressed. While the container is
-     * being started, stopped or installed (ExecService), both are grey, and
-     * stay so until a look taken after that has answered: the last one is
-     * of the container as it was.
+     * Below the console are two buttons. The wide one is the action of the
+     * moment: Install while nothing is installed at the installation path,
+     * else Desktop, which can be tapped only while the container's
+     * xrdp-sesman runs, as there is no desktop to open without it. The
+     * other starts the container while it does not run and stops it while
+     * it does; the container runs while its init (initd) or its xrdp-sesman
+     * does. All of that is root's to see, so a root shell looks (every few
+     * seconds, the answer a moment later from another thread). Until a look
+     * has answered, the button reads START. While the container is being
+     * started, stopped or installed (ExecService) it cannot be tapped, and
+     * stays so until a look taken after that has answered: the last one is
+     * of the container as it was. The bar says the same in a word, with the
+     * device's address.
      */
     private boolean containerKnown = false;
     private boolean containerUp = false;
+    private boolean desktopUp = false;
+    private boolean installed = true;
     private boolean changingAtLook = false;
+    private String address;
 
     private void showButtons() {
         boolean changing = com.desktopecho.trixie.ExecService.isChanging();
         if (changing) changingAtLook = true;
         boolean busy = changing || changingAtLook;
-        showButton(R.id.startButton, !busy && !(containerKnown && containerUp));
-        showButton(R.id.stopButton, !busy && !(containerKnown && !containerUp));
+        boolean up = containerKnown && containerUp;
+
+        View primary = findViewById(R.id.primaryButton);
+        View toggle = findViewById(R.id.toggleButton);
+        if (primary == null || toggle == null) return;
+        TextView primaryText = findViewById(R.id.primaryText);
+        TextView toggleText = findViewById(R.id.toggleText);
+        if (installed) {
+            primaryText.setText(R.string.nav_desktop);
+            setIcon(R.id.primaryIcon, R.drawable.ic_desktop_24dp, true);
+            primary.setOnClickListener(v -> DesktopClient.start(this));
+            enable(primary, desktopUp);
+        } else {
+            primaryText.setText(R.string.menu_install);
+            setIcon(R.id.primaryIcon, R.drawable.ic_download_24dp, true);
+            primary.setOnClickListener(v -> containerDeploy());
+            enable(primary, !busy);
+        }
+        toggleText.setText(up ? R.string.menu_stop : R.string.menu_start);
+        setIcon(R.id.toggleIcon, up ? R.drawable.ic_stop_24dp : R.drawable.ic_play_arrow_24dp, false);
+        toggle.setOnClickListener(up ? this::containerStop : this::containerStart);
+        enable(toggle, !busy && installed);
+
+        if (statusView == null) return;
+        int word = 0;
+        int color = R.color.statusIdle;
+        if (busy) {
+            word = R.string.status_working;
+            color = R.color.statusBusy;
+        } else if (!installed) {
+            word = R.string.status_not_installed;
+        } else if (up) {
+            word = R.string.status_running;
+            color = R.color.statusRunning;
+        } else if (containerKnown) {
+            word = R.string.status_stopped;
+        }
+        // On a screen too narrow for it all (a Rabbit r1's is some 213dp
+        // to 320dp wide), the bar keeps the dot and the address and the
+        // buttons their labels: the title, the state's word and the icons go.
+        int width = getResources().getConfiguration().screenWidthDp;
+        boolean narrow = width < 340;
+        if (titleView != null) titleView.setVisibility(narrow ? View.GONE : View.VISIBLE);
+        int icons = width < 260 ? View.GONE : View.VISIBLE;
+        findViewById(R.id.primaryIcon).setVisibility(icons);
+        findViewById(R.id.toggleIcon).setVisibility(icons);
+        android.text.SpannableStringBuilder status = new android.text.SpannableStringBuilder();
+        if (word != 0) {
+            status.append("\u25cf");
+            status.setSpan(new android.text.style.ForegroundColorSpan(ContextCompat.getColor(this, color)),
+                    0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            if (!narrow || address == null) status.append("  ").append(getString(word));
+        }
+        if (address != null) {
+            if (status.length() > 0) status.append(narrow ? "  " : "  \u00b7  ");
+            status.append(address);
+        }
+        statusView.setText(status);
+
+        // the menu's header says the same, in full
+        TextView drawerStatus = findViewById(R.id.drawer_status);
+        if (drawerStatus != null) {
+            android.text.SpannableStringBuilder full = new android.text.SpannableStringBuilder();
+            if (word != 0) {
+                full.append("\u25cf");
+                full.setSpan(new android.text.style.ForegroundColorSpan(ContextCompat.getColor(this, color)),
+                        0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                full.append("  ").append(getString(word));
+            }
+            if (address != null) {
+                if (full.length() > 0) full.append("  \u00b7  ");
+                full.append(address);
+            }
+            drawerStatus.setText(full);
+        }
     }
 
-    private void showButton(int id, boolean enabled) {
-        View button = findViewById(id);
-        if (button == null) return;
+    private void enable(View button, boolean enabled) {
         button.setEnabled(enabled);
-        // the icon has no grey of its own
+        // neither the icon nor the button's own colour has a grey
         button.setAlpha(enabled ? 1.0f : 0.4f);
+    }
+
+    // The icon before the button's label; white on the coloured button,
+    // which is the same in both themes.
+    private void setIcon(int view, int icon, boolean white) {
+        android.widget.ImageView image = findViewById(view);
+        if (image == null || Integer.valueOf(icon).equals(image.getTag())) return;
+        image.setTag(icon);
+        android.graphics.drawable.Drawable d =
+                androidx.appcompat.content.res.AppCompatResources.getDrawable(this, icon);
+        if (d != null && white) {
+            d = androidx.core.graphics.drawable.DrawableCompat.wrap(d.mutate());
+            androidx.core.graphics.drawable.DrawableCompat.setTint(d, android.graphics.Color.WHITE);
+        }
+        image.setImageDrawable(d);
+    }
+
+    /**
+     * The device's address in the bar follows the network: Android reports
+     * every network that comes, goes or changes its addresses while the
+     * screen is shown, and each look at the container reads the address
+     * again, for a change nothing reports.
+     */
+    private android.net.ConnectivityManager.NetworkCallback addressWatch;
+
+    private void watchAddress(boolean on) {
+        android.net.ConnectivityManager cm =
+                (android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        if (cm == null) return;
+        try {
+            if (addressWatch != null) {
+                cm.unregisterNetworkCallback(addressWatch);
+                addressWatch = null;
+            }
+            if (!on) return;
+            addressWatch = new android.net.ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(android.net.Network network) {
+                    readAddress();
+                }
+
+                @Override
+                public void onLost(android.net.Network network) {
+                    readAddress();
+                }
+
+                @Override
+                public void onLinkPropertiesChanged(android.net.Network network,
+                                                    android.net.LinkProperties properties) {
+                    readAddress();
+                }
+            };
+            cm.registerNetworkCallback(new android.net.NetworkRequest.Builder().build(), addressWatch);
+        } catch (RuntimeException e) {
+            // the looks still read it
+            addressWatch = null;
+        }
+    }
+
+    // From any thread; shown when it differs from the one in the bar.
+    private void readAddress() {
+        final String now = PrefStore.getLocalIpAddress(getApplicationContext());
+        runOnUiThread(() -> {
+            if (desktopGone || (now == null ? address == null : now.equals(address))) return;
+            address = now;
+            showButtons();
+        });
     }
 
     // While the screen is shown, the look is taken every few seconds: the
@@ -132,20 +258,27 @@ public class MainActivity extends AppCompatActivity implements
 
     /**
      * Asks the app's root shell whether xrdp-sesman runs. It also notes
-     * whether the container runs. A shell that does not answer (a prompt
+     * whether the container runs, and whether anything is at the
+     * installation path (as installIfMissing() asks). A shell that does not answer (a prompt
      * for root that nobody takes) is ended, or no later look could start.
      */
     private boolean desktopIsUp() throws IOException {
         if (desktopGone) throw new IOException("the activity is gone");
-        String answer = RootShell.run("d=down; c=down; for f in /proc/[0-9]*/comm; do read n < $f || continue; case \"$n\" in xrdp-sesman) d=up; c=up; break;; initd) c=up;; esac; done 2>/dev/null; echo $d $c", 5000);
+        String target = PrefStore.getTargetPath(this);
+        String answer = RootShell.run("d=down; c=down; for f in /proc/[0-9]*/comm; do read n < $f || continue; case \"$n\" in xrdp-sesman) d=up; c=up; break;; initd) c=up;; esac; done 2>/dev/null; "
+                + "p=\"" + target.replace("\"", "\\\"") + "\"; case \"$p\" in \"\"|/*) ;; *) p=\"" + PrefStore.getEnvDir(this) + "/$p\" ;; esac; "
+                + "if [ -z \"$p\" ] || [ -e \"$p\" ]; then i=present; else i=missing; fi; echo $d $c $i", 5000);
         if (answer == null) throw new IOException("no root");
-        answer = answer.trim();
-        lookContainerUp = answer.endsWith(" up");
-        return answer.startsWith("up");
+        String[] words = answer.trim().split(" ");
+        if (words.length != 3) throw new IOException("no answer");
+        lookContainerUp = words[1].equals("up");
+        lookInstalled = !words[2].equals("missing");
+        return words[0].equals("up");
     }
 
     // What the last look said of the container; read by the thread that took it.
     private volatile boolean lookContainerUp = false;
+    private volatile boolean lookInstalled = true;
 
     private void updateDesktopItem() {
         if (desktopCheck) return;
@@ -156,6 +289,7 @@ public class MainActivity extends AppCompatActivity implements
                 boolean up = false;
                 boolean answered = false;
                 final boolean changingBefore = com.desktopecho.trixie.ExecService.isChanging();
+                readAddress();
                 try {
                     up = desktopIsUp();
                     answered = true;
@@ -167,12 +301,14 @@ public class MainActivity extends AppCompatActivity implements
                 final boolean enabled = up;
                 final boolean known = answered;
                 final boolean running = answered && lookContainerUp;
+                final boolean present = !answered || lookInstalled;
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
-                        showDesktopItem(enabled);
+                        desktopUp = enabled;
                         containerKnown = known;
                         containerUp = running;
+                        installed = present;
                         changingAtLook = changingBefore;
                         showButtons();
                     }
@@ -185,6 +321,7 @@ public class MainActivity extends AppCompatActivity implements
     protected void onDestroy() {
         desktopGone = true;
         stateHandler.removeCallbacks(stateLook);
+        watchAddress(false);
         super.onDestroy();
     }
 
@@ -214,13 +351,33 @@ public class MainActivity extends AppCompatActivity implements
         if (output == null || scroll == null) return;
         // show log in TextView
         output.post(() -> {
-            output.setText(log);
+            output.setText(marked(output.getContext(), log));
             // scroll TextView to bottom
             scroll.post(() -> {
                 scroll.fullScroll(View.FOCUS_DOWN);
                 scroll.clearFocus();
             });
         });
+    }
+
+    // The console's marks in colour: what a step came to, and the lines that
+    // open and close a command.
+    private static final java.util.regex.Pattern MARKS = java.util.regex.Pattern.compile(
+            "\\[(OK|SKIP|WARN|FAIL)\\]|^(?:>>>|<<<) .*$", java.util.regex.Pattern.MULTILINE);
+
+    private static CharSequence marked(android.content.Context c, String log) {
+        java.util.regex.Matcher m = MARKS.matcher(log);
+        android.text.SpannableString text = null;
+        while (m.find()) {
+            if (text == null) text = new android.text.SpannableString(log);
+            String kind = m.group(1);
+            int color = kind == null ? R.color.logMark
+                    : kind.equals("OK") ? R.color.logOk
+                    : kind.equals("FAIL") ? R.color.logFail : R.color.logSkip;
+            text.setSpan(new android.text.style.ForegroundColorSpan(ContextCompat.getColor(c, color)),
+                    m.start(), m.end(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        return text == null ? log : text;
     }
 
     @Override
@@ -241,22 +398,20 @@ public class MainActivity extends AppCompatActivity implements
         ActionBar actionBar = getSupportActionBar();
         if (actionBar != null) {
             actionBar.setDisplayHomeAsUpEnabled(true);
-            // The desktop's button right after the menu's, then the title.
+            // The title, then the status at the bar's end.
             actionBar.setDisplayShowTitleEnabled(false);
             actionBar.setDisplayShowCustomEnabled(true);
             actionBar.setCustomView(R.layout.action_bar_main);
             View bar = actionBar.getCustomView();
-            desktopButton = bar.findViewById(R.id.desktop_button);
             titleView = bar.findViewById(R.id.action_bar_title);
+            statusView = bar.findViewById(R.id.status_text);
             titleView.setText(getTitle());
-            desktopButton.setOnClickListener(v -> DesktopClient.start(this));
             if (bar.getParent() instanceof androidx.appcompat.widget.Toolbar) {
                 androidx.appcompat.widget.Toolbar toolbar =
                         (androidx.appcompat.widget.Toolbar) bar.getParent();
                 toolbar.setContentInsetStartWithNavigation(0);
                 toolbar.setContentInsetsRelative(0, toolbar.getContentInsetEnd());
             }
-            showDesktopItem(false);
         }
 
         drawer = findViewById(R.id.drawer_layout);
@@ -265,13 +420,43 @@ public class MainActivity extends AppCompatActivity implements
         drawer.addDrawerListener(toggle);
         toggle.syncState();
 
-        NavigationView navigationView = findViewById(R.id.nav_view);
-        navigationView.setNavigationItemSelectedListener(this);
+        // The menu covers the screen but for a strip at its end. Upright it
+        // is up to 440dp wide with two columns (under 340dp, one under the
+        // other); on its side, up to 640dp with three: Device gets a column
+        // of its own, between the app's and Maintenance.
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        boolean sideways = dm.widthPixels > dm.heightPixels && dm.widthPixels >= 600 * dm.density;
+        View menu = findViewById(R.id.nav_view);
+        menu.getLayoutParams().width = Math.min(dm.widthPixels - Math.round(32 * dm.density),
+                Math.round((sideways ? 640 : 440) * dm.density));
+        android.widget.LinearLayout columns = findViewById(R.id.drawer_columns);
+        if (sideways) {
+            android.widget.LinearLayout.LayoutParams between = new android.widget.LinearLayout.LayoutParams(
+                    0, android.view.ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            between.setMarginStart(Math.round(16 * dm.density));
+            columns.addView(drawerColumn(R.id.drawer_label_device, R.id.nav_android_settings), 1, between);
+        } else if (dm.widthPixels < 340 * dm.density) {
+            columns.setOrientation(android.widget.LinearLayout.VERTICAL);
+            for (int column : new int[]{R.id.drawer_column_start, R.id.drawer_column_end}) {
+                findViewById(column).setLayoutParams(new android.widget.LinearLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+        }
+
+        // The menu's rows (drawer_main)
+        for (int row : new int[]{R.id.nav_settings, R.id.nav_properties,
+                R.id.nav_android_settings, R.id.menu_install, R.id.menu_configure,
+                R.id.menu_export, R.id.menu_status, R.id.nav_about, R.id.nav_exit}) {
+            findViewById(row).setOnClickListener(v -> onDrawerItem(v.getId()));
+        }
+        ((TextView) findViewById(R.id.drawer_version)).setText(com.desktopecho.trixie.BuildConfig.VERSION_NAME);
 
         output = findViewById(R.id.outputView);
         scroll = findViewById(R.id.scrollView);
 
         output.setMovementMethod(LinkMovementMethod.getInstance());
+        showButtons();
 
         // Network receiver
         if (PrefStore.isNetTrack(this)) {
@@ -305,7 +490,7 @@ public class MainActivity extends AppCompatActivity implements
             // its files are new: UpdateEnvTask)
             com.desktopecho.trixie.Battery.start(this);
             // start services
-            EnvUtils.execServices(getBaseContext(), new String[]{"telnetd", "httpd"}, "start");
+            EnvUtils.execServices(getBaseContext(), new String[]{"telnetd"}, "start");
             installIfMissing();
         } else {
             // Update ENV
@@ -395,42 +580,16 @@ public class MainActivity extends AppCompatActivity implements
         super.setTheme(PrefStore.getTheme(this));
     }
 
-    @Override
-    public boolean onCreateOptionsMenu(Menu menu) {
-        PrefStore.setLocale(this);
-        getMenuInflater().inflate(R.menu.activity_main_portrait, menu);
-        return super.onCreateOptionsMenu(menu);
-    }
-
+    // The bar's menu button opens and closes the menu at the screen's start,
+    // which holds everything the app does: there is no menu at the bar's end.
     @Override
     public boolean onOptionsItemSelected(MenuItem item) {
-        switch (item.getItemId()) {
-            case R.id.menu_install:
-                containerDeploy();
-                break;
-            case R.id.menu_configure:
-                containerConfigure();
-                break;
-            case R.id.menu_export:
-                containerExport();
-                break;
-            case R.id.menu_status:
-                containerStatus();
-                break;
-            case R.id.menu_clear:
-                clearLog();
-                break;
-            case android.R.id.home:
-                if (drawer.isDrawerOpen(GravityCompat.START)) {
-                    drawer.closeDrawer(GravityCompat.START);
-                } else {
-                    drawer.openDrawer(GravityCompat.START);
-                }
-                break;
-            default:
-                return super.onOptionsItemSelected(item);
+        if (item.getItemId() != android.R.id.home) return super.onOptionsItemSelected(item);
+        if (drawer.isDrawerOpen(GravityCompat.START)) {
+            drawer.closeDrawer(GravityCompat.START);
+        } else {
+            drawer.openDrawer(GravityCompat.START);
         }
-
         return true;
     }
 
@@ -443,14 +602,21 @@ public class MainActivity extends AppCompatActivity implements
         }
     }
 
-    @Override
-    public boolean onNavigationItemSelected(MenuItem item) {
-        switch (item.getItemId()) {
-            case R.id.nav_profiles:
-                Intent intent_profiles = new Intent(this, ProfilesActivity.class);
-                startActivity(intent_profiles);
-                break;
+    // A new column of the menu, holding views taken out of the column they
+    // were laid out in
+    private android.widget.LinearLayout drawerColumn(int... views) {
+        android.widget.LinearLayout column = new android.widget.LinearLayout(this);
+        column.setOrientation(android.widget.LinearLayout.VERTICAL);
+        for (int id : views) {
+            View view = findViewById(id);
+            ((android.view.ViewGroup) view.getParent()).removeView(view);
+            column.addView(view);
+        }
+        return column;
+    }
 
+    private void onDrawerItem(int item) {
+        switch (item) {
             case R.id.nav_properties:
                 Intent intent_properties = new Intent(this, PropertiesActivity.class);
                 startActivity(intent_properties);
@@ -466,20 +632,45 @@ public class MainActivity extends AppCompatActivity implements
                 startActivity(intent_about);
                 break;
 
+            case R.id.nav_android_settings:
+                try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                } catch (android.content.ActivityNotFoundException e) {
+                    // a device without them
+                }
+                break;
+
+            case R.id.menu_install:
+                containerDeploy();
+                break;
+
+            case R.id.menu_configure:
+                containerConfigure();
+                break;
+
+            case R.id.menu_export:
+                containerExport();
+                break;
+
+            case R.id.menu_status:
+                startActivity(new Intent(this, StatusActivity.class));
+                break;
+
             case R.id.nav_exit:
-                EnvUtils.execServices(getBaseContext(), new String[]{"telnetd", "httpd"}, "stop");
+                EnvUtils.execServices(getBaseContext(), new String[]{"telnetd"}, "stop");
                 PrefStore.hideNotification(getBaseContext());
                 finish();
                 break;
         }
 
         drawer.closeDrawer(GravityCompat.START);
-        return true;
     }
 
     @Override
     public void onPause() {
         stateHandler.removeCallbacks(stateLook);
+        watchAddress(false);
         super.onPause();
     }
 
@@ -490,12 +681,11 @@ public class MainActivity extends AppCompatActivity implements
         // Root refused earlier is asked for again when the user comes back
         RootShell.retry();
 
-        String profileName = PrefStore.getProfileName(this);
-        String ipAddress = PrefStore.getLocalIpAddress();
-        setTitle(profileName + "  •  " + ipAddress);
+        setTitle(PrefStore.getProfileName(this));
 
-        // The desktop item and the START and STOP buttons follow the
-        // container, from now until the screen is left.
+        // The buttons and the bar's status follow the container, and the
+        // address the network, from now until the screen is left.
+        watchAddress(true);
         stateHandler.removeCallbacks(stateLook);
         stateLook.run();
 
@@ -523,20 +713,15 @@ public class MainActivity extends AppCompatActivity implements
     }
 
     /**
-     * Clear logs
-     */
-    private void clearLog() {
-        Logger.clear(this);
-        output.setText(R.string.help_text);
-    }
-
-    /**
      * Start container action, at once: a start changes nothing that a stop
      * does not undo.
      *
      * @param view
      */
     public void containerStart(View view) {
+        // the console starts empty
+        Logger.clear(this);
+        output.setText("");
         EnvUtils.execService(getBaseContext(), "start", "-m");
         showButtons();
     }
@@ -549,10 +734,13 @@ public class MainActivity extends AppCompatActivity implements
     public void containerStop(View view) {
         new AlertDialog.Builder(this).setTitle(R.string.confirm_stop_title)
                 .setMessage(R.string.confirm_stop_message)
-                .setIcon(android.R.drawable.ic_dialog_alert)
+                .setIcon(R.drawable.ic_warning_24dp)
                 .setCancelable(false)
                 .setPositiveButton(android.R.string.yes,
                         (dialog, id) -> {
+                            // the console starts empty
+                            Logger.clear(this);
+                            output.setText("");
                             EnvUtils.execService(getBaseContext(), "stop", "-u");
                             showButtons();
                         })
@@ -694,35 +882,45 @@ public class MainActivity extends AppCompatActivity implements
                 String userspace = answer == null ? "" : answer.trim();
                 final boolean arm32 = userspace.equals("armv7")
                         || (!userspace.equals("arm64") && PrefStore.getArch().equals("arm"));
+                // The archive goes to the Documents folder; where root cannot
+                // write there (no shared storage, or one closed to root), to
+                // /data/local/tmp.
+                String probe = RootShell.run("d=/sdcard/Documents; mkdir -p $d 2>/dev/null;"
+                        + " f=$d/.trixie-export; : 2>/dev/null >$f && rm -f $f && echo ok", 10000);
+                final String folder = probe != null && probe.trim().equals("ok")
+                        ? "/sdcard/Documents/" : "/data/local/tmp/";
                 runOnUiThread(() -> {
-                    if (!isFinishing()) showExportDialog(arm32);
+                    if (!isFinishing()) showExportDialog(arm32, folder);
                 });
             }
         }.start();
     }
 
-    private void showExportDialog(boolean arm32) {
+    private void showExportDialog(boolean arm32, String folder) {
         final EditText input = new EditText(this);
-        input.setText(getString(arm32 ? R.string.rootfs_archive32 : R.string.rootfs_archive));
+        input.setText(folder + getString(arm32 ? R.string.rootfs_archive32 : R.string.rootfs_archive));
+        input.setSingleLine(true);
+        // a field with a frame, like the console's, and the console's face
+        input.setBackgroundResource(R.drawable.console_frame);
+        input.setTypeface(android.graphics.Typeface.MONOSPACE);
+        input.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14);
+        int in = Math.round(12 * getResources().getDisplayMetrics().density);
+        input.setPadding(in, in, in, in);
+        // in line with the dialog's text, and clear of it and of the buttons
+        float d = getResources().getDisplayMetrics().density;
+        android.widget.FrameLayout line = new android.widget.FrameLayout(this);
+        line.setPadding(Math.round(20 * d), Math.round(12 * d), Math.round(20 * d), Math.round(8 * d));
+        line.addView(input);
         new AlertDialog.Builder(this)
                 .setTitle(R.string.title_export_dialog)
                 .setMessage(arm32 ? R.string.message_export_dialog32 : R.string.message_export_dialog)
                 .setCancelable(false)
-                .setView(input)
+                .setView(line)
                 .setPositiveButton(android.R.string.yes,
                         (dialog, id) -> EnvUtils.execService(getBaseContext(), "export", input.getText().toString()))
                 .setNegativeButton(android.R.string.no,
                         (dialog, id) -> dialog.cancel())
                 .show();
-    }
-
-    /**
-     * Container status action: the console cleared, then the status alone
-     */
-    private void containerStatus() {
-        Logger.clear(this);
-        output.setText("");
-        EnvUtils.execService(getBaseContext(), "status", null);
     }
 
     private void updateEnvWithRequestPermissions() {

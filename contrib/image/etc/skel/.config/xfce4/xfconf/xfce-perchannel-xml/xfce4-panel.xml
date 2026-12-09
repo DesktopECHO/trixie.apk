@@ -61,6 +61,7 @@
       <property name="launcher-icon-size" type="int" value="4"/>
       <property name="category-icon-size" type="int" value="4"/>
       <property name="category-show-name" type="bool" value="false"/>
+      <property name="sort-categories" type="bool" value="false"/>
       <property name="position-profile-alternate" type="bool" value="true"/>
       <property name="position-commands-alternate" type="bool" value="false"/>
       <property name="view-mode" type="int" value="0"/>

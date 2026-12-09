@@ -1,0 +1,4 @@
+# Chromium's touch layout: larger tabs, buttons and address bar, sized for a
+# finger, as on a tablet. Pages are not changed.
+CHROMIUM_FLAGS="$CHROMIUM_FLAGS --top-chrome-touch-ui=enabled"
+export CHROMIUM_FLAGS

@@ -25,6 +25,9 @@
         <Separator/>
         <Menuname>Settings</Menuname>
         <Separator/>
+        <!-- Trixie: Android first, just below the Whisker menu's All
+             Applications (its categories are not sorted). -->
+        <Menuname>Android</Menuname>
         <Merge type="all"/>
         <Separator/>
         <Filename>trixie-disconnect.desktop</Filename>

@@ -52,11 +52,18 @@ edges. The change has xorgxrdp's resize (`rdpRRScreenSetSize`,
 `update_desktop_dimensions` does (drivers cannot call it), so touches land
 where the fingers are.
 
-The image has the changed driver: `to-initd.sh` (`contrib/image`) runs
+The image has the changed driver: `to-initd.sh` (`contrib/image`) installs
+the packages in `contrib/image/arm64/` and `contrib/image/armhf/`
+(`usr/local/share/trixie/xrdp`: xrdp and the changed xorgxrdp) as the image
+is cut, and holds their versions as below. Those packages are made with
 
     sudo trixie-xrdp-build [--keep]
 
-as the image is cut. `/usr/local/bin/trixie-xrdp-build`, which the app
+in a Debian trixie container of each architecture (on another computer,
+emulated, with podman's `--arch arm64` and `--arch arm --variant v7`), then
+copied there with the xrdp package it installed (`apt-get download
+xrdp=VERSION`); make them again after a change to the driver.
+`/usr/local/bin/trixie-xrdp-build`, which the app
 installs and which carries the change, builds the newest xorgxrdp the
 container's apt sources have (trixie-backports) with it, in the container,
 with Debian's packaging, as version `VERSION+trixie1`, and installs it with

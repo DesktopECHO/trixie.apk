@@ -143,6 +143,7 @@ sed -i -e 's/^#*PermitRootLogin .*/PermitRootLogin no/' /etc/ssh/sshd_config
 put etc/chromium.d/default-flags 644
 put etc/chromium.d/trixie-keyboard 644
 put etc/chromium.d/trixie-scrollbars 644
+put etc/chromium.d/trixie-touch-ui 644
 put etc/chromium.d/trixie-sandbox 644
 put etc/chromium/policies/managed/trixie.json 644
 # Chromium in the window manager's title bar, as every other window: its own
@@ -303,6 +304,14 @@ if ! dpkg-query -W fonts-cascadia-code >/dev/null 2>&1; then
     apt-get update
     apt-get install -y --no-install-recommends fonts-cascadia-code
 fi
+# Xfce's notification server: programs' notifications (libnotify's, which
+# the image has) show on the desktop, and trixie-text-focus passes each one
+# to Android's shade while the desktop is behind (NotifyBridge). Without a
+# server, they went nowhere. D-Bus starts it at the first notification.
+if ! dpkg-query -W xfce4-notifyd >/dev/null 2>&1; then
+    apt-get update
+    apt-get install -y --no-install-recommends xfce4-notifyd
+fi
 SELAWIK=/usr/local/share/fonts/selawik
 if [ ! -f "${SELAWIK}/selawk.ttf" ]; then
     zip=$(mktemp)
@@ -457,12 +466,16 @@ for menu in /etc/skel/.config/menus/xfce-applications.menu \
     sed -i -e '/<Filename>xfce4-about.desktop<\/Filename>/{n;s|^\([[:space:]]*\)<Filename>xfce4-session-logout.desktop</Filename>|\1<Filename>trixie-disconnect.desktop</Filename>\n&|}' "${menu}" &&
         grep -q 'trixie-disconnect.desktop' "${menu}" && echo "   ${menu}: Disconnect"
 done
-# Their categories too: Android, the phone's apps, after Accessories.
+# Their categories too: Android, the phone's apps, first, so that the
+# Whisker menu shows it just below All Applications; one after Accessories,
+# from an older image, is moved.
 for menu in /etc/skel/.config/menus/xfce-applications.menu \
             /home/*/.config/menus/xfce-applications.menu; do
     [ -f "${menu}" ] || continue
-    grep -q '<Menuname>Android</Menuname>' "${menu}" && continue
-    sed -i -e 's|^\([[:space:]]*\)<Menuname>Accessories</Menuname>|&\n\1<Menuname>Android</Menuname>|' "${menu}" &&
+    grep -B1 '<Menuname>Accessories</Menuname>' "${menu}" |
+        grep -q '<Menuname>Android</Menuname>' && continue
+    sed -i -e '/<Menuname>Android<\/Menuname>/d' \
+        -e 's|^\([[:space:]]*\)<Menuname>Accessories</Menuname>|\1<Menuname>Android</Menuname>\n&|' "${menu}" &&
         grep -q '<Menuname>Android</Menuname>' "${menu}" && echo "   ${menu}: Android"
 done
 # Root's settings are a new user's: everything in /etc/skel, as it is now,
@@ -570,26 +583,82 @@ if dpkg -s samba-common >/dev/null 2>&1 && [ ! -d /var/log/samba ]; then
     echo "   /var/log/samba"
 fi
 
-# 7. Trixie's libraries and xorgxrdp's mouse driver, built in the image from
-# the source the app brings (/usr/local/src/trixie, and the change in
-# trixie-xrdp-build), with Debian's gcc and packaging; what only the builds
-# need goes again. Both need the network, and a container started once by
-# the app that brings the scripts. A library the image has already is kept,
-# and so is an xorgxrdp trixie-xrdp-build installed.
+# 7. xrdp, and xorgxrdp with Trixie's mouse driver: the packages
+# trixie-xrdp-build made, shipped for each architecture (arm64/ and armhf/
+# in FOLDER, usr/local/share/trixie/xrdp), installed as they are and held
+# at their versions; nothing is built here. Then Trixie's libraries, built
+# in the image from the source the app brings (/usr/local/src/trixie) with
+# Debian's gcc; what only the builds need goes again. They need the network,
+# and a container started once by the app that brings the scripts. A library
+# the image has already is kept unless its source is newer.
+say "xrdp"
+xdir="${SRC}/$(dpkg --print-architecture)/usr/local/share/trixie/xrdp"
+xrdpdeb=$(ls "${xdir}"/xrdp_*.deb 2>/dev/null | head -n 1)
+xorgdeb=$(ls "${xdir}"/xorgxrdp_*.deb 2>/dev/null | head -n 1)
+if [ -z "${xrdpdeb}" ] || [ -z "${xorgdeb}" ]; then
+    echo "   ${xdir} lacks xrdp_*.deb or xorgxrdp_*.deb" >&2
+    exit 1
+fi
+xrdpver=$(dpkg-deb -f "${xrdpdeb}" Version)
+xorgver=$(dpkg-deb -f "${xorgdeb}" Version)
+if [ "$(dpkg-query -W -f '${Version}' xrdp 2>/dev/null)" = "${xrdpver}" ] &&
+   [ "$(dpkg-query -W -f '${Version}' xorgxrdp 2>/dev/null)" = "${xorgver}" ]; then
+    echo "   xrdp ${xrdpver} and xorgxrdp ${xorgver} are installed"
+else
+    # apt reads a package file only by a path it may read as its sandbox
+    # user, and only by a name that ends in .deb
+    xtmp=$(mktemp -d /var/tmp/trixie-xrdp.XXXXXX) &&
+        cp "${xrdpdeb}" "${xorgdeb}" "${xtmp}/" && chmod 755 "${xtmp}" && chmod 644 "${xtmp}"/*.deb || exit 1
+    # Maintainer scripts must not start xrdp in a stopped container.
+    rcd=
+    [ ! -e /usr/sbin/policy-rc.d ] || { rcd="${xtmp}/policy-rc.d.saved"; cp -p /usr/sbin/policy-rc.d "${rcd}"; }
+    printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 755 /usr/sbin/policy-rc.d
+    apt-get -q update &&
+        apt-get install -y -q --allow-downgrades --no-install-recommends \
+            -o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef \
+            "${xtmp}/${xrdpdeb##*/}" "${xtmp}/${xorgdeb##*/}"
+    rc=$?
+    if [ -n "${rcd}" ]; then mv -f "${rcd}" /usr/sbin/policy-rc.d; else rm -f /usr/sbin/policy-rc.d; fi
+    rm -rf "${xtmp}"
+    [ "${rc}" = 0 ] || { echo "xrdp and xorgxrdp could not be installed" >&2; exit 1; }
+    echo "   installed xrdp ${xrdpver} and xorgxrdp ${xorgver}"
+fi
+# The package files are kept in the image, as trixie-scrcpy's is, and only
+# these two: the image holds every file of FOLDER.
+mkdir -p /usr/local/share/trixie/xrdp || exit 1
+for f in /usr/local/share/trixie/xrdp/*.deb; do
+    [ -e "${f}" ] || continue
+    [ "${f##*/}" = "${xrdpdeb##*/}" ] || [ "${f##*/}" = "${xorgdeb##*/}" ] || rm -f "${f}"
+done
+for f in "${xrdpdeb}" "${xorgdeb}"; do
+    dst="/usr/local/share/trixie/xrdp/${f##*/}"
+    if ! cmp -s "${f}" "${dst}"; then
+        cp "${f}" "${dst}.new" && chmod 644 "${dst}.new" && chown 0:0 "${dst}.new" && mv -f "${dst}.new" "${dst}" || exit 1
+        echo "   ${dst}"
+    fi
+done
+# held at these versions, as trixie-xrdp-build holds what it installs
+cat > /etc/apt/preferences.d/trixie-xrdp.new <<PIN
+# trixie-xrdp-build
+# xrdp and xorgxrdp, the latter with Trixie.apk's changes to its mouse driver,
+# made by trixie-xrdp-build and installed from the image's source
+# (contrib/image/tools/to-initd.sh). Run trixie-xrdp-build for newer versions.
+Package: xorgxrdp
+Pin: version ${xorgver}
+Pin-Priority: 1001
+
+Package: xrdp
+Pin: version ${xrdpver}
+Pin-Priority: 1001
+PIN
+mv -f /etc/apt/preferences.d/trixie-xrdp.new /etc/apt/preferences.d/trixie-xrdp
+apt-mark manual xrdp xorgxrdp >/dev/null
+
 say "Libraries"
-if [ ! -x /usr/local/bin/trixie-xrdp-build ] || [ ! -x /usr/local/bin/trixie-lib-build ]; then
-    echo "   trixie-xrdp-build or trixie-lib-build is missing: start the container once with the app, then run this again"
+if [ ! -x /usr/local/bin/trixie-lib-build ]; then
+    echo "   trixie-lib-build is missing: start the container once with the app, then run this again"
     status=1
 else
-    if head -n 1 /etc/apt/preferences.d/trixie-xrdp 2>/dev/null | grep -qx '# trixie-xrdp-build'; then
-        echo "   xorgxrdp is trixie-xrdp-build's already"
-    elif /usr/local/bin/trixie-xrdp-build >/var/tmp/trixie-xrdp-build.log 2>&1; then
-        echo "   built and installed xorgxrdp with the scrolling change"
-        rm -f /var/tmp/trixie-xrdp-build.log
-    else
-        echo "   trixie-xrdp-build failed: see /var/tmp/trixie-xrdp-build.log"
-        status=1
-    fi
     names=
     case "$(dpkg --print-architecture)" in
     arm64) all="dialogs settings statx pidfd random" ;;

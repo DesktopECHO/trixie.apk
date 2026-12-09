@@ -44,7 +44,9 @@ How it works
   (`/etc/trixie/local`, beside the rest of the start) and every 10 minutes
   (`/etc/cron.d/trixie-android-apps`), so the menu follows the apps
   installed and removed. A run takes 2 to 3 seconds: Android draws every
-  icon each time, and only what changed is written.
+  icon each time, and only what changed is written. The Android category
+  is the menu's first: the Whisker menu, whose categories are not sorted
+  (`sort-categories`), shows it just below All Applications.
 - `android-app PACKAGE` starts the client with `--raw-frames`. The server
   (uid 2000, or 1000 before Android 13) makes a virtual display and has it
   drawn into an `ImageReader`. It copies each frame into memory it shares with

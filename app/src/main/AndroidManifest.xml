@@ -17,6 +17,8 @@
     <!-- The keep-alive service's notification (Android 13 and newer); the
          container's start hook grants it. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- a flick down from the top of the desktop opens the quick settings -->
+    <uses-permission android:name="android.permission.EXPAND_STATUS_BAR" />
     <uses-permission android:name="android.permission.ACCESS_SUPERUSER" />
 
     <application

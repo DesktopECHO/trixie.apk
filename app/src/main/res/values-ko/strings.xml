@@ -275,6 +275,7 @@
     <string name="service_notification_channel_description">서비스 알림을 표시하는 채널</string>
 
     <!-- Trixie Launcher -->
+    <string name="desktop_notification_channel_name">데스크톱 알림</string>
     <string name="launcher_title">Trixie Launcher</string>
     <string name="summary_launcher_preference">데스크톱을 홈 화면으로 사용</string>
 </resources>

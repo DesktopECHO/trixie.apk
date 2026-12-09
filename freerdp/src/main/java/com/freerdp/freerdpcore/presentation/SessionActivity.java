@@ -96,6 +96,8 @@ public class SessionActivity extends AppCompatActivity
 	}
 	private static final String TAG = "FreeRDP.SessionActivity";
 	static volatile SessionActivity activeSession;
+	// the desktop's notifications in Android's, while the desktop is behind
+	private DesktopNotifications notifications;
 	// Trixie: the session that is open, in front or not (Trixie Launcher's
 	// Home), and a press of Home to open the desktop's menu with
 	private static volatile SessionActivity openSession;
@@ -693,6 +695,8 @@ public class SessionActivity extends AppCompatActivity
 
 		scrollView = findViewById(R.id.sessionScrollView);
 		scrollView.setScrollViewListener(null);
+		notifications = new DesktopNotifications(this);
+		notifications.start();
 		textFocus = new TextFocusListener(new TextFocusListener.Callback() {
 			@Override public void onTextFocus(android.graphics.Rect caret)
 			{
@@ -728,6 +732,11 @@ public class SessionActivity extends AppCompatActivity
 			@Override public void onBack(String action)
 			{
 				backOnDesktop(action);
+			}
+			@Override public void onInputKind(String kind)
+			{
+				if (sessionView != null)
+					sessionView.setInputKind(kind);
 			}
 			@Override public void onTextField(android.graphics.Rect field, boolean pan)
 			{
@@ -809,6 +818,16 @@ public class SessionActivity extends AppCompatActivity
 		    new SessionInputManager(this, scrollView, sessionView, touchPointerView, keyboard);
 		inputManager.setTapListener(this::onDesktopTap);
 		sessionView.setSessionViewListener(inputManager);
+		sessionView.setTextSink(new SessionView.TextSink() {
+			@Override public void text(int codePoint)
+			{
+				inputManager.processUnicodeKey(codePoint);
+			}
+			@Override public void key(KeyEvent event)
+			{
+				inputManager.onAndroidKeyEvent(event);
+			}
+		});
 		touchPointerView.setTouchPointerListener(inputManager);
 		// No pinch-to-zoom of the desktop: it always fills the screen. Two
 		// fingers zoom the program under them instead (Ctrl and the wheel),
@@ -860,6 +879,7 @@ public class SessionActivity extends AppCompatActivity
 		getWindow().getDecorView().postDelayed(keyboardWatch, 250);
 		activeSession = this;
 		openSession = this;
+		notifications.setFront(true);
 		if (menuOnResume)
 		{
 			menuOnResume = false;
@@ -879,6 +899,10 @@ public class SessionActivity extends AppCompatActivity
 			@Override public boolean askPinch(int id, int x, int y)
 			{
 				return textFocus != null && textFocus.askPinch(id, x, y);
+			}
+			@Override public boolean askFinger(int id, int x, int y)
+			{
+				return textFocus != null && textFocus.askFinger(id, x, y);
 			}
 			@Override public void touch(String line)
 			{
@@ -900,6 +924,7 @@ public class SessionActivity extends AppCompatActivity
 		BarGuard.set(this, false, false);
 		if (activeSession == this)
 			activeSession = null;
+		notifications.setFront(false);
 		// the keyboard closes with the session: the script sets the menu back to its
 		// full size when the connection ends, and gets this when it connects again
 		textFocus.send("keyboard 0");
@@ -932,6 +957,8 @@ public class SessionActivity extends AppCompatActivity
 		Log.v(TAG, "Session.onDestroy");
 		if (openSession == this)
 			openSession = null;
+		if (notifications != null)
+			notifications.stop();
 
 		// Cancel running disconnect timers.
 		GlobalApp.cancelDisconnectTimer();
@@ -1137,8 +1164,7 @@ public class SessionActivity extends AppCompatActivity
 	// again REHIDE_STATUS_BAR_MS after the finger is lifted. A finger
 	// dragging a window by its title bar, at the top of the desktop, is that
 	// swipe, and the bar then stayed over the title bars, taking their
-	// touches. While it is in view a pull-down on it opens the notifications,
-	// which BarGuard keeps shut otherwise. Android brings it in by itself and
+	// touches. Android brings it in by itself and
 	// does not tell the app (the window's insets do not change), so the app
 	// watches for the swipe as Android does: a finger going down on the
 	// bar's strip and moving down by its height. Only the status bar: the
@@ -1151,7 +1177,127 @@ public class SessionActivity extends AppCompatActivity
 	{
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
 			watchStatusBarSwipe(event);
+		if (topFlick(event))
+			return true;
 		return super.dispatchTouchEvent(event);
+	}
+
+	// Trixie: a finger flicked down from the screen's very top line opens
+	// Android's quick settings, and does not reach the desktop. Android
+	// passes such a flick to the app while the status bar is hidden, and then
+	// only brings the bar in. A maximized window's title bar runs along the
+	// top too: a finger on it below that line moves the window. A finger that
+	// goes down on the line (TOP_LINE_DP high) is held: moved down by the
+	// status bar's height, it is the flick; lifted or moved otherwise first,
+	// it was a tap or a drag on the desktop's top, and goes to the desktop as
+	// it was.
+	private static final int TOP_LINE_DP = 6;
+	private final java.util.ArrayList<MotionEvent> topHeld = new java.util.ArrayList<>();
+	private float topDownY = -1;
+	private boolean topFlicked;
+
+	private boolean topFlick(MotionEvent event)
+	{
+		switch (event.getActionMasked())
+		{
+			case MotionEvent.ACTION_DOWN:
+			{
+				releaseTopHeld(false);
+				topFlicked = false;
+				int strip = statusBarStrip();
+				if (strip <= 0 ||
+				    event.getRawY() >= TOP_LINE_DP * getResources().getDisplayMetrics().density ||
+				    (event.getSource() & android.view.InputDevice.SOURCE_TOUCHSCREEN) !=
+				        android.view.InputDevice.SOURCE_TOUCHSCREEN)
+					return false;
+				topDownY = event.getRawY();
+				topHeld.add(MotionEvent.obtain(event));
+				return true;
+			}
+			case MotionEvent.ACTION_MOVE:
+				if (topFlicked)
+					return true;
+				if (topDownY < 0)
+					return false;
+				topHeld.add(MotionEvent.obtain(event));
+				int strip = statusBarStrip();
+				float dy = event.getRawY() - topDownY;
+				if (event.getPointerCount() == 1 && dy > strip)
+				{
+					topFlicked = true;
+					topDownY = -1;
+					releaseTopHeld(false);
+					expandQuickSettings();
+					return true;
+				}
+				if (event.getPointerCount() > 1 || dy < -strip ||
+				    Math.abs(event.getRawX() - topHeld.get(0).getRawX()) > strip)
+					// not a flick down: the desktop's
+					releaseTopHeld(true);
+				return true;
+			case MotionEvent.ACTION_UP:
+			case MotionEvent.ACTION_CANCEL:
+				if (topFlicked)
+				{
+					topFlicked = false;
+					return true;
+				}
+				if (topDownY < 0)
+					return false;
+				topHeld.add(MotionEvent.obtain(event));
+				releaseTopHeld(true);
+				return true;
+			default:
+				if (topFlicked)
+					return true;
+				if (topDownY < 0)
+					return false;
+				topHeld.add(MotionEvent.obtain(event));
+				return true;
+		}
+	}
+
+	// The held events go to the desktop (SEND), or are dropped.
+	private void releaseTopHeld(boolean send)
+	{
+		topDownY = -1;
+		java.util.ArrayList<MotionEvent> held = new java.util.ArrayList<>(topHeld);
+		topHeld.clear();
+		for (MotionEvent e : held)
+		{
+			if (send)
+				super.dispatchTouchEvent(e);
+			e.recycle();
+		}
+	}
+
+	// the status bar's height, from the top of the screen
+	private int statusBarStrip()
+	{
+		int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
+		return id > 0 ? getResources().getDimensionPixelSize(id) : 0;
+	}
+
+	private void expandQuickSettings()
+	{
+		try
+		{
+			Object bar = getSystemService("statusbar");
+			java.lang.reflect.Method m;
+			try
+			{
+				m = bar.getClass().getMethod("expandSettingsPanel");
+			}
+			catch (NoSuchMethodException e)
+			{
+				m = bar.getClass().getMethod("expandNotificationsPanel");
+			}
+			m.invoke(bar);
+		}
+		catch (Exception e)
+		{
+			Log.w(TAG, "quick settings: " + e);
+		}
 	}
 
 	private void watchStatusBarSwipe(MotionEvent event)
@@ -1184,7 +1330,6 @@ public class SessionActivity extends AppCompatActivity
 				    (insets.isVisible(WindowInsets.Type.ime()) == false))
 				{
 					statusBarSwiped = true;
-					BarGuard.allowShade(true);
 				}
 				break;
 			}
@@ -1213,7 +1358,6 @@ public class SessionActivity extends AppCompatActivity
 				return;
 			}
 			statusBarSwiped = false;
-			BarGuard.allowShade(false);
 			if (!ApplicationSettingsActivity.getHideStatusBar(SessionActivity.this))
 				return;
 			WindowInsetsControllerCompat controller =

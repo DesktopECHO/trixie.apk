@@ -280,6 +280,7 @@
     <string name="service_notification_channel_description">Canale per mostrare le notifiche dei servizi</string>
 
     <!-- Trixie Launcher -->
+    <string name="desktop_notification_channel_name">Notifiche del desktop</string>
     <string name="launcher_title">Trixie Launcher</string>
     <string name="summary_launcher_preference">Usa il desktop come schermata Home</string>
 </resources>

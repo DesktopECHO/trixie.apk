@@ -280,6 +280,7 @@
     <string name="service_notification_channel_description">Canal para mostrar las notificaciones de servicio</string>
 
     <!-- Trixie Launcher -->
+    <string name="desktop_notification_channel_name">Notificaciones del escritorio</string>
     <string name="launcher_title">Trixie Launcher</string>
     <string name="summary_launcher_preference">Usar el escritorio como pantalla de inicio</string>
 </resources>

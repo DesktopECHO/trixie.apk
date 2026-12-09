@@ -89,6 +89,8 @@ final class TextFocusListener
 		// answer to askBack: what Android's Back is to do on the desktop, "done",
 		// "esc", "xback" or "home" (trixie-text-focus, WindowFit.back)
 		void onBack(String action);
+		// what the text with the focus takes: "text", "password" or "keys"
+		void onInputKind(String kind);
 	}
 
 	private static final String TAG = "TextFocusListener";
@@ -186,10 +188,24 @@ final class TextFocusListener
 	// the script is not connected.
 	boolean askPinch(int id, int x, int y)
 	{
+		return ask("pinch", id, x, y);
+	}
+
+	// Asks whether one finger at that place, in the desktop's pixels, goes to
+	// the window there as a touch (inside Chromium's or an Android app's
+	// window, not on its title bar): Callback.onPinch answers, with the same
+	// id. False, and no answer, when the script is not connected.
+	boolean askFinger(int id, int x, int y)
+	{
+		return ask("finger", id, x, y);
+	}
+
+	private boolean ask(String what, int id, int x, int y)
+	{
 		Socket c = client;
 		if (c == null)
 			return false;
-		writer.execute(() -> write(c, "pinch " + id + " " + Math.max(0, x) + " " + Math.max(0, y)));
+		writer.execute(() -> write(c, what + " " + id + " " + Math.max(0, x) + " " + Math.max(0, y)));
 		return true;
 	}
 
@@ -267,6 +283,13 @@ final class TextFocusListener
 
 	private void handle(String line)
 	{
+		if (line.startsWith("kind "))
+		{
+			final String kind = line.substring(5).trim();
+			if (kind.equals("text") || kind.equals("password") || kind.equals("keys"))
+				ui.post(() -> callback.onInputKind(kind));
+			return;
+		}
 		if (line.equals("hide"))
 		{
 			ui.post(callback::onTextFocusLost);

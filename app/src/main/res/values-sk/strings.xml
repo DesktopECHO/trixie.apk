@@ -278,6 +278,7 @@
     <string name="service_notification_channel_description">Kanál na zobrazovanie upozornení služieb</string>
 
     <!-- Trixie Launcher -->
+    <string name="desktop_notification_channel_name">Upozornenia pracovnej plochy</string>
     <string name="launcher_title">Trixie Launcher</string>
     <string name="summary_launcher_preference">Používať plochu ako domovskú obrazovku</string>
 </resources>

@@ -279,6 +279,7 @@
     <string name="service_notification_channel_description">Kanał do wyświetlania powiadomień usług</string>
 
     <!-- Trixie Launcher -->
+    <string name="desktop_notification_channel_name">Powiadomienia pulpitu</string>
     <string name="launcher_title">Trixie Launcher</string>
     <string name="summary_launcher_preference">Używaj pulpitu jako ekranu głównego</string>
 </resources>

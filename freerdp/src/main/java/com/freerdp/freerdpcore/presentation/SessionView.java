@@ -24,6 +24,7 @@ import android.util.AttributeSet;
 import android.util.Log;
 import android.view.HapticFeedbackConstants;
 import android.view.InputDevice;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.PointerIcon;
@@ -92,6 +93,9 @@ public class SessionView extends View
 		// Asks whether the window at that place takes touches: onPinch
 		// answers. False when nothing can answer (no session script).
 		boolean askPinch(int id, int x, int y);
+		// The same for one finger, which takes touches only inside the
+		// window, not on its title bar: onPinch answers.
+		boolean askFinger(int id, int x, int y);
 		// "d ID X Y", "m ID X Y" or "u ID": a finger for the desktop's
 		// touch screen
 		void touch(String line);
@@ -113,7 +117,76 @@ public class SessionView extends View
 	 * come): the window there takes touches, or not. */
 	public void onPinch(int id, boolean touch)
 	{
+		if (fingerMode == FINGER_ASKED && (id == fingerAsked || id == -1))
+			onFingerAnswer(touch);
 		doubleListener.onPinchAnswer(id, touch);
+	}
+
+	// One finger on Chromium's or an Android app's window goes to it as a
+	// touch, on the desktop's touch screen (the same as a pinch's fingers),
+	// and the page scrolls, flings, selects and long-presses as on a phone,
+	// and the app gets it as its own; elsewhere it is the mouse and the wheel.
+	// As it goes down the desktop is asked (askFinger); until it answers, the
+	// touch's events wait, then go one way or the other, from the start.
+	// Every finger of a touch that went to the window goes there too, by its
+	// pointer id.
+	private static final int FINGER_MOUSE = 0;
+	private static final int FINGER_ASKED = 1;
+	private static final int FINGER_TOUCH = 2;
+	private int fingerMode = FINGER_MOUSE;
+	// questions to the desktop, a pinch's and a finger's alike
+	private int touchAsked;
+	private int fingerAsked;
+	private final java.util.ArrayList<MotionEvent> fingerWaiting = new java.util.ArrayList<>();
+	private final boolean[] fingerDown = new boolean[10];
+
+	private void onFingerAnswer(boolean touch)
+	{
+		fingerMode = touch ? FINGER_TOUCH : FINGER_MOUSE;
+		java.util.ArrayList<MotionEvent> waiting = new java.util.ArrayList<>(fingerWaiting);
+		fingerWaiting.clear();
+		for (MotionEvent e : waiting)
+		{
+			if (touch)
+				sendFingers(e);
+			else
+				handleTouch(e);
+			e.recycle();
+		}
+	}
+
+	private void sendFingers(MotionEvent e)
+	{
+		if (titleBarAsker == null)
+			return;
+		int action = e.getActionMasked();
+		int index = e.getActionIndex();
+		for (int i = 0; i < e.getPointerCount(); i++)
+		{
+			int id = e.getPointerId(i);
+			if (id < 0 || id >= fingerDown.length)
+				continue;
+			float[] point = { e.getX(i), e.getY(i) };
+			invScaleMatrix.mapPoints(point);
+			String place = id + " " + Math.max(0, (int)point[0]) + " " + Math.max(0, (int)point[1]);
+			boolean lifts = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL ||
+			                (action == MotionEvent.ACTION_POINTER_UP && i == index);
+			if (lifts)
+			{
+				if (fingerDown[id])
+					titleBarAsker.touch("u " + id);
+				fingerDown[id] = false;
+			}
+			else if (!fingerDown[id])
+			{
+				titleBarAsker.touch("d " + place);
+				fingerDown[id] = true;
+			}
+			else if (action == MotionEvent.ACTION_MOVE)
+				titleBarAsker.touch("m " + place);
+		}
+		if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)
+			fingerMode = FINGER_MOUSE;
 	}
 
 	public void onTitleBar(int id, boolean titleBar, boolean maximized)
@@ -640,6 +713,38 @@ public class SessionView extends View
 			return true;
 		}
 
+		int action = event.getActionMasked();
+		if (action == MotionEvent.ACTION_DOWN)
+		{
+			// a touch left waiting (none should be): what it had goes as the mouse
+			if (fingerMode == FINGER_ASKED)
+				onFingerAnswer(false);
+			fingerMode = FINGER_MOUSE;
+			if (fingerScroll && titleBarAsker != null && onPicture(event))
+			{
+				float[] point = { event.getX(), event.getY() };
+				invScaleMatrix.mapPoints(point);
+				fingerAsked = ++touchAsked;
+				if (titleBarAsker.askFinger(fingerAsked, Math.max(0, (int)point[0]),
+				                            Math.max(0, (int)point[1])))
+					fingerMode = FINGER_ASKED;
+			}
+		}
+		if (fingerMode == FINGER_ASKED)
+		{
+			fingerWaiting.add(MotionEvent.obtain(event));
+			return true;
+		}
+		if (fingerMode == FINGER_TOUCH)
+		{
+			sendFingers(event);
+			return true;
+		}
+		return handleTouch(event);
+	}
+
+	private boolean handleTouch(MotionEvent event)
+	{
 		// A drag ends when Android takes the touch back, and when a second
 		// finger comes (two fingers scroll).
 		int touchAction = event.getActionMasked();
@@ -1238,8 +1343,9 @@ public class SessionView extends View
 				int x = (int)mappedEvent.getX(), y = (int)mappedEvent.getY();
 				mappedEvent.recycle();
 				sessionViewListener.onSessionViewMouseMove(x, y);
+				pinchAsked = ++touchAsked;
 				if (titleBarAsker != null &&
-				    titleBarAsker.askPinch(++pinchAsked, Math.max(0, x), Math.max(0, y)))
+				    titleBarAsker.askPinch(pinchAsked, Math.max(0, x), Math.max(0, y)))
 					pinchMode = PINCH_ASKED;
 			}
 			prevEvent = MotionEvent.obtain(e);
@@ -1387,12 +1493,267 @@ public class SessionView extends View
 		return keyBar != null && keyBar.getVisibility() == View.VISIBLE;
 	}
 
+	// What Android's keyboard is for the desktop's text with the focus (the
+	// session script says, "kind"): "text" types words, with the keyboard's
+	// suggestions, corrections, gestures and voice; "password" is a password
+	// keyboard, which learns nothing; "keys" (a terminal, an Android app's
+	// window, and anything the script has not described) sends keys as they
+	// are, as the keyboard always did here.
+	private String inputKind = "keys";
+
+	/** Takes what the keyboard types as text: characters, one code point at
+	 * a time, and keys, in the same order, at once. */
+	public interface TextSink {
+		void text(int codePoint);
+		void key(KeyEvent event);
+	}
+	private TextSink textSink;
+
+	public void setTextSink(TextSink sink)
+	{
+		textSink = sink;
+	}
+
+	// The focus moved to text of KIND: the keyboard starts afresh.
+	public void setInputKind(String kind)
+	{
+		inputKind = kind;
+		android.view.inputmethod.InputMethodManager imm =
+		    (android.view.inputmethod.InputMethodManager)getContext().getSystemService(
+		        Context.INPUT_METHOD_SERVICE);
+		if (imm != null)
+			imm.restartInput(this);
+	}
+
 	@Override public InputConnection onCreateInputConnection(EditorInfo outAttrs)
 	{
 		outAttrs.actionLabel = null;
-		outAttrs.inputType = InputType.TYPE_NULL;
 		outAttrs.imeOptions = EditorInfo.IME_ACTION_NONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI |
 		                      EditorInfo.IME_FLAG_NO_FULLSCREEN;
-		return new BaseInputConnection(this, false);
+		if (textSink == null || inputKind.equals("keys"))
+		{
+			outAttrs.inputType = InputType.TYPE_NULL;
+			return new BaseInputConnection(this, false);
+		}
+		outAttrs.inputType = inputKind.equals("password")
+		                         ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
+		                         : InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_AUTO_CORRECT;
+		if (inputKind.equals("password"))
+			outAttrs.imeOptions |= 0x1000000; // IME_FLAG_NO_PERSONALIZED_LEARNING (Android 8)
+		outAttrs.initialSelStart = 0;
+		outAttrs.initialSelEnd = 0;
+		return new DesktopInput();
+	}
+
+	/**
+	 * Android's keyboard typing into the desktop. The desktop's text is not
+	 * read back: the connection keeps what the keyboard typed since the
+	 * field got the focus, so the keyboard sees the words before the cursor
+	 * (for its suggestions, corrections and capitals), and mirrors each
+	 * change on the desktop: what changed is taken back with Backspace and
+	 * the rest typed. Keys (Enter, arrows, Backspace) go as keys; a key the
+	 * text cannot follow, as an arrow, starts the text afresh.
+	 */
+	private class DesktopInput extends BaseInputConnection
+	{
+		// what the keyboard typed, as on the desktop; the cursor is at its end
+		private final StringBuilder text = new StringBuilder();
+		// where the word being composed starts in it, -1 when none
+		private int composeStart = -1;
+
+		DesktopInput()
+		{
+			super(SessionView.this, false);
+		}
+
+		// at once, in order with the text (an input connection's own key
+		// events arrive later, through the window)
+		private void key(int code)
+		{
+			long now = android.os.SystemClock.uptimeMillis();
+			textSink.key(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, 0));
+			textSink.key(new KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0));
+		}
+
+		private void type(String t)
+		{
+			for (int i = 0; i < t.length();)
+			{
+				int c = t.codePointAt(i);
+				i += Character.charCount(c);
+				if (c == '\n')
+					key(KeyEvent.KEYCODE_ENTER);
+				else if (c == '\t')
+					key(KeyEvent.KEYCODE_TAB);
+				else
+					textSink.text(c);
+			}
+		}
+
+		/** The text from FROM to its end becomes T, on the desktop too: as
+		 * little as possible is taken back. */
+		private void replaceTail(int from, String t)
+		{
+			String old = text.substring(from);
+			int same = 0;
+			int max = Math.min(old.length(), t.length());
+			while (same < max && old.charAt(same) == t.charAt(same))
+				same++;
+			// not in the middle of a surrogate pair
+			if (same > 0 && same < old.length() && Character.isLowSurrogate(old.charAt(same)))
+				same--;
+			int back = old.codePointCount(same, old.length());
+			for (int i = 0; i < back; i++)
+				key(KeyEvent.KEYCODE_DEL);
+			type(t.substring(same));
+			text.setLength(from);
+			text.append(t);
+		}
+
+		private void moved()
+		{
+			android.view.inputmethod.InputMethodManager imm =
+			    (android.view.inputmethod.InputMethodManager)getContext().getSystemService(
+			        Context.INPUT_METHOD_SERVICE);
+			if (imm == null)
+				return;
+			int end = text.length();
+			imm.updateSelection(SessionView.this, end, end, composeStart,
+			                    composeStart < 0 ? -1 : end);
+		}
+
+		private void forget()
+		{
+			text.setLength(0);
+			composeStart = -1;
+		}
+
+		@Override public boolean setComposingText(CharSequence t, int newCursorPosition)
+		{
+			int from = composeStart < 0 ? text.length() : composeStart;
+			replaceTail(from, t == null ? "" : t.toString());
+			composeStart = from;
+			moved();
+			return true;
+		}
+
+		@Override public boolean commitText(CharSequence t, int newCursorPosition)
+		{
+			int from = composeStart < 0 ? text.length() : composeStart;
+			replaceTail(from, t == null ? "" : t.toString());
+			composeStart = -1;
+			moved();
+			return true;
+		}
+
+		@Override public boolean finishComposingText()
+		{
+			composeStart = -1;
+			moved();
+			return true;
+		}
+
+		@Override public boolean setComposingRegion(int start, int end)
+		{
+			// a word already typed, which the keyboard takes up again: only
+			// one that ends at the cursor
+			if (start > end)
+			{
+				int t = start;
+				start = end;
+				end = t;
+			}
+			if (start < 0 || end != text.length())
+				return false;
+			composeStart = start == end ? -1 : start;
+			moved();
+			return true;
+		}
+
+		@Override public boolean deleteSurroundingText(int beforeLength, int afterLength)
+		{
+			int n = Math.min(beforeLength, text.length());
+			int from = text.length() - n;
+			// the keyboard may count more than the text it typed: the rest
+			// goes as Backspace too
+			for (int i = n; i < beforeLength; i++)
+				key(KeyEvent.KEYCODE_DEL);
+			replaceTail(from, "");
+			if (composeStart > text.length())
+				composeStart = -1;
+			for (int i = 0; i < afterLength; i++)
+				key(KeyEvent.KEYCODE_FORWARD_DEL);
+			moved();
+			return true;
+		}
+
+		@Override public CharSequence getTextBeforeCursor(int length, int flags)
+		{
+			int n = Math.min(length, text.length());
+			return text.substring(text.length() - n);
+		}
+
+		@Override public CharSequence getTextAfterCursor(int length, int flags)
+		{
+			return "";
+		}
+
+		@Override public CharSequence getSelectedText(int flags)
+		{
+			return null;
+		}
+
+		@Override public int getCursorCapsMode(int reqModes)
+		{
+			return android.text.TextUtils.getCapsMode(text, text.length(), reqModes);
+		}
+
+		@Override public android.view.inputmethod.ExtractedText getExtractedText(
+		    android.view.inputmethod.ExtractedTextRequest request, int flags)
+		{
+			return null;
+		}
+
+		@Override public android.text.Editable getEditable()
+		{
+			return null;
+		}
+
+		@Override public boolean sendKeyEvent(KeyEvent event)
+		{
+			if (event.getAction() == KeyEvent.ACTION_DOWN)
+			{
+				int code = event.getKeyCode();
+				if (code == KeyEvent.KEYCODE_DEL && text.length() > 0 &&
+				    event.getMetaState() == 0)
+				{
+					// Backspace takes the last character back
+					composeStart = -1;
+					int n = Character.charCount(text.codePointBefore(text.length()));
+					text.setLength(text.length() - n);
+				}
+				else if (code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_SPACE ||
+				         code == KeyEvent.KEYCODE_TAB)
+				{
+					composeStart = -1;
+					text.append(code == KeyEvent.KEYCODE_SPACE ? ' ' : '\n');
+				}
+				else
+					// the cursor moves where the text cannot follow
+					forget();
+				moved();
+			}
+			textSink.key(event);
+			return true;
+		}
+
+		@Override public boolean performEditorAction(int action)
+		{
+			composeStart = -1;
+			key(KeyEvent.KEYCODE_ENTER);
+			text.append('\n');
+			moved();
+			return true;
+		}
 	}
 }

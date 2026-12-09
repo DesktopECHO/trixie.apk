@@ -21,9 +21,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * While the desktop is in front, a swipe from the top of the screen does not
- * pull Android's quick settings and notifications over it, and no
- * notification slides in over it.
+ * While the desktop is in front, no notification slides in over it. A
+ * flick down from the top still opens Android's quick settings and
+ * notifications, as in any app.
  *
  * An app can only hide the system's bars: the system answers a swipe from
  * the screen's edge before the app sees the touch. The status bar service
@@ -55,10 +55,7 @@ import java.util.concurrent.Executors;
 public final class BarGuard
 {
 	// StatusBarManager's DISABLE_* and DISABLE2_*, the same in every release.
-	private static final int EXPAND = 0x00010000;
 	private static final int NOTIFICATION_ALERTS = 0x00040000;
-	private static final int QUICK_SETTINGS = 0x00000001;
-	private static final int NOTIFICATION_SHADE = 0x00000004;
 
 	private static final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
 		Thread thread = new Thread(r, "BarGuard");
@@ -95,34 +92,21 @@ public final class BarGuard
 	{
 		apk = context.getPackageCodePath();
 		guarding = guard;
-		shadeAllowed = false;
 		barPastEdge = guard && hideBar && Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q;
-		resend();
-	}
-
-	/**
-	 * Whether a pull-down may open the notifications and quick settings,
-	 * while the desktop is in front: while the status bar is in view, as a
-	 * swipe from the top brings it in.
-	 */
-	public static synchronized void allowShade(boolean allow)
-	{
-		if (!guarding || allow == shadeAllowed)
-			return;
-		shadeAllowed = allow;
 		resend();
 	}
 
 	private static String apk;
 	private static boolean guarding;
-	private static boolean shadeAllowed;
 
 	private static void resend()
 	{
 		final String path = apk;
-		final int what = !guarding ? 0 : shadeAllowed ? NOTIFICATION_ALERTS
-		                                               : EXPAND | NOTIFICATION_ALERTS;
-		final int what2 = !guarding || shadeAllowed ? 0 : QUICK_SETTINGS | NOTIFICATION_SHADE;
+		// A flick down from the top opens Android's quick settings and
+		// notifications, as in any app: they are never left out. Only
+		// notifications sliding in over the desktop are.
+		final int what = guarding ? NOTIFICATION_ALERTS : 0;
+		final int what2 = 0;
 		final boolean overscan = barPastEdge;
 		worker.execute(() -> send(path, what, what2, overscan));
 	}

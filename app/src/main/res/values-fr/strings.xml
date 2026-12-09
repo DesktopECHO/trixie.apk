@@ -281,6 +281,7 @@
     <string name="service_notification_channel_description">Canal d\'affichage des notifications de service</string>
 
     <!-- Trixie Launcher -->
+    <string name="desktop_notification_channel_name">Notifications du bureau</string>
     <string name="launcher_title">Trixie Launcher</string>
     <string name="summary_launcher_preference">Utiliser le bureau comme écran d\'accueil</string>
 </resources>

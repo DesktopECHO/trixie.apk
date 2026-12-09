@@ -206,12 +206,13 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
                 break;
             case "autostart":
                 // set autostart settings
-                int autostartFlag = (PrefStore.isAutostart(getContext()) ?
-                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                        : PackageManager.COMPONENT_ENABLED_STATE_DISABLED);
-                ComponentName bootComponent = new ComponentName(getContext(), BootReceiver.class);
-                getContext().getPackageManager().setComponentEnabledSetting(bootComponent, autostartFlag,
-                        PackageManager.DONT_KILL_APP);
+                PrefStore.applyAutostart(getContext());
+                // without it the launcher would find no container after a boot
+                if (!PrefStore.isAutostart(getContext())) {
+                    CheckBoxPreference launcherPref = findPreference("trixie_launcher");
+                    if (launcherPref != null && launcherPref.isChecked())
+                        launcherPref.setChecked(false);
+                }
                 break;
             case "trixie_launcher": {
                 boolean on = PrefStore.isTrixieLauncher(getContext());
@@ -219,6 +220,9 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
                 // the launcher opens the desktop with the container
                 CheckBoxPreference desktop = findPreference("desktop_autostart");
                 if (on && desktop != null && !desktop.isChecked()) desktop.setChecked(true);
+                // and the container starts with Android
+                CheckBoxPreference autostart = findPreference("autostart");
+                if (on && autostart != null && !autostart.isChecked()) autostart.setChecked(true);
                 break;
             }
             case "desktop_autostart": {

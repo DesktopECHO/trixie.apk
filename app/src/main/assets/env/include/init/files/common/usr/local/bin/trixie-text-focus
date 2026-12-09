@@ -3,6 +3,9 @@
 # open Android's keyboard by itself and keep the text in view. Run at the
 # start of a desktop session (/etc/xdg/autostart/trixie-text-focus.desktop).
 #
+# It also passes the desktop's notifications to the client, on port 4719
+# (NotifyBridge).
+#
 # It follows the keyboard focus through the desktop's accessibility bus
 # (AT-SPI), which GTK programs, and Qt ones with QT_ACCESSIBILITY=1, report
 # to, and sends the client lines on 127.0.0.1:4712, in desktop pixels:
@@ -31,6 +34,13 @@
 #     nomenu          the Whisker menu has closed
 #     panel H         the panel is H pixels high: the client's button is as
 #                     high. Sent as a connection opens and when it changes
+#     kind K          what the text that has the focus takes, sent before its
+#                     "field" or "show": "text" (Android's keyboard types
+#                     words into it, with its suggestions, corrections,
+#                     gestures and voice), "password" (a password keyboard,
+#                     which learns nothing) or "keys" (keys as they are: a
+#                     terminal, and an Android app's window, whose console
+#                     passes keys to the app)
 #
 # Programs' windows are fitted above the keyboard instead of the desktop
 # moving to their text cursor: they get "field X Y W H fixed" and a bare
@@ -132,6 +142,12 @@
 # zooms with Ctrl and the wheel. Fingers still down as the client goes are
 # lifted.
 #
+# One finger sends "finger N X Y" as it touches, answered as a pinch is, but
+# "1" only inside such a window, not on its title bar or borders. There the
+# finger is a touch too, from the place it went down, and the page scrolls,
+# flings, selects and long-presses as on a phone, and an Android app gets
+# the finger as its own; elsewhere it is the mouse and the wheel, as before.
+#
 # The client answers on the same connection with "keyboard H": how much of
 # the desktop, from its top, Android's keyboard leaves in view, or 0 when it
 # closes. This writes the height the Whisker menu may then have to
@@ -148,6 +164,7 @@
 
 import ctypes
 import os
+import re
 import socket
 import struct
 import subprocess
@@ -298,6 +315,11 @@ class TouchScreen:
     def lift_all(self):
         for finger in sorted(self.down):
             self.send("u " + finger)
+
+    def there(self):
+        """Whether the X server has the touch screen: an older xorgxrdp has
+        none, and fingers stay the mouse's."""
+        return os.path.exists(self.path)
 
 
 touch_screen = TouchScreen()
@@ -665,9 +687,14 @@ def on_reply(fd, condition, s):
                 s.sendall(("title %s %d\n" % (words[1], title)).encode())
             except OSError:
                 pass
-        elif len(words) == 4 and words[0] == "pinch" and all(w.isdigit() for w in words[1:]):
-            touch = window_fit.takes_touch(int(words[2]), int(words[3]))
-            log("pinch at %s %s: %s" % (words[2], words[3], "touches" if touch else "the wheel"))
+        elif len(words) == 4 and words[0] in ("pinch", "finger") and \
+                all(w.isdigit() for w in words[1:]):
+            # one finger only inside the window itself: its title bar and
+            # borders stay the window manager's
+            touch = touch_screen.there() and \
+                window_fit.takes_touch(int(words[2]), int(words[3]), inside=words[0] == "finger")
+            log("%s at %s %s: %s" % (words[0], words[2], words[3],
+                                     "touches" if touch else "the mouse"))
             try:
                 s.sendall(("pinch %s %d\n" % (words[1], touch)).encode())
             except OSError:
@@ -1386,6 +1413,7 @@ class MenuWindow:
         x.XSetWindowBackgroundPixmap.argtypes = [vp, ul, ul]
         x.XClearWindow.argtypes = [vp, ul]
         x.XQueryTree.argtypes = [vp, ul, vp, vp, vp, vp]
+        x.XGetWindowAttributes.argtypes = [vp, ul, vp]
         x.XGetWindowProperty.argtypes = [vp, ul, ul, ctypes.c_long, ctypes.c_long, ctypes.c_int,
                                          ul, vp, vp, vp, vp, vp]
         x.XRestackWindows.argtypes = [vp, vp, ctypes.c_int]
@@ -2379,15 +2407,27 @@ class WindowFit:
             self.x.XFree(children)
         return next((w for w in inside if w in clients), 0)
 
-    def takes_touch(self, px, py):
-        """1 where the window at that place takes touches, which pinch it
-        smoothly: Chromium's, and an Android app's (android-app); 0
-        elsewhere, where Ctrl and the wheel zoom."""
+    def takes_touch(self, px, py, inside=False):
+        """1 where the window at that place takes touches: Chromium's, and an
+        Android app's (android-app); 0 elsewhere. inside: only within the
+        window itself, not on its frame (title bar, borders)."""
         window = self.client_at(px, py)
         if not window:
             return 0
         program = self.program(window)
-        return 1 if program.startswith("android-") or "chromium" in program else 0
+        if not (program.startswith("android-") or "chromium" in program):
+            return 0
+        if inside:
+            r = ctypes.byref
+            wx, wy, child = ctypes.c_int(), ctypes.c_int(), ctypes.c_ulong()
+            attrs = self.Attributes()
+            if not self.x.XTranslateCoordinates(self.dpy, self.root, window, px, py, r(wx),
+                                                r(wy), r(child)) or \
+                    not self.x.XGetWindowAttributes(self.dpy, window, r(attrs)):
+                return 0
+            if not (0 <= wx.value < attrs.width and 0 <= wy.value < attrs.height):
+                return 0
+        return 1
 
     class Attributes(ctypes.Structure):
         _fields_ = [("x", ctypes.c_int), ("y", ctypes.c_int), ("width", ctypes.c_int),
@@ -2460,7 +2500,6 @@ class WindowFit:
         self.drain()
         r = ctypes.byref
         x = self.x
-        x.XGetWindowAttributes.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p]
         atom = lambda name: x.XInternAtom(self.dpy, name.encode(), 0)
         menus = {atom("_NET_WM_WINDOW_TYPE_POPUP_MENU"), atom("_NET_WM_WINDOW_TYPE_DROPDOWN_MENU"),
                  atom("_NET_WM_WINDOW_TYPE_COMBO"), atom("_NET_WM_WINDOW_TYPE_MENU")}
@@ -3217,6 +3256,20 @@ def place(obj):
     return None
 
 
+def kind_of(obj):
+    """What Android's keyboard is for the text OBJ: "keys" for a terminal,
+    "password" for a password field, "text" for any other."""
+    try:
+        role = obj.get_role()
+    except GLib.Error:
+        return "text"
+    if role in TEXT_ROLES or (role == Atspi.Role.FILLER and app_name(obj) in FILLER_TERMINALS):
+        return "keys"
+    if role == Atspi.Role.PASSWORD_TEXT:
+        return "password"
+    return "text"
+
+
 def show(obj):
     rect = place(obj)
     if rect is None:
@@ -3292,6 +3345,7 @@ def on_focused(obj):
         if text:
             # the menu is fitted above the keyboard: the desktop stays put
             menu_search = obj
+            send("kind text")
             field(obj, still=True)
         return
     if time.monotonic() < reopening_until:
@@ -3302,6 +3356,7 @@ def on_focused(obj):
         # (once the window manager has brought the window to the front)
         focused = None
         closing_until = 0.0
+        send("kind " + kind_of(obj))
         field(obj, still=True)
         if app_name(obj) not in TAP_ONLY_APPS:
             send("show")
@@ -3560,6 +3615,7 @@ class FrontWindow:
         # again, though "show" was the last line: the keyboard may have been
         # closed on the client since
         last_sent = None
+        send("kind keys")
         send("show")
 
 
@@ -3585,6 +3641,109 @@ else:
         pass
 
 menu_window = MenuWindow()
+class NotifyBridge:
+    """The desktop's notifications in Android's: each one the desktop's
+    notification server (xfce4-notifyd, which stays) is sent is also sent to
+    the client on 127.0.0.1:4719, which posts it in Android's shade while the
+    desktop is not in front:
+
+        notify ID APP<tab>SUMMARY<tab>BODY   notification ID, new or replaced
+        close ID                            it is gone from the desktop
+
+    It watches the session bus as a monitor (BecomeMonitor): the Notify
+    calls, their answers (the ID a new notification gets) and the
+    NotificationClosed signals. Nothing is sent while the client is not
+    listening, and nothing waits for it."""
+
+    PORT = 4719
+    TAG = re.compile(r"<[^>]*>")
+
+    def __init__(self):
+        self.pending = {}  # Notify call's (sender, serial): its line
+        self.conn = None
+        self.monitoring = False
+        try:
+            address = Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION, None)
+            self.conn = Gio.DBusConnection.new_for_address_sync(
+                address,
+                Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT |
+                Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+            self.conn.add_filter(self.on_message)
+            self.conn.call_sync(
+                "org.freedesktop.DBus", "/org/freedesktop/DBus",
+                "org.freedesktop.DBus.Monitoring", "BecomeMonitor",
+                GLib.Variant("(asu)", ([
+                    "type='method_call',interface='org.freedesktop.Notifications',member='Notify'",
+                    "type='method_return'",
+                    "type='signal',interface='org.freedesktop.Notifications',"
+                    "member='NotificationClosed'"], 0)),
+                None, Gio.DBusCallFlags.NONE, 2000, None)
+            self.monitoring = True
+        except GLib.Error as e:
+            log("no notifications: %s" % e.message)
+            self.conn = None
+
+    def clean(self, text):
+        text = self.TAG.sub("", text or "")
+        for a, b in (("&lt;", "<"), ("&gt;", ">"), ("&quot;", '"'), ("&apos;", "'"),
+                     ("&amp;", "&")):
+            text = text.replace(a, b)
+        return " ".join(text.split())
+
+    def on_message(self, conn, message, incoming):
+        # GDBus's own thread: the line goes to the main loop. Messages to
+        # this connection itself (the bus's answers to it) pass; what it
+        # watches goes no further, as a monitor may send nothing back.
+        if not incoming:
+            return message
+        if message.get_destination() == conn.get_unique_name() and \
+                message.get_message_type() in (Gio.DBusMessageType.METHOD_RETURN,
+                                               Gio.DBusMessageType.ERROR,
+                                               Gio.DBusMessageType.SIGNAL) and \
+                not self.monitoring:
+            return message
+        try:
+            kind = message.get_message_type()
+            if kind == Gio.DBusMessageType.METHOD_CALL:
+                if message.get_member() != "Notify":
+                    return None
+                body = message.get_body()
+                if body is None or body.n_children() < 5:
+                    return None
+                app, replaces, _icon, summary, text = body.unpack()[:5]
+                rest = "%s\t%s\t%s" % (self.clean(app), self.clean(summary),
+                                       self.clean(text))
+                if replaces:
+                    GLib.idle_add(self.send, "notify %d %s" % (replaces, rest))
+                else:
+                    self.pending[(message.get_sender(), message.get_serial())] = rest
+                    if len(self.pending) > 64:
+                        self.pending.pop(next(iter(self.pending)))
+            elif kind == Gio.DBusMessageType.METHOD_RETURN:
+                rest = self.pending.pop((message.get_destination(),
+                                         message.get_reply_serial()), None)
+                body = message.get_body()
+                if rest is not None and body is not None and \
+                        body.get_type_string() == "(u)":
+                    GLib.idle_add(self.send, "notify %d %s" % (body.unpack()[0], rest))
+            elif kind == Gio.DBusMessageType.SIGNAL and \
+                    message.get_member() == "NotificationClosed":
+                body = message.get_body()
+                if body is not None and body.n_children() >= 1:
+                    GLib.idle_add(self.send, "close %d" % body.unpack()[0])
+        except Exception as e:  # noqa: BLE001 - a bad message must not end the monitor
+            log("notification: %s" % e)
+        return None
+
+    def send(self, line):
+        try:
+            with socket.create_connection(("127.0.0.1", self.PORT), timeout=0.5) as c:
+                c.sendall((line + "\n").encode())
+        except OSError:
+            pass
+        return False
+
+
 panel_follow = PanelFollow()
 window_fit = WindowFit(menu_window)
 window_fit.unpin_left()
@@ -3601,6 +3760,25 @@ try:
         Gio.DBusSignalFlags.NONE, on_setting)
 except GLib.Error:
     pass
+def whisker_in_menu_order():
+    """The Whisker menu's categories in the menu's order, not sorted: the
+    Android category first, just below All Applications. Set once, where
+    nothing has set it: a session from an older image has it unset."""
+    def query(*args):
+        return subprocess.run(["xfconf-query", "-c", "xfce4-panel"] + list(args),
+                              capture_output=True, text=True, timeout=5)
+    try:
+        for path in query("-p", "/plugins", "-l").stdout.split():
+            if path.count("/") == 2 and query("-p", path).stdout.strip() == "whiskermenu":
+                if query("-p", path + "/sort-categories").returncode != 0:
+                    query("-p", path + "/sort-categories", "-n", "-t", "bool", "-s", "false")
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return False
+
+
+GLib.idle_add(whisker_in_menu_order)
+notify_bridge = NotifyBridge()
 GLib.idle_add(lambda: send_menu("panel %d" % panel_height()) and False)
 # the client is looked for at once and then every half second: the
 # session's first menu waits for it

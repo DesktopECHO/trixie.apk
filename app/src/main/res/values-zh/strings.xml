@@ -274,6 +274,7 @@
     <string name="service_notification_channel_description">用于显示服务通知的渠道</string>
 
     <!-- Trixie Launcher -->
+    <string name="desktop_notification_channel_name">桌面通知</string>
     <string name="launcher_title">Trixie Launcher</string>
     <string name="summary_launcher_preference">将桌面用作主屏幕</string>
 </resources>

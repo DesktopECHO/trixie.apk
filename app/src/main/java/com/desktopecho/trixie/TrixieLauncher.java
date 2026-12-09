@@ -39,6 +39,9 @@ public class TrixieLauncher {
             PrefStore.setTrixieLauncher(c, on);
         if (on && !PrefStore.isDesktopAutostart(c))
             PrefStore.setDesktopAutostart(c, true);
+        // the container starts with Android, which opens the desktop
+        if (on && !PrefStore.isAutostart(c))
+            PrefStore.setAutostart(c, true);
         apply(c, on);
     }
 

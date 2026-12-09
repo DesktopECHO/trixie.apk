@@ -280,6 +280,7 @@
     <string name="service_notification_channel_description">Canal para exibir notificações de serviços</string>
 
     <!-- Trixie Launcher -->
+    <string name="desktop_notification_channel_name">Notificações da área de trabalho</string>
     <string name="launcher_title">Trixie Launcher</string>
     <string name="summary_launcher_preference">Usar a área de trabalho como tela inicial</string>
 </resources>

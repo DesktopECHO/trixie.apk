@@ -277,6 +277,7 @@
     <string name="service_notification_channel_description">Kanal zur Anzeige von Dienstbenachrichtigungen</string>
 
     <!-- Trixie Launcher -->
+    <string name="desktop_notification_channel_name">Desktop-Benachrichtigungen</string>
     <string name="launcher_title">Trixie Launcher</string>
     <string name="summary_launcher_preference">Den Desktop als Startbildschirm verwenden</string>
 </resources>

@@ -442,6 +442,32 @@ public class PrefStore {
     }
 
     /**
+     * Turns application autostart on or off: the setting, and the receiver
+     * that starts the container at boot
+     *
+     * @param c context
+     * @param on whether the container starts with Android
+     */
+    public static void setAutostart(Context c, boolean on) {
+        SETTINGS.set(c, "autostart", on ? "true" : "false");
+        applyAutostart(c);
+        dumpSettings(c);
+    }
+
+    /**
+     * The boot receiver on or off, as the autostart setting says
+     *
+     * @param c context
+     */
+    public static void applyAutostart(Context c) {
+        c.getPackageManager().setComponentEnabledSetting(
+                new android.content.ComponentName(c, com.desktopecho.trixie.receiver.BootReceiver.class),
+                isAutostart(c) ? android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                        : android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                android.content.pm.PackageManager.DONT_KILL_APP);
+    }
+
+    /**
      * Get Auto start delay
      *
      * @param c context

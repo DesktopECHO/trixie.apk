@@ -139,6 +139,13 @@ do_start() {
           *[!0-9]*|"") rm -f /run/trixie/width ;;
           *) [ "$height" -lt "$width" ] && width=$height; echo "$width" > /run/trixie/width ;;
         esac
+        # Android's API level: before Android 10 (29) an app cannot have a
+        # display of its own, and android-app shows the device's screen
+        sdk=$(unchroot getprop ro.build.version.sdk 2>/dev/null)
+        case "$sdk" in
+          [1-9]*) echo "$sdk" > /run/trixie/sdk ;;
+          *) rm -f /run/trixie/sdk ;;
+        esac
         font_scale=$(unchroot sh -c 'settings get system font_scale' 2>/dev/null)
         case "$font_scale" in
           [0-9]*) echo "$font_scale" > /run/trixie/font-scale ;;

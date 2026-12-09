@@ -88,9 +88,6 @@
     <string name="title_timestamp_preference">Отметка времени</string>
     <string name="summary_timestamp_preference">Отображать отметку времени</string>
     <!-- Show icon -->
-    <!-- Stealth mode -->
-    <string name="title_stealth_preference">Скрытный режим</string>
-    <string name="summary_stealth_preference">Скрыть иконку приложения из лаунчера</string>
     <!-- Autostart -->
     <string name="title_autostart_preference">Автозапуск</string>
     <string name="summary_autostart_preference">Автоматически запускать контейнер при загрузке Android</string>
@@ -281,4 +278,7 @@
     <string name="service_notification_channel_name">Сервисы</string>
     <string name="service_notification_channel_description">Канал для отображения уведомлений сервисов</string>
 
+    <!-- Trixie Launcher -->
+    <string name="launcher_title">Trixie Launcher</string>
+    <string name="summary_launcher_preference">Использовать рабочий стол как главный экран</string>
 </resources>

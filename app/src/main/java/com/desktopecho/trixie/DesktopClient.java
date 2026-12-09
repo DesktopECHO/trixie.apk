@@ -101,12 +101,15 @@ public class DesktopClient {
         final String target = PrefStore.getTargetPath(context);
         final String envDir = PrefStore.getEnvDir(context);
         final String apk = context.getApplicationInfo().sourceDir;
+        // Trixie Launcher: the navigation bar stays in view (Home opens the menu)
+        final boolean launcher = PrefStore.isTrixieLauncher(context);
+        com.freerdp.freerdpcore.presentation.ApplicationSettingsActivity.setKeepNavigationBar(launcher);
         final String mark = user[1].replace("\"", "\\\"") + "/.cache/trixie-session-menu";
         new Thread() {
             @Override
             public void run() {
                 RootShell.run("p=\"" + target.replace("\"", "\\\"") + "\"; case \"$p\" in \"\"|/*) ;; *) p=\"" + envDir + "/$p\" ;; esac; "
-                        + tellScale(scale) + NoImeBar.script(apk) + awaitStarting(envDir), 10000);
+                        + tellScale(scale) + NoImeBar.script(apk, launcher) + awaitStarting(envDir), 10000);
                 SessionActivity.buttonWaits();
                 new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> app.startActivity(intent));
                 // Then, as the client opens, not before it (nothing waits for

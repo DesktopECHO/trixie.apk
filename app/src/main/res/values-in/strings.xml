@@ -88,9 +88,6 @@
     <string name="title_timestamp_preference">"Stempel waktu"</string>
     <string name="summary_timestamp_preference">"Tampilkan stempel waktu"</string>
     <!-- Show icon -->
-    <!-- Stealth mode -->
-    <string name="title_stealth_preference">"Mode siluman"</string>
-    <string name="summary_stealth_preference">"Sembunyikan ikon aplikasi dari peluncur"</string>
     <!-- Autostart -->
     <string name="title_autostart_preference">"Otomatis Mulai"</string>
     <string name="summary_autostart_preference">"Jalankan container secara otomatis saat memulai Android"</string>
@@ -278,4 +275,7 @@
     <string name="service_notification_channel_name">"Layanan"</string>
     <string name="service_notification_channel_description">"Saluran untuk menampilkan notifikasi layanan"</string>
 
+    <!-- Trixie Launcher -->
+    <string name="launcher_title">Trixie Launcher</string>
+    <string name="summary_launcher_preference">Gunakan desktop sebagai layar utama</string>
 </resources>

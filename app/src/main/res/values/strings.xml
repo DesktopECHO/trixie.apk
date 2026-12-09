@@ -94,9 +94,6 @@
     <string name="title_timestamp_preference">Timestamp</string>
     <string name="summary_timestamp_preference">Show timestamp</string>
     <!-- Show icon -->
-    <!-- Stealth mode -->
-    <string name="title_stealth_preference">Stealth mode</string>
-    <string name="summary_stealth_preference">Hide application icon from launcher</string>
     <!-- Autostart -->
     <string name="title_autostart_preference">Autostart</string>
     <string name="summary_autostart_preference">Automatically run the container when starting Android</string>
@@ -295,4 +292,7 @@
     <string name="service_notification_channel_name">Services</string>
     <string name="service_notification_channel_description">Channel to display service notifications</string>
 
+    <!-- Trixie Launcher -->
+    <string name="launcher_title">Trixie Launcher</string>
+    <string name="summary_launcher_preference">Use the desktop as the home screen</string>
 </resources>

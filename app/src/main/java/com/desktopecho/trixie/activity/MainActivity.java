@@ -605,10 +605,26 @@ public class MainActivity extends AppCompatActivity implements
         // room between the box and its text
         desktop.setPaddingRelative((int) (12 * density), desktop.getPaddingTop(),
                 desktop.getPaddingEnd(), desktop.getPaddingBottom());
+        // Trixie Launcher, below it: the app becomes Android's home screen
+        // and the desktop opens at every boot. It needs the desktop to open
+        // with the container, so each box keeps the other in step; it turns
+        // on Autostart too (TrixieLauncher.set), as the container must start
+        // at boot.
+        final CheckBox launcher = new CheckBox(this);
+        launcher.setText(R.string.launcher_title);
+        launcher.setChecked(PrefStore.isTrixieLauncher(this));
+        launcher.setPaddingRelative((int) (12 * density), launcher.getPaddingTop(),
+                launcher.getPaddingEnd(), launcher.getPaddingBottom());
+        launcher.setOnCheckedChangeListener((box, on) -> { if (on) desktop.setChecked(true); });
+        desktop.setOnCheckedChangeListener((box, on) -> { if (!on) launcher.setChecked(false); });
+        android.widget.LinearLayout boxes = new android.widget.LinearLayout(this);
+        boxes.setOrientation(android.widget.LinearLayout.VERTICAL);
+        boxes.addView(desktop);
+        boxes.addView(launcher);
         android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
         // in line with the dialog's message
         frame.setPadding((int) (20 * density), (int) (8 * density), (int) (20 * density), 0);
-        frame.addView(desktop);
+        frame.addView(boxes);
         AlertDialog install = new AlertDialog.Builder(this)
                 .setTitle(R.string.title_install_dialog)
                 .setMessage(R.string.message_install_dialog)
@@ -619,6 +635,8 @@ public class MainActivity extends AppCompatActivity implements
                             boolean on = desktop.isChecked();
                             if (PrefStore.isDesktopAutostart(this) != on)
                                 PrefStore.setDesktopAutostart(this, on);
+                            if (PrefStore.isTrixieLauncher(this) != launcher.isChecked())
+                                com.desktopecho.trixie.TrixieLauncher.set(this, launcher.isChecked());
                             clearForDeploy();
                             EnvUtils.execService(getApplicationContext(), "deploy", null);
                             showButtons();

@@ -5,6 +5,10 @@
 # scrcpy: contrib/scrcpy). The Android menu's entries (trixie-android-apps)
 # run it.
 #
+# Before Android 10 an app cannot have a display of its own: the app opens on
+# the device's own screen, which one window, "Android", shows. An app opened
+# while that window is up replaces it.
+#
 #   ANDROID_APP_LOG=FILE    where scrcpy's messages go, "-" for the terminal
 #                           (~/.cache/trixie/android-PACKAGE.log)
 #   ANDROID_APP_DPI=N       the display's density
@@ -85,6 +89,33 @@ if [ -z "${ANDROID_APP_DPI}" ]; then
 	[ "${ANDROID_APP_DPI:-0}" -ge 96 ] || ANDROID_APP_DPI=
 fi
 dpi=${ANDROID_APP_DPI:-400}
+# Android's API level (/etc/trixie/boot)
+sdk=$(cat /run/trixie/sdk 2>/dev/null)
+case "${sdk}" in ''|*[!0-9]*) sdk=29 ;; esac
+if [ "${sdk}" -lt 29 ]; then
+	# One window, the device's screen, as a video stream (raw frames need a
+	# display of the app's own): the window already up ends, and this one
+	# opens the app on the device's screen.
+	pidfile=${XDG_RUNTIME_DIR:-/tmp}/android-app-screen.pid
+	old=$(cat "${pidfile}" 2>/dev/null)
+	if [ -n "${old}" ] && [ "$(cat "/proc/${old}/comm" 2>/dev/null)" = scrcpy ]; then
+		kill "${old}" 2>/dev/null
+		while kill -0 "${old}" 2>/dev/null; do sleep 0.1; done
+	fi
+	echo $$ >"${pidfile}"
+	log=${ANDROID_APP_LOG:-${XDG_CACHE_HOME:-${HOME}/.cache}/trixie/android-screen.log}
+	if [ "${log}" != - ]; then
+		mkdir -p "$(dirname "${log}")" 2>/dev/null && exec >"${log}" 2>&1
+	fi
+	unset IKA_WINDOW_ICON IKA_WINDOW_MAXIMIZED
+	export SDL_APP_ID=android-screen
+	# shellcheck disable=SC2086 # bar is a list of options
+	exec "${scrcpy}" --mouse-bind=++++:bhsn --video-codec=h264 --video-bit-rate=4M \
+		--max-size="${ANDROID_APP_MAX_SIZE:-1280}" --max-fps="${ANDROID_APP_FPS:-30}" \
+		--start-app="${pkg}" --no-audio --force-adb-forward \
+		--window-title=Android ${bar} \
+		--render-driver="${ANDROID_APP_RENDER:-opengles2}" "$@"
+fi
 case "${ANDROID_APP_VIDEO}" in
 h264)
 	# The display as a video stream, encoded on Android and decoded here: a

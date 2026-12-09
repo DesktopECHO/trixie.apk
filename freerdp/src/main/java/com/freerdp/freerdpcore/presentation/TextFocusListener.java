@@ -86,6 +86,9 @@ final class TextFocusListener
 		// answer N to askPinch: the window there takes touches, or not; N is
 		// -1 when the script went before it answered
 		void onPinch(int id, boolean touch);
+		// answer to askBack: what Android's Back is to do on the desktop, "done",
+		// "esc", "xback" or "home" (trixie-text-focus, WindowFit.back)
+		void onBack(String action);
 	}
 
 	private static final String TAG = "TextFocusListener";
@@ -187,6 +190,18 @@ final class TextFocusListener
 		if (c == null)
 			return false;
 		writer.execute(() -> write(c, "pinch " + id + " " + Math.max(0, x) + " " + Math.max(0, y)));
+		return true;
+	}
+
+	// Asks the script what Android's Back is to do on the desktop:
+	// Callback.onBack answers. False, and no answer, when the script is not
+	// connected.
+	boolean askBack()
+	{
+		Socket c = client;
+		if (c == null)
+			return false;
+		writer.execute(() -> write(c, "back"));
 		return true;
 	}
 
@@ -309,6 +324,12 @@ final class TextFocusListener
 			{
 				// not an answer
 			}
+			return;
+		}
+		if (line.startsWith("back "))
+		{
+			final String action = line.substring(5).trim();
+			ui.post(() -> callback.onBack(action));
 			return;
 		}
 		if (line.startsWith("torn "))

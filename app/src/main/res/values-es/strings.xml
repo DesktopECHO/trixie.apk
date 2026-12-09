@@ -88,9 +88,6 @@
     <string name="title_timestamp_preference">Marca de tiempo</string>
     <string name="summary_timestamp_preference">Mostrar la marca de tiempo</string>
     <!-- Show icon -->
-    <!-- Stealth mode -->
-    <string name="title_stealth_preference">Modo oculto</string>
-    <string name="summary_stealth_preference">Ocultar el icono de la aplicación en el lanzador</string>
     <!-- Autostart -->
     <string name="title_autostart_preference">Inicio automático</string>
     <string name="summary_autostart_preference">Ejecutar automáticamente el contenedor al iniciar Android</string>
@@ -282,4 +279,7 @@
     <string name="service_notification_channel_name">Servicios</string>
     <string name="service_notification_channel_description">Canal para mostrar las notificaciones de servicio</string>
 
+    <!-- Trixie Launcher -->
+    <string name="launcher_title">Trixie Launcher</string>
+    <string name="summary_launcher_preference">Usar el escritorio como pantalla de inicio</string>
 </resources>

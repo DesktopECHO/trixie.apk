@@ -88,9 +88,6 @@
     <string name="title_timestamp_preference">Znacznik czasu</string>
     <string name="summary_timestamp_preference">Pokaż znacznik czasu</string>
     <!-- Show icon -->
-    <!-- Stealth mode -->
-    <string name="title_stealth_preference">Tryb ukryty</string>
-    <string name="summary_stealth_preference">Ukryj ikonę aplikacji w launcherze</string>
     <!-- Autostart -->
     <string name="title_autostart_preference">Autostart</string>
     <string name="summary_autostart_preference">Automatycznie uruchom kontener podczas uruchamiania Androida</string>
@@ -281,4 +278,7 @@
     <string name="service_notification_channel_name">Usługi</string>
     <string name="service_notification_channel_description">Kanał do wyświetlania powiadomień usług</string>
 
+    <!-- Trixie Launcher -->
+    <string name="launcher_title">Trixie Launcher</string>
+    <string name="summary_launcher_preference">Używaj pulpitu jako ekranu głównego</string>
 </resources>

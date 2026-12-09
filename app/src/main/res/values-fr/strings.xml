@@ -88,9 +88,6 @@
     <string name="title_timestamp_preference">Horodatage</string>
     <string name="summary_timestamp_preference">Afficher l\'horodatage</string>
     <!-- Show icon -->
-    <!-- Stealth mode -->
-    <string name="title_stealth_preference">Mode furtif</string>
-    <string name="summary_stealth_preference">Masquer l\'icône de l\'application dans le lanceur</string>
     <!-- Autostart -->
     <string name="title_autostart_preference">Démarrage automatique</string>
     <string name="summary_autostart_preference">Lancer automatiquement le conteneur au démarrage d\'Android</string>
@@ -283,4 +280,7 @@
     <string name="service_notification_channel_name">Services</string>
     <string name="service_notification_channel_description">Canal d\'affichage des notifications de service</string>
 
+    <!-- Trixie Launcher -->
+    <string name="launcher_title">Trixie Launcher</string>
+    <string name="summary_launcher_preference">Utiliser le bureau comme écran d\'accueil</string>
 </resources>

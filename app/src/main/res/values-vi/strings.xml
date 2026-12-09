@@ -88,9 +88,6 @@
     <string name="title_timestamp_preference">Dấu thời gian</string>
     <string name="summary_timestamp_preference">Hiện dấu thời gian</string>
     <!-- Show icon -->
-    <!-- Stealth mode -->
-    <string name="title_stealth_preference">Chế độ ẩn</string>
-    <string name="summary_stealth_preference">Ẩn biểu tượng ứng dụng khỏi trình khởi chạy</string>
     <!-- Autostart -->
     <string name="title_autostart_preference">Tự khởi động</string>
     <string name="summary_autostart_preference">Tự động chạy container khi Android khởi động</string>
@@ -279,4 +276,7 @@
     <string name="service_notification_channel_name">Dịch vụ</string>
     <string name="service_notification_channel_description">Kênh hiển thị thông báo dịch vụ</string>
 
+    <!-- Trixie Launcher -->
+    <string name="launcher_title">Trixie Launcher</string>
+    <string name="summary_launcher_preference">Dùng màn hình nền làm màn hình chính</string>
 </resources>

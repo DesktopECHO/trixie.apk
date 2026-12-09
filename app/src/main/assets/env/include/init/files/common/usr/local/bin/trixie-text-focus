@@ -113,6 +113,14 @@
 # under the finger (WindowFit.tear), and answers
 # "torn N", after which the client drags it.
 #
+# Android's Back sends "back" (once the client has closed Android's keyboard,
+# if it was open), and is answered "back ACTION" (WindowFit.back): "done" when
+# this did what Back does here (closed the Whisker menu, pressed the program's
+# own Back button, minimized the window in front), "esc" for the client to
+# press Escape (a menu or a dialog closes), "xback" for the keyboard's Browser
+# Back key (an Android app's window goes back), "home" where nothing is left
+# to go back from, and the client leaves the desktop as before.
+#
 # Two fingers that pinch send "pinch N X Y" as they start, at the place
 # between them, and are answered "pinch N 1" where the window there takes
 # touches (Chromium, and an Android app's, android-app's, whose console
@@ -667,6 +675,13 @@ def on_reply(fd, condition, s):
         elif len(words) >= 3 and words[0] == "touch" and words[1] in ("d", "m", "u") and \
                 all(w.isdigit() for w in words[2:]):
             touch_screen.send(" ".join(words[1:]))
+        elif words == ["back"]:
+            action = window_fit.back()
+            log("back: %s" % action)
+            try:
+                s.sendall(("back %s\n" % action).encode())
+            except OSError:
+                pass
         elif len(words) == 4 and words[0] == "tear" and all(w.isdigit() for w in words[1:]):
             window_fit.tear(int(words[2]), int(words[3]))
             try:
@@ -2373,6 +2388,136 @@ class WindowFit:
             return 0
         program = self.program(window)
         return 1 if program.startswith("android-") or "chromium" in program else 0
+
+    class Attributes(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_int), ("y", ctypes.c_int), ("width", ctypes.c_int),
+                    ("height", ctypes.c_int), ("border_width", ctypes.c_int),
+                    ("depth", ctypes.c_int), ("visual", ctypes.c_void_p),
+                    ("root", ctypes.c_ulong), ("c_class", ctypes.c_int),
+                    ("bit_gravity", ctypes.c_int), ("win_gravity", ctypes.c_int),
+                    ("backing_store", ctypes.c_int), ("backing_planes", ctypes.c_ulong),
+                    ("backing_pixel", ctypes.c_ulong), ("save_under", ctypes.c_int),
+                    ("colormap", ctypes.c_ulong), ("map_installed", ctypes.c_int),
+                    ("map_state", ctypes.c_int), ("all_event_masks", ctypes.c_long),
+                    ("your_event_mask", ctypes.c_long),
+                    ("do_not_propagate_mask", ctypes.c_long),
+                    ("override_redirect", ctypes.c_int), ("screen", ctypes.c_void_p)]
+
+    def back(self):
+        """What Android's Back does on the desktop, as it does in an app:
+        "done" when it is done here, or a key for the client to press, or
+        "home" where there is nothing to go back from.
+
+        The Whisker menu open: it closes. A menu, a drop-down list or a
+        popover open: Escape ("esc") closes it. Then the window in front: a
+        dialog closes with Escape; an Android app's window gets Android's
+        Back ("xback", the keyboard's Browser Back key, which its console
+        passes to the app as BACK); a program with a Back button of its own
+        that can go back, as Thunar and Chromium have, has it pressed, through
+        the accessibility bus; any other window is minimized, as Android
+        keeps an app that Back leaves, and the window behind comes to the
+        front. No window in front: "home", and the client leaves the
+        desktop as Back always did."""
+        if menu_open():
+            close_menu()
+            return "done"
+        if self.popup_open():
+            return "esc"
+        active = self.longs(self.root, self.ACTIVE)
+        window = active[0] if active else 0
+        clients = set(self.longs(self.root, self.CLIENT_LIST))
+        if not window or window not in clients:
+            return "home"
+        atom = lambda name: self.x.XInternAtom(self.dpy, name.encode(), 0)
+        types = set(self.longs(window, self.TYPE))
+        if types & {atom("_NET_WM_WINDOW_TYPE_DESKTOP"), self.DOCK}:
+            return "home"
+        if self.HIDDEN in self.longs(window, self.STATE):
+            return "home"
+        if self.DIALOG in types:
+            return "esc"
+        program = self.program(window)
+        if program.startswith("android-"):
+            return "xback"
+        button = self.back_button(window)
+        if button is not None:
+            try:
+                states = button.get_state_set()
+                if states.contains(Atspi.StateType.SENSITIVE) and \
+                        states.contains(Atspi.StateType.ENABLED):
+                    Atspi.Action.do_action(button, 0)
+                    return "done"
+            except Exception as e:
+                log("cannot press Back: %s" % e)
+        log("back minimizes 0x%x (%s)" % (window, program))
+        # WM_CHANGE_STATE, IconicState: the window manager minimizes it
+        self.send(window, atom("WM_CHANGE_STATE"), 3)
+        return "done"
+
+    def popup_open(self):
+        """Whether a menu, a drop-down list or a combo box's list is open:
+        a mapped override-redirect window of such a type."""
+        self.drain()
+        r = ctypes.byref
+        x = self.x
+        x.XGetWindowAttributes.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p]
+        atom = lambda name: x.XInternAtom(self.dpy, name.encode(), 0)
+        menus = {atom("_NET_WM_WINDOW_TYPE_POPUP_MENU"), atom("_NET_WM_WINDOW_TYPE_DROPDOWN_MENU"),
+                 atom("_NET_WM_WINDOW_TYPE_COMBO"), atom("_NET_WM_WINDOW_TYPE_MENU")}
+        root, parent = ctypes.c_ulong(), ctypes.c_ulong()
+        children, n = ctypes.POINTER(ctypes.c_ulong)(), ctypes.c_uint()
+        if not x.XQueryTree(self.dpy, self.root, r(root), r(parent), r(children), r(n)):
+            return False
+        windows = [children[i] for i in range(n.value)]
+        if n.value:
+            x.XFree(children)
+        attributes = self.Attributes()
+        for window in windows:
+            if not x.XGetWindowAttributes(self.dpy, window, r(attributes)):
+                continue
+            if not attributes.override_redirect or attributes.map_state != 2:
+                continue
+            if set(self.longs(window, self.TYPE)) & menus:
+                return True
+        return False
+
+    def back_button(self, window, limit=800):
+        """The window's own Back button on the accessibility bus (Thunar's,
+        Chromium's), or None: a push button named Back in the program's
+        frame that is in front, found by the program's process."""
+        pid = self.longs(window, self.x.XInternAtom(self.dpy, b"_NET_WM_PID", 0))
+        if not pid:
+            return None
+        try:
+            desktop = Atspi.get_desktop(0)
+            app = None
+            for i in range(desktop.get_child_count()):
+                a = desktop.get_child_at_index(i)
+                if a is not None and a.get_process_id() == pid[0]:
+                    app = a
+                    break
+            if app is None:
+                return None
+            frames = [app.get_child_at_index(i) for i in range(app.get_child_count())]
+            frames = [f for f in frames if f is not None]
+            active = [f for f in frames
+                      if f.get_state_set().contains(Atspi.StateType.ACTIVE)]
+            queue = (active or frames)[:1]
+            seen = 0
+            while queue and seen < limit:
+                obj = queue.pop(0)
+                seen += 1
+                if obj.get_role() == Atspi.Role.PUSH_BUTTON and \
+                        (obj.get_name() or "").strip().lower() in ("back", "go back"):
+                    if obj.get_state_set().contains(Atspi.StateType.SHOWING):
+                        return obj
+                for i in range(min(obj.get_child_count(), 200)):
+                    child = obj.get_child_at_index(i)
+                    if child is not None:
+                        queue.append(child)
+        except Exception as e:
+            log("no Back button: %s" % e)
+        return None
 
     def tear(self, px, py):
         """Takes the maximized window whose title bar is at that place out

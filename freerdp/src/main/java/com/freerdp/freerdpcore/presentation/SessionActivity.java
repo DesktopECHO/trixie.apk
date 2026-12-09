@@ -96,6 +96,62 @@ public class SessionActivity extends AppCompatActivity
 	}
 	private static final String TAG = "FreeRDP.SessionActivity";
 	static volatile SessionActivity activeSession;
+	// Trixie: the session that is open, in front or not (Trixie Launcher's
+	// Home), and a press of Home to open the desktop's menu with
+	private static volatile SessionActivity openSession;
+	private static boolean menuOnResume;
+
+	/** Whether a desktop session is open, in front or behind another app. */
+	public static boolean isOpen()
+	{
+		SessionActivity a = openSession;
+		return a != null && !a.isFinishing();
+	}
+
+	/**
+	 * Home was pressed while Trixie.apk is Android's home screen (Trixie
+	 * Launcher): the desktop's menu opens, or closes if it is open, as a tap
+	 * on the toolbar's button does, as soon as the desktop is in front again.
+	 */
+	public static void menuWhenShown()
+	{
+		new Handler(Looper.getMainLooper()).post(() -> {
+			SessionActivity a = activeSession;
+			if (a != null)
+				a.openMenu();
+			else
+				menuOnResume = true;
+		});
+	}
+
+	/**
+	 * Brings the open session's task back to the front, as it is, and opens
+	 * the desktop's menu there (menuWhenShown). False when no session is open.
+	 */
+	public static boolean menuInFront(android.content.Context context)
+	{
+		SessionActivity a = openSession;
+		if (a == null || a.isFinishing())
+			return false;
+		menuWhenShown();
+		android.app.ActivityManager am =
+		    (android.app.ActivityManager)context.getSystemService(ACTIVITY_SERVICE);
+		am.moveTaskToFront(a.getTaskId(), android.app.ActivityManager.MOVE_TASK_NO_USER_ACTION);
+		return true;
+	}
+
+	// Super+Space, which the desktop session binds to its menu
+	// (trixie-screen-fit): the Whisker menu opens, or closes if it is open.
+	private void openMenu()
+	{
+		if (session == null)
+			return;
+		long instance = session.getInstance();
+		LibFreeRDP.sendKeyEvent(instance, 0x5B | 0x100, true);
+		LibFreeRDP.sendKeyEvent(instance, 0x20, true);
+		LibFreeRDP.sendKeyEvent(instance, 0x20, false);
+		LibFreeRDP.sendKeyEvent(instance, 0x5B | 0x100, false);
+	}
 	private Bitmap bitmap;
 	private SessionState session;
 	private SessionView sessionView;
@@ -445,6 +501,7 @@ public class SessionActivity extends AppCompatActivity
 	@Override public void onCreate(Bundle savedInstanceState)
 	{
 		super.onCreate(savedInstanceState);
+		openSession = this;
 
 		keyboardShowsStatusBar =
 		    androidx.preference.PreferenceManager.getDefaultSharedPreferences(this).getBoolean(
@@ -620,14 +677,8 @@ public class SessionActivity extends AppCompatActivity
 			}
 			@Override public void onMenu()
 			{
-				// Trixie: Super+Space, which the desktop session binds to its menu
-				// (trixie-screen-fit): the Whisker menu opens, or closes if it is open.
-				// The toolbar's button sends it when it is tapped.
-				long instance = session.getInstance();
-				LibFreeRDP.sendKeyEvent(instance, 0x5B | 0x100, true);
-				LibFreeRDP.sendKeyEvent(instance, 0x20, true);
-				LibFreeRDP.sendKeyEvent(instance, 0x20, false);
-				LibFreeRDP.sendKeyEvent(instance, 0x5B | 0x100, false);
+				// Trixie: the toolbar's button opens the desktop's menu when tapped
+				openMenu();
 			}
 		});
 		if (savedInstanceState == null && buttonWaits)
@@ -673,6 +724,10 @@ public class SessionActivity extends AppCompatActivity
 			{
 				if (sessionView != null)
 					sessionView.onTorn(id);
+			}
+			@Override public void onBack(String action)
+			{
+				backOnDesktop(action);
 			}
 			@Override public void onTextField(android.graphics.Rect field, boolean pan)
 			{
@@ -804,6 +859,12 @@ public class SessionActivity extends AppCompatActivity
 		watchingKeyboard = true;
 		getWindow().getDecorView().postDelayed(keyboardWatch, 250);
 		activeSession = this;
+		openSession = this;
+		if (menuOnResume)
+		{
+			menuOnResume = false;
+			openMenu();
+		}
 		sessionView.setTitleBarAsker(new SessionView.TitleBarAsker() {
 			@Override public void ask(int id, int x, int y)
 			{
@@ -869,6 +930,8 @@ public class SessionActivity extends AppCompatActivity
 		}
 		super.onDestroy();
 		Log.v(TAG, "Session.onDestroy");
+		if (openSession == this)
+			openSession = null;
 
 		// Cancel running disconnect timers.
 		GlobalApp.cancelDisconnectTimer();
@@ -1741,6 +1804,44 @@ public class SessionActivity extends AppCompatActivity
 			if (inputManager.handleBackAsAltF4())
 				return;
 		}
+		// Trixie: Back works on the desktop as in an app: the session's script
+		// says what it is to do (backOnDesktop), and only where nothing is left
+		// to go back from does Back leave the desktop, as it always did.
+		if (session != null && textFocus != null && textFocus.askBack())
+			return;
+		leaveOnBack();
+	}
+
+	// Trixie: what the session's script answered for Back (trixie-text-focus):
+	// it did it itself ("done"), Escape closes a menu or a dialog, the
+	// keyboard's Browser Back key takes an Android app's window back (its
+	// console passes it to the app as BACK), or there is nothing to go back
+	// from ("home").
+	private void backOnDesktop(String action)
+	{
+		if (session == null)
+			return;
+		long instance = session.getInstance();
+		switch (action)
+		{
+			case "esc":
+				LibFreeRDP.sendKeyEvent(instance, 0x01, true);
+				LibFreeRDP.sendKeyEvent(instance, 0x01, false);
+				break;
+			case "xback":
+				LibFreeRDP.sendKeyEvent(instance, 0x6A | 0x100, true);
+				LibFreeRDP.sendKeyEvent(instance, 0x6A | 0x100, false);
+				break;
+			case "home":
+				leaveOnBack();
+				break;
+			default:
+				break;
+		}
+	}
+
+	private void leaveOnBack()
+	{
 		if (System.currentTimeMillis() - backPressedTime < 2000)
 		{
 			connectCancelledByUser = true;

@@ -88,9 +88,6 @@
     <string name="title_timestamp_preference">时间戳</string>
     <string name="summary_timestamp_preference">显示时间戳</string>
     <!-- Show icon -->
-    <!-- Stealth mode -->
-    <string name="title_stealth_preference">隐身模式</string>
-    <string name="summary_stealth_preference">从桌面（启动器）中隐藏本应用图标</string>
     <!-- Autostart -->
     <string name="title_autostart_preference">开机自动启动</string>
     <string name="summary_autostart_preference">在 Android 启动时自动运行容器</string>
@@ -276,4 +273,7 @@
     <string name="service_notification_channel_name">服务</string>
     <string name="service_notification_channel_description">用于显示服务通知的渠道</string>
 
+    <!-- Trixie Launcher -->
+    <string name="launcher_title">Trixie Launcher</string>
+    <string name="summary_launcher_preference">将桌面用作主屏幕</string>
 </resources>

@@ -213,16 +213,22 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
                 getContext().getPackageManager().setComponentEnabledSetting(bootComponent, autostartFlag,
                         PackageManager.DONT_KILL_APP);
                 break;
-            case "stealth":
-                // set stealth mode
-                // Run app without launcher: am start -n com.desktopecho.trixie/.MainActivity
-                int stealthFlag = PrefStore.isStealth(getContext()) ?
-                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-                        : PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
-                ComponentName mainComponent = new ComponentName(getContext().getPackageName(), getContext().getPackageName() + ".Launcher");
-                getContext().getPackageManager().setComponentEnabledSetting(mainComponent, stealthFlag,
-                        PackageManager.DONT_KILL_APP);
+            case "trixie_launcher": {
+                boolean on = PrefStore.isTrixieLauncher(getContext());
+                com.desktopecho.trixie.TrixieLauncher.set(getContext(), on);
+                // the launcher opens the desktop with the container
+                CheckBoxPreference desktop = findPreference("desktop_autostart");
+                if (on && desktop != null && !desktop.isChecked()) desktop.setChecked(true);
                 break;
+            }
+            case "desktop_autostart": {
+                // without it the launcher could not open the desktop
+                CheckBoxPreference launcher = findPreference("trixie_launcher");
+                if (!PrefStore.isDesktopAutostart(getContext()) && launcher != null && launcher.isChecked())
+                    launcher.setChecked(false);
+                PrefStore.dumpSettings(getContext());
+                break;
+            }
         }
     }
 

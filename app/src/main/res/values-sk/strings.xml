@@ -88,9 +88,6 @@
     <string name="title_timestamp_preference">Časová značka</string>
     <string name="summary_timestamp_preference">Zobrazí časovú značku</string>
     <!-- Show icon -->
-    <!-- Stealth mode -->
-    <string name="title_stealth_preference">Skrytý režim</string>
-    <string name="summary_stealth_preference">Skryje ikonu aplikácie zo spúšťača</string>
     <!-- Autostart -->
     <string name="title_autostart_preference">Automatické spustenie</string>
     <string name="summary_autostart_preference">Automaticky spustí kontajner po spustení Androidu</string>
@@ -280,4 +277,7 @@
     <string name="service_notification_channel_name">Služby</string>
     <string name="service_notification_channel_description">Kanál na zobrazovanie upozornení služieb</string>
 
+    <!-- Trixie Launcher -->
+    <string name="launcher_title">Trixie Launcher</string>
+    <string name="summary_launcher_preference">Používať plochu ako domovskú obrazovku</string>
 </resources>

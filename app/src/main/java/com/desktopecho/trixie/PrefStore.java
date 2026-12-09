@@ -386,6 +386,22 @@ public class PrefStore {
     }
 
     /**
+     * Whether Trixie Launcher is on: the app is Android's home screen and
+     * opens the desktop at boot and at Home (TrixieLauncher). Off by default.
+     *
+     * @param c context
+     * @return true if on
+     */
+    public static boolean isTrixieLauncher(Context c) {
+        return SETTINGS.get(c, "trixie_launcher").equals("true");
+    }
+
+    public static void setTrixieLauncher(Context c, boolean on) {
+        SETTINGS.set(c, "trixie_launcher", on ? "true" : "false");
+        dumpSettings(c);
+    }
+
+    /**
      * Battery protection is on (its checkbox)
      *
      * @param c context
@@ -457,16 +473,6 @@ public class PrefStore {
      */
     public static Boolean isPowerTrack(Context c) {
         return SETTINGS.get(c, "powertrack").equals("true");
-    }
-
-    /**
-     * Stealth mode
-     *
-     * @param c context
-     * @return true if enabled
-     */
-    public static Boolean isStealth(Context c) {
-        return SETTINGS.get(c, "stealth").equals("true");
     }
 
     /**
@@ -786,33 +792,25 @@ public class PrefStore {
                 .setContentText(context.getString(R.string.notification_current_profile)
                         + ": " + getProfileName(context));
 
-        if (isStealth(context)) {
-            Intent stealthReceive = new Intent();
-            stealthReceive.setAction("com.desktopecho.trixie.BROADCAST_ACTION");
-            stealthReceive.putExtra("show", true);
-            PendingIntent pendingIntentStealth = PendingIntent.getBroadcast(context, 2, stealthReceive, PendingIntent.FLAG_UPDATE_CURRENT);
-            notificationBuilder.setContentIntent(pendingIntentStealth);
-        } else {
-            Intent resultIntent = intent;
-            if (resultIntent == null) resultIntent = new Intent(context, MainActivity.class);
-            TaskStackBuilder stackBuilder = TaskStackBuilder.create(context);
-            stackBuilder.addParentStack(MainActivity.class);
-            stackBuilder.addNextIntent(resultIntent);
-            PendingIntent resultPendingIntent = stackBuilder.getPendingIntent(1, PendingIntent.FLAG_UPDATE_CURRENT);
-            notificationBuilder.setContentIntent(resultPendingIntent);
+        Intent resultIntent = intent;
+        if (resultIntent == null) resultIntent = new Intent(context, MainActivity.class);
+        TaskStackBuilder stackBuilder = TaskStackBuilder.create(context);
+        stackBuilder.addParentStack(MainActivity.class);
+        stackBuilder.addNextIntent(resultIntent);
+        PendingIntent resultPendingIntent = stackBuilder.getPendingIntent(1, PendingIntent.FLAG_UPDATE_CURRENT);
+        notificationBuilder.setContentIntent(resultPendingIntent);
 
-            Intent startReceive = new Intent();
-            startReceive.setAction("com.desktopecho.trixie.BROADCAST_ACTION");
-            startReceive.putExtra("start", true);
-            PendingIntent pendingIntentStart = PendingIntent.getBroadcast(context, 3, startReceive, PendingIntent.FLAG_UPDATE_CURRENT);
-            notificationBuilder.addAction(R.drawable.ic_play_arrow_24dp, context.getString(R.string.menu_start), pendingIntentStart);
+        Intent startReceive = new Intent();
+        startReceive.setAction("com.desktopecho.trixie.BROADCAST_ACTION");
+        startReceive.putExtra("start", true);
+        PendingIntent pendingIntentStart = PendingIntent.getBroadcast(context, 3, startReceive, PendingIntent.FLAG_UPDATE_CURRENT);
+        notificationBuilder.addAction(R.drawable.ic_play_arrow_24dp, context.getString(R.string.menu_start), pendingIntentStart);
 
-            Intent stopReceive = new Intent();
-            stopReceive.setAction("com.desktopecho.trixie.BROADCAST_ACTION");
-            stopReceive.putExtra("stop", true);
-            PendingIntent pendingIntentStop = PendingIntent.getBroadcast(context, 4, stopReceive, PendingIntent.FLAG_UPDATE_CURRENT);
-            notificationBuilder.addAction(R.drawable.ic_stop_24dp, context.getString(R.string.menu_stop), pendingIntentStop);
-        }
+        Intent stopReceive = new Intent();
+        stopReceive.setAction("com.desktopecho.trixie.BROADCAST_ACTION");
+        stopReceive.putExtra("stop", true);
+        PendingIntent pendingIntentStop = PendingIntent.getBroadcast(context, 4, stopReceive, PendingIntent.FLAG_UPDATE_CURRENT);
+        notificationBuilder.addAction(R.drawable.ic_stop_24dp, context.getString(R.string.menu_stop), pendingIntentStop);
         notificationBuilder.setOngoing(true);
         notificationBuilder.setWhen(0);
         return notificationBuilder.build();

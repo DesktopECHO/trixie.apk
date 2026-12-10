@@ -273,8 +273,20 @@ public class ApplicationSettingsActivity
 		                              true);
 	}
 
+	// Trixie: while Trixie.apk is Android's home screen (Trixie Launcher) the
+	// navigation bar stays in view, whatever the setting, so that Home (the
+	// desktop's menu) and Back are always there to press.
+	private static volatile boolean keepNavigationBar;
+
+	public static void setKeepNavigationBar(boolean keep)
+	{
+		keepNavigationBar = keep;
+	}
+
 	public static boolean getHideNavigationBar(Context context)
 	{
+		if (keepNavigationBar)
+			return false;
 		SharedPreferences preferences = get(context);
 		return preferences.getBoolean(
 		    context.getString(R.string.preference_key_ui_hide_navigation_bar), true);

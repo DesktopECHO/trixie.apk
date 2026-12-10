@@ -27,14 +27,18 @@ mkdir -p "${APPS}" "${ICONS}"
 # A user's own xfce-applications.menu (menulibre's, from an older image)
 # lists the top level's categories one by one, so the Android category of
 # /etc/xdg/menus/xfce-applications.menu, which it merges, stays hidden
-# there: it goes in after Accessories, as to-initd.sh does when an image is
-# cut. sed -i keeps the file's owner and mode.
+# there: it goes in first, before Accessories, so that the Whisker menu
+# shows it just below All Applications (its categories are not sorted), as
+# to-initd.sh does when an image is cut. One after Accessories, from an
+# older image, is moved. sed -i keeps the file's owner and mode.
 for menu in /etc/skel/.config/menus/xfce-applications.menu \
 	/root/.config/menus/xfce-applications.menu \
 	/home/*/.config/menus/xfce-applications.menu; do
 	[ -f "${menu}" ] || continue
-	grep -q '<Menuname>Android</Menuname>' "${menu}" && continue
-	sed -i -e 's|^\([[:space:]]*\)<Menuname>Accessories</Menuname>|&\n\1<Menuname>Android</Menuname>|' "${menu}"
+	grep -B1 '<Menuname>Accessories</Menuname>' "${menu}" |
+		grep -q '<Menuname>Android</Menuname>' && continue
+	sed -i -e '/<Menuname>Android<\/Menuname>/d' \
+		-e 's|^\([[:space:]]*\)<Menuname>Accessories</Menuname>|\1<Menuname>Android</Menuname>\n&|' "${menu}"
 done
 
 if ! cmp -s "${JAR}" "${ROOT}${DEVICE_JAR}"; then

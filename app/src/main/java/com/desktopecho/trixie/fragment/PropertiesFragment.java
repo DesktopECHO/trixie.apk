@@ -21,6 +21,12 @@ public class PropertiesFragment extends PreferenceFragmentCompat implements
         Preference.OnPreferenceClickListener, OnSharedPreferenceChangeListener {
 
     @Override
+    public void setPreferenceScreen(androidx.preference.PreferenceScreen screen) {
+        if (screen != null) SettingsFragment.layOut(screen);
+        super.setPreferenceScreen(screen);
+    }
+
+    @Override
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
         getPreferenceManager().setSharedPreferencesName(PrefStore.getPropertiesSharedName());
 
@@ -114,6 +120,13 @@ public class PropertiesFragment extends PreferenceFragmentCompat implements
                     editPref.getText().isEmpty()) {
                 editPref.setText(PrefStore.generatePassword());
                 pref.setSummary(editPref.getText());
+            }
+            if (editPref.getKey().equals("host_name")) {
+                // what will be used: the device's name without one, and
+                // only what a host name may hold
+                String hostName = PrefStore.hostName(editPref.getText());
+                if (!hostName.equals(editPref.getText())) editPref.setText(hostName);
+                pref.setSummary(hostName);
             }
             if (editPref.getKey().equals("user_name")) {
                 String userName = editPref.getText();

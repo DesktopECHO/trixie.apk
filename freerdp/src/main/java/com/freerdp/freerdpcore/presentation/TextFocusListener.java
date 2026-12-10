@@ -83,6 +83,15 @@ final class TextFocusListener
 		void onTitleBar(int id, boolean titleBar, boolean maximized);
 		// answer N to tearTitleBar: the window is out of maximize
 		void onTorn(int id);
+		// answer N to askPinch: the window there takes touches, or not; N is
+		// -1 when the script went before it answered
+		// held: a finger held still there is the mouse after all (Chromium)
+		void onPinch(int id, boolean touch, boolean held);
+		// answer to askBack: what Android's Back is to do on the desktop, "done",
+		// "esc", "xback" or "home" (trixie-text-focus, WindowFit.back)
+		void onBack(String action);
+		// what the text with the focus takes: "text", "password" or "keys"
+		void onInputKind(String kind);
 	}
 
 	private static final String TAG = "TextFocusListener";
@@ -175,6 +184,44 @@ final class TextFocusListener
 		sendOnce("tear " + id + " " + Math.max(0, x) + " " + Math.max(0, y));
 	}
 
+	// Asks the script whether the window at that place takes touches:
+	// Callback.onPinch answers, with the same id. False, and no answer, when
+	// the script is not connected.
+	boolean askPinch(int id, int x, int y)
+	{
+		return ask("pinch", id, x, y);
+	}
+
+	// Asks whether one finger at that place, in the desktop's pixels, goes to
+	// the window there as a touch (inside Chromium's or an Android app's
+	// window, not on its title bar): Callback.onPinch answers, with the same
+	// id. False, and no answer, when the script is not connected.
+	boolean askFinger(int id, int x, int y)
+	{
+		return ask("finger", id, x, y);
+	}
+
+	private boolean ask(String what, int id, int x, int y)
+	{
+		Socket c = client;
+		if (c == null)
+			return false;
+		writer.execute(() -> write(c, what + " " + id + " " + Math.max(0, x) + " " + Math.max(0, y)));
+		return true;
+	}
+
+	// Asks the script what Android's Back is to do on the desktop:
+	// Callback.onBack answers. False, and no answer, when the script is not
+	// connected.
+	boolean askBack()
+	{
+		Socket c = client;
+		if (c == null)
+			return false;
+		writer.execute(() -> write(c, "back"));
+		return true;
+	}
+
 	private static void write(Socket c, String line)
 	{
 		try
@@ -224,6 +271,8 @@ final class TextFocusListener
 				client = null;
 				// nothing says when the menu closes now
 				ui.post(() -> callback.onMenu(null, 0));
+				// nor answers a pinch's question
+				ui.post(() -> callback.onPinch(-1, false, false));
 			}
 		}
 		catch (IOException e)
@@ -235,6 +284,13 @@ final class TextFocusListener
 
 	private void handle(String line)
 	{
+		if (line.startsWith("kind "))
+		{
+			final String kind = line.substring(5).trim();
+			if (kind.equals("text") || kind.equals("password") || kind.equals("keys"))
+				ui.post(() -> callback.onInputKind(kind));
+			return;
+		}
 		if (line.equals("hide"))
 		{
 			ui.post(callback::onTextFocusLost);
@@ -263,6 +319,22 @@ final class TextFocusListener
 			}
 			return;
 		}
+		if (line.startsWith("pinch "))
+		{
+			final String[] word = line.split("\\s+");
+			try
+			{
+				final int id = Integer.parseInt(word[1]);
+				final boolean held = word.length > 2 && word[2].equals("2");
+				final boolean touch = held || (word.length > 2 && word[2].equals("1"));
+				ui.post(() -> callback.onPinch(id, touch, held));
+			}
+			catch (NumberFormatException | ArrayIndexOutOfBoundsException e)
+			{
+				// not an answer
+			}
+			return;
+		}
 		if (line.startsWith("title "))
 		{
 			final String[] word = line.split("\\s+");
@@ -277,6 +349,12 @@ final class TextFocusListener
 			{
 				// not an answer
 			}
+			return;
+		}
+		if (line.startsWith("back "))
+		{
+			final String action = line.substring(5).trim();
+			ui.post(() -> callback.onBack(action));
 			return;
 		}
 		if (line.startsWith("torn "))

@@ -31,6 +31,8 @@
 - Tap **More Options** (**Three dots** at the top right of screen).
 - Tap **Install**, and **OK** to confirm.
 - The container will generate a password for remote access, use it for Pi-hole admin, SSH, or RDP login.  
+- The host name is the device's name; **Host name** in Container setup changes it, from the next start.
+
 - Default username is _android_ but you can change this in Container setup (in the menu at the top left) before you deploy.
 - **Note**: The password appears only once when Trixie is deployed, make sure you record this information.  It is also copied to Android's clipboard.
 
@@ -42,9 +44,17 @@
    
 ## Post-Deployment:
  
-- You can stop the Trixie instance by pressing **[ ■ STOP ]** and waiting a few seconds for services to terminate.  Start the instance by pressing **[ ▸ START ]**
+- The bar at the top says what the instance does (Running, Stopped, Not installed) and the device's address, which follows the network as it changes.
 
-- To open or reconnect the desktop, tap the **computer icon** near the top left, beside the menu (**≡**).  The icon will appear dimmed when the desktop session is not available.
+- Below the console is one button that stops the Trixie instance while it runs (**[ ■ STOP ]**, then wait a few seconds for services to terminate) and starts it while it does not (**[ ▸ START ]**).
+
+- To open or reconnect the desktop, tap the wide **Desktop** button below the console.  The button will appear dimmed when the desktop session is not available.  Before anything is installed the same button reads **Install**.
+
+- Everything else is in the menu (**≡**), at the top left: **App settings** and **Container setup**, **Android settings** (the device's own), and under **Maintenance** **Install**, **Configure**, **Export** and **Status**.
+
+- **Status** shows graphs of the processor, the memory and the network, drawn anew every second, battery protection (the level, the two levels charging is kept between, temperature, current, voltage and power source), and the system, the components and what is mounted.
+
+- **Export** writes the container as an archive, by default `/sdcard/Documents/trixie.tar.gz` (`/data/local/tmp/` where Documents cannot be written); the name's ending (`.tar.gz`, `.tar.bz2` or `.tar.xz`) says how it is packed.
 
 - To switch from Xfce to Android, click **Back to Trixie.apk** in the app menu.
 

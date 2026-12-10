@@ -81,8 +81,12 @@ Pi-hole's unit, removes the `/dev/null` masks of the five services the init
 scripts used to start, enables the ten services, masks OpenSSH's
 `sshd-keygen.service` (the first start makes the host keys), purges the removed SysV
 packages, and deletes the image's own boot script, the `/etc/rc?.d` links,
-`/etc/inittab` and `/etc/rc.local`, and builds xorgxrdp and Trixie's
-libraries with `trixie-xrdp-build` and `trixie-lib-build` (it needs the
+`/etc/inittab` and `/etc/rc.local`, installs xrdp and xorgxrdp with
+Trixie's mouse driver from the packages in `arm64/` or `armhf/`
+(`usr/local/share/trixie/xrdp`, made by `trixie-xrdp-build`, see
+`contrib/xorgxrdp`; the image keeps the two files there too), holds their
+versions, and builds Trixie's libraries with `trixie-lib-build`
+(it needs the
 network, and a container the app has started once, which brought the
 scripts). A library the image has already is kept unless its source is
 newer (the app brought a changed one), and a second run
@@ -103,6 +107,14 @@ these exceptions, in `arm64/` and `armhf/`:
   installs it with apt, which brings SDL 3, FFmpeg and socat from Debian, and
   keeps the file at `/usr/local/share/trixie/trixie-scrcpy.deb`: a run with
   the same file installs nothing.
+- `arm64/usr/local/share/trixie/xrdp/` and `armhf/usr/local/share/trixie/xrdp/`
+  hold xrdp (Debian's, from trixie-backports) and xorgxrdp with Trixie's
+  mouse driver (`VERSION+trixie1`), made by `trixie-xrdp-build` in a Debian
+  container of each architecture (see `contrib/xorgxrdp/README.md`).
+  `to-initd.sh` installs both with apt, holds their versions in
+  `/etc/apt/preferences.d/trixie-xrdp`, and keeps the two files at
+  `/usr/local/share/trixie/xrdp/`: a run with the same versions installs
+  nothing.
 - `armhf/usr/local/lib/libgetentropy_shim.so` is only on the armhf image, as
   `/usr/local/lib/libgetentropy_shim.so` and the first line of
   `/etc/ld.so.preload`. It gives every program `getentropy()`.
@@ -129,8 +141,11 @@ missing. `sysprep` takes the file away. The set-up also leaves
 every service runs, before the desktop opens, printing only "Pi-hole update,
 this will take a moment..." (the updater's output goes to `/tmp/p4a.log`).
 
-The line in `/etc/hosts` that gives the host name the device's address is
-written at every start, as the address can change.
+The host name is not set in the image: the app sets it at every start, before
+`/etc/trixie/boot` runs (its `core/hostname` component, from **Host name** in
+Container setup, or without one the device's name). It gives the name to the
+device, and writes `/etc/hostname` and the line in `/etc/hosts` that gives the
+name the device's address, as the address can change.
 
 `usr/local/sbin/sysprep` is the image's script that makes it ready to be
 archived: it stops the services when the container runs, removes the user
@@ -157,8 +172,8 @@ The image's services run from the units their packages install in
 `/usr/lib/systemd/system`, unchanged: dbus (with `dbus.socket`),
 avahi-daemon, cron, ssh (OpenSSH), unbound, nqptp, xrdp and xrdp-sesman.
 
-The phone's host name on mDNS, `NAME.local` (the phone's model, which
-`/etc/trixie/boot` sets), is published by `etc/systemd/system/android-mdns.service`
+The phone's host name on mDNS, `NAME.local` (the host name the app
+sets), is published by `etc/systemd/system/android-mdns.service`
 and `/usr/local/sbin/android-mdns`, not by avahi-daemon, which the
 image tool sets to `publish-addresses=no` in `/etc/avahi/avahi-daemon.conf`.
 With each address avahi publishes its reverse name too
@@ -341,6 +356,11 @@ drew every window, and xrdp read every frame back, through software OpenGL.
 With the plain framebuffer, glxgears went from 3.5 to 32 frames a second on
 a OnePlus Nord N200.
 
+It also has the second device of Trixie's mouse driver, `xrdpTouch`, a touch
+screen the session feeds two-finger pinches to (see
+`contrib/xorgxrdp/README.md`): the package's own configuration has it, and
+this file, which replaces that one, must too.
+
 OpenGL through the GPU
 ----------------------
 
@@ -382,6 +402,10 @@ scrollbars, as GTK and Qt programs have none here, since a finger drags the
 page itself. A page still scrolls by the wheel, a finger and the keys. The
 app puts the file in the container at every start, so a container from an
 older image has it too.
+
+`etc/chromium.d/trixie-touch-ui` adds `--top-chrome-touch-ui=enabled`:
+Chromium's tabs, buttons and address bar are sized for a finger, as on a
+tablet. Pages are not changed.
 
 `etc/chromium.d/trixie-sandbox` adds `--no-sandbox` in the 32-bit (armhf)
 image. The phones that need it have kernels older than Linux 3.17, without
@@ -478,6 +502,16 @@ of its frames, in milliseconds: the image sets 42, 24 frames a second, and
 tells the H.264 encoder the same (`fps_num = 24`, `[x264.default]`), so that
 a remote session leaves the phone's cores to its programs.
 `normal_frame_interval=40` is xrdp's own, for a client without the pipeline.
+
+Notifications
+-------------
+
+`to-initd.sh` installs Xfce's notification server, `xfce4-notifyd`: the
+notifications programs send (through libnotify, which the image has, or
+straight over D-Bus) show on the desktop. `trixie-text-focus` watches the
+session bus for them and passes each to Trixie.apk, which shows it in
+Android's notifications while the desktop is not in front; a tap brings
+the desktop back.
 
 Fonts
 -----

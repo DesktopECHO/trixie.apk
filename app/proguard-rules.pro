@@ -20,3 +20,8 @@
 -keep class com.desktopecho.trixie.NoImeBar {
     public static void main(java.lang.String[]);
 }
+
+# Run by app_process as root, by name, from the APK (TrixieLauncher)
+-keep class com.desktopecho.trixie.HomeSetter {
+    public static void main(java.lang.String[]);
+}

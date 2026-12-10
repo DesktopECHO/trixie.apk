@@ -70,11 +70,6 @@
             android:summary="@string/summary_timestamp_preference"
             android:title="@string/title_timestamp_preference" />
         <CheckBoxPreference
-            android:defaultValue="@string/stealth"
-            android:key="stealth"
-            android:summary="@string/summary_stealth_preference"
-            android:title="@string/title_stealth_preference" />
-        <CheckBoxPreference
             android:defaultValue="@string/autostart"
             android:key="autostart"
             android:summary="@string/summary_autostart_preference"
@@ -92,6 +87,11 @@
             android:key="desktop_autostart"
             android:summary="@string/nav_desktop_autostart"
             android:title="@string/title_desktop_autostart_preference" />
+        <CheckBoxPreference
+            android:defaultValue="@string/trixie_launcher"
+            android:key="trixie_launcher"
+            android:summary="@string/summary_launcher_preference"
+            android:title="@string/launcher_title" />
         <CheckBoxPreference
             android:defaultValue="@string/nettrack"
             android:key="nettrack"

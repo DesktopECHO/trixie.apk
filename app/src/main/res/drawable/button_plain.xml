@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The plain button (Start/Stop). It is drawn 1dp inside its bounds, the
+     width of the console's line: its outline, not only its fill, ends where
+     the console's fill and the action button's colour end, so the two
+     buttons are as high as each other and neither passes that line. -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="?android:attr/colorControlHighlight">
+    <item>
+        <inset android:inset="1dp">
+            <shape android:shape="rectangle">
+                <solid android:color="?attr/color_console" />
+                <stroke android:width="1dp" android:color="?attr/color_frame" />
+                <corners android:radius="10dp" />
+            </shape>
+        </inset>
+    </item>
+</ripple>

@@ -49,6 +49,7 @@ struct sc_input_manager {
     // they are down, between which point, and how far apart, in the
     // device's pixels
     bool pinch_down;
+    bool touch_click; // Trixie.apk: the left button is a finger's
     struct sc_point pinch_center;
     float pinch_span;
     bool pinch_vertical;

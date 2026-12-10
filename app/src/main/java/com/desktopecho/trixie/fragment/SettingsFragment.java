@@ -31,6 +31,29 @@ import com.freerdp.freerdpcore.presentation.ApplicationSettingsActivity;
 public class SettingsFragment extends PreferenceFragmentCompat implements
         OnSharedPreferenceChangeListener, Preference.OnPreferenceClickListener {
 
+    /**
+     * How every setting of the app is laid out: its text starts at the
+     * screen's edge (no room kept for an icon none of them has), and a
+     * checkbox stands clear of the text.
+     */
+    public static void layOut(androidx.preference.PreferenceGroup group) {
+        for (int i = 0; i < group.getPreferenceCount(); i++) {
+            androidx.preference.Preference p = group.getPreference(i);
+            p.setIconSpaceReserved(false);
+            if (p instanceof androidx.preference.CheckBoxPreference
+                    && p.getWidgetLayoutResource() != R.layout.preference_widget_battery)
+                p.setWidgetLayoutResource(R.layout.preference_widget_checkbox);
+            if (p instanceof androidx.preference.PreferenceGroup)
+                layOut((androidx.preference.PreferenceGroup) p);
+        }
+    }
+
+    @Override
+    public void setPreferenceScreen(androidx.preference.PreferenceScreen screen) {
+        if (screen != null) layOut(screen);
+        super.setPreferenceScreen(screen);
+    }
+
     @Override
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
         getPreferenceManager().setSharedPreferencesName(PrefStore.getSettingsSharedName());
@@ -188,41 +211,40 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
             case "telnet_port":
                 // restart telnetd
                 EnvUtils.execService(getContext(), "telnetd", "restart");
-                // restart httpd
-                EnvUtils.execService(getContext(), "httpd", "restart");
                 break;
             case "telnet_localhost":
                 // restart telnetd
                 EnvUtils.execService(getContext(), "telnetd", "restart");
                 break;
-            case "is_http":
-                // start/stop httpd
-                EnvUtils.execService(getContext(), "httpd", null);
-                break;
-            case "http_port":
-            case "http_conf":
-                // restart httpd
-                EnvUtils.execService(getContext(), "httpd", "restart");
-                break;
             case "autostart":
                 // set autostart settings
-                int autostartFlag = (PrefStore.isAutostart(getContext()) ?
-                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                        : PackageManager.COMPONENT_ENABLED_STATE_DISABLED);
-                ComponentName bootComponent = new ComponentName(getContext(), BootReceiver.class);
-                getContext().getPackageManager().setComponentEnabledSetting(bootComponent, autostartFlag,
-                        PackageManager.DONT_KILL_APP);
+                PrefStore.applyAutostart(getContext());
+                // without it the launcher would find no container after a boot
+                if (!PrefStore.isAutostart(getContext())) {
+                    CheckBoxPreference launcherPref = findPreference("trixie_launcher");
+                    if (launcherPref != null && launcherPref.isChecked())
+                        launcherPref.setChecked(false);
+                }
                 break;
-            case "stealth":
-                // set stealth mode
-                // Run app without launcher: am start -n com.desktopecho.trixie/.MainActivity
-                int stealthFlag = PrefStore.isStealth(getContext()) ?
-                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-                        : PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
-                ComponentName mainComponent = new ComponentName(getContext().getPackageName(), getContext().getPackageName() + ".Launcher");
-                getContext().getPackageManager().setComponentEnabledSetting(mainComponent, stealthFlag,
-                        PackageManager.DONT_KILL_APP);
+            case "trixie_launcher": {
+                boolean on = PrefStore.isTrixieLauncher(getContext());
+                com.desktopecho.trixie.TrixieLauncher.set(getContext(), on);
+                // the launcher opens the desktop with the container
+                CheckBoxPreference desktop = findPreference("desktop_autostart");
+                if (on && desktop != null && !desktop.isChecked()) desktop.setChecked(true);
+                // and the container starts with Android
+                CheckBoxPreference autostart = findPreference("autostart");
+                if (on && autostart != null && !autostart.isChecked()) autostart.setChecked(true);
                 break;
+            }
+            case "desktop_autostart": {
+                // without it the launcher could not open the desktop
+                CheckBoxPreference launcher = findPreference("trixie_launcher");
+                if (!PrefStore.isDesktopAutostart(getContext()) && launcher != null && launcher.isChecked())
+                    launcher.setChecked(false);
+                PrefStore.dumpSettings(getContext());
+                break;
+            }
         }
     }
 
@@ -247,12 +269,6 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
                 case "env_dir":
                     if (!init) {
                         editPref.setText(PrefStore.getEnvDir(getContext()));
-                        pref.setSummary(editPref.getText());
-                    }
-                    break;
-                case "http_conf":
-                    if (editPref.getText().isEmpty()) {
-                        editPref.setText(PrefStore.getHttpConf(getContext()));
                         pref.setSummary(editPref.getText());
                     }
                     break;
@@ -284,7 +300,7 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
         new AlertDialog.Builder(getContext())
                 .setTitle(R.string.title_installenv_preference)
                 .setMessage(R.string.message_installenv_confirm_dialog)
-                .setIcon(android.R.drawable.ic_dialog_alert)
+                .setIcon(R.drawable.ic_warning_24dp)
                 .setCancelable(false)
                 .setPositiveButton(android.R.string.yes,
                         (dialog, id) -> new UpdateEnvTask(context).execute())
@@ -297,7 +313,7 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
         new AlertDialog.Builder(getContext())
                 .setTitle(R.string.title_removeenv_preference)
                 .setMessage(R.string.message_removeenv_confirm_dialog)
-                .setIcon(android.R.drawable.ic_dialog_alert)
+                .setIcon(R.drawable.ic_warning_24dp)
                 .setCancelable(false)
                 .setPositiveButton(android.R.string.yes,
                         (dialog, id) -> new RemoveEnvTask(context).execute())

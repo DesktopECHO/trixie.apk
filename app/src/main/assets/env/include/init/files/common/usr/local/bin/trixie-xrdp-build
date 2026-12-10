@@ -1,7 +1,9 @@
 #!/bin/sh
-# trixie-xrdp-build: builds Debian's newest xorgxrdp with Trixie.apk's change
-# to its mouse driver (scrolling in the small parts a finger sends; the patch
-# is below) and installs it, with the newest xrdp. The image is cut with it
+# trixie-xrdp-build: builds Debian's newest xorgxrdp with Trixie.apk's changes
+# to its mouse driver (scrolling in the small parts a finger sends, and a
+# second device of it, a touch screen the session feeds two-finger pinches
+# to; the patch is below, with the X server's configuration that adds that
+# device) and installs it, with the newest xrdp. The image is cut with it
 # (contrib/image/tools/to-initd.sh in the app's source); run it again for
 # newer versions.
 #
@@ -91,18 +93,118 @@ SRC=$(find . -mindepth 1 -maxdepth 1 -type d -name 'xorgxrdp-*' | head -n 1)
 cd "${SRC}"
 
 echo "== Applying Trixie.apk's change"
-cat > "${WORK}/scroll.patch" <<'EOF'
+cat > "${WORK}/trixie.patch" <<'EOF'
+--- a/module/rdpRandR.c
++++ b/module/rdpRandR.c
+@@ -115,6 +115,49 @@
+ #endif
+ 
+ /******************************************************************************/
++/* The desktop box (screenInfo.x, y, width and height) that the server scales
++   absolute input devices to, such as Trixie.apk's touch screen, worked out
++   from the screens' sizes as the server's update_desktop_dimensions does,
++   which drivers cannot call. The server works it out at start; without this
++   it keeps the first size (800x600) after the session resizes the screen. */
++static void
++rdpRRUpdateDesktop(void)
++{
++    int i;
++    int x1;
++    int y1;
++    int x2;
++    int y2;
++    ScreenPtr screen;
++
++    x1 = y1 = x2 = y2 = 0;
++    for (i = 0; i < screenInfo.numScreens; i++)
++    {
++        screen = screenInfo.screens[i];
++        if (i == 0 || screen->x < x1)
++        {
++            x1 = screen->x;
++        }
++        if (i == 0 || screen->y < y1)
++        {
++            y1 = screen->y;
++        }
++        if (i == 0 || screen->x + screen->width > x2)
++        {
++            x2 = screen->x + screen->width;
++        }
++        if (i == 0 || screen->y + screen->height > y2)
++        {
++            y2 = screen->y + screen->height;
++        }
++    }
++    screenInfo.x = x1;
++    screenInfo.y = y1;
++    screenInfo.width = x2 - x1;
++    screenInfo.height = y2 - y1;
++}
++
++/******************************************************************************/
+ Bool
+ rdpRRScreenSetSize(ScreenPtr pScreen, CARD16 width, CARD16 height,
+                    CARD32 mmWidth, CARD32 mmHeight)
+@@ -152,6 +195,7 @@
+     pScreen->height = height;
+     pScreen->mmWidth = mmWidth;
+     pScreen->mmHeight = mmHeight;
++    rdpRRUpdateDesktop();
+     screenPixmap = dev->screenSwPixmap;
+     free(dev->pfbMemory_alloc);
+     dev->pfbMemory_alloc = g_new0(uint8_t, dev->sizeInBytes + 16);
+--- a/xrdpdev/xorg.conf
++++ b/xrdpdev/xorg.conf
+@@ -4,6 +4,7 @@
+     Screen "Screen (xrdpdev)"
+     InputDevice "xrdpMouse" "CorePointer"
+     InputDevice "xrdpKeyboard" "CoreKeyboard"
++    InputDevice "xrdpTouch" "SendCoreEvents"
+ EndSection
+ 
+ Section "ServerFlags"
+@@ -35,6 +36,13 @@
+ Section "InputDevice"
+     Identifier "xrdpMouse"
+     Driver "xrdpmouse"
++EndSection
++
++# Trixie.apk: the touch screen (two-finger pinches), fed by the session
++Section "InputDevice"
++    Identifier "xrdpTouch"
++    Driver "xrdpmouse"
++    Option "Touch" "on"
+ EndSection
+ 
+ Section "Monitor"
 --- a/xrdpmouse/rdpMouse.c
 +++ b/xrdpmouse/rdpMouse.c
-@@ -162,13 +162,16 @@
+@@ -50,6 +50,15 @@
+ #include "rdpInput.h"
+ #include "rdpDraw.h"
+ 
++/* Trixie: the touch screen */
++#include <errno.h>
++#include <fcntl.h>
++#include <sys/socket.h>
++#include <sys/stat.h>
++#include <sys/un.h>
++#include <unistd.h>
++#include <opaque.h>
++
+ #define NBUTTONS 9
+ #define NAXES 4
+ 
+@@ -162,13 +171,16 @@
  {
      ValuatorMask *scroll_events_mask;
      int mask_pos;
 -    int scaled_delta;
 +    double scaled_delta;
-
+ 
      LLOGLN(10, ("PtrAddScrollEvent: vertical %d y %d", vertical, delta));
-
+ 
      scroll_events_mask = valuator_mask_new(NAXES);
      mask_pos = vertical ? 2 : 3;
 -    scaled_delta = delta / SCALE_FACTOR == 0 ? delta > 0 ? 1 : -1 : delta / SCALE_FACTOR;
@@ -110,22 +212,328 @@ cat > "${WORK}/scroll.patch" <<'EOF'
 +    // number of at least 1: a finger on a touch screen sends a step of the
 +    // wheel in many small parts, which then scroll as far as they add up to.
 +    scaled_delta = (double) delta / SCALE_FACTOR;
-
+ 
      // XWindow's and RDP's scrolling directions are exactly opposite
      // on vertical(Need document references).
-
+@@ -366,6 +378,281 @@
+ #undef NBUTTONS
+ }
+ 
++/******************************************************************************/
++/* Trixie: a second device of this driver, the InputDevice with Option "Touch"
++   "on", is a touch screen. RDP has no touches of more than one finger, so
++   Trixie.apk sends them another way: through the desktop session's script
++   (trixie-text-focus), which writes them to /tmp/.trixie-touch-DISPLAY, a
++   socket only the container's user reaches, a line each:
++     d ID X Y    finger ID (0 to 9) touches the screen at X Y (pixels)
++     m ID X Y    finger ID moves to X Y
++     u ID        finger ID lifts
++   Programs that take touches (Chromium, SDL's windows) then get them as a
++   touch screen's, and pinch smoothly where Ctrl and the wheel zoom in steps.
++   Touches still down as the script lets go of the socket are lifted. */
++
++#define TOUCH_MAX 10
++#define TOUCH_AXES 2
++#define TOUCH_RANGE 65535
++
++static DeviceIntPtr g_touch_device = NULL;
++static int g_touch_listen = -1;
++static int g_touch_client = -1;
++static char g_touch_path[108];
++static char g_touch_line[256];
++static int g_touch_len = 0;
++static unsigned int g_touch_down = 0;
++static int g_touch_x[TOUCH_MAX];
++static int g_touch_y[TOUCH_MAX];
++
++/******************************************************************************/
++static void
++rdptouchPost(int id, int type)
++{
++    ValuatorMask *mask;
++    rdpPtr dev;
++    int width;
++    int height;
++    int x;
++    int y;
++
++    dev = rdpGetDevFromScreen(NULL);
++    width = dev->width > 1 ? dev->width - 1 : 1;
++    height = dev->height > 1 ? dev->height - 1 : 1;
++    x = RDPCLAMP(g_touch_x[id], 0, width);
++    y = RDPCLAMP(g_touch_y[id], 0, height);
++    mask = valuator_mask_new(TOUCH_AXES);
++    valuator_mask_zero(mask);
++    valuator_mask_set(mask, 0, (int) ((long long) x * TOUCH_RANGE / width));
++    valuator_mask_set(mask, 1, (int) ((long long) y * TOUCH_RANGE / height));
++    /* touch ids from 1: SDL takes 0 for no finger */
++    xf86PostTouchEvent(g_touch_device, id + 1, type, 0, mask);
++    valuator_mask_free(&mask);
++}
++
++/******************************************************************************/
++static void
++rdptouchLiftAll(void)
++{
++    int id;
++
++    for (id = 0; id < TOUCH_MAX; id++)
++    {
++        if (g_touch_down & (1u << id))
++        {
++            rdptouchPost(id, XI_TouchEnd);
++        }
++    }
++    g_touch_down = 0;
++}
++
++/******************************************************************************/
++static void
++rdptouchLine(const char *line)
++{
++    char what;
++    int id;
++    int x;
++    int y;
++    int n;
++
++    if (g_touch_device == NULL || !g_touch_device->enabled)
++    {
++        return;
++    }
++    n = sscanf(line, " %c %d %d %d", &what, &id, &x, &y);
++    if (n < 2 || id < 0 || id >= TOUCH_MAX)
++    {
++        return;
++    }
++    if (what == 'u')
++    {
++        if (g_touch_down & (1u << id))
++        {
++            rdptouchPost(id, XI_TouchEnd);
++            g_touch_down &= ~(1u << id);
++        }
++        return;
++    }
++    if (n != 4 || (what != 'd' && what != 'm'))
++    {
++        return;
++    }
++    g_touch_x[id] = x;
++    g_touch_y[id] = y;
++    if (!(g_touch_down & (1u << id)))
++    {
++        /* a move of a finger that is not down puts it down */
++        g_touch_down |= 1u << id;
++        rdptouchPost(id, XI_TouchBegin);
++    }
++    else if (what == 'm')
++    {
++        rdptouchPost(id, XI_TouchUpdate);
++    }
++}
++
++/******************************************************************************/
++static void
++rdptouchCloseClient(void)
++{
++    if (g_touch_client >= 0)
++    {
++        RemoveNotifyFd(g_touch_client);
++        close(g_touch_client);
++        g_touch_client = -1;
++    }
++    g_touch_len = 0;
++    rdptouchLiftAll();
++}
++
++/******************************************************************************/
++static void
++rdptouchClientReady(int fd, int ready, void *data)
++{
++    char buf[512];
++    ssize_t got;
++    ssize_t i;
++
++    got = read(fd, buf, sizeof(buf));
++    if (got < 0 && (errno == EAGAIN || errno == EINTR))
++    {
++        return;
++    }
++    if (got <= 0)
++    {
++        rdptouchCloseClient();
++        return;
++    }
++    for (i = 0; i < got; i++)
++    {
++        if (buf[i] == '\n')
++        {
++            g_touch_line[g_touch_len] = 0;
++            rdptouchLine(g_touch_line);
++            g_touch_len = 0;
++        }
++        else if (g_touch_len < (int) sizeof(g_touch_line) - 1)
++        {
++            g_touch_line[g_touch_len++] = buf[i];
++        }
++    }
++}
++
++/******************************************************************************/
++static void
++rdptouchListenReady(int fd, int ready, void *data)
++{
++    int client;
++
++    client = accept(fd, NULL, NULL);
++    if (client < 0)
++    {
++        return;
++    }
++    fcntl(client, F_SETFL, fcntl(client, F_GETFL) | O_NONBLOCK);
++    fcntl(client, F_SETFD, FD_CLOEXEC);
++    /* the newest connection is the script's */
++    rdptouchCloseClient();
++    g_touch_client = client;
++    SetNotifyFd(client, rdptouchClientReady, X_NOTIFY_READ, NULL);
++}
++
++/******************************************************************************/
++static void
++rdptouchListen(void)
++{
++    struct sockaddr_un addr;
++    int fd;
++
++    if (g_touch_listen >= 0)
++    {
++        return;
++    }
++    snprintf(g_touch_path, sizeof(g_touch_path), "/tmp/.trixie-touch-%s",
++             display ? display : "0");
++    unlink(g_touch_path);
++    fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
++    if (fd < 0)
++    {
++        return;
++    }
++    memset(&addr, 0, sizeof(addr));
++    addr.sun_family = AF_UNIX;
++    strncpy(addr.sun_path, g_touch_path, sizeof(addr.sun_path) - 1);
++    if (bind(fd, (struct sockaddr *) &addr, sizeof(addr)) != 0 ||
++            chmod(g_touch_path, 0600) != 0 || listen(fd, 2) != 0)
++    {
++        LLOGLN(0, ("rdptouchListen: cannot listen on %s", g_touch_path));
++        close(fd);
++        unlink(g_touch_path);
++        return;
++    }
++    g_touch_listen = fd;
++    SetNotifyFd(fd, rdptouchListenReady, X_NOTIFY_READ, NULL);
++}
++
++/******************************************************************************/
++static void
++rdptouchStopListening(void)
++{
++    rdptouchCloseClient();
++    if (g_touch_listen >= 0)
++    {
++        RemoveNotifyFd(g_touch_listen);
++        close(g_touch_listen);
++        g_touch_listen = -1;
++        unlink(g_touch_path);
++    }
++}
++
++/******************************************************************************/
++static int
++rdptouchControl(DeviceIntPtr device, int what)
++{
++    BYTE map[2];
++    Atom btn_labels[1];
++    Atom axes_labels[TOUCH_AXES];
++    DevicePtr pDev;
++
++    LLOGLN(0, ("rdptouchControl: what %d", what));
++    pDev = (DevicePtr)device;
++
++    switch (what)
++    {
++        case DEVICE_INIT:
++            map[0] = 0;
++            map[1] = 1;
++            btn_labels[0] = XIGetKnownProperty(BTN_LABEL_PROP_BTN_LEFT);
++            axes_labels[0] = XIGetKnownProperty(AXIS_LABEL_PROP_ABS_MT_POSITION_X);
++            axes_labels[1] = XIGetKnownProperty(AXIS_LABEL_PROP_ABS_MT_POSITION_Y);
++            InitPointerDeviceStruct(pDev, map, 1, btn_labels, rdpmouseCtrl,
++                                    GetMotionHistorySize(), TOUCH_AXES,
++                                    axes_labels);
++            xf86InitValuatorAxisStruct(device, 0, axes_labels[0],
++                                       0, TOUCH_RANGE, 0, 0, 0, Absolute);
++            xf86InitValuatorAxisStruct(device, 1, axes_labels[1],
++                                       0, TOUCH_RANGE, 0, 0, 0, Absolute);
++            InitTouchClassDeviceStruct(device, TOUCH_MAX, XIDirectTouch,
++                                       TOUCH_AXES);
++            g_touch_device = device;
++            break;
++        case DEVICE_ON:
++            pDev->on = 1;
++            rdptouchListen();
++            break;
++        case DEVICE_OFF:
++            pDev->on = 0;
++            rdptouchStopListening();
++            break;
++        case DEVICE_CLOSE:
++            rdptouchStopListening();
++            g_touch_device = NULL;
++            break;
++    }
++    return Success;
++}
++
+ #if XORG_VERSION_CURRENT < XORG_VERSION_NUMERIC(1, 9, 0, 1, 0)
+ 
+ /* debian 6
+@@ -404,6 +691,12 @@
+                drv, info, flags));
+     info->device_control = rdpmouseControl;
+     info->type_name = g_Mouse_str;
++    if (xf86SetBoolOption(info->options, "Touch", FALSE))
++    {
++        /* Trixie: the touch screen */
++        info->device_control = rdptouchControl;
++        info->type_name = (char *) XI_TOUCHSCREEN;
++    }
+     return 0;
+ }
+ 
+@@ -415,6 +708,10 @@
+ {
+     LLOGLN(0, ("rdpmouseUnInit: drv %p info %p, flags 0x%x",
+                drv, info, flags));
++    if (info->device_control == rdptouchControl)
++    {
++        return;
++    }
+     rdpUnregisterInputCallback(rdpInputMouse);
+ }
+ 
 EOF
-if ! patch -p1 -F 3 --dry-run < "${WORK}/scroll.patch" >/dev/null; then
+if ! patch -p1 -F 3 --dry-run < "${WORK}/trixie.patch" >/dev/null; then
 	echo "trixie-xrdp-build: xorgxrdp ${XORGXRDP} changed where the patch goes; nothing was installed." >&2
 	exit 1
 fi
-patch -p1 -F 3 < "${WORK}/scroll.patch"
+patch -p1 -F 3 < "${WORK}/trixie.patch"
 
 # A version of its own, above Debian's, so apt does not take it for Debian's.
 {
 	echo "xorgxrdp (${LOCAL}) UNRELEASED; urgency=medium"
 	echo
-	echo "  * Mouse driver: scroll by fractions of a step (Trixie.apk)."
+	echo "  * Mouse driver: scroll by fractions of a step, and a touch screen"
+	echo "    fed by the session (Trixie.apk)."
 	echo
 	echo " -- Trixie.apk <root@localhost>  $(date -R)"
 	echo
@@ -147,7 +555,7 @@ ${APT} install --allow-downgrades "${DEB}" "xrdp=${XRDP}"
 # Then the pin, so apt keeps these versions.
 cat > "${PIN}" <<EOF
 ${MARK}
-# xrdp and xorgxrdp, the latter with Trixie.apk's change to its mouse driver,
+# xrdp and xorgxrdp, the latter with Trixie.apk's changes to its mouse driver,
 # built by trixie-xrdp-build on $(date +%Y-%m-%d). Run it again for newer
 # versions.
 Package: xorgxrdp

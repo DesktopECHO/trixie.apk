@@ -172,9 +172,9 @@ trusted_digest()
 {
     case "$1" in
     "$(release_image)")
-        echo ce4fc8fe058b444de41af546fe70d55e954dd3cf257c47789911e897fb927173 ;;
+        echo 0b4b0750f724c4fb96b6e2e20895d315fd4ba6fb710c1ca6bcea038ca291d495 ;;
     "$(release_image 32)")
-        echo 353ff0788a7c944259e1cab2032990ad20b8d10727a15ea0af460cbc24bbefe1 ;;
+        echo dd73f624f420f73ffc3a30a99321c8a2855f1be52a2a48f3b8513e066cdd59a1 ;;
     esac
 }
 
@@ -1274,6 +1274,10 @@ rootfs_export()
         return 1
     ;;
     esac
+
+    # The folder is made if it is not there (Documents, the app's default,
+    # is not on every device).
+    mkdir -p "$(dirname "${rootfs_file}")" 2>/dev/null
 
     container_mounted || container_mount root || return 1
 

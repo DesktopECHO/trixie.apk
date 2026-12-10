@@ -19,8 +19,6 @@ FreeRDP: https://github.com/FreeRDP/FreeRDP (built by contrib/freerdp/build.sh)
 
 PRoot: https://github.com/desktopecho/PRoot
 
-websocket.sh: https://github.com/desktopecho/websocket.sh
-
 pkgdetails https://dev.openwrt.org/browser/packages/admin/debootstrap/files/pkgdetails.c
 
 QEMU: https://packages.debian.org/stretch/qemu-user-static

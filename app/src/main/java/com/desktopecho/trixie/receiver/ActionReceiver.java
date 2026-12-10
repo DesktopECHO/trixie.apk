@@ -18,15 +18,12 @@ import androidx.core.app.NotificationCompat;
 import com.desktopecho.trixie.EnvUtils;
 import com.desktopecho.trixie.R;
 import com.desktopecho.trixie.RootShell;
-import com.desktopecho.trixie.activity.MainActivity;
 
 import static com.desktopecho.trixie.App.SERVICE_CHANNEL_ID;
 
 public class ActionReceiver extends BroadcastReceiver {
 
     final static int NOTIFY_ID = 2;
-    static long attemptTime = 0;
-    static long attemptNumber = 1;
 
     private void showNotification(Context c, int icon, String text) {
         NotificationManager mNotificationManager = (NotificationManager) c
@@ -115,21 +112,6 @@ public class ActionReceiver extends BroadcastReceiver {
             System.out.println("STOP");
             EnvUtils.execService(context, "stop", "-u");
             return;
-        }
-        // am broadcast -a com.desktopecho.trixie.BROADCAST_ACTION --user 0 --esn "show"
-        if (intent.hasExtra("show")) {
-            if (attemptTime > System.currentTimeMillis() - 5000) {
-                attemptNumber++;
-            } else {
-                attemptNumber = 1;
-            }
-            attemptTime = System.currentTimeMillis();
-            if (attemptNumber >= 5) {
-                attemptNumber = 1;
-                Intent mainIntent = new Intent(context.getApplicationContext(), MainActivity.class);
-                mainIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                context.startActivity(mainIntent);
-            }
         }
     }
 }

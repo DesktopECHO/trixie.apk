@@ -157,28 +157,34 @@ public class DoubleGestureDetector
 
 				// determine mode: two fingers that move apart or together pinch
 				// (they do not scroll: one finger does)
-				if (mCurrentMode == MODE_UNKNOWN)
+				boolean started = false;
+				if (mCurrentMode == MODE_UNKNOWN &&
+				    pointerDistanceChanged(mCurrentDoubleDownEvent, ev))
 				{
-					if (!pointerDistanceChanged(mCurrentDoubleDownEvent, ev))
-					{
-						handled = true;
-						break;
-					}
 					mCurrentMode = MODE_PINCH_ZOOM;
-					if (scaleGestureDetector != null)
+					started = true;
+				}
+
+				if (scaleGestureDetector != null)
+				{
+					if (started)
 					{
 						handled |= scaleGestureDetector.onTouchEvent(mCurrentDownEvent);
 						MotionEvent e = MotionEvent.obtain(ev);
 						e.setAction(mCurrentDoubleDownEvent.getAction());
 						handled |= scaleGestureDetector.onTouchEvent(e);
-						break;
 					}
+					else if (mCurrentMode == MODE_PINCH_ZOOM)
+						handled |= scaleGestureDetector.onTouchEvent(ev);
+					else
+						handled = true;
+					break;
 				}
-
-				if (scaleGestureDetector != null)
-					handled |= scaleGestureDetector.onTouchEvent(ev);
-				else
-					handled = mListener.onDoubleTouchPinch(ev);
+				// the listener sees every move; once it takes the fingers as a
+				// gesture of their own (touches), they are no tap
+				if (mListener.onDoubleTouchMove(ev, mCurrentMode == MODE_PINCH_ZOOM))
+					mCurrentMode = MODE_PINCH_ZOOM;
+				handled = true;
 
 				break;
 
@@ -274,13 +280,15 @@ public class DoubleGestureDetector
 		boolean onDoubleTouchSingleTap(MotionEvent e);
 
 		/**
-		 * Notified as two fingers pinch (without a scale gesture detector), with
-		 * each move of theirs once they have moved apart or together.
+		 * Notified (without a scale gesture detector) of each move of two
+		 * fingers.
 		 *
-		 * @param e The move motion event, with both fingers
-		 * @return true if the event is consumed, else false
+		 * @param e        The move motion event, with both fingers
+		 * @param pinching Whether they have moved apart or together
+		 * @return true if the listener takes the fingers as a gesture, which
+		 *         then is no tap
 		 */
-		boolean onDoubleTouchPinch(MotionEvent e);
+		boolean onDoubleTouchMove(MotionEvent e, boolean pinching);
 	}
 
 	/*

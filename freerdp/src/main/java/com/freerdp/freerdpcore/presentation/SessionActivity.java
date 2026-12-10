@@ -96,6 +96,64 @@ public class SessionActivity extends AppCompatActivity
 	}
 	private static final String TAG = "FreeRDP.SessionActivity";
 	static volatile SessionActivity activeSession;
+	// the desktop's notifications in Android's, while the desktop is behind
+	private DesktopNotifications notifications;
+	// Trixie: the session that is open, in front or not (Trixie Launcher's
+	// Home), and a press of Home to open the desktop's menu with
+	private static volatile SessionActivity openSession;
+	private static boolean menuOnResume;
+
+	/** Whether a desktop session is open, in front or behind another app. */
+	public static boolean isOpen()
+	{
+		SessionActivity a = openSession;
+		return a != null && !a.isFinishing();
+	}
+
+	/**
+	 * Home was pressed while Trixie.apk is Android's home screen (Trixie
+	 * Launcher): the desktop's menu opens, or closes if it is open, as a tap
+	 * on the toolbar's button does, as soon as the desktop is in front again.
+	 */
+	public static void menuWhenShown()
+	{
+		new Handler(Looper.getMainLooper()).post(() -> {
+			SessionActivity a = activeSession;
+			if (a != null)
+				a.openMenu();
+			else
+				menuOnResume = true;
+		});
+	}
+
+	/**
+	 * Brings the open session's task back to the front, as it is, and opens
+	 * the desktop's menu there (menuWhenShown). False when no session is open.
+	 */
+	public static boolean menuInFront(android.content.Context context)
+	{
+		SessionActivity a = openSession;
+		if (a == null || a.isFinishing())
+			return false;
+		menuWhenShown();
+		android.app.ActivityManager am =
+		    (android.app.ActivityManager)context.getSystemService(ACTIVITY_SERVICE);
+		am.moveTaskToFront(a.getTaskId(), android.app.ActivityManager.MOVE_TASK_NO_USER_ACTION);
+		return true;
+	}
+
+	// Super+Space, which the desktop session binds to its menu
+	// (trixie-screen-fit): the Whisker menu opens, or closes if it is open.
+	private void openMenu()
+	{
+		if (session == null)
+			return;
+		long instance = session.getInstance();
+		LibFreeRDP.sendKeyEvent(instance, 0x5B | 0x100, true);
+		LibFreeRDP.sendKeyEvent(instance, 0x20, true);
+		LibFreeRDP.sendKeyEvent(instance, 0x20, false);
+		LibFreeRDP.sendKeyEvent(instance, 0x5B | 0x100, false);
+	}
 	private Bitmap bitmap;
 	private SessionState session;
 	private SessionView sessionView;
@@ -445,6 +503,7 @@ public class SessionActivity extends AppCompatActivity
 	@Override public void onCreate(Bundle savedInstanceState)
 	{
 		super.onCreate(savedInstanceState);
+		openSession = this;
 
 		keyboardShowsStatusBar =
 		    androidx.preference.PreferenceManager.getDefaultSharedPreferences(this).getBoolean(
@@ -620,14 +679,8 @@ public class SessionActivity extends AppCompatActivity
 			}
 			@Override public void onMenu()
 			{
-				// Trixie: Super+Space, which the desktop session binds to its menu
-				// (trixie-screen-fit): the Whisker menu opens, or closes if it is open.
-				// The toolbar's button sends it when it is tapped.
-				long instance = session.getInstance();
-				LibFreeRDP.sendKeyEvent(instance, 0x5B | 0x100, true);
-				LibFreeRDP.sendKeyEvent(instance, 0x20, true);
-				LibFreeRDP.sendKeyEvent(instance, 0x20, false);
-				LibFreeRDP.sendKeyEvent(instance, 0x5B | 0x100, false);
+				// Trixie: the toolbar's button opens the desktop's menu when tapped
+				openMenu();
 			}
 		});
 		if (savedInstanceState == null && buttonWaits)
@@ -642,6 +695,8 @@ public class SessionActivity extends AppCompatActivity
 
 		scrollView = findViewById(R.id.sessionScrollView);
 		scrollView.setScrollViewListener(null);
+		notifications = new DesktopNotifications(this);
+		notifications.start();
 		textFocus = new TextFocusListener(new TextFocusListener.Callback() {
 			@Override public void onTextFocus(android.graphics.Rect caret)
 			{
@@ -664,10 +719,24 @@ public class SessionActivity extends AppCompatActivity
 				if (sessionView != null)
 					sessionView.onTitleBar(id, titleBar, maximized);
 			}
+			@Override public void onPinch(int id, boolean touch, boolean held)
+			{
+				if (sessionView != null)
+					sessionView.onPinch(id, touch, held);
+			}
 			@Override public void onTorn(int id)
 			{
 				if (sessionView != null)
 					sessionView.onTorn(id);
+			}
+			@Override public void onBack(String action)
+			{
+				backOnDesktop(action);
+			}
+			@Override public void onInputKind(String kind)
+			{
+				if (sessionView != null)
+					sessionView.setInputKind(kind);
 			}
 			@Override public void onTextField(android.graphics.Rect field, boolean pan)
 			{
@@ -749,6 +818,16 @@ public class SessionActivity extends AppCompatActivity
 		    new SessionInputManager(this, scrollView, sessionView, touchPointerView, keyboard);
 		inputManager.setTapListener(this::onDesktopTap);
 		sessionView.setSessionViewListener(inputManager);
+		sessionView.setTextSink(new SessionView.TextSink() {
+			@Override public void text(int codePoint)
+			{
+				inputManager.processUnicodeKey(codePoint);
+			}
+			@Override public void key(KeyEvent event)
+			{
+				inputManager.onAndroidKeyEvent(event);
+			}
+		});
 		touchPointerView.setTouchPointerListener(inputManager);
 		// No pinch-to-zoom of the desktop: it always fills the screen. Two
 		// fingers zoom the program under them instead (Ctrl and the wheel),
@@ -799,6 +878,13 @@ public class SessionActivity extends AppCompatActivity
 		watchingKeyboard = true;
 		getWindow().getDecorView().postDelayed(keyboardWatch, 250);
 		activeSession = this;
+		openSession = this;
+		notifications.setFront(true);
+		if (menuOnResume)
+		{
+			menuOnResume = false;
+			openMenu();
+		}
 		sessionView.setTitleBarAsker(new SessionView.TitleBarAsker() {
 			@Override public void ask(int id, int x, int y)
 			{
@@ -809,6 +895,19 @@ public class SessionActivity extends AppCompatActivity
 			{
 				if (textFocus != null)
 					textFocus.tearTitleBar(id, x, y);
+			}
+			@Override public boolean askPinch(int id, int x, int y)
+			{
+				return textFocus != null && textFocus.askPinch(id, x, y);
+			}
+			@Override public boolean askFinger(int id, int x, int y)
+			{
+				return textFocus != null && textFocus.askFinger(id, x, y);
+			}
+			@Override public void touch(String line)
+			{
+				if (textFocus != null)
+					textFocus.sendOnce("touch " + line);
 			}
 		});
 		textFocus.start();
@@ -825,6 +924,7 @@ public class SessionActivity extends AppCompatActivity
 		BarGuard.set(this, false, false);
 		if (activeSession == this)
 			activeSession = null;
+		notifications.setFront(false);
 		// the keyboard closes with the session: the script sets the menu back to its
 		// full size when the connection ends, and gets this when it connects again
 		textFocus.send("keyboard 0");
@@ -855,6 +955,10 @@ public class SessionActivity extends AppCompatActivity
 		}
 		super.onDestroy();
 		Log.v(TAG, "Session.onDestroy");
+		if (openSession == this)
+			openSession = null;
+		if (notifications != null)
+			notifications.stop();
 
 		// Cancel running disconnect timers.
 		GlobalApp.cancelDisconnectTimer();
@@ -1060,8 +1164,7 @@ public class SessionActivity extends AppCompatActivity
 	// again REHIDE_STATUS_BAR_MS after the finger is lifted. A finger
 	// dragging a window by its title bar, at the top of the desktop, is that
 	// swipe, and the bar then stayed over the title bars, taking their
-	// touches. While it is in view a pull-down on it opens the notifications,
-	// which BarGuard keeps shut otherwise. Android brings it in by itself and
+	// touches. Android brings it in by itself and
 	// does not tell the app (the window's insets do not change), so the app
 	// watches for the swipe as Android does: a finger going down on the
 	// bar's strip and moving down by its height. Only the status bar: the
@@ -1074,7 +1177,127 @@ public class SessionActivity extends AppCompatActivity
 	{
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
 			watchStatusBarSwipe(event);
+		if (topFlick(event))
+			return true;
 		return super.dispatchTouchEvent(event);
+	}
+
+	// Trixie: a finger flicked down from the screen's very top line opens
+	// Android's quick settings, and does not reach the desktop. Android
+	// passes such a flick to the app while the status bar is hidden, and then
+	// only brings the bar in. A maximized window's title bar runs along the
+	// top too: a finger on it below that line moves the window. A finger that
+	// goes down on the line (TOP_LINE_DP high) is held: moved down by the
+	// status bar's height, it is the flick; lifted or moved otherwise first,
+	// it was a tap or a drag on the desktop's top, and goes to the desktop as
+	// it was.
+	private static final int TOP_LINE_DP = 6;
+	private final java.util.ArrayList<MotionEvent> topHeld = new java.util.ArrayList<>();
+	private float topDownY = -1;
+	private boolean topFlicked;
+
+	private boolean topFlick(MotionEvent event)
+	{
+		switch (event.getActionMasked())
+		{
+			case MotionEvent.ACTION_DOWN:
+			{
+				releaseTopHeld(false);
+				topFlicked = false;
+				int strip = statusBarStrip();
+				if (strip <= 0 ||
+				    event.getRawY() >= TOP_LINE_DP * getResources().getDisplayMetrics().density ||
+				    (event.getSource() & android.view.InputDevice.SOURCE_TOUCHSCREEN) !=
+				        android.view.InputDevice.SOURCE_TOUCHSCREEN)
+					return false;
+				topDownY = event.getRawY();
+				topHeld.add(MotionEvent.obtain(event));
+				return true;
+			}
+			case MotionEvent.ACTION_MOVE:
+				if (topFlicked)
+					return true;
+				if (topDownY < 0)
+					return false;
+				topHeld.add(MotionEvent.obtain(event));
+				int strip = statusBarStrip();
+				float dy = event.getRawY() - topDownY;
+				if (event.getPointerCount() == 1 && dy > strip)
+				{
+					topFlicked = true;
+					topDownY = -1;
+					releaseTopHeld(false);
+					expandQuickSettings();
+					return true;
+				}
+				if (event.getPointerCount() > 1 || dy < -strip ||
+				    Math.abs(event.getRawX() - topHeld.get(0).getRawX()) > strip)
+					// not a flick down: the desktop's
+					releaseTopHeld(true);
+				return true;
+			case MotionEvent.ACTION_UP:
+			case MotionEvent.ACTION_CANCEL:
+				if (topFlicked)
+				{
+					topFlicked = false;
+					return true;
+				}
+				if (topDownY < 0)
+					return false;
+				topHeld.add(MotionEvent.obtain(event));
+				releaseTopHeld(true);
+				return true;
+			default:
+				if (topFlicked)
+					return true;
+				if (topDownY < 0)
+					return false;
+				topHeld.add(MotionEvent.obtain(event));
+				return true;
+		}
+	}
+
+	// The held events go to the desktop (SEND), or are dropped.
+	private void releaseTopHeld(boolean send)
+	{
+		topDownY = -1;
+		java.util.ArrayList<MotionEvent> held = new java.util.ArrayList<>(topHeld);
+		topHeld.clear();
+		for (MotionEvent e : held)
+		{
+			if (send)
+				super.dispatchTouchEvent(e);
+			e.recycle();
+		}
+	}
+
+	// the status bar's height, from the top of the screen
+	private int statusBarStrip()
+	{
+		int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
+		return id > 0 ? getResources().getDimensionPixelSize(id) : 0;
+	}
+
+	private void expandQuickSettings()
+	{
+		try
+		{
+			Object bar = getSystemService("statusbar");
+			java.lang.reflect.Method m;
+			try
+			{
+				m = bar.getClass().getMethod("expandSettingsPanel");
+			}
+			catch (NoSuchMethodException e)
+			{
+				m = bar.getClass().getMethod("expandNotificationsPanel");
+			}
+			m.invoke(bar);
+		}
+		catch (Exception e)
+		{
+			Log.w(TAG, "quick settings: " + e);
+		}
 	}
 
 	private void watchStatusBarSwipe(MotionEvent event)
@@ -1107,7 +1330,6 @@ public class SessionActivity extends AppCompatActivity
 				    (insets.isVisible(WindowInsets.Type.ime()) == false))
 				{
 					statusBarSwiped = true;
-					BarGuard.allowShade(true);
 				}
 				break;
 			}
@@ -1136,7 +1358,6 @@ public class SessionActivity extends AppCompatActivity
 				return;
 			}
 			statusBarSwiped = false;
-			BarGuard.allowShade(false);
 			if (!ApplicationSettingsActivity.getHideStatusBar(SessionActivity.this))
 				return;
 			WindowInsetsControllerCompat controller =
@@ -1727,6 +1948,44 @@ public class SessionActivity extends AppCompatActivity
 			if (inputManager.handleBackAsAltF4())
 				return;
 		}
+		// Trixie: Back works on the desktop as in an app: the session's script
+		// says what it is to do (backOnDesktop), and only where nothing is left
+		// to go back from does Back leave the desktop, as it always did.
+		if (session != null && textFocus != null && textFocus.askBack())
+			return;
+		leaveOnBack();
+	}
+
+	// Trixie: what the session's script answered for Back (trixie-text-focus):
+	// it did it itself ("done"), Escape closes a menu or a dialog, the
+	// keyboard's Browser Back key takes an Android app's window back (its
+	// console passes it to the app as BACK), or there is nothing to go back
+	// from ("home").
+	private void backOnDesktop(String action)
+	{
+		if (session == null)
+			return;
+		long instance = session.getInstance();
+		switch (action)
+		{
+			case "esc":
+				LibFreeRDP.sendKeyEvent(instance, 0x01, true);
+				LibFreeRDP.sendKeyEvent(instance, 0x01, false);
+				break;
+			case "xback":
+				LibFreeRDP.sendKeyEvent(instance, 0x6A | 0x100, true);
+				LibFreeRDP.sendKeyEvent(instance, 0x6A | 0x100, false);
+				break;
+			case "home":
+				leaveOnBack();
+				break;
+			default:
+				break;
+		}
+	}
+
+	private void leaveOnBack()
+	{
 		if (System.currentTimeMillis() - backPressedTime < 2000)
 		{
 			connectCancelledByUser = true;

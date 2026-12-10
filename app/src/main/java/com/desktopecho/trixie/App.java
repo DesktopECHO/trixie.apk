@@ -22,6 +22,15 @@ public class App extends Application {
         // shell: no su, and no message of the root manager, of its own.
         com.freerdp.freerdpcore.presentation.BarGuard.root =
                 lines -> RootShell.runHere(lines, 10000) != null;
+        // The app's icon is always in Android's launcher: Stealth mode, which
+        // could hide it, is gone, and an icon it hid comes back.
+        getPackageManager().setComponentEnabledSetting(
+                new android.content.ComponentName(this, getPackageName() + ".Launcher"),
+                android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
+                android.content.pm.PackageManager.DONT_KILL_APP);
+        // Trixie Launcher keeps Android's navigation bar in view
+        com.freerdp.freerdpcore.presentation.ApplicationSettingsActivity
+                .setKeepNavigationBar(PrefStore.isTrixieLauncher(this));
 
         // The desktop viewer's theme, light or dark
         ApplicationSettingsActivity.applyNightMode(this);

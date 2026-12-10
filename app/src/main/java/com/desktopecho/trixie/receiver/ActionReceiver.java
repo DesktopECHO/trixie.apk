@@ -92,8 +92,17 @@ public class ActionReceiver extends BroadcastReceiver {
         // am broadcast -n .../.receiver.ActionReceiver -a ...BROADCAST_ACTION --es power off|restart
         if (intent.hasExtra("power")) {
             String how = intent.getStringExtra("power");
-            if ("off".equals(how) || "restart".equals(how))
+            if ("off".equals(how) || "restart".equals(how)) {
+                // the console starts empty, and the stop's lines show on the
+                // tricerasplash, as the start's do, until Android goes down
+                com.desktopecho.trixie.Logger.clear(context);
+                // with Trixie.apk Launcher only, as every tricerasplash
+                if (com.freerdp.freerdpcore.presentation.Tricerasplash.isWanted())
+                    com.desktopecho.trixie.activity.PowerActivity.show(context);
+                // the desktop goes at once, not as xrdp stops under it
+                com.freerdp.freerdpcore.presentation.SessionActivity.closeForPower();
                 EnvUtils.execService(context, "power", how);
+            }
             return;
         }
         // am broadcast -a com.desktopecho.trixie.BROADCAST_ACTION --user 0 --esn "hide"

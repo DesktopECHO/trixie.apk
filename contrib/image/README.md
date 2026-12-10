@@ -42,6 +42,9 @@ The app brings these files at every start (its `init` component, from
     /usr/lib/systemd/system/pihole-FTL.service.d/trixie-unbound.conf
     /usr/lib/systemd/system/ssh.service.d/trixie-early.conf
     /etc/chromium/policies/recommended/trixie.json (Memory Saver, below)
+    /usr/local/bin/trixie-chromium-defaults, /etc/chromium.d/trixie-defaults
+                                      (Chromium's page zoom, font size and
+                                       theme, for every user; below)
 
 The image has what those two scripts build, as `tools/to-initd.sh` runs
 them: xorgxrdp's mouse driver with the change, with
@@ -353,6 +356,15 @@ file with one number changed: `Thunar --daemon` has priority 40 instead of
 30, so it starts after `xfdesktop` and the wallpaper does not wait for the
 file manager.
 
+The desktop's wallpaper is black, with no picture: `trixie-screen-fit`
+sets xfdesktop's `image-style` and `color-style` to 0 and `rgba1` to black
+for the screen (`/backdrop/screen0/monitorrdp0/workspace0`, and every
+other place xfdesktop has settings for), once for each user, at the start
+of a desktop session, and writes down that it has
+(`~/.config/trixie/wallpaper`): a wallpaper chosen afterwards in Xfce's
+Desktop settings stays. `to-initd.sh` sets the same in `/etc/skel`, so a new
+user's first session starts black.
+
 X server
 --------
 
@@ -606,7 +618,8 @@ thin glyphs and a red close button under the pointer.
   profile takes `"custom_chrome_frame": false` from
   `/etc/chromium/master_preferences`, which `to-initd.sh` sets ("Use system
   title bar and borders" in Chromium's appearance settings). Its own would
-  draw the header bar's buttons and a border of its own.
+  draw the header bar's buttons and a border of its own. It takes the font size
+  "Large" and the theme "GTK" from there too.
 
 Hooks
 -----
@@ -729,15 +742,53 @@ the text size wide (`min-width: 5em`), easy to tap: it was as narrow as its
 icon; it is 10% of the way from the window's colour to white, so that where
 to tap shows.
 
+Super+Space opens the Whisker menu and closes an open one (the client's
+toolbar button sends it; `trixie-screen-fit` binds it). Super+Shift+Space is
+what Android's Home sends with Trixie.apk Launcher, and always brings the
+menu on its Favorites with an empty search field, open or not. It is no
+shortcut of the desktop's: `libtrixie-dialogs.so`, in the panel's process
+that has the menu, takes the key itself. While the menu is closed it grabs
+the key and opens the menu as the panel's "popup" does, with no program
+started; while the menu is open it lets the key go, so that the key comes
+to the menu and nothing takes the menu's focus (Whisker closes when it
+loses the focus, as it would to a shortcut's grab), and takes it there
+before a space is typed into the search field. Another program's open
+menu (a window's, a program's own) has the keyboard to itself, and neither
+the grab nor the Whisker menu gets the key then: so the key is acted on as
+the X server's raw key events (XInput 2), which come whoever has the
+keyboard, and a menu that has the keyboard is sent Escape first (XTest). A user whose
+buttons still ran `trixie-power` directly gets `trixie-power-ask` at the
+next session.
+
 Beside it at the menu's foot are a restart and a power-off button, for the
 device itself. Each runs `trixie-power-ask` (`restart`, `off`), which asks
 on the whole screen, 80% opaque so that the desktop shows through, and
-counts 30 seconds down before it goes ahead; its two buttons, one over the
-other, go ahead at once or cancel, which goes back to the Whisker menu,
-opened again. Going ahead runs
+counts 30 seconds down before it goes ahead; its one button goes ahead at
+once, and a tap anywhere else cancels, which goes back to the Whisker menu,
+opened again. The three buttons at the menu's foot stand 8 pixels apart
+(`trixie-scale`) and take a finger held on them, not a tap
+(`whisker_hold` in `trixie-dialogs.c`): what the menu does on a button's
+click is blocked, and the held finger, which the client sends as a right
+click, lets one click through. The client sends that right click as soon
+as the hold is felt, not when the finger is lifted, also with one-finger
+scrolling: `trixie-text-focus` tells it where the buttons are ("holds"). Going ahead runs
 `/usr/local/sbin/trixie-power` as root through `/etc/sudoers.d/trixie-power`.
+
+In the menu a program's name is 6 pixels below its icon (`whisker_icons` in
+`trixie-dialogs.c`): the room between the cells of the icon view's items,
+which Whisker leaves at none and no style sheet sets. The rows of programs
+are 16 pixels apart, 10 more than GTK's own (the icon view's `row-spacing`).
+
+When the screen changes height and keeps its width, as when the app has the
+desktop end at Android's keyboard, the open menu changes height by as much
+at once (`menu_screen_changed` in `trixie-dialogs.c`), and
+`trixie-screen-fit` then sets it to the work area (`resize_menu`) and leaves
+the scale alone: it is the screen's, not that of the room the keyboard
+leaves. The menu is closed and opened again only when the screen's width
+changes, as when the device turns.
 That script asks the app (a broadcast to its
-`ActionReceiver`), which stops the container as its STOP button does, every
+`ActionReceiver`), which closes the desktop's client at once
+(`SessionActivity.closeForPower`) and stops the container as its STOP button does, every
 service in turn, and then has Android restart or power off as its own power
 menu does: `am start -a android.intent.action.REBOOT`, or
 `com.android.internal.intent.action.REQUEST_SHUTDOWN` followed by Android's
@@ -745,6 +796,9 @@ menu does: `am start -a android.intent.action.REBOOT`, or
 `/etc/skel`; a user made before them gets them once from `trixie-screen-fit`. The
 commands `reboot` and `poweroff` (`/usr/local/sbin`, with links in
 `/usr/sbin` that `/etc/trixie/boot` makes) do the same from a terminal.
+
+The same module leaves half as much room again between a program's icon and
+its name in the Whisker menu (`whisker_spaced`: the icon view's `spacing`).
 
 The desktop looks the same on every phone: the image's settings are made for
 the moto e20's 280 dpi, and on another screen every size is scaled by
@@ -886,11 +940,13 @@ an Android app's window's own, and a GTK program's header bar, as gedit's,
 which is as high as the panel at the top of a window that names the shadow
 it draws (`_GTK_FRAME_EXTENTS`). Chromium's row of tabs is not one.
 
-A maximized window whose title bar a finger drags leaves maximize at a size
-`trixie-text-focus` gives it (the window manager would give it the size it
-had before, the whole screen): on an upright screen as wide as the desktop
-and 45% of its height, on one on its side three quarters of the desktop each
-way, or the window's smallest size where that is larger.
+A maximized window whose title bar a finger drags leaves maximize as the
+window manager has it for a mouse: at the size it had before it was
+maximized, under the finger. Dragged to the left or right edge of the screen
+it fills that half, and at the top it is maximized; an Android app's window
+too, which the window manager moves by the title bar the window draws. Two
+windows that each fill a half keep their halves when the device is turned
+(`trixie-text-focus`).
 
 The app asks where title bars are as a finger goes down, and a finger that
 moves off at once is neither scrolling nor dragging until the answer has
@@ -905,15 +961,8 @@ windows' once it is within a third of the panel's height of them
 has it, and `snap_to_windows`, when the session starts and when the panel's
 size changes).
 
-A window that leaves being maximized in its first seconds is maximized again
-(`trixie-fit-window`), as a program does that sets the size it saved last;
-not one with a finger on its title bar, which `trixie-text-focus` marks
-(`_TRIXIE_HANDLED`), so a window torn from the top just after it opened
-stays as it is left.
-
 The menu's Chromium entries run
-`/usr/local/bin/chromium-fs` (and `chromium-mfs`, with a phone's user agent
-and pages at 150%), which maximizes its window when it can be: when it has the window manager's
+`/usr/local/bin/chromium-fs` (and `chromium-mfs`, with a phone's user agent), which maximizes its window when it can be: when it has the window manager's
 title bar (see "Look") and its smallest width fits the screen, which on
 the phones it does upright too. A Chromium window that cannot be maximized
 on a screen narrower than its smallest window, or that draws its own title
@@ -932,14 +981,31 @@ new size only as the menu opens, so a menu open when the screen's size
 changes, as when the device turns, is closed; it opens at the new size. The work area also
 changes while Android's keyboard is open (below): only the menu follows
 that, not Chromium's windows and dialogs, which follow the screen's size.
-Chromium has no option for the zoom of pages, only its profile's setting
-(Settings, Appearance, Page zoom), which both menu entries share and which it
-reads as it starts. So `chromium-fs` writes it in the profile's `Preferences`
-before it starts Chromium: Chromium (Mobile) sets 150% where the setting is
-100%, and Chromium (Desktop) sets it back where it is still that 150%. A zoom
-the user chose, for every page or for one site, is kept. An entry opened
-while Chromium already runs opens a window in the running Chromium, with the
-zoom it started with.
+Chromium shows pages at 100%, with its font size "Large" and its theme
+"GTK" (Settings, Appearance), for every user and however it is started.
+Chromium has no flag and no policy for these, only a profile's settings,
+which it reads as it starts. So `/usr/local/bin/trixie-chromium-defaults`
+writes them in the `Preferences` of the user's profiles before Chromium
+starts: Chromium's start script reads `/etc/chromium.d/trixie-defaults`,
+which runs it for whoever starts Chromium (the app brings both at every
+start). It writes nothing while that user's Chromium runs, and marks in the
+profile what it set (`trixie.font_size`, `trixie.theme`):
+
+- the font size once in a profile, where none was chosen, so that one the
+  user chooses later is kept, "Medium" too, and a size an earlier version
+  set follows this one;
+- the theme once in a profile, so that "Classic", chosen later, is kept;
+- the page zoom back to 100% where it is still the 150% an earlier version
+  set for Chromium (Mobile). A zoom the user chose, for every page or for
+  one site, is kept.
+
+A profile's first start is different: Chromium makes the profile from
+`/etc/chromium/master_preferences`, over what was written. So
+`trixie-chromium-defaults --system`, which `/etc/trixie/local` runs at every
+start of the container, sets the font size and the theme there too, as
+`to-initd.sh` does in a new image. An entry opened while Chromium already
+runs opens a window in the running Chromium, with the settings it started
+with.
 
 Android's keyboard opens by itself when text is to be typed. Started with
 the session (`etc/xdg/autostart/trixie-text-focus.desktop`),
@@ -960,22 +1026,36 @@ sends back how much of the desktop it leaves in view; the script writes the
 height the Whisker menu may then have to
 `$XDG_RUNTIME_DIR/trixie-keyboard-room` and sets the menu's height to it
 through xfconfd's D-Bus interface, as `trixie-screen-fit --menu` would,
-without starting a program: from the top of the screen to the keyboard, all
+without starting a program: from under the panel to the keyboard, all
 of it in view, its foot (the user's name and its buttons) just above the
-keyboard. The menu always opens at the top of
-the screen, over the panel: Whisker opens it below its button wherever it
-fits there, so the shorter menu opened below the panel and moved down as
-the keyboard opened, and the script moves it up before it is shown (it
+keyboard. The menu always opens right under the panel, whose row is the
+title bar of the window in front and stays in view, with the windows'
+buttons and the app's own menu button: the menu is as high as the screen
+is under the panel, Whisker opens it below its button where it fits
+there, and the script moves a menu that Whisker put elsewhere, as one of a
+size from before, back under the panel before it is shown (it
 keeps the menu invisible until then, through the window's
-`_NET_WM_WINDOW_OPACITY`, which Xfce's compositor applies). Whisker takes a new
-size only as it opens, so an open menu is closed as soon as the keyboard
-starts to open and opened again at its new size once the keyboard's height
-has settled, as soon as Whisker lets it (not within 250 ms of closing);
-dismissing the keyboard closes the menu. Programs open the keyboard
+`_NET_WM_WINDOW_OPACITY`, which Xfce's compositor applies). The menu opens
+with no keyboard. A tap in its search field opens the keyboard, and the
+open menu takes its new height where it is, once the keyboard's height has
+settled: Whisker takes a new size only as it opens, so the script writes
+the size on the root window (`_TRIXIE_MENU_SIZE`, in the screen's pixels)
+and `libtrixie-dialogs.so`, in the menu's process, sets the window's size
+as Whisker itself does. When the keyboard is dismissed the menu stays and
+gets its whole height back (Android dismisses the keyboard at Home, which
+opens the menu). When the menu closes, as something is started from it or
+at Back, a keyboard that opened while it was open closes with it. Only
+where the library does not answer within 400 ms is the menu closed and
+opened again for its size. Programs open the keyboard
 without moving the desktop: the window in front, a normal window or a
 dialog, ends above the keyboard instead, as the menu does, and gets its
 size back when the keyboard closes (as it starts to slide away, on Android 11
-and newer) or another window comes to the front. A maximized window stays
+and newer) or another window comes to the front. No window changes size
+while the keyboard is on its way up: it is fitted once, when the keyboard
+has stopped and the client has told its room. A window that comes to the
+front and takes no text keeps its size while the keyboard closes for it,
+and one that went to the back with the keyboard keeps the size it had above
+it until the keyboard is back. A maximized window stays
 maximized: the script keeps the keyboard's height at the foot of the
 desktop with a window of its own behind the keyboard, a one-pixel dock with
 `_NET_WM_STRUT` as a panel at the bottom would have, and Xfce's window
@@ -1003,12 +1083,16 @@ only with its accessibility on, which
 `TRIXIE_TEXT_FOCUS_LOG=FILE` in its environment the script writes what it
 sees and sends to FILE.
 
-`/etc/trixie/local` opens the desktop when Desktop autostart in the app's
-App settings is on, once every service has started: it waits until xrdp
+`/etc/trixie/local` opens the desktop at every start of the container, once
+every service has started, unless the start says otherwise: a start at
+Android's boot (App settings' Autostart) runs `cli.sh start -d`, which
+`trixie-init` gets as `DESKTOP`. `open` (the default, and the boot's with
+Trixie.apk Launcher) opens it; `warm` (Desktop) starts the desktop's session
+with no client and opens nothing; `none` (Server) does neither. To open it, it waits until xrdp
 listens on port 3390 (where `trixie-xrdp` has it take the app's client,
 from 127.0.0.1 and without encryption; five seconds at most) and starts the app's
 `DesktopActivity`, which opens the desktop in the app's own RDP client. The
-desktop's session is up by then: with the setting on, the app's
+desktop's session is up by then: the app's
 `trixie-init` starts xrdp, and the logins and sound its session uses
 (`android-systemd-logind`, `android-pulseaudio`), right after the system bus
 and before the other services, and starts the desktop user's session with no

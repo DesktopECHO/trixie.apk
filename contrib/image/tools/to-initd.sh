@@ -156,8 +156,18 @@ import json
 path = "/etc/chromium/master_preferences"
 with open(path) as f:
     prefs = json.load(f)
-if prefs.setdefault("browser", {}).get("custom_chrome_frame") is not False:
+# Font size "Large" and the theme "GTK" (Settings, Appearance), as the app's
+# trixie-chromium-defaults sets them, here and in every user's profile: a
+# new image has them before its first start.
+web = prefs.setdefault("webkit", {}).setdefault("webprefs", {})
+large = {"default_font_size": 20, "default_fixed_font_size": 17}
+look = prefs.setdefault("extensions", {}).setdefault("theme", {})
+if prefs.setdefault("browser", {}).get("custom_chrome_frame") is not False or \
+        any(web.get(key) != value for key, value in large.items()) or \
+        look.get("system_theme") != 1:
     prefs["browser"]["custom_chrome_frame"] = False
+    web.update(large)
+    look["system_theme"] = 1
     with open(path + ".new", "w") as f:
         json.dump(prefs, f, indent=2)
         f.write("\n")
@@ -222,6 +232,19 @@ sed -i -e 's/\(name="inactive_opacity" type="int" value="\)[0-9]*"/\1100"/' \
        -e 's/\(name="move_opacity" type="int" value="\)[0-9]*"/\1100"/' \
        -e 's/\(name="resize_opacity" type="int" value="\)[0-9]*"/\1100"/' \
        /etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml
+# The desktop's wallpaper is black, with no picture, from a new user's first
+# session on (trixie-screen-fit sets the same once for a user there is).
+desktop=/etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml
+grep -q 'name="image-style"' "${desktop}" 2>/dev/null ||
+	sed -i -e '/name="last-image"/a\
+          <property name="image-style" type="int" value="0"/>\
+          <property name="color-style" type="int" value="0"/>\
+          <property name="rgba1" type="array">\
+            <value type="double" value="0"/>\
+            <value type="double" value="0"/>\
+            <value type="double" value="0"/>\
+            <value type="double" value="1"/>\
+          </property>' "${desktop}" 2>/dev/null
 # A second compositor and its session entry: xfwm4 composites, and on a
 # tablet fastcompmgr drew video slower than xfwm4 does. Then the two entries
 # that started the AirPlay receiver with the desktop session and stopped it
@@ -654,6 +677,54 @@ Pin-Priority: 1001
 PIN
 mv -f /etc/apt/preferences.d/trixie-xrdp.new /etc/apt/preferences.d/trixie-xrdp
 apt-mark manual xrdp xorgxrdp >/dev/null
+
+# SDL3, which Android apps' windows (trixie-scrcpy) are drawn with: a newer
+# one than trixie's, which loses track of a maximized window under Xfce (a
+# window that opened maximized could no longer be dragged off the top). The
+# package contrib/sdl3/build.sh made, shipped for each architecture as
+# xrdp's are (usr/local/share/trixie/sdl3), installed as it is and held at
+# its version.
+say "SDL"
+sdir="${SRC}/$(dpkg --print-architecture)/usr/local/share/trixie/sdl3"
+sdldeb=$(ls "${sdir}"/libsdl3-0_*.deb 2>/dev/null | head -n 1)
+if [ -z "${sdldeb}" ]; then
+    echo "   ${sdir} lacks libsdl3-0_*.deb" >&2
+    exit 1
+fi
+sdlver=$(dpkg-deb -f "${sdldeb}" Version)
+if [ "$(dpkg-query -W -f '${Version}' libsdl3-0 2>/dev/null)" = "${sdlver}" ]; then
+    echo "   libsdl3-0 ${sdlver} is installed"
+else
+    stmp=$(mktemp -d /var/tmp/trixie-sdl3.XXXXXX) &&
+        cp "${sdldeb}" "${stmp}/" && chmod 755 "${stmp}" && chmod 644 "${stmp}"/*.deb || exit 1
+    apt-get -q update &&
+        apt-get install -y -q --allow-downgrades --no-install-recommends \
+            -o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef \
+            "${stmp}/${sdldeb##*/}"
+    rc=$?
+    rm -rf "${stmp}"
+    [ "${rc}" = 0 ] || { echo "libsdl3-0 could not be installed" >&2; exit 1; }
+    echo "   installed libsdl3-0 ${sdlver}"
+fi
+mkdir -p /usr/local/share/trixie/sdl3 || exit 1
+for f in /usr/local/share/trixie/sdl3/*.deb; do
+    [ -e "${f}" ] || continue
+    [ "${f##*/}" = "${sdldeb##*/}" ] || rm -f "${f}"
+done
+dst="/usr/local/share/trixie/sdl3/${sdldeb##*/}"
+if ! cmp -s "${sdldeb}" "${dst}"; then
+    cp "${sdldeb}" "${dst}.new" && chmod 644 "${dst}.new" && chown 0:0 "${dst}.new" && mv -f "${dst}.new" "${dst}" || exit 1
+    echo "   ${dst}"
+fi
+cat > /etc/apt/preferences.d/trixie-sdl3.new <<PIN
+# SDL3 newer than trixie's, made by contrib/sdl3/build.sh in Trixie.apk's
+# source and installed from the image's source
+# (contrib/image/tools/to-initd.sh).
+Package: libsdl3-0
+Pin: version ${sdlver}
+Pin-Priority: 1001
+PIN
+mv -f /etc/apt/preferences.d/trixie-sdl3.new /etc/apt/preferences.d/trixie-sdl3
 
 say "Libraries"
 if [ ! -x /usr/local/bin/trixie-lib-build ]; then

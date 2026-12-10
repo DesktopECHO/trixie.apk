@@ -12,34 +12,39 @@ import com.desktopecho.trixie.PrefStore;
 import com.desktopecho.trixie.RootShell;
 
 /**
- * Android's home screen while Trixie Launcher is on (TrixieLauncher, the
- * alias ".HomeLauncher"). The home screen is the desktop: this shows
- * nothing of its own, only black, until the desktop is in front, and Home
+ * Android's home screen (TrixieLauncher, the alias ".HomeLauncher"), when
+ * Trixie Launcher's checkbox made the app the default home app or the user
+ * picked it in Android. The home screen is the desktop: this shows
+ * nothing of its own but the tricerasplash (the blue triceratops on black)
+ * until the desktop is in front, and Home
  * is the desktop's Whisker menu.
  *
  * At boot it starts the container, whose start hook opens the desktop as
- * soon as xrdp takes its connection (Desktop autostart, which the launcher
- * keeps on); when the desktop's session runs already, it opens the desktop
+ * soon as xrdp takes its connection; when the desktop's session runs already, it opens the desktop
  * at once. Home, with the desktop open, brings it back with its Whisker menu
  * opened, or closed if it was open (SessionActivity.menuInFront).
  *
  * The desktop left (Back, or "Back to Trixie.apk" in its menu): Trixie.apk's
  * own screen shows, where the desktop opens again and the launcher can be
- * turned off in App settings. Without root, or with the launcher turned off
- * while Android still has this as its home, that screen shows too.
+ * turned off in App settings. Without root that screen shows too.
  */
 public class HomeActivity extends Activity {
 
     private volatile boolean gone;
     // The desktop is being opened or brought to the front from here
     private boolean opening;
+    // The tricerasplash: black alone while Home only brings the open
+    // desktop back, which would flash the triceratops
+    private com.freerdp.freerdpcore.presentation.Tricerasplash splash;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        View black = new View(this);
-        black.setBackgroundColor(Color.BLACK);
-        setContentView(black);
+        // The tricerasplash, as the desktop's client shows it while it
+        // connects (session.xml): the triceratops is in front from boot
+        // until the desktop has appeared.
+        splash = new com.freerdp.freerdpcore.presentation.Tricerasplash(this);
+        setContentView(splash);
         // A new home screen: at boot, or Android made it again
         if (savedInstanceState == null)
             openDesktop();
@@ -52,26 +57,70 @@ public class HomeActivity extends Activity {
         // Home pressed. With the desktop open, it comes back to the front with
         // its menu opened (or closed, if it was open), as the toolbar's button
         // does. Otherwise the desktop opens.
-        if (PrefStore.isTrixieLauncher(this)
-                && com.freerdp.freerdpcore.presentation.SessionActivity.menuInFront(this)) {
+        if (com.freerdp.freerdpcore.presentation.SessionActivity.menuInFront(this)) {
             opening = true;
+            splash.setContentShown(false);
             overridePendingTransition(0, 0);
             return;
         }
         openDesktop();
     }
 
+    // Back here with nothing on its way: the desktop was left, and the app's
+    // own screen shows. Not at once: as the desktop opens, the activity that
+    // starts its client is over this one for a moment and gone again
+    // (DesktopActivity), and the app's screen showed between the two
+    // tricerasplashes. So it waits LEFT_MS, and for the client not to be open.
+    private static final long LEFT_MS = 1500;
+    private boolean resumed;
+    private final Runnable left = new Runnable() {
+        @Override
+        public void run() {
+            if (!resumed || gone || opening
+                    || com.freerdp.freerdpcore.presentation.SessionActivity.isOpen())
+                return;
+            // the client is on its way, or the container is starting and
+            // will open it: looked at again
+            if (DesktopClient.isOpening() || com.desktopecho.trixie.ExecService.isStarting()
+                    || com.desktopecho.trixie.ExecService.isChanging())
+                splash.postDelayed(this, LEFT_MS);
+            else
+                showApp();
+        }
+    };
+
     @Override
     protected void onResume() {
         super.onResume();
-        // back here with nothing on its way: the desktop was left
-        if (!opening) showApp();
+        resumed = true;
+        bars();
+        splash.removeCallbacks(left);
+        if (!opening) splash.postDelayed(left, LEFT_MS);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        resumed = false;
+        splash.removeCallbacks(left);
         opening = false;
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        if (focus) bars();
+    }
+
+    // Android's bars are hidden, as the desktop's client hides them: the
+    // screen is black but for the tricerasplash.
+    private void bars() {
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
     }
 
     @Override
@@ -92,11 +141,10 @@ public class HomeActivity extends Activity {
     }
 
     private void openDesktop() {
-        if (!PrefStore.isTrixieLauncher(this)) {
-            showApp();
-            return;
-        }
+        splash.setContentShown(true);
         opening = true;
+        // Home is the desktop's menu, also when the desktop has to be opened first
+        com.freerdp.freerdpcore.presentation.SessionActivity.menuWhenOpened();
         new Thread(() -> {
             // what runs: the desktop's session (xrdp-sesman), the container (initd)
             String answer = RootShell.run("d=down; c=down; for f in /proc/[0-9]*/comm; do read n < $f || continue; "
@@ -111,8 +159,6 @@ public class HomeActivity extends Activity {
                 runOnUiThread(() -> DesktopClient.start(HomeActivity.this));
             } else if (!answer.endsWith(" up")) {
                 // not running: its start opens the desktop
-                if (!PrefStore.isDesktopAutostart(this))
-                    PrefStore.setDesktopAutostart(this, true);
                 EnvUtils.execService(getApplicationContext(), "start", "-m");
             }
             // else the container is starting, and will open the desktop

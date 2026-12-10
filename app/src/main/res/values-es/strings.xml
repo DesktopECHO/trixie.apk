@@ -100,10 +100,8 @@
     <!-- Show icon -->
     <!-- Autostart -->
     <string name="title_autostart_preference">Inicio automático</string>
-    <string name="summary_autostart_preference">Ejecutar automáticamente el contenedor al iniciar Android</string>
     <!-- Autostart delay -->
     <string name="title_autostart_delay_preference">Retardo del inicio automático</string>
-    <string name="title_desktop_autostart_preference">Inicio automático del escritorio</string>
     <string name="dialog_title_autostart_delay_preference">Retardo (segundos)</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">Seguir los cambios de red</string>
@@ -271,9 +269,6 @@
 " El entorno de escritorio se iniciará"\n
 " automáticamente al terminar la"\n
 " instalación."\n\n
-" Para desactivarlo: menú ( ≡ ),"\n
-" Ajustes de la app,"\n
-" Inicio automático del escritorio."\n\n
 " Para abrir una sesión de escritorio"\n
 " o volver a conectarse:"\n\n
 "  - Toque \"Escritorio\", abajo."
@@ -285,6 +280,6 @@
 
     <!-- Trixie Launcher -->
     <string name="desktop_notification_channel_name">Notificaciones del escritorio</string>
-    <string name="launcher_title">Trixie Launcher</string>
+    <string name="launcher_title">Trixie.apk Launcher</string>
     <string name="summary_launcher_preference">Usar el escritorio como pantalla de inicio</string>
 </resources>

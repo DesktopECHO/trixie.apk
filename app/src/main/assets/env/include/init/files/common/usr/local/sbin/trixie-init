@@ -6,8 +6,9 @@
 #
 #   start   starts android-default-route, runs /etc/trixie/boot start,
 #           starts initd, starts every enabled unit, xrdp's first (and the
-#           desktop session with no client, when DESKTOP_AUTOSTART is not
-#           "false"), then runs /etc/trixie/local start
+#           desktop session with no client, unless DESKTOP is "none"),
+#           then runs /etc/trixie/local start, which opens the desktop when
+#           DESKTOP is "open" (the default)
 #   stop    runs /etc/trixie/local stop, stops every enabled unit, runs
 #           /etc/trixie/boot stop, then ends initd and android-default-route
 #
@@ -73,15 +74,15 @@ initd_end()
 }
 
 # xrdp's two services start first at every start, so the desktop can be
-# opened as soon as possible. A start that opens the desktop (the checkbox
-# beside "Desktop" in the app's menu, which the app passes as
-# DESKTOP_AUTOSTART) also warms its session up: what the session uses
+# opened as soon as possible. A start that opens the desktop, or only warms
+# it (DESKTOP "open" or "warm": App settings' Autostart, Desktop), also
+# warms its session up: what the session uses
 # (logins, sound) starts next, and the desktop user's session, its X server
 # and Xfce, starts then with no client, while the other services (the
 # database, Nextcloud, Pi-hole) start. When they have, /etc/trixie/local
 # opens the desktop as before, and the app's client only joins the session
 # that runs: xrdp gives a user the session they have at the same colour
-# depth, at the client's size. Such a start also lets trixie-desktop-warm
+# depth, at the client's size. A start also lets trixie-desktop-warm
 # start a spare session later, after the user logs out and when the app
 # comes to the front without one (/run/trixie/desktop-warm, taken away
 # first at a stop).
@@ -91,7 +92,7 @@ DESKTOP_UID=1100
 
 desktop_wanted()
 {
-    [ "${DESKTOP_AUTOSTART}" != "false" ] &&
+    [ "${DESKTOP:-open}" != "none" ] &&
         systemctl is-enabled xrdp.service >/dev/null 2>&1 &&
         command -v xrdp-sesrun >/dev/null 2>&1
 }

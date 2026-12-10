@@ -40,6 +40,18 @@ public class DesktopClient {
     /**
      * Opens the desktop, or brings back the session that is already open.
      */
+    // The client is on its way: asked for, and its activity not started yet
+    // (the container is told the scale first, and a start is waited for),
+    // or started within the last OPENED_MS. Trixie Launcher's home screen
+    // keeps its tricerasplash meanwhile, in place of the app's screen.
+    private static final long OPENING_MS = 15000, OPENED_MS = 3000;
+    private static volatile long openingSince;
+
+    public static boolean isOpening() {
+        long since = openingSince;
+        return since != 0 && android.os.SystemClock.uptimeMillis() - since < OPENING_MS;
+    }
+
     public static void start(Context context) {
         BookmarkBase bookmark = new BookmarkBase();
         bookmark.setLabel(context.getString(R.string.app_name));
@@ -96,22 +108,34 @@ public class DesktopClient {
         intent.putExtra(SessionActivity.PARAM_DISPLAY_SCALE, scale);
         // A finger dragged on the desktop scrolls, as on a phone.
         intent.putExtra(SessionActivity.PARAM_FINGER_SCROLL, true);
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
         final Context app = context.getApplicationContext();
         final String target = PrefStore.getTargetPath(context);
         final String envDir = PrefStore.getEnvDir(context);
         final String apk = context.getApplicationInfo().sourceDir;
-        // Trixie Launcher: the navigation bar stays in view (Home opens the menu)
-        final boolean launcher = PrefStore.isTrixieLauncher(context);
-        com.freerdp.freerdpcore.presentation.ApplicationSettingsActivity.setKeepNavigationBar(launcher);
         final String mark = user[1].replace("\"", "\\\"") + "/.cache/trixie-session-menu";
+        openingSince = android.os.SystemClock.uptimeMillis();
         new Thread() {
             @Override
             public void run() {
                 RootShell.run("p=\"" + target.replace("\"", "\\\"") + "\"; case \"$p\" in \"\"|/*) ;; *) p=\"" + envDir + "/$p\" ;; esac; "
-                        + tellScale(scale) + NoImeBar.script(apk, launcher) + awaitStarting(envDir), 10000);
+                        + tellScale(scale) + NoImeBar.script(apk) + awaitStarting(envDir), 10000);
                 SessionActivity.buttonWaits();
-                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> app.startActivity(intent));
+                // Over the tricerasplash the app shows already, which the
+                // client shows too until the desktop is there: no opening
+                // animation (a new task slides in; the flag and the options,
+                // as Android 14 still slid it with the options alone), a
+                // window black from its first frame (the theme), and from
+                // Android 12 no
+                // splash screen of Android's (the app's icon on a light
+                // screen), which the client's theme turns off
+                // (windowDisablePreview) and, from Android 13, the launch
+                // asks to be a plain colour if one comes all the same.
+                final android.app.ActivityOptions options = android.app.ActivityOptions.makeCustomAnimation(app, 0, 0);
+                if (android.os.Build.VERSION.SDK_INT >= 33)
+                    options.setSplashScreenStyle(android.window.SplashScreen.SPLASH_SCREEN_STYLE_SOLID_COLOR);
+                new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> app.startActivity(intent, options.toBundle()));
+                openingSince = android.os.SystemClock.uptimeMillis() - (OPENING_MS - OPENED_MS);
                 // Then, as the client opens, not before it (nothing waits for
                 // it), whether this is a new login: no session of the user's
                 // runs, or its menu has not been opened once yet
@@ -170,9 +194,6 @@ public class DesktopClient {
      * by itself: this waits for nothing.
      */
     public static void warm(Context context) {
-        if (!PrefStore.isDesktopAutostart(context)) {
-            return;
-        }
         final String target = PrefStore.getTargetPath(context);
         final String envDir = PrefStore.getEnvDir(context);
         // Through the mounts of the container's init (initd), where its /run
@@ -193,7 +214,7 @@ public class DesktopClient {
     /**
      * The name and home of the container's primary user, from its /etc/passwd.
      */
-    private static String[] primaryUser(Context context) {
+    static String[] primaryUser(Context context) {
         String target = PrefStore.getTargetPath(context);
         File root = target.startsWith("/") ? new File(target) : new File(PrefStore.getEnvDir(context), target);
         File passwd = new File(root, "etc/passwd");

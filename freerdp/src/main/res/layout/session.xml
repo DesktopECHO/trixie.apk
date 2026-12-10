@@ -16,19 +16,13 @@
     android:fitsSystemWindows="true">
 
     <!-- children are specified bottom-up so that we have a correct z-order in our final layout -->
-    <com.freerdp.freerdpcore.presentation.ExtendedKeyboardView
-        android:id="@+id/extended_keyboard"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_alignParentBottom="true"
-        android:visibility="gone" />
-
     <com.freerdp.freerdpcore.presentation.ScrollView2D
         android:id="@+id/sessionScrollView"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_above="@id/extended_keyboard"
+        android:layout_above="@+id/extended_keyboard"
         android:layout_alignParentTop="true"
+        android:clipChildren="false"
         android:drawingCacheQuality="low"
         android:isScrollContainer="true"
         android:scrollbars="none">
@@ -36,7 +30,8 @@
         <FrameLayout
             android:id="@+id/railContainer"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content">
+            android:layout_height="wrap_content"
+            android:clipChildren="false">
 
             <!-- Trixie: the desktop straight from the container, under the session view
                  (DirectDisplay) -->
@@ -57,6 +52,16 @@
         </FrameLayout>
 
     </com.freerdp.freerdpcore.presentation.ScrollView2D>
+
+    <!-- Trixie: after the desktop, so drawn over it: the desktop's surface (DirectView) may
+         reach under this row, and the hole the window has for that surface would take
+         the row away were it drawn first -->
+    <com.freerdp.freerdpcore.presentation.ExtendedKeyboardView
+        android:id="@+id/extended_keyboard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_alignParentBottom="true"
+        android:visibility="gone" />
 
     <!-- Trixie: covers the desktop from a turn of the device until the desktop has its new
          size (SessionActivity.coverTurn) -->
@@ -80,6 +85,15 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:visibility="invisible" />
+
+    <!-- Trixie: the tricerasplash, the blue triceratops over the console's text, over everything from the
+         start until the desktop has appeared and its picture is quiet
+         (SessionActivity.splashWatch). Trixie Launcher's home screen shows the same from
+         boot (HomeActivity), so the triceratops stays in front all the way. -->
+    <com.freerdp.freerdpcore.presentation.Tricerasplash
+        android:id="@+id/tricerasplash"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
 
     <include
         layout="@layout/floating_toolbar"

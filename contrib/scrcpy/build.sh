@@ -13,7 +13,8 @@
 # scrcpy/server/build_without_gradle.sh, and so is trixie-applist.jar
 # (applist/), which lists Android's apps for the desktop's Android menu. The client is cross-built in a
 # debian:trixie container with Debian's packaging (debian/), against
-# Debian's SDL3, FFmpeg and libusb for ARCH. The container is run by
+# Debian's FFmpeg and libusb for ARCH and the SDL3 contrib/sdl3/build.sh made
+# (contrib/sdl3/out, which that script fills first). The container is run by
 # CONTAINER, "podman" or "docker" by default, as found; the sources go in and
 # the packages come out through its standard input and output, so a
 # container on another machine does as well, for example on a Mac:
@@ -31,6 +32,8 @@ set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC="${HERE}/scrcpy"
 OUT="${HERE}/out"
+# the SDL3 the client is built against and the image has (contrib/sdl3/build.sh)
+SDL=${SDL:-${HERE}/../sdl3/out}
 IMAGE=${IMAGE:-docker.io/library/debian:trixie}
 [ $# -gt 0 ] || set -- arm64 armhf
 
@@ -110,26 +113,34 @@ cp "${WORK}/applist/trixie-applist.jar" "${WORK}/src/debian/trixie-applist.jar"
 # starts at once; a change to debian/control makes another.
 builder() {
 	arch=$1
-	id=$( (echo "${IMAGE} ${arch}"; cat "${HERE}/debian/control") | cksum | cut -d' ' -f1)
+	sdl0=$(ls "${SDL}"/libsdl3-0_*_"${arch}".deb 2>/dev/null | head -n 1)
+	sdldev=$(ls "${SDL}"/libsdl3-dev_*_"${arch}".deb 2>/dev/null | head -n 1)
+	[ -s "${sdl0}" ] && [ -s "${sdldev}" ] ||
+		{ echo "build.sh: ${SDL} lacks libsdl3-0 and libsdl3-dev for ${arch}: run contrib/sdl3/build.sh ${arch}" >&2; exit 1; }
+	id=$( (echo "${IMAGE} ${arch}"; cat "${HERE}/debian/control"; cksum <"${sdl0}"; cksum <"${sdldev}") | cksum | cut -d' ' -f1)
 	tag="localhost/trixie-scrcpy-build:${arch}-${id}"
 	# shellcheck disable=SC2086 # CONTAINER is a command with its arguments
 	if ! ${CONTAINER} image inspect "${tag}" >/dev/null 2>&1; then
 		echo "build.sh: making the build container ${tag}" >&2
-		mkdir -p "${WORK}/builder/debian"
+		rm -rf "${WORK}/builder"
+		mkdir -p "${WORK}/builder/debian" "${WORK}/builder/sdl3"
 		cp "${HERE}/debian/control" "${WORK}/builder/debian/control"
+		cp "${sdl0}" "${sdldev}" "${WORK}/builder/sdl3/"
 		cat >"${WORK}/builder/Containerfile" <<-EOF
 			FROM ${IMAGE}
 			COPY debian/control /deps/debian/control
+			COPY sdl3 /deps/sdl3
 			RUN export DEBIAN_FRONTEND=noninteractive && \\
 			    dpkg --add-architecture ${arch} && \\
 			    apt-get update -q && \\
 			    apt-get install -y -q --no-install-recommends \\
 			        build-essential crossbuild-essential-${arch} dpkg-dev debhelper && \\
+			    apt-get install -y -q --no-install-recommends /deps/sdl3/*.deb && \\
 			    cd /deps && apt-get build-dep -y -q -a ${arch} . && \\
 			    apt-get clean && rm -rf /var/lib/apt/lists/*
 		EOF
 		# shellcheck disable=SC2086
-		(cd "${WORK}/builder" && tar -cf - Containerfile debian) |
+		(cd "${WORK}/builder" && tar -cf - Containerfile debian sdl3) |
 			${CONTAINER} build -q -t "${tag}" -f Containerfile - >&2
 	fi
 	echo "${tag}"

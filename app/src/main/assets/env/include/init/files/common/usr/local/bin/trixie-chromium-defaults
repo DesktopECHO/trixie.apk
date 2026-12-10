@@ -1,0 +1,138 @@
+#!/usr/bin/python3
+"""Chromium's defaults, for every user: pages at 100%, the font size
+"Large" and the theme "GTK" (Settings, Appearance). A page's text is small
+on a phone's screen at "Medium", a zoom makes a page laid out for a narrow
+screen wider than the screen, and with GTK's theme Chromium's own bars
+have the desktop's colours.
+
+  trixie-chromium-defaults            the profiles of the user who runs it
+  trixie-chromium-defaults --system   /etc/chromium/master_preferences (root)
+
+Chromium has no option and no policy for these, only a profile's settings,
+which it reads as it starts. So they are written in the profile before
+Chromium starts: /etc/chromium.d/trixie-defaults, which Chromium's start
+script reads, runs this for whoever starts Chromium, from the menu or not.
+While that user's Chromium runs nothing is written: it would write its own
+settings over them.
+
+- The font size once in a profile, where none was chosen. What was set is
+  marked there (trixie.font_size), so that a size the user chooses later,
+  "Medium" too, is kept, and a size an earlier version set here follows
+  this one.
+- The theme once in a profile (trixie.theme): "Classic", chosen later, is
+  kept.
+- The page zoom back to 100% where it is still the 150% an earlier version
+  set for "Chromium (Mobile)". A zoom the user chose, for every page or for
+  one site, is kept.
+
+A profile's first start is different: Chromium makes the profile from
+/etc/chromium/master_preferences, over what was written here. --system
+sets the font size and the theme there, and /etc/trixie/local runs it at
+every start of the container.
+"""
+import glob, json, math, os, sys
+
+# "Large", the fourth of Chromium's five sizes: the size of text. Text in a
+# fixed-width font is 3 smaller, as Chromium's setting makes it.
+FONT_SIZE = 20
+# Chromium's ui::SystemTheme: 0 its own ("Classic"), 1 GTK, 2 Qt.
+THEME = 1
+# Chromium's zoom level: each step is a factor of 1.2.
+OLD_MOBILE_ZOOM = math.log(150 / 100) / math.log(1.2)
+MASTER = "/etc/chromium/master_preferences"
+PROGRAM = "/usr/lib/chromium/chromium"
+
+
+def write(path, prefs, mode, **how):
+    tmp = path + ".trixie"
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "w") as f:
+        json.dump(prefs, f, **how)
+    os.chmod(tmp, mode)
+    os.replace(tmp, path)
+
+
+def system():
+    with open(MASTER) as f:
+        prefs = json.load(f)
+    web = prefs.setdefault("webkit", {}).setdefault("webprefs", {})
+    look = prefs.setdefault("extensions", {}).setdefault("theme", {})
+    want = {"default_font_size": FONT_SIZE, "default_fixed_font_size": FONT_SIZE - 3}
+    if all(web.get(key) == value for key, value in want.items()) and \
+            look.get("system_theme") == THEME:
+        return
+    web.update(want)
+    look["system_theme"] = THEME
+    write(MASTER, prefs, 0o644, indent=2)
+
+
+def running():
+    """Whether Chromium runs as this user: the program, not its start
+    script, which has its name and runs this."""
+    me = os.getuid()
+    for exe in glob.glob("/proc/[0-9]*/exe"):
+        try:
+            if os.stat(os.path.dirname(exe)).st_uid == me and \
+                    os.readlink(exe).startswith(PROGRAM):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def profile(path):
+    try:
+        with open(path) as f:
+            prefs = json.load(f)
+    except FileNotFoundError:
+        prefs = {}
+    changed = False
+    zoom = prefs.get("partition", {}).get("default_zoom_level", {})
+    if isinstance(zoom, dict) and isinstance(zoom.get("x"), (int, float)) and \
+            abs(zoom["x"] - OLD_MOBILE_ZOOM) < 0.001:
+        del zoom["x"]
+        changed = True
+    mark = prefs.setdefault("trixie", {})
+    was = mark.get("font_size")
+    if was != FONT_SIZE:
+        web = prefs.setdefault("webkit", {}).setdefault("webprefs", {})
+        # Chromium leaves "Medium" out of the file: no size in a profile that
+        # has the mark is the user's choice, as is any size but the marked one.
+        if web.get("default_font_size") == was:
+            web["default_font_size"] = FONT_SIZE
+            if web.get("default_fixed_font_size") in (None, was - 3 if was else None):
+                web["default_fixed_font_size"] = FONT_SIZE - 3
+        mark["font_size"] = FONT_SIZE
+        changed = True
+    if mark.get("theme") != THEME:
+        prefs.setdefault("extensions", {}).setdefault("theme", {})["system_theme"] = THEME
+        mark["theme"] = THEME
+        changed = True
+    if changed:
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+        write(path, prefs, 0o600, separators=(",", ":"))
+
+
+def main():
+    if sys.argv[1:] == ["--system"]:
+        system()
+        return
+    if running():
+        return
+    home = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    home = os.path.join(home, "chromium")
+    # The profile Chromium opens, made here if it is not there yet, and the
+    # others the user made.
+    paths = [os.path.join(home, "Default", "Preferences")]
+    paths += sorted(glob.glob(os.path.join(glob.escape(home), "Profile *", "Preferences")))
+    for path in paths:
+        try:
+            profile(path)
+        except (OSError, ValueError):
+            pass
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError):
+        pass

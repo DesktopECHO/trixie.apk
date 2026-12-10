@@ -100,10 +100,8 @@
     <!-- Show icon -->
     <!-- Autostart -->
     <string name="title_autostart_preference">Autostart</string>
-    <string name="summary_autostart_preference">Container beim Start von Android automatisch ausführen</string>
     <!-- Autostart delay -->
     <string name="title_autostart_delay_preference">Autostart-Verzögerung</string>
-    <string name="title_desktop_autostart_preference">Desktop-Autostart</string>
     <string name="dialog_title_autostart_delay_preference">Verzögerung (Sekunden)</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">Netzwerkänderungen verfolgen</string>
@@ -269,8 +267,6 @@
 "     Installation abgeschlossen ist."\n\n\n
 " Die Desktop-Umgebung startet nach"\n
 " der Installation automatisch."\n\n
-" Abschalten: Menü ( ≡ ),"\n
-" App-Einstellungen, Desktop-Autostart."\n\n
 " Desktop-Sitzung öffnen oder erneut"\n
 " verbinden:"\n\n
 "  - Unten auf \"Desktop\" tippen."
@@ -282,6 +278,6 @@
 
     <!-- Trixie Launcher -->
     <string name="desktop_notification_channel_name">Desktop-Benachrichtigungen</string>
-    <string name="launcher_title">Trixie Launcher</string>
+    <string name="launcher_title">Trixie.apk Launcher</string>
     <string name="summary_launcher_preference">Den Desktop als Startbildschirm verwenden</string>
 </resources>

@@ -1,0 +1,6 @@
+# Chromium's defaults in the profile of whoever starts it, before it starts:
+# pages at 100%, the font size "Large" and the theme "GTK"
+# (trixie-chromium-defaults). Chromium has no flag and no policy for them.
+if [ -x /usr/local/bin/trixie-chromium-defaults ]; then
+	/usr/local/bin/trixie-chromium-defaults >/dev/null 2>&1 </dev/null || true
+fi

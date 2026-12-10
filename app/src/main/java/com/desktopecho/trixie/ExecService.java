@@ -37,6 +37,14 @@ public class ExecService extends JobIntentService {
     private static final java.util.concurrent.atomic.AtomicBoolean starting =
             new java.util.concurrent.atomic.AtomicBoolean();
 
+    /** How long the splash keeps the console's lines after a start, at most. */
+    private static final long CONSOLE_KEPT_MS = 20000;
+
+    /** Whether the container is being started now. */
+    public static boolean isStarting() {
+        return starting.get();
+    }
+
     @Override
     protected void onHandleWork(@NonNull Intent intent) {
         final String cmd = intent.getStringExtra("cmd");
@@ -54,7 +62,16 @@ public class ExecService extends JobIntentService {
                 return;
             }
 
+            // this version's scripts, if the app was updated and its screen
+            // has not been opened since; not for the update's own stop of
+            // telnetd, which comes from the update
+            if (!"telnetd".equals(cmd))
+                EnvUtils.updateEnvIfOld(getApplicationContext());
+
             switch (cmd) {
+                case "update":
+                    // only the update above (UpdateReceiver)
+                    break;
                 case "telnetd":
                     EnvUtils.telnetd(getBaseContext(), args);
                     break;
@@ -67,10 +84,15 @@ public class ExecService extends JobIntentService {
                 case "start":
                     if (!starting.compareAndSet(false, true))
                         break;
+                    // the tricerasplash has the console's lines from the start
+                    // until the desktop's client opens; a start that does not
+                    // open it takes them away CONSOLE_KEPT_MS after it
+                    com.freerdp.freerdpcore.presentation.Tricerasplash.setConsoleShown(true);
                     try {
                         PrefStore.showNotification(getBaseContext(), null);
                         EnvUtils.cli(getApplicationContext(), cmd, args);
                     } finally {
+                        com.freerdp.freerdpcore.presentation.Tricerasplash.hideConsoleAfter(CONSOLE_KEPT_MS);
                         starting.set(false);
                     }
                     break;

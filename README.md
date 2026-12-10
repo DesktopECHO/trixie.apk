@@ -15,7 +15,7 @@
  - Preconfigured Pi-hole DNS ad-blocker with Unbound DoT forwarder
  - Performant Xfce mobile desktop interface optimized for touch: Single click to open, one-finger scrolling in apps
  - Desktop environment can be accessed on-device or remotely, and on-device sessions can be resumed over RDP
- - Available autostart feature to start Trixie at boot
+ - Autostart at Android's boot, in App settings: Server (no GUI) starts the container alone; Desktop also starts the desktop's session, so it opens at once; Trixie.apk Launcher makes the desktop Android's home screen and opens it
  - Microphone and speakers (audio in/out) both work
  - AirPlay 2 (Shairplay-sync) makes any attached speaker visible to Apple devices on your network
  - Run Android studio on-device (requires at least 6GB RAM)
@@ -46,7 +46,7 @@
  
 - The bar at the top says what the instance does (Running, Stopped, Not installed) and the device's address, which follows the network as it changes.
 
-- Below the console is one button that stops the Trixie instance while it runs (**[ ■ STOP ]**, then wait a few seconds for services to terminate) and starts it while it does not (**[ ▸ START ]**).
+- Below the console is one button that stops the Trixie instance while it runs (**[ ■ STOP ]**, which counts down 30 seconds first: **Stop now** skips the wait, a tap elsewhere cancels; then wait a few seconds for services to terminate) and starts it while it does not (**[ ▸ START ]**).
 
 - To open or reconnect the desktop, tap the wide **Desktop** button below the console.  The button will appear dimmed when the desktop session is not available.  Before anything is installed the same button reads **Install**.
 
@@ -59,8 +59,6 @@
 - To switch from Xfce to Android, click **Back to Trixie.apk** in the app menu.
 
 - To manage Pi-hole, tap the icon in the app menu named **Pi-hole web admin**.  Paste the clipboard's contents into the password field and tap **Log in**.
-
-- If you are using Trixie as a server you can stop the desktop from opening when the container starts: in the menu (**≡**) open **App settings** and untick **Desktop autostart**.
 
 **If your Android device has a battery and was unused for months or years, replace its battery.**  Old, worn, or abused Li-ion batteries can fail when pushed back into service.  Failure appears as a bulge in the battery, or worse a [**_thermal event_**](https://www.urbandictionary.com/define.php?term=unexpected+thermal+event).  A good battery provides [UPS](https://en.wikipedia.org/wiki/Uninterruptible_power_supply) protection for your device.
 

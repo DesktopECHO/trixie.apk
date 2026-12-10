@@ -1,6 +1,5 @@
 <resources>
 
-    <string name="desktop_autostart" translatable="false">true</string>
     <string name="trixie_launcher" translatable="false">false</string>
     <string name="battery_on" translatable="false">true</string>
     <string name="battery_max" translatable="false">50</string>
@@ -15,6 +14,7 @@
     <string name="theme" translatable="false">dark</string>
     <string name="timestamp" translatable="false">false</string>
     <string name="autostart" translatable="false">false</string>
+    <string name="autostart_server" translatable="false">false</string>
     <string name="autostart_delay" translatable="false">0</string>
     <string name="nettrack" translatable="false">false</string>
     <string name="powertrack" translatable="false">false</string>

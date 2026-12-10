@@ -100,10 +100,8 @@
     <!-- Show icon -->
     <!-- Autostart -->
     <string name="title_autostart_preference">Démarrage automatique</string>
-    <string name="summary_autostart_preference">Lancer automatiquement le conteneur au démarrage d\'Android</string>
     <!-- Autostart delay -->
     <string name="title_autostart_delay_preference">Délai du démarrage automatique</string>
-    <string name="title_desktop_autostart_preference">Démarrage auto du bureau</string>
     <string name="dialog_title_autostart_delay_preference">Délai (secondes)</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">Suivre les changements de réseau</string>
@@ -272,9 +270,6 @@
 " L\'environnement de bureau démarre"\n
 " automatiquement une fois"\n
 " l\'installation terminée."\n\n
-" Pour le désactiver : menu ( ≡ ),"\n
-" Paramètres de l\'appli,"\n
-" Démarrage auto du bureau."\n\n
 " Pour ouvrir une session de bureau ou"\n
 " s\'y reconnecter :"\n\n
 "  - Touchez \"Bureau\", en bas."
@@ -286,6 +281,6 @@
 
     <!-- Trixie Launcher -->
     <string name="desktop_notification_channel_name">Notifications du bureau</string>
-    <string name="launcher_title">Trixie Launcher</string>
+    <string name="launcher_title">Trixie.apk Launcher</string>
     <string name="summary_launcher_preference">Utiliser le bureau comme écran d\'accueil</string>
 </resources>

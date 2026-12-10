@@ -11,7 +11,7 @@ Build-Depends: debhelper-compat (= 13),
                libavformat-dev,
                libavutil-dev,
                libswresample-dev,
-               libsdl3-dev (>= 3.2.0),
+               libsdl3-dev (>= 3.4.0),
                libusb-1.0-0-dev
 Standards-Version: 4.7.0
 Homepage: https://github.com/DesktopECHO/trixie.apk

@@ -18,13 +18,18 @@ XFreeGC
 XFreePixmap
 XGetWindowAttributes
 XGetWindowProperty
+XGrabKey
+XGrabKeyboard
 XInternAtom
+XKeysymToKeycode
 XMapRaised
 XQueryExtension
 XQueryPointer
 XQueryTree
 XSelectInput
 XSync
+XUngrabKey
+XUngrabKeyboard
 cairo_create
 cairo_destroy
 cairo_paint_with_alpha
@@ -48,9 +53,13 @@ g_signal_add_emission_hook
 g_signal_chain_from_overridden_handler
 g_signal_connect_data
 g_signal_connect_object
+g_signal_emit_by_name
 g_signal_handler_disconnect
+g_signal_handlers_block_matched
+g_signal_handlers_unblock_matched
 g_signal_lookup
 g_signal_override_class_handler
+g_source_remove
 g_timeout_add
 g_type_check_instance_is_a
 g_type_class_ref
@@ -59,6 +68,8 @@ g_value_get_boxed
 g_value_get_object
 gdk_display_flush
 gdk_display_get_default
+gdk_event_get_keyval
+gdk_event_get_state
 gdk_frame_clock_get_frame_time
 gdk_screen_get_default
 gdk_screen_get_height
@@ -103,7 +114,9 @@ gtk_container_get_type
 gtk_container_remove
 gtk_css_provider_load_from_data
 gtk_css_provider_new
+gtk_entry_get_text
 gtk_entry_get_type
+gtk_entry_set_text
 gtk_entry_set_width_chars
 gtk_file_chooser_get_action
 gtk_file_chooser_get_extra_widget
@@ -131,6 +144,7 @@ gtk_paned_get_child2
 gtk_paned_get_position
 gtk_paned_get_type
 gtk_paned_set_position
+gtk_radio_button_get_type
 gtk_scrolled_window_get_type
 gtk_scrolled_window_get_vscrollbar
 gtk_scrolled_window_set_propagate_natural_height
@@ -147,6 +161,7 @@ gtk_style_context_add_provider_for_screen
 gtk_style_context_has_class
 gtk_toggle_button_get_active
 gtk_toggle_button_get_type
+gtk_toggle_button_set_active
 gtk_toolbar_get_type
 gtk_tree_model_get
 gtk_tree_model_get_iter_first
@@ -180,8 +195,10 @@ gtk_widget_get_mapped
 gtk_widget_get_parent
 gtk_widget_get_preferred_height_for_width
 gtk_widget_get_preferred_width
+gtk_widget_get_scale_factor
 gtk_widget_get_style_context
 gtk_widget_get_tooltip_text
+gtk_widget_get_toplevel
 gtk_widget_get_type
 gtk_widget_get_visible
 gtk_widget_get_window
@@ -200,6 +217,7 @@ gtk_window_get_type
 gtk_window_get_type_hint
 gtk_window_get_window_type
 gtk_window_is_maximized
+gtk_window_list_toplevels
 gtk_window_maximize
 gtk_window_resize
 gtk_window_set_geometry_hints

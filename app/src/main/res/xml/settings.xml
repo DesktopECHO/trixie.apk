@@ -70,29 +70,6 @@
             android:summary="@string/summary_timestamp_preference"
             android:title="@string/title_timestamp_preference" />
         <CheckBoxPreference
-            android:defaultValue="@string/autostart"
-            android:key="autostart"
-            android:summary="@string/summary_autostart_preference"
-            android:title="@string/title_autostart_preference" />
-        <EditTextPreference
-            android:defaultValue="@string/autostart_delay"
-            android:dependency="autostart"
-            android:dialogTitle="@string/dialog_title_autostart_delay_preference"
-            android:inputType="number"
-            android:key="autostart_delay"
-            android:summary="@string/autostart_delay"
-            android:title="@string/title_autostart_delay_preference" />
-        <CheckBoxPreference
-            android:defaultValue="@string/desktop_autostart"
-            android:key="desktop_autostart"
-            android:summary="@string/nav_desktop_autostart"
-            android:title="@string/title_desktop_autostart_preference" />
-        <CheckBoxPreference
-            android:defaultValue="@string/trixie_launcher"
-            android:key="trixie_launcher"
-            android:summary="@string/summary_launcher_preference"
-            android:title="@string/launcher_title" />
-        <CheckBoxPreference
             android:defaultValue="@string/nettrack"
             android:key="nettrack"
             android:summary="@string/summary_nettrack_preference"
@@ -102,6 +79,32 @@
             android:key="powertrack"
             android:summary="@string/summary_powertrack_preference"
             android:title="@string/title_powertrack_preference" />
+    </PreferenceCategory>
+    <!-- What starts with Android: the container alone, the container with the
+         desktop's session warmed up, and the desktop as the home screen -->
+    <PreferenceCategory android:title="@string/title_autostart_preference">
+        <CheckBoxPreference
+            android:defaultValue="@string/autostart_server"
+            android:key="autostart_server"
+            android:summary="@string/summary_autostart_server_preference"
+            android:title="@string/title_autostart_server_preference" />
+        <CheckBoxPreference
+            android:defaultValue="@string/autostart"
+            android:key="autostart"
+            android:summary="@string/summary_autostart_desktop_preference"
+            android:title="@string/title_autostart_desktop_preference" />
+        <CheckBoxPreference
+            android:defaultValue="@string/trixie_launcher"
+            android:key="trixie_launcher"
+            android:summary="@string/summary_launcher_preference"
+            android:title="@string/launcher_title" />
+        <EditTextPreference
+            android:defaultValue="@string/autostart_delay"
+            android:dialogTitle="@string/dialog_title_autostart_delay_preference"
+            android:inputType="number"
+            android:key="autostart_delay"
+            android:summary="@string/autostart_delay"
+            android:title="@string/title_autostart_delay_preference" />
     </PreferenceCategory>
     <PreferenceCategory android:title="@string/env_preferences">
         <EditTextPreference

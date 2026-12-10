@@ -811,6 +811,16 @@ container_mounted()
     fi
 }
 
+# container_running: the container's init runs (its socket is there), or a
+# program of an earlier start still has the container as its root.
+container_running()
+{
+    [ "${METHOD}" = "chroot" ] || return 1
+    is_mounted "${CHROOT_DIR}" || return 1
+    [ -S "${CHROOT_DIR}/run/initd.sock" ] && return 0
+    ls -l /proc/[0-9]*/root 2>/dev/null | grep -q " -> ${CHROOT_DIR%/}\$"
+}
+
 fs_check()
 {
     if is_mounted "${CHROOT_DIR}"; then
@@ -1438,8 +1448,10 @@ COMMANDS:
       -u USER - switch to the specified user
    mount - mount the container
    umount - unmount the container
-   start [-m] [NAME ...] - start all included or only specified components
+   start [-m] [-k] [-d open|warm|none] [NAME ...] - start all included or only specified components; a container that runs is stopped first
       -m - mount the container before start
+      -k - leave a container that already runs as it is
+      -d - what the start does with the desktop: open it, start its session only, or neither
    stop [-u] [NAME ...] - stop all included or only specified components
       -u - unmount the container after stop
    status [NAME ...] - display the status of the container and components
@@ -1705,13 +1717,24 @@ umount)
     container_umount
 ;;
 start)
-    # parse options
+    # parse options: -m mounts the container first; -d says what the start
+    # does with the desktop: "open" (the default) opens it, "warm" starts its
+    # session with no client, "none" leaves it (the boot's start, as App
+    # settings' Autostart says); -k leaves a container that already runs as
+    # it is (the boot's start, which may come after Home has started it)
     OPTIND=1
-    while getopts :m FLAG
+    DESKTOP="open"
+    while getopts :mkd: FLAG
     do
         case "${FLAG}" in
         m)
             mount_flag="true"
+        ;;
+        k)
+            keep_flag="true"
+        ;;
+        d)
+            DESKTOP="${OPTARG}"
         ;;
         *)
             if [ ${OPTIND} -gt 1 ]; then
@@ -1723,10 +1746,29 @@ start)
     done
     shift $((OPTIND-1))
 
+    # A start of the container while it runs stops it first, as "stop -u"
+    # does. A second start on top of the first ended the first one's init
+    # but left its services running, and started every one of them again
+    # beside them: services failed, and the desktop did not come up. (Not a
+    # start of single components, as Android's power and network events
+    # ask for.)
+    if [ $# -eq 0 ] && container_running; then
+        if [ "${keep_flag}" = "true" ]; then
+            msg "The container is running."
+            exit 0
+        fi
+        msg "The container is running: it is stopped first."
+        container_stop
+        msg " "
+        container_umount
+        msg " "
+    fi
+
     if [ "${mount_flag}" = "true" ]; then
         container_mount || exit 1
     fi
 
+    export DESKTOP
     container_start "$@"
 ;;
 stop)

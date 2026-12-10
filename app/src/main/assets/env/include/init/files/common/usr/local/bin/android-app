@@ -44,14 +44,6 @@ if [ -e "${theme}/back-active.png" ]; then
 	export IKA_TITLE_BAR="${theme}"
 	bar=--window-borderless
 fi
-# A dragged window sticks to the desktop's edges within the window manager's
-# own distance (trixie-screen-fit sets it): the window moves itself by its
-# title bar, so the window manager's attraction does not reach it.
-snap=$(xfconf-query -c xfwm4 -p /general/snap_width 2>/dev/null)
-case "${snap}" in
-''|*[!0-9]*) ;;
-*) export IKA_SNAP_WIDTH="${snap}" ;;
-esac
 # The window's title: the app's name, as the menu has it
 title=$(sed -n 's/^Name=//p' "/usr/local/share/applications/android-${pkg}.desktop" 2>/dev/null | head -n 1)
 # The work area (the screen less the panel): x, y, width, height

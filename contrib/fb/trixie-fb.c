@@ -75,7 +75,7 @@
 #define MAX_SIDE 16384u
 #define SILENCE_MS 6000
 
-/* what DirectDisplay.onState() gets */
+/* what DirectDisplay.onState() gets; with STATE_CONNECTED, the canvas's size */
 #define STATE_GONE 0
 #define STATE_CONNECTED 1
 #define STATE_SHOWN 2
@@ -87,6 +87,16 @@ static ANativeWindow* window;
 static const uint32_t* pixels; /* the shared memory: width x height, BGRX */
 static size_t pixels_size;
 static uint32_t width, height;
+/*
+ * The size of the surface's buffers, as the picture lies: the picture's, or
+ * higher. A picture as wide as the one before and less high, as the desktop's
+ * is while Android's keyboard is open, is drawn at the top of buffers of the
+ * size before: the surface and its buffers then never change size for the
+ * keyboard, so Android never scales the one to the other for the moment in
+ * which only one of them has changed. The rows under the picture keep what
+ * they showed; the keyboard is over them.
+ */
+static uint32_t canvas_width, canvas_height;
 static int rotation;   /* quarter turns of the screen from the panel: Display.getRotation() */
 static int have_frame; /* the memory holds a whole picture */
 static int shown;      /* a frame reached the surface since it was set */
@@ -231,6 +241,11 @@ static int draw(int32_t x, int32_t y, int32_t w, int32_t h)
 
 	if (!window || !pixels || !have_frame)
 		return 0;
+	/* where the turned picture lies in the buffer: the rows the canvas has
+	 * under the picture are columns left of it after one quarter turn, and
+	 * rows above it after two */
+	const int32_t under = canvas_height > height ? (int32_t)(canvas_height - height) : 0;
+	const int32_t ox = t == 1 ? under : 0, oy = t == 2 ? under : 0;
 	/* the rectangle in the buffer */
 	switch (t)
 	{
@@ -247,24 +262,52 @@ static int draw(int32_t x, int32_t y, int32_t w, int32_t h)
 		dirty = (ARect){ x, y, x + w, y + h };
 		break;
 	}
+	dirty.left += ox;
+	dirty.right += ox;
+	dirty.top += oy;
+	dirty.bottom += oy;
 	if (ANativeWindow_lock(window, &buffer, &dirty) != 0)
 		return 0;
 
-	const int32_t bw = (t & 1) ? H : W, bh = (t & 1) ? W : H;
-	int32_t left = dirty.left < 0 ? 0 : dirty.left;
-	int32_t top = dirty.top < 0 ? 0 : dirty.top;
-	int32_t right = dirty.right, bottom = dirty.bottom;
-	if (right > bw)
-		right = bw;
-	if (right > buffer.width)
-		right = buffer.width;
-	if (bottom > bh)
-		bottom = bh;
-	if (bottom > buffer.height)
-		bottom = buffer.height;
-
 	uint32_t* bits = buffer.bits;
 	const size_t stride = (size_t)buffer.stride;
+	const int32_t bw = (t & 1) ? H : W, bh = (t & 1) ? W : H;
+	/*
+	 * Android may ask for more than the rectangle, as for a buffer that has
+	 * no picture yet: what it asks for outside the picture is black.
+	 */
+	{
+		const int32_t l = dirty.left < 0 ? 0 : dirty.left;
+		const int32_t r = dirty.right > buffer.width ? buffer.width : dirty.right;
+		const int32_t b = dirty.bottom > buffer.height ? buffer.height : dirty.bottom;
+		for (int32_t row = dirty.top < 0 ? 0 : dirty.top; row < b && l < r; row++)
+		{
+			uint32_t* line = bits + (size_t)row * stride;
+			if (row < oy || row >= oy + bh)
+			{
+				memset(line + l, 0, (size_t)(r - l) * 4);
+				continue;
+			}
+			if (l < ox)
+				memset(line + l, 0, (size_t)((r < ox ? r : ox) - l) * 4);
+			if (r > ox + bw)
+				memset(line + (l > ox + bw ? l : ox + bw), 0,
+				       (size_t)(r - (l > ox + bw ? l : ox + bw)) * 4);
+		}
+	}
+	/* the rectangle in the turned picture; BITS is where that begins */
+	int32_t left = dirty.left - ox < 0 ? 0 : dirty.left - ox;
+	int32_t top = dirty.top - oy < 0 ? 0 : dirty.top - oy;
+	int32_t right = dirty.right - ox, bottom = dirty.bottom - oy;
+	if (right > bw)
+		right = bw;
+	if (right > buffer.width - ox)
+		right = buffer.width - ox;
+	if (bottom > bh)
+		bottom = bh;
+	if (bottom > buffer.height - oy)
+		bottom = buffer.height - oy;
+	bits += (size_t)oy * stride + (size_t)ox;
 	if (t == 0)
 	{
 		for (int32_t row = top; row < bottom; row++)
@@ -346,9 +389,10 @@ static void set_geometry(void)
 	if (!transform(window, back[t]))
 		t = 0;
 	turned = t;
-	if (width && height)
-		ANativeWindow_setBuffersGeometry(window, (int32_t)((t & 1) ? height : width),
-		                                 (int32_t)((t & 1) ? width : height),
+	if (canvas_width && canvas_height)
+		ANativeWindow_setBuffersGeometry(window,
+		                                 (int32_t)((t & 1) ? canvas_height : canvas_width),
+		                                 (int32_t)((t & 1) ? canvas_width : canvas_height),
 		                                 WINDOW_FORMAT_RGBX_8888);
 }
 
@@ -442,7 +486,7 @@ static int send_message(int fd, uint32_t type, uint32_t value, int pass_fd)
  * HELLO: a picture of that size, in the memory that came with it (offered,
  * or -1) or in new memory that goes to trixie-fb.
  */
-static int hello(int fd, uint32_t w, uint32_t h, int offered)
+static int hello(int fd, uint32_t w, uint32_t h, int offered, uint32_t* canvas)
 {
 	if (w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE)
 		return 0;
@@ -479,7 +523,14 @@ static int hello(int fd, uint32_t w, uint32_t h, int offered)
 	pixels_size = size;
 	width = w;
 	height = h;
-	set_geometry();
+	if (w != canvas_width || h > canvas_height)
+	{
+		canvas_width = w;
+		canvas_height = h;
+		set_geometry();
+	}
+	canvas[0] = canvas_width;
+	canvas[1] = canvas_height;
 	pthread_mutex_unlock(&lock);
 	return 1;
 }
@@ -509,7 +560,8 @@ static void serve(JNIEnv* env, int fd)
 		}
 		if (m[1] == MSG_HELLO)
 		{
-			int ok = hello(fd, m[2], m[3], passed);
+			uint32_t canvas[2] = { 0, 0 };
+			int ok = hello(fd, m[2], m[3], passed, canvas);
 			if (passed >= 0)
 				close(passed);
 			passed = -1;
@@ -517,7 +569,7 @@ static void serve(JNIEnv* env, int fd)
 				break;
 			/* the first frame of a picture of another size is told again */
 			told_shown = 0;
-			tell(env, STATE_CONNECTED, m[2], m[3]);
+			tell(env, STATE_CONNECTED, canvas[0], canvas[1]);
 		}
 		if (passed >= 0)
 			close(passed);
@@ -620,6 +672,10 @@ Java_com_freerdp_freerdpcore_presentation_DirectDisplay_nativeStart(JNIEnv* env,
 
 	if (running)
 		return JNI_TRUE;
+	/* the window may be another than at the last start: the canvas is the next picture's */
+	pthread_mutex_lock(&lock);
+	canvas_width = canvas_height = 0;
+	pthread_mutex_unlock(&lock);
 	(*env)->GetJavaVM(env, &vm);
 	jclass cls = (*env)->GetObjectClass(env, self);
 	on_state = (*env)->GetMethodID(env, cls, "onState", "(III)V");

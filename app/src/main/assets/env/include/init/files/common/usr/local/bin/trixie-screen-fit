@@ -12,7 +12,8 @@
 #   trixie-text-focus writes the height that leaves the menu to
 #   $XDG_RUNTIME_DIR/trixie-keyboard-room and runs
 #   "trixie-screen-fit --menu", which fits the menu once and ends.
-#   A menu open when the screen's size changes, as when the device turns, is
+#   A menu open when only the screen's height changes is sized where it is
+#   (resize_menu). A menu open when the screen's width changes, as when the device turns, is
 #   closed: Whisker does not resize a menu while it is open, and it kept the
 #   size of the screen before. It opens at the new size.
 # - Chromium's windows are fitted to the screen again when it changes
@@ -63,6 +64,19 @@ rescale() {
 	/usr/local/bin/trixie-session-sound --move
 }
 
+# The first panel's height in the screen's pixels: its row is the title bar
+# of the window in front, and the menu opens under it.
+panel_pixels() {
+	panel=$(xfconf-query -c xfce4-panel -p /panels -l 2>/dev/null | grep '/size$' | sort | head -n 1)
+	size=$(xfconf-query -c xfce4-panel -p "${panel:-/panels/panel-1/size}" 2>/dev/null)
+	rows=$(xfconf-query -c xfce4-panel -p "${panel%size}nrows" 2>/dev/null)
+	scale=$(xfconf-query -c xsettings -p /Gdk/WindowScalingFactor 2>/dev/null)
+	[ "${size:-0}" -ge 1 ] 2>/dev/null || size=0
+	[ "${rows:-0}" -ge 1 ] 2>/dev/null || rows=1
+	[ "${scale:-0}" -ge 1 ] 2>/dev/null || scale=1
+	echo $(( size * rows * scale ))
+}
+
 fit_menu() {
 	# _NET_WORKAREA(CARDINAL) = x, y, width, height[, ... for more desktops]
 	# (none before the window manager runs: xprop says so in words, which
@@ -74,7 +88,8 @@ fit_menu() {
 	esac
 	scale=$(xfconf-query -c xsettings -p /Gdk/WindowScalingFactor 2>/dev/null)
 	[ "${scale:-0}" -ge 1 ] 2>/dev/null || scale=1
-	height=$4
+	under=$(panel_pixels)
+	height=$(( $4 - under ))
 	# while the keyboard is open: the height that reaches the keyboard,
 	# whatever room trixie-text-focus keeps for it at the foot of the work
 	# area (the menu's foot goes behind the keyboard)
@@ -83,8 +98,9 @@ fit_menu() {
 	then
 		# 3 pixels behind the keyboard, so none of the desktop shows between
 		# them (trixie-text-focus's MENU_OVERLAP), in whole GTK pixels
-		height=$(( room + 3 + scale - 1 ))
+		height=$(( room + 3 + scale - 1 - under ))
 	fi
+	[ "${height}" -ge "${scale}" ] || height=${scale}
 	width=$(( $3 / scale ))
 	height=$(( height / scale ))
 
@@ -120,6 +136,23 @@ reopen_menu() {
 	# Whisker does not open it again just after it closed
 	sleep 0.3
 	menu_open || xfce4-popup-whiskermenu
+}
+
+# The screen's height alone changed: Android's keyboard opened or closed, and
+# the app's client had the desktop end at it (its keyboard experiment). An
+# open menu is sized where it is, to the work area under the panel: libtrixie-dialogs.so, in
+# the menu's process, takes the size from the root window
+# (_TRIXIE_MENU_SIZE, in the screen's pixels).
+resize_menu() {
+	menu_open || return 0
+	set -- $(xprop -root _NET_WORKAREA 2>/dev/null | sed -n 's/^.*= //p' | sed 's/,/ /g')
+	[ $# -ge 4 ] || return 0
+	case "$3$4" in
+	''|*[!0-9]*) return 0 ;;
+	esac
+	under=$(panel_pixels)
+	[ "$4" -gt "${under}" ] || return 0
+	xprop -root -f _TRIXIE_MENU_SIZE 32c -set _TRIXIE_MENU_SIZE "$3, $(( $4 - under ))" 2>/dev/null
 }
 
 # The title bars to the panel's height, a second after its last change.
@@ -192,10 +225,22 @@ do
 	# not at the start, when there is no size before it
 	[ -n "${last_size:-}" ] && changed=1 || changed=
 	last_size=${size}
-	[ -z "${changed}" ] || close_menu
-	rescale
+	# the screen turned, or is another: its width changed. Not when only
+	# its height did (resize_menu).
+	width=${size##*= }
+	width=${width%%,*}
+	turned=${changed}
+	[ "${width}" = "${last_width:-}" ] && turned=
+	last_width=${width}
+	# only its height changed: Android's keyboard. The scale is the
+	# screen's, not that of the room the keyboard leaves.
+	keyboard=${changed}
+	[ -z "${turned}" ] || keyboard=
+	[ -z "${turned}" ] || close_menu
+	[ -z "${keyboard}" ] || resize_menu
+	[ -n "${keyboard}" ] || rescale
 	fit_menu
-	[ -z "${changed}" ] || reopen_menu
+	[ -z "${turned}" ] || reopen_menu
 	/usr/local/bin/chromium-fs --fit
 	/usr/local/bin/trixie-fit-dialog --all
 	/usr/local/bin/trixie-fit-window --all
@@ -224,13 +269,17 @@ own_theme() {
 
 # The Whisker menu has a power-off and a restart button at its foot, which
 # ask first, on the whole screen (trixie-power-ask), and then the app.
-# A user made before the buttons gets them here, once: afterwards the
-# settings are the user's.
+# A user made before the buttons gets them here, once, and so does a user
+# whose buttons still run trixie-power itself, which powered off without a
+# question: afterwards the settings are the user's.
 xfconf-query -c xfce4-panel -p /plugins -l -v 2>/dev/null |
 while read -r plugin type rest
 do
 	[ "${type}" = "whiskermenu" ] || continue
-	xfconf-query -c xfce4-panel -p "${plugin}/command-shutdown" >/dev/null 2>&1 && continue
+	case "$(xfconf-query -c xfce4-panel -p "${plugin}/command-shutdown" 2>/dev/null)" in
+	''|*/trixie-power\ off) ;;
+	*) continue ;;
+	esac
 	xfconf-query -c xfce4-panel -p "${plugin}/command-shutdown" -n -t string \
 		-s 'trixie-power-ask off'
 	xfconf-query -c xfce4-panel -p "${plugin}/command-restart" -n -t string \
@@ -245,9 +294,11 @@ do
 done
 
 # Super+Space opens the Whisker menu, and closes an open one: the client's
-# button sends it when it is tapped. Xfce copies its own
-# shortcuts to the user's at the start of the first session, which would
-# take this one out, so it is set once that has been done.
+# button sends it when it is tapped. Xfce copies its own shortcuts to the
+# user's at the start of the first session, which would take this one out,
+# so it is set once that has been done. Super+Shift+Space is Android's Home,
+# which the panel takes itself (libtrixie-dialogs): no shortcut for it, as
+# one would keep the key from the panel.
 (
 	i=0
 	until [ "$(xfconf-query -c xfce4-keyboard-shortcuts -p /commands/custom/override 2>/dev/null)" = true ] ||
@@ -258,6 +309,8 @@ done
 	done
 	xfconf-query -c xfce4-keyboard-shortcuts -p '/commands/custom/<Super>space' \
 		-n -t string -s xfce4-popup-whiskermenu 2>/dev/null
+	xfconf-query -c xfce4-keyboard-shortcuts -p '/commands/custom/<Shift><Super>space' \
+		-r 2>/dev/null
 ) &
 
 # Title bars have no maximize button: a window dragged to the top of the
@@ -265,6 +318,24 @@ done
 # xfwm4's title bars and the header bars of GTK programs.
 xfconf-query -c xfwm4 -p /general/button_layout -n -t string -s 'O|HC' 2>/dev/null
 xfconf-query -c xsettings -p /Gtk/DecorationLayout -n -t string -s 'menu:minimize,close' 2>/dev/null
+
+# The desktop's wallpaper is black, with no picture: on the screen xrdp gives
+# the session, and wherever else xfdesktop has settings. Once for each user,
+# so that a wallpaper chosen afterwards in Xfce's Desktop settings stays.
+black_wallpaper() {
+	mark="${XDG_CONFIG_HOME:-${HOME}/.config}/trixie/wallpaper"
+	[ ! -e "${mark}" ] || return 0
+	for place in /backdrop/screen0/monitorrdp0/workspace0 $(xfconf-query -c xfce4-desktop -l 2>/dev/null |
+		sed -n 's|^\(/backdrop/screen[0-9]*/monitor[^/]*/workspace[0-9]*\)/.*$|\1|p' | sort -u)
+	do
+		xfconf-query -c xfce4-desktop -p "${place}/image-style" -n -t int -s 0 2>/dev/null &&
+		xfconf-query -c xfce4-desktop -p "${place}/color-style" -n -t int -s 0 2>/dev/null &&
+		xfconf-query -c xfce4-desktop -p "${place}/rgba1" -n -t double -t double -t double -t double \
+			-s 0 -s 0 -s 0 -s 1 2>/dev/null || return 0
+	done
+	mkdir -p "${mark%/*}" 2>/dev/null && : > "${mark}"
+}
+black_wallpaper
 
 own_theme
 snap_edges

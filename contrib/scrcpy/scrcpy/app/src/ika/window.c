@@ -217,14 +217,17 @@ sc_ika_window_hit_test(SDL_Window *window, const SDL_Point *area, void *data) {
     SDL_WindowFlags flags = SDL_GetWindowFlags(window);
     bool borderless = flags & SDL_WINDOW_BORDERLESS;
 
-    // Trixie.apk: the title bar is the window's own: it moves the window
-    // itself (sc_ika_window_titlebar_event()), rather than ask the window
-    // manager to, which fails when the pointer moves before the window
-    // manager has taken it (a finger)
+    // Trixie.apk: the title bar is the window's own, and the window manager
+    // moves the window by it, as it does by its own title bars: out of
+    // maximize, to a half of the screen at its left or right edge, maximized
+    // at the top. Its buttons stay the window's.
     bool in_bar = iw->bar && area->y >= 0 && area->y < iw->bar
                && !(flags & SDL_WINDOW_FULLSCREEN);
+    bool on_button = in_bar
+        && sc_ika_window_titlebar_button_at(iw, area->x, area->y)
+               != SC_IKA_TITLEBAR_NONE;
     if (in_bar && (flags & SDL_WINDOW_MAXIMIZED)) {
-        return SDL_HITTEST_NORMAL;
+        return on_button ? SDL_HITTEST_NORMAL : SDL_HITTEST_DRAGGABLE;
     }
 
     // WSLg shows the shadow of a decorated window, which holds libdecor's
@@ -290,7 +293,7 @@ sc_ika_window_hit_test(SDL_Window *window, const SDL_Point *area, void *data) {
 
     // The title bar, below its top edge (which resizes)
     if (in_bar && !(resizable && top)) {
-        return SDL_HITTEST_NORMAL;
+        return on_button ? SDL_HITTEST_NORMAL : SDL_HITTEST_DRAGGABLE;
     }
 
     // Without decorations, the window is moved from the top-left corner of its
@@ -1681,8 +1684,6 @@ sc_ika_window_init(struct sc_ika_window *iw, SDL_Window *window) {
     iw->on_back_data = NULL;
     iw->bar = 0;
     iw->bar_menu_press = false;
-    iw->bar_drag = false;
-    iw->bar_dragged = false;
     if (borderless) {
         sc_ika_titlebar_init(&iw->titlebar);
         if (sc_ika_titlebar_enabled(&iw->titlebar)) {
@@ -1909,110 +1910,6 @@ sc_ika_window_update_min_size(struct sc_ika_window *iw) {
     }
 }
 
-// Trixie.apk: the pointer moved during a press on the title bar: the window
-// follows it, as the window manager's own title bar has it. Once it has moved
-// further than a click may, a maximized window leaves maximize first, at
-// 100% x 45% of the desktop's room in portrait, 50% x 100% in landscape, under
-// the pointer at the same place across it.
-static void
-sc_ika_window_titlebar_drag(struct sc_ika_window *iw) {
-    float x, y;
-    SDL_GetGlobalMouseState(&x, &y);
-    if (!iw->bar_dragged) {
-        float dx = x - iw->bar_drag_x;
-        float dy = y - iw->bar_drag_y;
-        if (dx * dx + dy * dy <= SC_WINDOW_CLICK_MOVE_TOLERANCE
-                                * SC_WINDOW_CLICK_MOVE_TOLERANCE) {
-            return;
-        }
-        iw->bar_dragged = true;
-        if (SDL_GetWindowFlags(iw->window) & SDL_WINDOW_MAXIMIZED) {
-            int w0, h0, w1, h1;
-            bool sized = SDL_GetWindowSize(iw->window, &w0, &h0);
-            if (!SDL_RestoreWindow(iw->window)) {
-                LOGW("Could not restore window: %s", SDL_GetError());
-                iw->bar_drag = false;
-                return;
-            }
-            SDL_SyncWindow(iw->window);
-            // In the desktop's room: in portrait all its width and 45% of
-            // its height, in landscape half its width and all its height,
-            // or the least the window takes where that is more
-            SDL_DisplayID display = SDL_GetDisplayForWindow(iw->window);
-            SDL_Rect room;
-            if (display && SDL_GetDisplayUsableBounds(display, &room)) {
-                int min_w = 0, min_h = 0;
-                SDL_GetWindowMinimumSize(iw->window, &min_w, &min_h);
-                bool portrait = room.h > room.w;
-                float fw = portrait ? 1.0f : 0.5f;
-                float fh = portrait ? 0.45f : 1.0f;
-                int w = SDL_max((int) (room.w * fw), min_w);
-                int h = SDL_max((int) (room.h * fh), min_h);
-                if (!SDL_SetWindowSize(iw->window, w, h)) {
-                    LOGW("Could not resize window: %s", SDL_GetError());
-                }
-                SDL_SyncWindow(iw->window);
-            }
-            if (sized && w0 > 0 && SDL_GetWindowSize(iw->window, &w1, &h1)) {
-                iw->bar_offset_x = iw->bar_offset_x * w1 / w0;
-            }
-        }
-    }
-    int wx = (int) (x - iw->bar_offset_x);
-    int wy = (int) (y - iw->bar_offset_y);
-    // The window sticks to the desktop's edges once it is within IKA_SNAP_WIDTH
-    // pixels of them, as the window manager has the windows it moves itself
-    // (its snap_width): this window is moved here, so the window manager's
-    // own attraction never sees it
-    static int snap = -1;
-    if (snap < 0) {
-        const char *env = getenv("IKA_SNAP_WIDTH");
-        snap = env ? atoi(env) : 0;
-        if (snap < 0 || snap > 200) {
-            snap = 0;
-        }
-    }
-    int w, h;
-    SDL_Rect room;
-    SDL_DisplayID display = SDL_GetDisplayForWindow(iw->window);
-    if (snap && display && SDL_GetDisplayBounds(display, &room)
-            && SDL_GetWindowSize(iw->window, &w, &h)) {
-        // the edges of what is seen of the window, within its margin
-        int margin = sc_ika_window_get_margin(iw);
-        int left = wx + margin;
-        int top = wy + margin;
-        int right = wx + w - margin;
-        int bottom = wy + h - margin;
-        if (abs(left - room.x) <= snap) {
-            wx = room.x - margin;
-        } else if (abs(right - (room.x + room.w)) <= snap) {
-            wx = room.x + room.w - w + margin;
-        }
-        if (abs(top - room.y) <= snap) {
-            wy = room.y - margin;
-        } else if (abs(bottom - (room.y + room.h)) <= snap) {
-            wy = room.y + room.h - h + margin;
-        }
-    }
-    if (!SDL_SetWindowPosition(iw->window, wx, wy)) {
-        LOGW("Could not move window: %s", SDL_GetError());
-    }
-}
-
-// Trixie.apk: the title bar let go after a move: at the top of the screen,
-// the window is maximized, as the window manager does with its own
-static void
-sc_ika_window_titlebar_drop(struct sc_ika_window *iw) {
-    float x, y;
-    SDL_GetGlobalMouseState(&x, &y);
-    SDL_DisplayID display = SDL_GetDisplayForWindow(iw->window);
-    SDL_Rect bounds;
-    if (display && SDL_GetDisplayBounds(display, &bounds)
-            && y <= bounds.y && !SDL_MaximizeWindow(iw->window)) {
-        LOGW("Could not maximize window: %s", SDL_GetError());
-    }
-}
-
 // Trixie.apk: the title bar's part of an event. Return true if the event is
 // the title bar's alone.
 static bool
@@ -2029,17 +1926,11 @@ sc_ika_window_titlebar_event(struct sc_ika_window *iw, const SDL_Event *event) {
         case SDL_EVENT_WINDOW_FOCUS_LOST:
             tb->active = false;
             tb->pressed = SC_IKA_TITLEBAR_NONE;
-            iw->bar_drag = false;
             break;
         case SDL_EVENT_WINDOW_MOUSE_LEAVE:
             hover = SC_IKA_TITLEBAR_NONE;
             break;
         case SDL_EVENT_MOUSE_MOTION:
-            if (iw->bar_drag) {
-                consumed = true;
-                sc_ika_window_titlebar_drag(iw);
-                break;
-            }
             hover = sc_ika_window_titlebar_button_at(iw, event->motion.x,
                                                      event->motion.y);
             // In the bar, but for a drag that started in the content
@@ -2053,22 +1944,7 @@ sc_ika_window_titlebar_event(struct sc_ika_window *iw, const SDL_Event *event) {
             consumed = true;
             hover = sc_ika_window_titlebar_button_at(iw, event->button.x,
                                                      event->button.y);
-            if (event->button.button == SDL_BUTTON_LEFT
-                    && hover == SC_IKA_TITLEBAR_NONE) {
-                // The rest of the bar: the window follows the pointer. Where
-                // it was pressed comes from the event, not the pointer's
-                // position now, which is already further when the press
-                // and the moves arrive together (a finger)
-                int wx, wy;
-                if (SDL_GetWindowPosition(iw->window, &wx, &wy)) {
-                    iw->bar_offset_x = event->button.x;
-                    iw->bar_offset_y = event->button.y;
-                    iw->bar_drag_x = wx + event->button.x;
-                    iw->bar_drag_y = wy + event->button.y;
-                    iw->bar_drag = true;
-                    iw->bar_dragged = false;
-                }
-            } else if (event->button.button == SDL_BUTTON_LEFT) {
+            if (event->button.button == SDL_BUTTON_LEFT) {
                 tb->pressed = hover;
                 tb->dirty = true;
             } else if (event->button.button == SDL_BUTTON_RIGHT) {
@@ -2076,14 +1952,6 @@ sc_ika_window_titlebar_event(struct sc_ika_window *iw, const SDL_Event *event) {
             }
             break;
         case SDL_EVENT_MOUSE_BUTTON_UP: {
-            if (event->button.button == SDL_BUTTON_LEFT && iw->bar_drag) {
-                consumed = true;
-                iw->bar_drag = false;
-                if (iw->bar_dragged) {
-                    sc_ika_window_titlebar_drop(iw);
-                }
-                break;
-            }
             if (event->button.button == SDL_BUTTON_RIGHT
                     && iw->bar_menu_press) {
                 // The window menu, once the button is up: the window manager

@@ -21,6 +21,8 @@ public class Logger {
 
     private static volatile List<String> protocol = new ArrayList<>();
     private static char lastChar = '\n';
+    // the app's, for the console's colours
+    private static volatile Context context;
     private static String lastLine = "";
 
     /**
@@ -40,6 +42,7 @@ public class Logger {
      */
     private static synchronized void appendMessage(Context c, final String msg) {
         if (msg.length() == 0) return;
+        if (context == null) context = c.getApplicationContext();
         String out = msg;
         boolean timestamp = PrefStore.isTimestamp(c);
         int maxLines = PrefStore.getMaxLines(c);
@@ -70,6 +73,7 @@ public class Logger {
      */
     public static boolean clear(Context c) {
         protocol.clear();
+        com.freerdp.freerdpcore.presentation.Tricerasplash.setConsole("");
         File logFile = new File(PrefStore.getLogFile(c));
         return logFile.delete();
     }
@@ -87,7 +91,13 @@ public class Logger {
      * Show log on main activity
      */
     public static void show() {
-        MainActivity.showLog(get());
+        String log = get();
+        // the tricerasplash shows it too, while the container starts, with
+        // the console's marks in colour
+        Context c = context;
+        com.freerdp.freerdpcore.presentation.Tricerasplash.setConsole(
+                c == null ? log : MainActivity.marked(c, log));
+        MainActivity.showLog(log);
     }
 
     /**

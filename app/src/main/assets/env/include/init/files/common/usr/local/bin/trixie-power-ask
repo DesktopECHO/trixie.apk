@@ -6,10 +6,9 @@ buttons at its foot run it.
 The question fills the screen, 80% opaque, so the desktop shows through
 it: a tap beside the menu's button cannot power the device off, and there
 is no small dialog to hit. It counts 30 seconds down and then goes ahead,
-as its upper button does at once; the button under it, as wide (the
-screen's width when the device is held upright), cancels
-(as Escape does) and goes back to the Whisker menu, opened again, where
-the button was pressed. It does not fade in: it is there at once.
+as its one button does at once (the screen's width when the device is
+held upright). A tap anywhere else cancels, as Escape does, and goes back
+to the Whisker menu, opened again, where the button was pressed. It does not fade in: it is there at once.
 """
 import os
 import subprocess
@@ -24,16 +23,17 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
-# the line that counts down, the button that goes ahead, the one that
-# cancels, the icon
+# the line that counts down, the button that goes ahead, the icon
 ASK = {
-    "off": ("Powering off in %d seconds", "Power Off", "Cancel Power Off", "system-shutdown"),
-    "restart": ("Restarting in %d seconds", "Restart", "Cancel Restart", "system-reboot"),
+    "off": ("Powering off in %d seconds", "Power Off", "system-shutdown"),
+    "restart": ("Restarting in %d seconds", "Restart", "system-reboot"),
 }
+HINT = "Tap anywhere else to cancel"
 SECONDS = 30
 CSS = b"""
 window.trixie-power { background-color: rgba(0, 0, 0, 0.8); }
 window.trixie-power label.question { font-size: 160%; color: white; }
+window.trixie-power label.hint { color: alpha(white, 0.6); }
 window.trixie-power button { font-size: 130%; padding: 0.8em 1.6em; min-width: 12em; }
 """
 
@@ -50,7 +50,7 @@ def main():
         sys.stderr.write("usage: trixie-power-ask off|restart\n")
         return 2
     how = sys.argv[1]
-    counting, yes, no, icon = ASK[how]
+    counting, yes, icon = ASK[how]
 
     provider = Gtk.CssProvider()
     provider.load_from_data(CSS)
@@ -78,21 +78,21 @@ def main():
     label = Gtk.Label(label=counting % SECONDS)
     label.get_style_context().add_class("question")
     box.add(label)
-    # one over the other, as wide as each other
-    buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=38, homogeneous=True)
+    buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=38)
     buttons.set_halign(Gtk.Align.CENTER)
     # three times the box's own spacing under the line that counts down
     buttons.set_margin_top(64)
     go = Gtk.Button(label=yes)
     go.get_style_context().add_class("destructive-action")
-    cancel = Gtk.Button(label=no)
+    hint = Gtk.Label(label=HINT)
+    hint.get_style_context().add_class("hint")
     buttons.add(go)
-    buttons.add(cancel)
+    buttons.add(hint)
     box.add(buttons)
     window.add(box)
 
-    # Held upright, the buttons are as wide as the screen, less a margin;
-    # on its side they are as wide as their text needs. Followed as the
+    # Held upright, the button is as wide as the screen, less a margin;
+    # on its side it is as wide as its text needs. Followed as the
     # device turns.
     def shape(_window, event):
         upright = event.height > event.width
@@ -122,13 +122,15 @@ def main():
 
     timer = GLib.timeout_add_seconds(1, tick)
 
-    cancel.connect("clicked", lambda *_: close(False))
     go.connect("clicked", lambda *_: close(True))
+    # a tap or a click anywhere but on the button cancels: the button keeps
+    # its own
+    window.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.TOUCH_MASK)
+    window.connect("button-press-event", lambda *_: close(False))
     window.connect("delete-event", lambda *_: close(False))
     window.connect("key-press-event",
                    lambda _w, event: close(False) if event.keyval == Gdk.KEY_Escape else None)
     window.show_all()
-    cancel.grab_focus()
     Gtk.main()
     if answer["left"] > 0:
         GLib.source_remove(timer)

@@ -100,10 +100,8 @@
     <!-- Show icon -->
     <!-- Autostart -->
     <string name="title_autostart_preference">Tự khởi động</string>
-    <string name="summary_autostart_preference">Tự động chạy container khi Android khởi động</string>
     <!-- Autostart delay -->
     <string name="title_autostart_delay_preference">Độ trễ tự khởi động</string>
-    <string name="title_desktop_autostart_preference">Tự mở màn hình nền</string>
     <string name="dialog_title_autostart_delay_preference">Độ trễ (giây)</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">Theo dõi thay đổi mạng</string>
@@ -269,8 +267,6 @@
 "     hoàn tất."\n\n\n
 " Môi trường màn hình nền sẽ tự khởi"\n
 " động sau khi cài đặt xong."\n\n
-" Để tắt: menu ( ≡ ),"\n
-" Cài đặt ứng dụng, Tự mở màn hình nền."\n\n
 " Để mở hoặc kết nối lại một phiên"\n
 " màn hình nền:"\n\n
 "  - Chạm \"Desktop\" ở bên dưới."
@@ -282,6 +278,6 @@
 
     <!-- Trixie Launcher -->
     <string name="desktop_notification_channel_name">Thông báo của màn hình nền</string>
-    <string name="launcher_title">Trixie Launcher</string>
+    <string name="launcher_title">Trixie.apk Launcher</string>
     <string name="summary_launcher_preference">Dùng màn hình nền làm màn hình chính</string>
 </resources>

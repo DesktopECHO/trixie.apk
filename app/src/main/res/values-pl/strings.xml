@@ -100,10 +100,8 @@
     <!-- Show icon -->
     <!-- Autostart -->
     <string name="title_autostart_preference">Autostart</string>
-    <string name="summary_autostart_preference">Automatycznie uruchom kontener podczas uruchamiania Androida</string>
     <!-- Autostart delay -->
     <string name="title_autostart_delay_preference">Opóźnienie autostartu</string>
-    <string name="title_desktop_autostart_preference">Autostart pulpitu</string>
     <string name="dialog_title_autostart_delay_preference">Opóźnienie (sekundy)</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">Śledź zmiany sieci</string>
@@ -271,8 +269,6 @@
 " Środowisko pulpitu uruchomi się"\n
 " automatycznie po zakończeniu"\n
 " instalacji."\n\n
-" Aby to wyłączyć: menu ( ≡ ),"\n
-" Ustawienia aplikacji, Autostart pulpitu."\n\n
 " Aby otworzyć sesję pulpitu lub"\n
 " połączyć się z nią ponownie:"\n\n
 "  - Dotknij \"Pulpit\" na dole."
@@ -284,6 +280,6 @@
 
     <!-- Trixie Launcher -->
     <string name="desktop_notification_channel_name">Powiadomienia pulpitu</string>
-    <string name="launcher_title">Trixie Launcher</string>
+    <string name="launcher_title">Trixie.apk Launcher</string>
     <string name="summary_launcher_preference">Używaj pulpitu jako ekranu głównego</string>
 </resources>

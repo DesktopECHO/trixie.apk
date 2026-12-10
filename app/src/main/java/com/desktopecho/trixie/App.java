@@ -18,6 +18,9 @@ public class App extends Application {
         // Create notification channels for Oreo and newer
         createNotificationChannels();
 
+        // the tricerasplash is shown only with Trixie.apk Launcher
+        com.freerdp.freerdpcore.presentation.Tricerasplash.setWanted(PrefStore.isTrixieLauncher(this));
+
         // The desktop's guard of Android's bars asks the app's one root
         // shell: no su, and no message of the root manager, of its own.
         com.freerdp.freerdpcore.presentation.BarGuard.root =
@@ -28,9 +31,9 @@ public class App extends Application {
                 new android.content.ComponentName(this, getPackageName() + ".Launcher"),
                 android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT,
                 android.content.pm.PackageManager.DONT_KILL_APP);
-        // Trixie Launcher keeps Android's navigation bar in view
-        com.freerdp.freerdpcore.presentation.ApplicationSettingsActivity
-                .setKeepNavigationBar(PrefStore.isTrixieLauncher(this));
+        // The app is one of Android's home apps (Trixie Launcher)
+        TrixieLauncher.register(this);
+        com.freerdp.freerdpcore.presentation.Tricerasplash.setConsoleSize(PrefStore.getFontSize(this));
 
         // The desktop viewer's theme, light or dark
         ApplicationSettingsActivity.applyNightMode(this);

@@ -678,7 +678,9 @@ def touch_rules(gtk):
     margin in the Whisker menu). In GTK 3 the Whisker menu's button for
     Xfce's settings, at its bottom right, is 5 times the text size wide,
     easy to tap (it was as narrow as its icon), and 10% of the way from the
-    window's colour to white, so that where to tap shows."""
+    window's colour to white, so that where to tap shows; the buttons to
+    restart and to power off, beside it, are the same, and the three stand
+    8 pixels apart."""
     bars = ["scrollbar", "scrollbar *"]
     if gtk == 3:
         whisker = ".whiskermenu.whiskermenu grid > scrolledwindow > scrollbar"
@@ -686,7 +688,7 @@ def touch_rules(gtk):
     out = ["%s {\n  min-width: 0; min-height: 0; margin: 0; padding: 0;"
            " border: 0; opacity: 0; }\n" % ", ".join(bars)]
     if gtk == 3:
-        out.append(".whiskermenu .command-button { min-width: 5em;"
+        out.append(".whiskermenu .command-button { min-width: 5em; margin-left: 8px;"
                    " background-color: mix(@window_bg_color, white, 0.1); }\n")
     return "".join(out)
 

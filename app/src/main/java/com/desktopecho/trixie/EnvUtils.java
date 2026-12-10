@@ -305,12 +305,26 @@ public class EnvUtils {
     }
 
     /**
+     * The operating environment updated when the app is newer than it, once
+     * and in one thread at a time: after an update of the app (UpdateReceiver)
+     * and before any command of the container (ExecService), so a device that
+     * starts the container at boot or from Trixie.apk Launcher has this
+     * version's scripts without the app's screen being opened.
+     *
+     * @param c context
+     * @return true if it is up to date
+     */
+    public static synchronized boolean updateEnvIfOld(final Context c) {
+        return isLatestVersion(c) || updateEnv(c);
+    }
+
+    /**
      * Update operating environment
      *
      * @param c context
      * @return true if success
      */
-    static boolean updateEnv(final Context c) {
+    static synchronized boolean updateEnv(final Context c) {
         // stop services
         execServices(c, new String[]{"telnetd"}, "stop");
 

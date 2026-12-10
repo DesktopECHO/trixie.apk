@@ -47,12 +47,11 @@ public class NoImeBar {
      * activities' resources, and the desktop's client with them, so they run
      * before the client opens.
      */
-    static String script(String apk, boolean keepBar) {
+    static String script(String apk) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S)
             return "";
-        // Trixie Launcher keeps the navigation bar whole: the overlay is off
         return "o=\"$(cmd overlay list " + TARGET + " 2>/dev/null | grep -F '" + OVERLAY + "')\"; "
-                + "if [ " + (keepBar ? "1" : "0") + " = 0 ] && [ \"$(settings get secure navigation_mode)\" = " + GESTURES + " ]; then "
+                + "if [ \"$(settings get secure navigation_mode)\" = " + GESTURES + " ]; then "
                 + "[ -n \"$o\" ] || CLASSPATH=\"" + apk.replace("\"", "\\\"") + "\" app_process /system/bin " + NoImeBar.class.getName() + " >/dev/null 2>&1; "
                 + "case \"$o\" in *'[x]'*) ;; *) cmd overlay enable --user 0 " + OVERLAY + " >/dev/null 2>&1 ;; esac; "
                 + "else case \"$o\" in *'[x]'*) cmd overlay disable --user 0 " + OVERLAY + " >/dev/null 2>&1 ;; esac; fi; ";

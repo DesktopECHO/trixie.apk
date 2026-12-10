@@ -8,7 +8,6 @@
     <string name="nav_profiles">Profiles</string>
     <string name="nav_repository">Repository</string>
     <string name="nav_desktop">Desktop</string>
-    <string name="nav_desktop_autostart">Open the desktop when the container starts</string>
     <string name="nav_settings">App settings</string>
     <string name="nav_about">About</string>
     <string name="nav_android_settings">Android settings</string>
@@ -58,6 +57,11 @@
     <string name="title_activity_mounts">Mounts</string>
     <string name="title_activity_repository">Repository</string>
     <string name="confirm_stop_title">Stop</string>
+    <string name="confirm_stop_now">Stop now</string>
+    <plurals name="confirm_stop_countdown">
+        <item quantity="one">Stopping services and unmounting the container in %d second. Tap outside to cancel.</item>
+        <item quantity="other">Stopping services and unmounting the container in %d seconds. Tap outside to cancel.</item>
+    </plurals>
     <string name="confirm_stop_message">Stop services and unmount the container?</string>
     <string name="new_profile_title">Profile name</string>
     <string name="edit_profile_title">Profile name</string>
@@ -116,12 +120,13 @@
     <!-- Show icon -->
     <!-- Autostart -->
     <string name="title_autostart_preference">Autostart</string>
-    <string name="summary_autostart_preference">Automatically run the container when starting Android</string>
+    <string name="title_autostart_server_preference">Server (no GUI)</string>
+    <string name="summary_autostart_server_preference">Start the container with Android, without the desktop</string>
+    <string name="title_autostart_desktop_preference">Desktop</string>
+    <string name="summary_autostart_desktop_preference">Start the container with Android, with the desktop ready to open at once</string>
     <!-- Autostart delay -->
     <string name="title_autostart_delay_preference">Autostart delay</string>
     <string name="dialog_title_autostart_delay_preference">Delay (seconds)</string>
-    <!-- Desktop autostart -->
-    <string name="title_desktop_autostart_preference">Desktop autostart</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">Track network changes</string>
     <string name="summary_nettrack_preference">Track network changes and update the container</string>
@@ -180,7 +185,6 @@
     <!-- INSTALL -->
     <string name="title_install_dialog">Install</string>
     <string name="message_install_dialog">Start Debian 13 (Trixie) install?</string>
-    <string name="install_desktop_autostart">Start graphical user interface automatically</string>
     <!-- CONFIGURE -->
     <string name="title_configure_dialog">Configure</string>
     <string name="message_configure_dialog">Start configuration of the container?</string>
@@ -297,8 +301,6 @@
 "     installation to complete."\n\n\n
 " The desktop environment will start up"\n
 " automatically after install is finished."\n\n
-" To turn that off: menu ( ≡ ),"\n
-" App settings, Desktop autostart."\n\n
 " To open or reconnect a desktop session:"\n\n
 "  - Tap \"Desktop\", below."
     </string>
@@ -309,6 +311,6 @@
 
     <!-- Trixie Launcher -->
     <string name="desktop_notification_channel_name">Desktop notifications</string>
-    <string name="launcher_title">Trixie Launcher</string>
+    <string name="launcher_title">Trixie.apk Launcher</string>
     <string name="summary_launcher_preference">Use the desktop as the home screen</string>
 </resources>

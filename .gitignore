@@ -30,3 +30,4 @@ local.properties
 
 # The packages contrib/scrcpy/build.sh builds (it copies them to contrib/image)
 /contrib/scrcpy/out/
+/contrib/sdl3/out/

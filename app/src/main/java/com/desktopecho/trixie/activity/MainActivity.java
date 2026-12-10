@@ -91,10 +91,62 @@ public class MainActivity extends AppCompatActivity {
     private boolean changingAtLook = false;
     private String address;
 
+    /**
+     * The tricerasplash covers this screen while the container starts and
+     * the desktop is to open by itself, as every start opens it: the triceratops
+     * and, under it, what the console says, until the desktop's client
+     * takes over with the same. A tap on it shows the app again; so does a
+     * start that ended without the desktop, SPLASH_LEFT_MS later.
+     */
+    private static final long SPLASH_LEFT_MS = 15000;
+    private com.freerdp.freerdpcore.presentation.Tricerasplash startSplash;
+    private final Runnable splashGone = this::hideStartSplash;
+    private boolean splashLeaving;
+    private int barsBefore;
+
+    private void showStartSplash() {
+        // only with Trixie.apk Launcher
+        if (startSplash != null || !com.freerdp.freerdpcore.presentation.Tricerasplash.isWanted()) return;
+        com.freerdp.freerdpcore.presentation.Tricerasplash.setConsoleSize(PrefStore.getFontSize(this));
+        startSplash = new com.freerdp.freerdpcore.presentation.Tricerasplash(this);
+        startSplash.setOnClickListener(v -> hideStartSplash());
+        // over the whole window, its bar too, and Android's bars hidden as
+        // the desktop's client hides them: the screen is black but for it
+        android.view.View decor = getWindow().getDecorView();
+        ((android.view.ViewGroup) decor).addView(startSplash, new android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        barsBefore = decor.getSystemUiVisibility();
+        decor.setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+                | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                | android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        Logger.show();
+    }
+
+    private void hideStartSplash() {
+        stateHandler.removeCallbacks(splashGone);
+        splashLeaving = false;
+        if (startSplash == null) return;
+        android.view.ViewParent parent = startSplash.getParent();
+        if (parent instanceof android.view.ViewGroup)
+            ((android.view.ViewGroup) parent).removeView(startSplash);
+        startSplash = null;
+        getWindow().getDecorView().setSystemUiVisibility(barsBefore);
+    }
+
     private void showButtons() {
         boolean changing = com.desktopecho.trixie.ExecService.isChanging();
         if (changing) changingAtLook = true;
         boolean busy = changing || changingAtLook;
+        // the start has ended: the desktop opens, or the app shows again
+        if (startSplash != null && !splashLeaving && !busy
+                && !com.desktopecho.trixie.ExecService.isStarting()) {
+            splashLeaving = true;
+            stateHandler.postDelayed(splashGone, SPLASH_LEFT_MS);
+        }
         boolean up = containerKnown && containerUp;
 
         View primary = findViewById(R.id.primaryButton);
@@ -365,7 +417,7 @@ public class MainActivity extends AppCompatActivity {
     private static final java.util.regex.Pattern MARKS = java.util.regex.Pattern.compile(
             "\\[(OK|SKIP|WARN|FAIL)\\]|^(?:>>>|<<<) .*$", java.util.regex.Pattern.MULTILINE);
 
-    private static CharSequence marked(android.content.Context c, String log) {
+    public static CharSequence marked(android.content.Context c, String log) {
         java.util.regex.Matcher m = MARKS.matcher(log);
         android.text.SpannableString text = null;
         while (m.find()) {
@@ -675,6 +727,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onStop() {
+        super.onStop();
+        // the desktop's client is over this screen now, with its own
+        hideStartSplash();
+    }
+
+    @Override
     public void onResume() {
         super.onResume();
 
@@ -696,6 +755,10 @@ public class MainActivity extends AppCompatActivity {
         // Keep running in the background, with the notification and the
         // wake and Wi-Fi locks of the settings
         PrefStore.showNotification(getBaseContext(), getIntent());
+
+        // A start under way (at boot, or asked for elsewhere) is under the
+        // tricerasplash here too
+        if (com.desktopecho.trixie.ExecService.isStarting()) showStartSplash();
 
         // Restore font size
         output.setTextSize(TypedValue.COMPLEX_UNIT_SP, PrefStore.getFontSize(this));
@@ -723,6 +786,7 @@ public class MainActivity extends AppCompatActivity {
         Logger.clear(this);
         output.setText("");
         EnvUtils.execService(getBaseContext(), "start", "-m");
+        showStartSplash();
         showButtons();
     }
 
@@ -732,21 +796,50 @@ public class MainActivity extends AppCompatActivity {
      * @param view
      */
     public void containerStop(View view) {
-        new AlertDialog.Builder(this).setTitle(R.string.confirm_stop_title)
-                .setMessage(R.string.confirm_stop_message)
+        // Asked with a countdown, as the desktop's menu asks before the
+        // device restarts or powers off: the container stops when the
+        // STOP_SECONDS have run out, or at once with the dialog's button. A
+        // tap beside the dialog, or Back, cancels.
+        final AlertDialog dialog = new AlertDialog.Builder(this).setTitle(R.string.confirm_stop_title)
+                .setMessage(getResources().getQuantityString(R.plurals.confirm_stop_countdown,
+                        STOP_SECONDS, STOP_SECONDS))
                 .setIcon(R.drawable.ic_warning_24dp)
-                .setCancelable(false)
-                .setPositiveButton(android.R.string.yes,
-                        (dialog, id) -> {
-                            // the console starts empty
-                            Logger.clear(this);
-                            output.setText("");
-                            EnvUtils.execService(getBaseContext(), "stop", "-u");
-                            showButtons();
-                        })
-                .setNegativeButton(android.R.string.no,
-                        (dialog, id) -> dialog.cancel())
-                .show();
+                .setCancelable(true)
+                .setPositiveButton(R.string.confirm_stop_now, null)
+                .create();
+        dialog.setCanceledOnTouchOutside(true);
+        final android.os.CountDownTimer timer = new android.os.CountDownTimer(STOP_SECONDS * 1000L, 250) {
+            @Override
+            public void onTick(long left) {
+                int seconds = (int) ((left + 999) / 1000);
+                dialog.setMessage(getResources().getQuantityString(R.plurals.confirm_stop_countdown,
+                        seconds, seconds));
+            }
+
+            @Override
+            public void onFinish() {
+                if (!dialog.isShowing()) return;
+                dialog.dismiss();
+                stopNow();
+            }
+        };
+        dialog.setOnDismissListener(d -> timer.cancel());
+        dialog.setButton(AlertDialog.BUTTON_POSITIVE, getString(R.string.confirm_stop_now), (d, id) -> {
+            timer.cancel();
+            stopNow();
+        });
+        dialog.show();
+        timer.start();
+    }
+
+    private static final int STOP_SECONDS = 30;
+
+    private void stopNow() {
+        // the console starts empty
+        Logger.clear(this);
+        output.setText("");
+        EnvUtils.execService(getBaseContext(), "stop", "-u");
+        showButtons();
     }
 
     /**
@@ -784,30 +877,17 @@ public class MainActivity extends AppCompatActivity {
      * Container deploy action
      */
     private void containerDeploy() {
-        // The same setting as "Desktop autostart" in Settings: it is kept
-        // when the install is confirmed.
-        final CheckBox desktop = new CheckBox(this);
-        desktop.setText(R.string.install_desktop_autostart);
-        desktop.setChecked(PrefStore.isDesktopAutostart(this));
         float density = getResources().getDisplayMetrics().density;
-        // room between the box and its text
-        desktop.setPaddingRelative((int) (12 * density), desktop.getPaddingTop(),
-                desktop.getPaddingEnd(), desktop.getPaddingBottom());
-        // Trixie Launcher, below it: the app becomes Android's home screen
-        // and the desktop opens at every boot. It needs the desktop to open
-        // with the container, so each box keeps the other in step; it turns
-        // on Autostart too (TrixieLauncher.set), as the container must start
-        // at boot.
+        // Trixie Launcher: the app becomes Android's home screen and the
+        // desktop opens at every boot (TrixieLauncher.set; one of App
+        // settings' Autostart boxes).
         final CheckBox launcher = new CheckBox(this);
         launcher.setText(R.string.launcher_title);
         launcher.setChecked(PrefStore.isTrixieLauncher(this));
         launcher.setPaddingRelative((int) (12 * density), launcher.getPaddingTop(),
                 launcher.getPaddingEnd(), launcher.getPaddingBottom());
-        launcher.setOnCheckedChangeListener((box, on) -> { if (on) desktop.setChecked(true); });
-        desktop.setOnCheckedChangeListener((box, on) -> { if (!on) launcher.setChecked(false); });
         android.widget.LinearLayout boxes = new android.widget.LinearLayout(this);
         boxes.setOrientation(android.widget.LinearLayout.VERTICAL);
-        boxes.addView(desktop);
         boxes.addView(launcher);
         android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
         // in line with the dialog's message
@@ -820,9 +900,6 @@ public class MainActivity extends AppCompatActivity {
                 .setCancelable(false)
                 .setPositiveButton(android.R.string.yes,
                         (dialog, id) -> {
-                            boolean on = desktop.isChecked();
-                            if (PrefStore.isDesktopAutostart(this) != on)
-                                PrefStore.setDesktopAutostart(this, on);
                             if (PrefStore.isTrixieLauncher(this) != launcher.isChecked())
                                 com.desktopecho.trixie.TrixieLauncher.set(this, launcher.isChecked());
                             clearForDeploy();

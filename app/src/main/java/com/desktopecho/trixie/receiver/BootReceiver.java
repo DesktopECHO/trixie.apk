@@ -23,7 +23,13 @@ public class BootReceiver extends BroadcastReceiver {
                 // limit while it waits for the container
                 Battery.start(context);
                 EnvUtils.execServices(context, new String[]{"telnetd"}, "start", delay);
-                EnvUtils.execService(context, "start", "-m", delay);
+                // what it does with the desktop, as App settings' Autostart
+                // says: opens it (Trixie.apk Launcher), warms its session up
+                // (Desktop) or leaves it (Server). Not when the container
+                // runs by then (-k): Home, as the launcher, may have started
+                // it during the delay, and a start of a running container
+                // stops it first.
+                EnvUtils.execService(context, "start", "-m -k -d " + PrefStore.getBootDesktop(context), delay);
                 break;
             case Intent.ACTION_SHUTDOWN:
                 EnvUtils.execService(context, "stop", "-u", delay);

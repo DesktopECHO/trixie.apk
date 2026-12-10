@@ -64,6 +64,12 @@
 #define WHISKER_SHORT 1 /* pixels the side pane is narrower than twice its icons: its right edge where the Whisker menu's categories end (trixie-scale), which are inset in the menu's frame */
 #define GROUP_LINE "#434346" /* the line between the groups of Thunar's side pane: the Whisker menu's between its categories (the theme's borders) */
 #define IS_HEADER 0 /* THUNAR_SHORTCUTS_MODEL_COLUMN_IS_HEADER */
+#define MENU_NAME_GAP 6
+/* and between a row of programs and the next, a name and the icons under
+ * it: 10 more than GTK's 6 */
+#define MENU_ROW_GAP 16
+/* a menu is not made lower than this as the screen gets lower */
+#define MENU_LEAST_HEIGHT 120 /* pixels between a program's icon and its name in the Whisker menu (GTK's 0) */
 #define FADE_MS 150 /* the Whisker menu fades in and out in this long */
 #define FADE_GAP_US 50000 /* the dissolve of the menu's programs changed at most 20 times a second, on frames: each change has the X server blend them again */
 #define FADE_GAP_MS 50 /* between two steps of the menu's fade, where no window has dissolved into another yet */
@@ -76,6 +82,10 @@
 #define FADE_START "trixie-dialogs-fade-start" /* the frame a fade started on (microseconds, low bits; 0: not yet) */
 #define FADE_LAST "trixie-dialogs-fade-last" /* the frame its opacity last changed on */
 #define TICKING "trixie-dialogs-ticking" /* pane_tick called each frame */
+#define HOLD_MS 600 /* a finger is held this long on a button at the Whisker menu's foot */
+#define HELD "trixie-dialogs-held" /* such a button, once it takes a held finger only */
+#define FAVORED "trixie-dialogs-favored" /* the Whisker menu, its keys watched */
+#define HOLDING "trixie-dialogs-holding" /* the timer of the finger on it now */
 #define FADING_OUT "trixie-dialogs-fading-out" /* the Whisker menu fading as it closes (1), or faded (2) */
 #define ITEM_GAP 18  /* pixels added between the places of Thunar's side pane, half above each, half below (its rows have no separator of their own, which would be painted with the lines between groups) */
 #define STACKED "trixie-dialogs-stacked"
@@ -240,6 +250,20 @@ extern void *gtk_paned_get_child1(void *paned);
 extern void gtk_paned_set_position(void *paned, int position);
 extern int gtk_paned_get_position(void *paned);
 extern unsigned long gtk_entry_get_type(void);
+extern const char *gtk_entry_get_text(void *entry);
+extern void gtk_entry_set_text(void *entry, const char *text);
+extern unsigned long gtk_radio_button_get_type(void);
+extern void gtk_toggle_button_set_active(void *button, int active);
+extern int gdk_event_get_keyval(const void *event, unsigned int *keyval);
+extern int gdk_event_get_state(const void *event, unsigned int *state);
+extern void *gtk_window_list_toplevels(void);
+extern int XGrabKey(void *display, int keycode, unsigned int modifiers, unsigned long window,
+                    int owner_events, int pointer_mode, int keyboard_mode);
+extern int XUngrabKey(void *display, int keycode, unsigned int modifiers, unsigned long window);
+extern unsigned char XKeysymToKeycode(void *display, unsigned long keysym);
+extern int XGrabKeyboard(void *display, unsigned long window, int owner_events, int pointer_mode,
+                         int keyboard_mode, unsigned long time);
+extern int XUngrabKeyboard(void *display, unsigned long time);
 extern void gtk_entry_set_width_chars(void *entry, int chars);
 extern unsigned long g_signal_connect_data(void *instance, const char *signal, void *handler,
                                            void *data, void *destroy, int flags);
@@ -260,6 +284,16 @@ extern int gdk_screen_get_monitor_at_window(void *screen, void *window);
 extern void gdk_screen_get_monitor_workarea(void *screen, int monitor, void *rectangle);
 extern unsigned long gtk_bin_get_type(void);
 extern unsigned long gtk_button_get_type(void);
+extern unsigned int g_signal_handlers_block_matched(void *instance, int mask, unsigned int signal,
+                                                    unsigned int detail, void *closure,
+                                                    void *func, void *data);
+extern unsigned int g_signal_handlers_unblock_matched(void *instance, int mask,
+                                                      unsigned int signal, unsigned int detail,
+                                                      void *closure, void *func, void *data);
+extern void g_signal_emit_by_name(void *instance, const char *signal, ...);
+extern int g_source_remove(unsigned int tag);
+extern void *gtk_widget_get_toplevel(void *widget);
+extern int gtk_widget_get_scale_factor(void *widget);
 extern unsigned long gtk_button_box_get_type(void);
 extern void *gtk_bin_get_child(void *bin);
 extern int gtk_widget_get_allocated_width(void *widget);
@@ -1387,6 +1421,33 @@ static int narrow(void *view)
 }
 
 /* A dialog's window has been made and is not shown yet: transparent. */
+static int whisker_menu(void *widget);
+
+/* In the Whisker menu a program's name is a little below its icon: the
+ * icon view puts an item's cells, the icon and the name, one against the
+ * other. The room between them is that of the view's cell area, which no
+ * style sheet sets and Whisker leaves at GTK's 0 (the view's own "spacing"
+ * is for the cells GTK makes itself, and Whisker brings its own). */
+static void whisker_icons(void *widget)
+{
+    static unsigned long view;
+    void *window, *area = (void *)0;
+
+    if (view == 0)
+        view = g_type_from_name("GtkIconView");
+    if (view == 0 || !g_type_check_instance_is_a(widget, view))
+        return;
+    window = gtk_widget_get_toplevel(widget);
+    if (window == (void *)0 || !whisker_menu(window))
+        return;
+    g_object_get(widget, "cell-area", &area, (void *)0);
+    if (area == (void *)0)
+        return;
+    g_object_set(area, "spacing", MENU_NAME_GAP, (void *)0);
+    g_object_unref(area);
+    g_object_set(widget, "row-spacing", MENU_ROW_GAP, (void *)0);
+}
+
 static int realized(void *hint, unsigned int count, const void *values, void *data)
 {
     void *widget = dialog(values);
@@ -1395,8 +1456,10 @@ static int realized(void *hint, unsigned int count, const void *values, void *da
 
     (void)hint; (void)count; (void)data;
     style();
-    if (any != (void *)0)
+    if (any != (void *)0) {
         shorten(any);
+        whisker_icons(any);
+    }
     if (volume_control(any) && gtk_widget_get_window(any) != (void *)0)
         gdk_window_set_opacity(gtk_widget_get_window(any), 0.0);
     if (widget != (void *)0) {
@@ -1699,6 +1762,646 @@ static int whisker_menu(void *widget)
            gtk_style_context_has_class(gtk_widget_get_style_context(widget), "whiskermenu");
 }
 
+/* The three buttons at the Whisker menu's foot (Xfce's settings, restart,
+ * power off) take a finger held on them, HOLD_MS long, not a tap: a tap
+ * beside the search field, or one that missed the list's last row, lands on
+ * them. What the menu does on a button's "clicked" is blocked; the held
+ * finger (the client's right click, or a mouse's button kept down) unblocks
+ * it for one "clicked" of its own. The finger lifted
+ * before then does nothing. */
+static int held(void *button)
+{
+    unsigned int clicked = g_signal_lookup("clicked", gtk_button_get_type());
+
+    g_object_set_data(button, HOLDING, (void *)0);
+    g_signal_handlers_unblock_matched(button, 1 /* by signal */, clicked, 0, (void *)0, (void *)0,
+                                      (void *)0);
+    g_signal_emit_by_name(button, "clicked");
+    /* the button may be gone with the menu's window; ours is a reference */
+    g_signal_handlers_block_matched(button, 1, clicked, 0, (void *)0, (void *)0, (void *)0);
+    g_object_unref(button);
+    return 0;
+}
+
+static void hold_ends(void *button)
+{
+    unsigned long timer = (unsigned long)g_object_get_data(button, HOLDING);
+
+    if (timer != 0) {
+        g_object_set_data(button, HOLDING, (void *)0);
+        g_source_remove((unsigned int)timer);
+        g_object_unref(button);
+    }
+}
+
+/* The finger, or the mouse's button, down on it and up again: GTK's buttons
+ * no longer say "pressed" and "released" themselves. Trixie.apk's client
+ * makes a finger held still the mouse's right button, which is the held
+ * finger then, at once. */
+struct button_event {   /* GdkEventButton */
+    int type;
+    void *window;
+    signed char send_event;
+    unsigned int time;
+    double x, y;
+    double *axes;
+    unsigned int state, button;
+};
+
+static int hold_event(void *button, const int *event, void *data)
+{
+    (void)data;
+    switch (*event) {
+    case 4:  /* GDK_BUTTON_PRESS */
+        if (((const struct button_event *)event)->button == 3) {
+            hold_ends(button);
+            held(g_object_ref(button));
+            return 1;
+        }
+        /* fall through */
+    case 37: /* GDK_TOUCH_BEGIN */
+        if (g_object_get_data(button, HOLDING) == (void *)0)
+            g_object_set_data(button, HOLDING, (void *)(unsigned long)g_timeout_add(
+                                                   HOLD_MS, held, g_object_ref(button)));
+        break;
+    case 7:  /* GDK_BUTTON_RELEASE */
+    case 39: /* GDK_TOUCH_END */
+    case 40: /* GDK_TOUCH_CANCEL */
+        hold_ends(button);
+        break;
+    }
+    return 0;
+}
+
+static void hold_over(void *button, void *data)
+{
+    (void)data;
+    hold_ends(button);
+}
+
+static void whisker_hold(void *widget)
+{
+    if (widget == (void *)0 || !g_type_check_instance_is_a(widget, gtk_button_get_type()) ||
+        !gtk_style_context_has_class(gtk_widget_get_style_context(widget), "command-button") ||
+        !whisker_menu(gtk_widget_get_toplevel(widget)) ||
+        g_object_get_data(widget, HELD) != (void *)0)
+        return;
+    g_object_set_data(widget, HELD, (void *)1L);
+    g_signal_handlers_block_matched(widget, 1, g_signal_lookup("clicked", gtk_button_get_type()), 0,
+                                    (void *)0, (void *)0, (void *)0);
+    g_signal_connect_data(widget, "event", (void *)hold_event, (void *)0, (void *)0, 0);
+    g_signal_connect_data(widget, "unmap", (void *)hold_over, (void *)0, (void *)0, 0);
+}
+
+/* Android's Home, with Trixie.apk Launcher, is Super+Shift+Space: the
+ * Whisker menu on its Favorites, with nothing in its search field, whether
+ * it was open or not, and at once.
+ *
+ * A shortcut of the desktop's would not do. With the menu open, a shortcut's
+ * grab takes the keyboard from it for a moment, and Whisker closes when it
+ * loses the focus; and "xfce4-popup-whiskermenu" closes an open menu, after
+ * a program started for it.
+ *
+ * So the key is the panel's own, in the process the menu is in:
+ *   - With the menu closed, the key is grabbed here, and opens the menu as
+ *     the panel's "popup" does (the plugin's "remote-event"), but only then.
+ *     Whisker does not take a "popup" in the quarter second after it closed
+ *     for lost focus: it is told once more then.
+ *   - With the menu open, the key is not grabbed, so nothing takes the
+ *     menu's focus: the key comes to the menu, which has the keyboard, and
+ *     is taken here before the menu sees a space typed into its search.
+ * Either way the first category (Favorites) is chosen and the search field
+ * emptied.
+ *
+ * Another program's open menu (a window's menu, a program's own) has the
+ * keyboard to itself, and neither of the two ways gets the key then. So the
+ * key is also read as the X server's raw key events (XInput 2), which come
+ * whoever has the keyboard, and those are what Home acts on; the grab and
+ * the open menu then only keep the key from going anywhere else. A menu
+ * that has the keyboard is sent Escape first (XTest), and closes. */
+static void whisker_find(void *container, void **entry, void **category, int depth)
+{
+    void *children = gtk_container_get_children(container);
+    struct list *child;
+
+    for (child = children; child != (void *)0; child = child->next) {
+        if (*entry == (void *)0 && g_type_check_instance_is_a(child->data, gtk_entry_get_type()))
+            *entry = child->data;
+        else if (*category == (void *)0 &&
+                 g_type_check_instance_is_a(child->data, gtk_radio_button_get_type()))
+            *category = child->data;
+        else if (depth > 0 && g_type_check_instance_is_a(child->data, gtk_container_get_type()))
+            whisker_find(child->data, entry, category, depth - 1);
+    }
+    g_list_free(children);
+}
+
+static void whisker_favorites(void *window)
+{
+    void *entry = (void *)0, *category = (void *)0;
+    const char *text;
+
+    whisker_find(window, &entry, &category, 16);
+    if (entry != (void *)0) {
+        text = gtk_entry_get_text(entry);
+        if (text != (void *)0 && *text != 0)
+            gtk_entry_set_text(entry, "");
+    }
+    if (category != (void *)0 && !gtk_toggle_button_get_active(category))
+        gtk_toggle_button_set_active(category, 1);
+}
+
+/* The Whisker menu's window in this process, shown or not, or none. Whisker
+ * makes a new one when its opacity setting changes, so it is looked for. */
+static void *whisker_window(void)
+{
+    void *windows = gtk_window_list_toplevels(), *found = (void *)0;
+    struct list *window;
+
+    for (window = windows; window != (void *)0 && found == (void *)0; window = window->next)
+        if (whisker_menu(window->data))
+            found = window->data;
+    g_list_free(windows);
+    return found;
+}
+
+#define SHIFT_MASK (1u << 0)
+#define LOCK_MASK (1u << 1)
+#define MOD2_MASK (1u << 4) /* Num Lock */
+#define MOD4_MASK (1u << 6) /* Super */
+#define SUPER_MASK (1u << 26)
+#define SPACE 0x20
+
+struct x_key_event {      /* XKeyEvent */
+    int type;
+    unsigned long serial;
+    int send_event;
+    void *display;
+    unsigned long window, root, subwindow, time;
+    int x, y, x_root, y_root;
+    unsigned int state, keycode;
+    int same_screen;
+};
+
+#define SUPER_L 0xffeb
+#define SUPER_R 0xffec
+#define SHIFT_L 0xffe1
+#define SHIFT_R 0xffe2
+#define ESCAPE 0xff1b
+#define X_GENERIC_EVENT 35
+#define RAW_KEY_PRESS 13   /* XI_RawKeyPress */
+#define RAW_KEY_RELEASE 14 /* XI_RawKeyRelease */
+#define KEY_REPEAT (1 << 16) /* XIKeyRepeat */
+#define HELD_MS 3000       /* Super pressed longer ago than this is not Home's */
+
+struct x_cookie {       /* XGenericEventCookie */
+    int type;
+    unsigned long serial;
+    int send_event;
+    void *display;
+    int extension, evtype;
+    unsigned int cookie;
+    void *data;
+};
+
+struct x_raw_event {    /* XIRawEvent, its start */
+    int type;
+    unsigned long serial;
+    int send_event;
+    void *display;
+    int extension, evtype;
+    unsigned long time;
+    int deviceid, sourceid, detail, flags;
+};
+
+struct x_input_mask {   /* XIEventMask */
+    int device, length;
+    unsigned char *mask;
+};
+
+struct x_property_event {   /* XPropertyEvent */
+    int type;
+    unsigned long serial;
+    int send_event;
+    void *display;
+    unsigned long window, atom, time;
+    int state;
+};
+
+struct x_window_attributes { /* XWindowAttributes */
+    int x, y, width, height, border_width, depth;
+    void *visual;
+    unsigned long root;
+    int class, bit_gravity, win_gravity, backing_store;
+    unsigned long backing_planes, backing_pixel;
+    int save_under;
+    unsigned long colormap;
+    int map_installed, map_state;
+    long all_event_masks, your_event_mask, do_not_propagate_mask;
+    int override_redirect;
+    void *screen;
+};
+
+static struct {
+    void *plugin;        /* Whisker's, in this process */
+    unsigned long size_atom; /* _TRIXIE_MENU_SIZE, on the root window */
+    unsigned int keycode;
+    int grabbed, retrying, ensuring, tries;
+    int input;           /* XInput's number when raw keys are read, or 0 */
+    unsigned int super[2], shift[2], escape;
+    int super_down, shift_down;
+    unsigned long super_at;
+    int (*fake_key)(void *display, unsigned int keycode, int press, unsigned long delay);
+} home;
+
+static const unsigned int home_locks[4] = { 0, LOCK_MASK, MOD2_MASK, LOCK_MASK | MOD2_MASK };
+
+static void home_ungrab(void)
+{
+    void *display = gdk_x11_get_default_xdisplay();
+    int i;
+
+    if (!home.grabbed || display == (void *)0)
+        return;
+    home.grabbed = 0;
+    gdk_x11_display_error_trap_push(gdk_display_get_default());
+    for (i = 0; i < 4; i++)
+        XUngrabKey(display, (int)home.keycode, SHIFT_MASK | MOD4_MASK | home_locks[i],
+                   XDefaultRootWindow(display));
+    gdk_x11_display_error_trap_pop(gdk_display_get_default());
+}
+
+static int home_grab_again(void *data);
+
+/* The key grabbed while the menu is closed. Another program that has it
+ * (a shortcut of the desktop's for it, until trixie-screen-fit has taken
+ * that away) is waited for. */
+static void home_grab(void)
+{
+    void *display = gdk_x11_get_default_xdisplay(), *window;
+    int i;
+
+    if (home.plugin == (void *)0 || home.grabbed || display == (void *)0)
+        return;
+    window = whisker_window();
+    if (window != (void *)0 && gtk_widget_get_mapped(window))
+        return;
+    if (home.keycode == 0)
+        home.keycode = XKeysymToKeycode(display, SPACE);
+    if (home.keycode == 0)
+        return;
+    gdk_x11_display_error_trap_push(gdk_display_get_default());
+    for (i = 0; i < 4; i++)
+        XGrabKey(display, (int)home.keycode, SHIFT_MASK | MOD4_MASK | home_locks[i],
+                 XDefaultRootWindow(display), 1, 1 /* GrabModeAsync */, 1);
+    home.grabbed = 1;
+    if (gdk_x11_display_error_trap_pop(gdk_display_get_default()) != 0) {
+        home_ungrab();
+        if (!home.retrying) {
+            home.retrying = 1;
+            g_timeout_add(1000, home_grab_again, (void *)0);
+        }
+    }
+}
+
+static int home_grab_again(void *data)
+{
+    (void)data;
+    home.retrying = 0;
+    home_grab();
+    return 0;
+}
+
+static void home_popup(void)
+{
+    int handled = 0;
+
+    g_signal_emit_by_name(home.plugin, "remote-event", "popup", (void *)0, &handled);
+}
+
+/* Another program has the keyboard to itself (its menu is open). */
+static int keyboard_taken(void *display)
+{
+    int taken;
+
+    gdk_x11_display_error_trap_push(gdk_display_get_default());
+    taken = XGrabKeyboard(display, XDefaultRootWindow(display), 0, 1 /* GrabModeAsync */, 1, 0);
+    if (taken == 0)
+        XUngrabKeyboard(display, 0);
+    gdk_x11_display_error_trap_pop(gdk_display_get_default());
+    return taken == 1; /* AlreadyGrabbed */
+}
+
+/* Home: the menu shown, on its Favorites. 1 when another program's menu had
+ * the keyboard and was sent Escape: the menu is shown a moment later. */
+static int home_show(void)
+{
+    void *window = whisker_window();
+    void *display = gdk_x11_get_default_xdisplay();
+
+    if (window != (void *)0 && gtk_widget_get_visible(window)) {
+        whisker_favorites(window);
+        return 0;
+    }
+    if (home.fake_key != (void *)0 && home.escape != 0 && display != (void *)0 &&
+        keyboard_taken(display)) {
+        home.fake_key(display, home.escape, 1, 0);
+        home.fake_key(display, home.escape, 0, 0);
+        XFlush(display);
+        return 1;
+    }
+    home_popup();
+    window = whisker_window();
+    if (window != (void *)0 && !gtk_widget_get_visible(window))
+        home_popup();
+    return 0;
+}
+
+/* A moment after Home: a second press that reached the X server before the
+ * grab was let go took the open menu's focus, and Whisker closed on that;
+ * or another program's menu was closed first, one for each Escape. */
+static int home_ensure(void *data)
+{
+    (void)data;
+    if (home_show() && ++home.tries < 5)
+        return 1;
+    home.ensuring = 0;
+    return 0;
+}
+
+static void home_pressed(void)
+{
+    home.tries = 0;
+    home_show();
+    if (!home.ensuring) {
+        home.ensuring = 1;
+        g_timeout_add(150, home_ensure, (void *)0);
+    }
+}
+
+/* The open menu takes the size trixie-text-focus writes on the root window
+ * (_TRIXIE_MENU_SIZE: its width and height in the screen's pixels), as it
+ * is: the room above Android's keyboard as the keyboard opens for the
+ * search field, the whole desktop again as it closes. Whisker takes the size
+ * it is set to only as its menu opens, so the menu had to be closed and
+ * opened again for another height, and a menu opened again could be lost. */
+/* VALUE screen pixels in GTK's, of which each is SCALE of them, rounded up.
+ * Without a division: on 32-bit ARM gcc calls libgcc for one, which a
+ * library linked with nothing does not have. */
+static int scaled_down(unsigned long value, int scale)
+{
+    unsigned long step = (unsigned long)(scale < 1 ? 1 : scale);
+    int count = 0;
+
+    if (step == 1)
+        return (int)value;
+    while (value > 0 && count < 32768) {
+        value = value > step ? value - step : 0;
+        count++;
+    }
+    return count;
+}
+
+static void menu_resize(void *display)
+{
+    void *window = whisker_window();
+    unsigned long type = 0, items = 0, left = 0;
+    unsigned char *data = (void *)0;
+    int format = 0, scale, width, height;
+
+    if (window == (void *)0 || !gtk_widget_get_visible(window) || home.size_atom == 0)
+        return;
+    gdk_x11_display_error_trap_push(gdk_display_get_default());
+    if (XGetWindowProperty(display, XDefaultRootWindow(display), home.size_atom, 0, 2, 0,
+                           6 /* XA_CARDINAL */, &type, &format, &items, &left, &data) != 0)
+        data = (void *)0;
+    gdk_x11_display_error_trap_pop(gdk_display_get_default());
+    if (data != (void *)0 && format == 32 && items == 2) {
+        scale = gtk_widget_get_scale_factor(window);
+        if (scale < 1)
+            scale = 1;
+        width = scaled_down(((unsigned long *)data)[0], scale);
+        height = scaled_down(((unsigned long *)data)[1], scale);
+        /* as Whisker sets its menu's size itself (Window::set_size): the
+         * size is the window's least, and the window is made as small as
+         * that allows */
+        if (width > 0 && height > 0) {
+            gtk_widget_set_size_request(window, width, height);
+            gtk_window_resize(window, 1, 1);
+        }
+    }
+    if (data != (void *)0)
+        XFree(data);
+}
+
+/* The screen changed height and kept its width, as it does when the app has
+ * the desktop end at Android's keyboard: the open menu changes height by as
+ * much, at once, so the picture of the screen at its new size has the menu
+ * at its new size too. trixie-screen-fit sets the size a moment later
+ * (_TRIXIE_MENU_SIZE), to the same or nearly. */
+static void menu_screen_changed(void *screen)
+{
+    static int last_width, last_height;
+    int width = gdk_screen_get_width(screen), height = gdk_screen_get_height(screen);
+    int before = last_height, same = width == last_width, w = 0, h = 0;
+    void *window;
+
+    last_width = width;
+    last_height = height;
+    if (!same || before <= 0 || height == before)
+        return;
+    window = whisker_window();
+    if (window == (void *)0 || !gtk_widget_get_visible(window))
+        return;
+    gtk_window_get_size(window, &w, &h);
+    h += height - before;
+    if (w > 0 && h >= MENU_LEAST_HEIGHT) {
+        gtk_widget_set_size_request(window, w, h);
+        gtk_window_resize(window, 1, 1);
+    }
+}
+
+/* The X server's raw keys: Home's, with Super and Shift held. */
+static void home_raw(const struct x_raw_event *raw, int press)
+{
+    unsigned int code = (unsigned int)raw->detail;
+
+    if (code == home.super[0] || code == home.super[1]) {
+        home.super_down = press;
+        home.super_at = raw->time;
+    } else if (code == home.shift[0] || code == home.shift[1]) {
+        home.shift_down = press;
+    } else if (press && code == home.keycode && !(raw->flags & KEY_REPEAT) &&
+               home.super_down && home.shift_down && raw->time - home.super_at < HELD_MS) {
+        home_pressed();
+    }
+}
+
+/* Raw keys asked of the X server (libXi, which GDK has loaded), and XTest's
+ * key (libXtst). Not in the panel's own process, which asks for raw presses
+ * itself: the two would take each other's place. */
+static void home_watch(void *display)
+{
+    int (*select_input)(void *display, unsigned long window, void *masks, int count);
+    void *self;
+    int first, errors;
+    unsigned char bits[4] = { 0, 0, 0, 0 };
+    struct x_input_mask mask;
+
+    home.keycode = XKeysymToKeycode(display, SPACE);
+    home.super[0] = XKeysymToKeycode(display, SUPER_L);
+    home.super[1] = XKeysymToKeycode(display, SUPER_R);
+    home.shift[0] = XKeysymToKeycode(display, SHIFT_L);
+    home.shift[1] = XKeysymToKeycode(display, SHIFT_R);
+    home.escape = XKeysymToKeycode(display, ESCAPE);
+    self = g_module_open("libXtst.so.6", 0);
+    if (self == (void *)0 || !g_module_symbol(self, "XTestFakeKeyEvent", (void **)&home.fake_key))
+        home.fake_key = (void *)0;
+    if (named(g_get_prgname(), "xfce4-panel") || home.keycode == 0 || home.super[0] == 0 ||
+        home.shift[0] == 0)
+        return;
+    self = g_module_open("libXi.so.6", 0);
+    if (self == (void *)0 || !g_module_symbol(self, "XISelectEvents", (void **)&select_input) ||
+        !XQueryExtension(display, "XInputExtension", &home.input, &first, &errors)) {
+        home.input = 0;
+        return;
+    }
+    bits[RAW_KEY_PRESS >> 3] |= (unsigned char)(1 << (RAW_KEY_PRESS & 7));
+    bits[RAW_KEY_RELEASE >> 3] |= (unsigned char)(1 << (RAW_KEY_RELEASE & 7));
+    mask.device = 1; /* XIAllMasterDevices */
+    mask.length = 4;
+    mask.mask = bits;
+    gdk_x11_display_error_trap_push(gdk_display_get_default());
+    select_input(display, XDefaultRootWindow(display), &mask, 1);
+    if (gdk_x11_display_error_trap_pop(gdk_display_get_default()) != 0)
+        home.input = 0;
+}
+
+/* The grabbed key, as the X server sends it to the root window. */
+static int home_event(void *xevent, void *event, void *data)
+{
+    const struct x_key_event *key = xevent;
+    const struct x_cookie *cookie = xevent;
+    const struct x_property_event *property = xevent;
+
+    (void)event; (void)data;
+    if (property->type == 28 /* PropertyNotify */ && home.size_atom != 0 &&
+        property->atom == home.size_atom && property->state == 0 /* PropertyNewValue */) {
+        menu_resize(property->display);
+        return 0;
+    }
+    if (cookie->type == X_GENERIC_EVENT && home.input != 0 && cookie->extension == home.input &&
+        cookie->data != (void *)0 &&
+        (cookie->evtype == RAW_KEY_PRESS || cookie->evtype == RAW_KEY_RELEASE)) {
+        home_raw(cookie->data, cookie->evtype == RAW_KEY_PRESS);
+        return 0;
+    }
+    if ((key->type != 2 /* KeyPress */ && key->type != 3 /* KeyRelease */) ||
+        home.keycode == 0 || key->keycode != home.keycode ||
+        (key->state & (SHIFT_MASK | MOD4_MASK)) != (SHIFT_MASK | MOD4_MASK))
+        return 0; /* GDK_FILTER_CONTINUE */
+    /* acted on here only where the raw keys are not read */
+    if (key->type == 2 && home.input == 0)
+        home_pressed();
+    return 2; /* GDK_FILTER_REMOVE */
+}
+
+/* Whisker's plugin, as it shows in the panel: the key is its process's. */
+static void home_plugin(void *widget)
+{
+    static unsigned long plugin;
+    char *name = (void *)0;
+
+    if (home.plugin != (void *)0 || widget == (void *)0)
+        return;
+    if (plugin == 0)
+        plugin = g_type_from_name("XfcePanelPlugin");
+    if (plugin == 0 || !g_type_check_instance_is_a(widget, plugin))
+        return;
+    g_object_get(widget, "name", &name, (void *)0);
+    if (named(name, "whiskermenu")) {
+        void *display = gdk_x11_get_default_xdisplay();
+        struct x_window_attributes root;
+
+        home.plugin = g_object_ref(widget);
+        if (display != (void *)0) {
+            home_watch(display);
+            /* the root window's properties, with what GDK asks of it */
+            home.size_atom = XInternAtom(display, "_TRIXIE_MENU_SIZE", 0);
+            if (XGetWindowAttributes(display, XDefaultRootWindow(display), &root))
+                XSelectInput(display, XDefaultRootWindow(display),
+                             root.your_event_mask | (1L << 22) /* PropertyChangeMask */);
+        }
+        gdk_window_add_filter((void *)0, (void *)home_event, (void *)0);
+        if (gdk_screen_get_default() != (void *)0) {
+            menu_screen_changed(gdk_screen_get_default());
+            g_signal_connect_object(gdk_screen_get_default(), "size-changed",
+                                    (void *)menu_screen_changed, widget, 0);
+        }
+        home_grab();
+    }
+    g_free(name);
+}
+
+/* The key in the open menu. */
+static int whisker_key(void *window, const int *event, void *data)
+{
+    unsigned int keyval = 0, state = 0;
+
+    (void)data;
+    if (*event != 8 /* GDK_KEY_PRESS */ && *event != 9 /* GDK_KEY_RELEASE */)
+        return 0;
+    if (!gdk_event_get_keyval(event, &keyval) || !gdk_event_get_state(event, &state) ||
+        keyval != SPACE || !(state & SHIFT_MASK) || !(state & (MOD4_MASK | SUPER_MASK)))
+        return 0;
+    if (*event == 8 && home.input == 0)
+        whisker_favorites(window);
+    return 1;
+}
+
+static void whisker_closes(void *window, void *data)
+{
+    (void)window; (void)data;
+    home_grab();
+}
+
+static void whisker_opens(void *window)
+{
+    if (g_object_get_data(window, FAVORED) == (void *)0) {
+        g_object_set_data(window, FAVORED, (void *)1L);
+        g_signal_connect_data(window, "event", (void *)whisker_key, (void *)0, (void *)0, 0);
+        g_signal_connect_data(window, "unmap", (void *)whisker_closes, (void *)0, (void *)0, 1 /* after */);
+    }
+    home_ungrab();
+    whisker_favorites(window);
+}
+
+/* The Whisker menu's programs, shown as icons with their names below: half
+ * as much room again between an icon and its name. The view's "spacing" is
+ * what GTK leaves between the two; the rest of that room is the cells' own,
+ * about 10 of the screen's pixels with it, so 5 more are added, in GTK's
+ * pixels for the window's scale, 2 at least. Once for each view. */
+#define SPACED "trixie-whisker-spaced"
+
+static void whisker_spaced(void *widget)
+{
+    unsigned long view = g_type_from_name("GtkIconView");
+    int spacing = 0, scale, more;
+
+    if (widget == (void *)0 || view == 0 || !g_type_check_instance_is_a(widget, view) ||
+        !whisker_menu(gtk_widget_get_toplevel(widget)) ||
+        g_object_get_data(widget, SPACED) != (void *)0)
+        return;
+    g_object_set_data(widget, SPACED, (void *)1L);
+    scale = gtk_widget_get_scale_factor(widget);
+    if (scale < 1)
+        scale = 1;
+    /* no division: the library has no helper for one on 32-bit ARM */
+    more = scale == 1 ? 5 : scale == 2 ? 3 : 2;
+    g_object_get(widget, "spacing", &spacing, (void *)0);
+    g_object_set(widget, "spacing", spacing + more, (void *)0);
+}
+
 /* A window that has faded out: hidden. */
 static void faded_out(void *window)
 {
@@ -1947,15 +2650,6 @@ struct gvalue {
     unsigned long type;
     union { long long i; double d; void *p; } data[2];
 };
-struct button_event {
-    int type;
-    void *window;
-    signed char send_event;
-    unsigned int time;
-    double x, y;
-    double *axes;
-    unsigned int state, button;
-};
 struct key_event {
     int type;
     void *window;
@@ -2026,7 +2720,8 @@ static int row_activated(void *hint, unsigned int count, const void *values, voi
  * The panel (xfce4-panel, whose taskbar has libwnck, and which sees every
  * program's windows, GTK or not) puts a picture of the screen over the
  * screen (the cover) before the windows change, lets them change, take
- * their sizes and draw under it, and has the picture fade away (FADE_MS)
+ * their sizes and draw under it, and has the picture fade away (FADE_MS;
+ * taken away at once, with no fade, after a change from the taskbar)
  * once the window then in front has drawn and the device has little else to
  * do. So nothing of the change itself is seen: not the window in front for
  * a moment before it dissolves in, nor a window as low as the one that had
@@ -2156,7 +2851,9 @@ static struct {
     int width, height;
     int short_of;          /* it is maximized, and ends far above the screen's foot */
     long long up, released, ready, drawn, moved, calm, faded, painted, gap, fitted, fit_from, configured;
-    int steps, step; /* of the dissolve */
+    int steps, step; /* of the dissolve: 1 step is none */
+    int taskbar; /* the change is the taskbar's: no dissolve, the windows change at once */
+    unsigned int length; /* of the dissolve, in microseconds */
     int paced; /* each step waits for the one before to be shown */
     int hurried; /* no dissolve, or no more of it: the keyboard opens */
     int again; /* how many times the picture has been drawn again since the cover went up */
@@ -2510,25 +3207,26 @@ static int cover_tick(void *data)
             return 1;
         TR("fade", cover.front, cover.percent);
         cover.phase = COVER_FADE;
-        /* The dissolve is FADE_MS long, in as many steps as the screen's
-         * viewer shows in that time, COVER_STEPS at least: none is left
-         * out, and none waits behind another. With the app's own client
-         * each step waits for the one before to be on the screen (the
-         * client says so, through trixie-fb), and a device that takes too
-         * long over one (COVER_SLOW_US) has no dissolve: the windows
-         * change at once. Another viewer is given COVER_REST times what
-         * the X server takes to draw the cover for each. */
+        /* The dissolve is FADE_MS long (cover.length), by the
+         * clock, in as many steps as the screen's viewer shows in that
+         * time: each is drawn as opaque as the time left says, so a step
+         * that takes long to show makes the next a larger one, not the
+         * dissolve longer. With the app's own client each step waits for
+         * the one before to be on the screen (the client says so, through
+         * trixie-fb), and a device that takes too long over one
+         * (COVER_SLOW_US) has no dissolve: the windows change at once. Nor
+         * has a change from the taskbar, between the programs in the panel.
+         * Another viewer is given COVER_REST times what the X server takes
+         * to draw the cover for each. */
         cover.paced = wnck.shown_at > cover.up;
         cover.gap = cover.paced ? wnck.cycle : COVER_REST * wnck.cost;
         if (cover.gap < COVER_GAP_US)
             cover.gap = COVER_GAP_US;
         if (cover.gap > COVER_GAP_MOST_US)
             cover.gap = COVER_GAP_MOST_US;
-        cover.steps = COVER_STEPS;
-        while ((cover.steps + 1) * cover.gap <= FADE_MS * 1000L)
-            cover.steps++;
-        if (cover.paced && wnck.cycle > COVER_SLOW_US)
-            cover.steps = 1;
+        cover.steps = cover.taskbar || (cover.paced && wnck.cycle > COVER_SLOW_US) ? 1 : 2;
+        cover.length = FADE_MS * 1000U;
+        cover.faded = now;
         if (cover.paced)
             cover.gap = COVER_GAP_US;
         cover.step = 0;
@@ -2536,19 +3234,26 @@ static int cover_tick(void *data)
         wnck.asked = 0;
         unwatch_drawing();
     }
-    if (cover.hurried)
-        ;
-    else if (now - cover.painted < cover.gap ||
-        (cover.paced && wnck.asked != 0 &&
-         now - cover.painted < (wnck.partly ? SHOWN_MOST_US / 4 : SHOWN_MOST_US)))
-        return 1;
-    if (++cover.step >= cover.steps || cover.hurried) {
-        cover_down();
-        cover.timer = 0;
-        return 0;
+    {
+        /* 32 bits of it, and no 64-bit division: this is linked with nothing */
+        unsigned int since = (unsigned int)(now - cover.faded), ahead;
+
+        if (!cover.hurried && cover.steps > 1 && since < cover.length &&
+            (now - cover.painted < cover.gap ||
+             (cover.paced && wnck.asked != 0 &&
+              now - cover.painted < (wnck.partly ? SHOWN_MOST_US / 4 : SHOWN_MOST_US))))
+            return 1;
+        /* what is drawn now is seen a step from now */
+        ahead = since + (unsigned int)cover.gap;
+        if (cover.hurried || cover.steps <= 1 || ahead >= cover.length) {
+            cover_down();
+            cover.timer = 0;
+            return 0;
+        }
+        cover.step++;
+        cover.painted = now;
+        cover_paint((unsigned long)(1000.0 * (1.0 - (double)ahead / (double)cover.length)));
     }
-    cover.painted = now;
-    cover_paint((unsigned long)(1000.0 * (cover.steps - cover.step) / cover.steps));
     return 1;
 }
 
@@ -2596,6 +3301,7 @@ static void cover_up(int kind, unsigned long awaited)
         g_get_monotonic_time() - wnck.since < SWITCH_QUIET_US)
         return;
     cover.kind = kind;
+    cover.taskbar = 0;
     cover.awaited = awaited;
     cover.released = 0;
     cover.up = g_get_monotonic_time();
@@ -2991,8 +3697,7 @@ static int x_event(void *xevent, void *event, void *data)
 /* A button of the panel's taskbar is let go, before the taskbar hears of
  * it and has the window manager bring its window to the front, or minimize
  * it if it is the one in front: the cover goes up now, and comes down on
- * the window then in front. The button's tooltip is its
- * window's name; the window that has it, if only one has. */
+ * the window then in front. The button's tooltip is its window's name; the window that has it, if only one has. */
 static void taskbar_released(void *button, const struct button_event *event)
 {
     static unsigned long taskbar;
@@ -3024,6 +3729,7 @@ static void taskbar_released(void *button, const struct button_event *event)
         return;
     follow(found);
     cover_up(wnck.active(wnck.screen) == found ? FOR_LEAVE : FOR_SWITCH, wnck.xid(found));
+    cover.taskbar = 1;
 }
 
 /* Once, in the panel, when its taskbar has loaded libwnck. */
@@ -3187,7 +3893,11 @@ static int mapped(void *hint, unsigned int count, const void *values, void *data
     watch_switches();
     if (whisker_menu(widget)) {
         whisker_framed(widget);
+        whisker_opens(widget);
     }
+    home_plugin(widget);
+    whisker_hold(widget);
+    whisker_spaced(widget);
     if (widget != (void *)0 && g_type_check_instance_is_a(widget, gtk_stack_sidebar_get_type()) &&
         gtk_stack_sidebar_get_stack(widget) != (void *)0) {
         gtk_stack_set_transition_type(gtk_stack_sidebar_get_stack(widget), CROSSFADE);

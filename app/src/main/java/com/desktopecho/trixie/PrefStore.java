@@ -359,23 +359,6 @@ public class PrefStore {
     }
 
     /**
-     * Whether a start of the container opens the desktop: "Desktop
-     * autostart" in Settings, on by default. The container's start
-     * hook reads it from cli.conf (DESKTOP_AUTOSTART).
-     *
-     * @param c context
-     * @return true if enabled
-     */
-    public static boolean isDesktopAutostart(Context c) {
-        return SETTINGS.get(c, "desktop_autostart").equals("true");
-    }
-
-    public static void setDesktopAutostart(Context c, boolean on) {
-        SETTINGS.set(c, "desktop_autostart", on ? "true" : "false");
-        dumpSettings(c);
-    }
-
-    /**
      * Whether Trixie Launcher is on: the app is Android's home screen and
      * opens the desktop at boot and at Home (TrixieLauncher). Off by default.
      *
@@ -422,7 +405,9 @@ public class PrefStore {
     }
 
     /**
-     * Application autostart is enabled
+     * Autostart, Desktop: the container starts with Android, and the
+     * desktop's session with it, with no client ("autostart", the key the
+     * single Autostart checkbox had)
      *
      * @param c context
      * @return true if enabled
@@ -432,27 +417,41 @@ public class PrefStore {
     }
 
     /**
-     * Turns application autostart on or off: the setting, and the receiver
-     * that starts the container at boot
+     * Autostart, Server (no GUI): the container starts with Android, without
+     * the desktop
      *
      * @param c context
-     * @param on whether the container starts with Android
+     * @return true if enabled
      */
-    public static void setAutostart(Context c, boolean on) {
-        SETTINGS.set(c, "autostart", on ? "true" : "false");
-        applyAutostart(c);
-        dumpSettings(c);
+    public static Boolean isAutostartServer(Context c) {
+        return SETTINGS.get(c, "autostart_server").equals("true");
     }
 
     /**
-     * The boot receiver on or off, as the autostart setting says
+     * What the start at Android's boot does with the desktop (cli.sh start
+     * -d): with Trixie.apk Launcher it opens it, as the launcher shows it;
+     * with Desktop it warms its session up; with Server only, nothing.
+     *
+     * @param c context
+     * @return open, warm or none
+     */
+    public static String getBootDesktop(Context c) {
+        if (isTrixieLauncher(c)) return "open";
+        if (isAutostart(c)) return "warm";
+        return "none";
+    }
+
+    /**
+     * The boot receiver on or off: on when any Autostart checkbox is ticked
+     * (Server, Desktop, Trixie.apk Launcher)
      *
      * @param c context
      */
     public static void applyAutostart(Context c) {
+        boolean any = isAutostartServer(c) || isAutostart(c) || isTrixieLauncher(c);
         c.getPackageManager().setComponentEnabledSetting(
                 new android.content.ComponentName(c, com.desktopecho.trixie.receiver.BootReceiver.class),
-                isAutostart(c) ? android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                any ? android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
                         : android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
                 android.content.pm.PackageManager.DONT_KILL_APP);
     }

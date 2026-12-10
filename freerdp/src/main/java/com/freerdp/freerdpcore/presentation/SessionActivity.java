@@ -808,12 +808,10 @@ public class SessionActivity extends AppCompatActivity
 
 			@Override public void onMenuComing()
 			{
-				if (splashMenuAt == 0)
-					splashMenuAt = SystemClock.uptimeMillis();
 			}
 			@Override public void onPanelShown()
 			{
-				splashPanel = true;
+				panelShown = true;
 				if (awaitingButton != null && awaitingButton.get() == SessionActivity.this)
 					showButton();
 			}
@@ -843,8 +841,6 @@ public class SessionActivity extends AppCompatActivity
 				boolean open = button != null;
 				if (!open && sessionView != null)
 					sessionView.setHoldButtons(null);
-				if (open)
-					splashMenu = true;
 				if (open != menuOpen)
 				{
 					menuOpen = open;
@@ -1124,20 +1120,13 @@ public class SessionActivity extends AppCompatActivity
 	// when xrdp's picture last changed: the container's own says so itself (DirectDisplay)
 	private volatile long pictureChangedAt;
 
-	// Trixie: the tricerasplash (session.xml) covers the session from its start until the
-	// desktop has appeared: xrdp's first picture is its own empty screen, and at boot the
-	// desktop then draws itself piece by piece, so the cover goes once a picture has come,
-	// the desktop has said that its panel is on the screen ("panelshown") and the picture
-	// has been quiet for SPLASH_QUIET_MS, or SPLASH_LONGEST_MS after the first one. A new
-	// desktop session opens its Whisker menu once ("menucoming", trixie-text-focus): the
-	// cover then stays until the menu is there too, SPLASH_MENU_MS at most. A session that
-	// was running already (the activity made again) has its picture, and shows at once.
-	private static final long SPLASH_QUIET_MS = 700;
-	private static final long SPLASH_LONGEST_MS = 12000;
-	private static final long SPLASH_MENU_MS = 40000;
-	private boolean splashPanel; // the panel is on the screen
-	private boolean splashMenu;  // the menu has opened
-	private long splashMenuAt;   // when the desktop said its first menu is coming; 0 if not
+	// Trixie: the tricerasplash (session.xml) covers the session from its start until
+	// SPLASH_AFTER_MS after the client has opened on the desktop, which is when xrdp's
+	// first picture has come: it waits for nothing the desktop does after that, not its
+	// panel and not its menu. A session that was running already (the activity made
+	// again) has its picture, and shows at once.
+	private static final long SPLASH_AFTER_MS = 1000;
+	private boolean panelShown; // the desktop said its panel is on the screen
 	private static final long SPLASH_FADE_MS = 250;
 	private View tricerasplash;
 	private volatile long splashPictureAt; // the first picture; 0 before it
@@ -1158,18 +1147,12 @@ public class SessionActivity extends AppCompatActivity
 			if (first == 0 && directShown)
 				first = splashPictureAt = now;
 			// Home opened this desktop: its menu, now that a key reaches it
-			if (menuWhenThere && splashPanel && first != 0)
+			if (menuWhenThere && panelShown && first != 0)
 			{
 				menuWhenThere = false;
 				showMenu();
 			}
-			boolean there = splashPanel && (splashMenuAt == 0 || splashMenu);
-			long longest = splashMenuAt != 0 && !splashMenu
-			                   ? Math.max(first + SPLASH_LONGEST_MS, splashMenuAt + SPLASH_MENU_MS)
-			                   : first + SPLASH_LONGEST_MS;
-			if (first != 0 &&
-			    (there && now - Math.max(first, pictureChangedAt) >= SPLASH_QUIET_MS ||
-			     now >= longest))
+			if (first != 0 && now - first >= SPLASH_AFTER_MS)
 			{
 				tricerasplash.animate().alpha(0f).setDuration(SPLASH_FADE_MS).withEndAction(
 				    () -> tricerasplash.setVisibility(View.GONE));

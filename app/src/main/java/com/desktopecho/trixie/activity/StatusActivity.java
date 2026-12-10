@@ -19,6 +19,7 @@ import android.widget.TextView;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
+import com.desktopecho.trixie.StatsHistory;
 import com.desktopecho.trixie.PrefStore;
 import com.desktopecho.trixie.R;
 import com.desktopecho.trixie.RootShell;
@@ -30,20 +31,18 @@ import java.util.Locale;
 /**
  * Status, from the main screen's menu: what "trixie status" prints, laid
  * out as cards (battery protection as a level bar and figures, read again
- * every 5 seconds), under three graphs of the last minute of the processor, the
- * memory and the network, drawn anew every second.
+ * every 5 seconds), under four graphs of the last five minutes of the
+ * processor, the memory, the network and the storage, a value every 5
+ * seconds. The samples are StatsHistory's, taken all the while the app's
+ * process lives: the graphs are full when this opens.
  *
- * The counters are the kernel's (/proc/stat, /proc/meminfo, /proc/net/dev),
- * read by the app's root shell: Android 8 and later keep /proc/stat from an
- * app, and Android 10 /proc/net/dev. Only "read" and "cat" are used, which
- * every Android has had since 5. The views are made here, not in a layout:
+ * The views are made here, not in a layout:
  * which cards there are is what the command prints.
  */
 public class StatusActivity extends AppCompatActivity {
 
     private static final int HISTORY = 60;
-    private static final long EVERY_MS = 1000;
-    private static final int BATTERY_EVERY = 5;
+    private static final long BATTERY_EVERY_MS = 5000;
     // The kernel's voltage, for a device whose Android gives none
     private static final String VOLTAGE = "for f in /sys/class/power_supply/battery/voltage_now"
             + " /sys/class/power_supply/battery/batt_vol; do"
@@ -53,8 +52,8 @@ public class StatusActivity extends AppCompatActivity {
 
     private LinearLayout page;
     private LinearLayout cards;
-    private Graph cpuGraph, memGraph, netGraph;
-    private TextView cpuValue, cpuNote, memValue, memNote, netValue, netNote;
+    private Graph cpuGraph, memGraph, netGraph, diskGraph;
+    private TextView cpuValue, cpuNote, memValue, memNote, netValue, netNote, diskValue, diskNote;
     private float density;
     private volatile boolean shown = false;
     private Thread sampler;
@@ -88,33 +87,52 @@ public class StatusActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         setContentView(scroll);
 
-        // The three graphs: side by side where there is room, else stacked
+        // The four graphs: two by two where there is room, else stacked
         boolean wide = getResources().getConfiguration().screenWidthDp >= 600;
         LinearLayout graphs = new LinearLayout(this);
-        graphs.setOrientation(wide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-        graphs.setBaselineAligned(false);
+        graphs.setOrientation(LinearLayout.VERTICAL);
         page.addView(graphs, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout first = graphs, second = graphs;
+        if (wide) {
+            first = new LinearLayout(this);
+            second = new LinearLayout(this);
+            for (LinearLayout row : new LinearLayout[] {first, second}) {
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setBaselineAligned(false);
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (row == second) p.topMargin = dp(10);
+                graphs.addView(row, p);
+            }
+        }
 
         cpuGraph = new Graph(this, ContextCompat.getColor(this, R.color.action), 0);
         cpuGraph.fixedMax = 100;
         cpuValue = new TextView(this);
         cpuNote = new TextView(this);
-        graphs.addView(graphCard(getString(R.string.status_cpu), cpuValue, cpuNote, cpuGraph), graphParams(wide, false));
+        first.addView(graphCard(getString(R.string.status_cpu), cpuValue, cpuNote, cpuGraph), graphParams(wide, false));
 
         memGraph = new Graph(this, ContextCompat.getColor(this, R.color.statusRunning), 0);
         memGraph.fixedMax = 100;
         memValue = new TextView(this);
         memNote = new TextView(this);
-        graphs.addView(graphCard(getString(R.string.status_memory), memValue, memNote, memGraph), graphParams(wide, true));
+        first.addView(graphCard(getString(R.string.status_memory), memValue, memNote, memGraph), graphParams(wide, true));
 
-        // each graph its own colour: blue, green, and purple (with what is
-        // sent in amber)
+        // each graph its own colour: blue, green, purple (with what is
+        // sent in amber) and rose
         netGraph = new Graph(this, ContextCompat.getColor(this, R.color.graphNetwork),
                 ContextCompat.getColor(this, R.color.statusBusy));
         netValue = new TextView(this);
         netNote = new TextView(this);
-        graphs.addView(graphCard(getString(R.string.status_network), netValue, netNote, netGraph), graphParams(wide, true));
+        second.addView(graphCard(getString(R.string.status_network), netValue, netNote, netGraph), graphParams(wide, !wide));
+
+        // the storage the container is on
+        diskGraph = new Graph(this, ContextCompat.getColor(this, R.color.graphStorage), 0);
+        diskGraph.fixedMax = 100;
+        diskValue = new TextView(this);
+        diskNote = new TextView(this);
+        second.addView(graphCard(getString(R.string.status_filesystems), diskValue, diskNote, diskGraph), graphParams(wide, true));
 
         cards = new LinearLayout(this);
         cards.setOrientation(LinearLayout.VERTICAL);
@@ -133,6 +151,9 @@ public class StatusActivity extends AppCompatActivity {
         super.onResume();
         shown = true;
         readStatus();
+        StatsHistory.start(getApplicationContext());
+        StatsHistory.setListener(() -> ui.post(this::showHistory));
+        showHistory();
         sampler = new Thread() {
             @Override
             public void run() {
@@ -145,32 +166,80 @@ public class StatusActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         shown = false;
+        StatsHistory.setListener(null);
         if (sampler != null) sampler.interrupt();
         super.onPause();
     }
 
     // ---- the graphs ----
 
-    private long cpuTotal = -1, cpuIdle, netRx = -1, netTx, netAt;
-
+    /** The battery's card, read again every BATTERY_EVERY_MS while this is shown. */
     private void sample() {
         final String bin = PrefStore.getBinDir(this);
-        int round = 0;
         while (shown) {
-            long began = android.os.SystemClock.elapsedRealtime();
-            if (++round % BATTERY_EVERY == 0 && batteryLevel != null) {
-                final String battery = RootShell.run("\"" + bin + "/busybox\" sh \"" + bin + "/trixie-battery\" --status; " + VOLTAGE, 10000);
-                if (battery != null) ui.post(() -> {
-                    if (shown) showBattery(battery);
-                });
-            }
-            String answer = RootShell.run("read l < /proc/stat; echo \"$l\"; cat /proc/meminfo; echo ==; cat /proc/net/dev", 5000);
-            if (answer != null) take(answer, began);
             try {
-                Thread.sleep(Math.max(100, EVERY_MS - (android.os.SystemClock.elapsedRealtime() - began)));
+                Thread.sleep(BATTERY_EVERY_MS);
             } catch (InterruptedException e) {
                 return;
             }
+            if (batteryLevel == null) continue;
+            final String battery = RootShell.run("\"" + bin + "/busybox\" sh \"" + bin + "/trixie-battery\" --status; " + VOLTAGE, 10000);
+            if (battery != null) ui.post(() -> {
+                if (shown) showBattery(battery);
+            });
+        }
+    }
+
+    private final float[] cpuA = new float[HISTORY], memA = new float[HISTORY], diskA = new float[HISTORY],
+            downA = new float[HISTORY], upA = new float[HISTORY], none = new float[HISTORY];
+
+    /** The graphs and their figures from StatsHistory's samples: a value
+     *  for each sample after the first, from it and the one before. */
+    private void showHistory() {
+        if (!shown) return;
+        StatsHistory.Sample[] all = StatsHistory.snapshot();
+        if (all.length == 0) return;
+        int from = Math.max(1, all.length - HISTORY), n = 0;
+        float cpu = -1, down = -1, up = -1;
+        for (int i = from; i < all.length; i++, n++) {
+            StatsHistory.Sample was = all[i - 1], now = all[i];
+            cpu = 0;
+            if (now.cpuTotal > was.cpuTotal) {
+                cpu = 100f * (1f - (float) (now.cpuIdle - was.cpuIdle) / (now.cpuTotal - was.cpuTotal));
+                cpu = Math.max(0, Math.min(100, cpu));
+            }
+            float seconds = Math.max(1, now.at - was.at) / 1000f;
+            down = Math.max(0, now.rx - was.rx) / seconds;
+            up = Math.max(0, now.tx - was.tx) / seconds;
+            cpuA[n] = cpu;
+            downA[n] = down;
+            upA[n] = up;
+            memA[n] = now.memTotalKb > 0 ? 100f * now.memUsedKb / now.memTotalKb : 0;
+            diskA[n] = now.diskTotal > 0 ? 100f * now.diskUsed / now.diskTotal : 0;
+        }
+        cpuGraph.set(cpuA, none, n);
+        memGraph.set(memA, none, n);
+        netGraph.set(downA, upA, n);
+        diskGraph.set(diskA, none, n);
+        StatsHistory.Sample last = all[all.length - 1];
+        if (cpu >= 0) {
+            cpuValue.setText(String.format(Locale.US, "%.0f%%", cpu));
+            cpuNote.setText(getString(R.string.status_cores, Runtime.getRuntime().availableProcessors()));
+        }
+        if (last.memTotalKb > 0) {
+            memValue.setText(megabytes(last.memUsedKb) + " / " + megabytes(last.memTotalKb));
+            memNote.setText(last.swapTotalKb > 0
+                    ? getString(R.string.status_swap) + "  " + megabytes(last.swapUsedKb) + " / " + megabytes(last.swapTotalKb)
+                    : " ");
+        }
+        if (down >= 0) {
+            netValue.setText("↓ " + rate(down) + "   ↑ " + rate(up));
+            netNote.setText(getString(R.string.status_total) + "  ↓ " + megabytes(last.rx / 1024)
+                    + "   ↑ " + megabytes(last.tx / 1024));
+        }
+        if (last.diskTotal > 0) {
+            diskValue.setText(megabytes(last.diskUsed / 1024) + " / " + megabytes(last.diskTotal / 1024));
+            diskNote.setText(String.format(Locale.US, "%.0f%%", 100f * last.diskUsed / last.diskTotal));
         }
     }
 
@@ -180,92 +249,6 @@ public class StatusActivity extends AppCompatActivity {
         } catch (NumberFormatException e) {
             return 0;
         }
-    }
-
-    private void take(String answer, long at) {
-        long total = 0, idle = 0;
-        long memTotal = 0, memFree = 0, memAvailable = -1, buffers = 0, cached = 0, swapTotal = 0, swapFree = 0;
-        long rx = 0, tx = 0;
-        boolean net = false;
-        for (String line : answer.split("\n")) {
-            line = line.trim();
-            if (line.equals("==")) {
-                net = true;
-                continue;
-            }
-            String[] w = line.split("\\s+");
-            if (net) {
-                // "wlan0: rx-bytes 7 more, tx-bytes ..."; some kernels print
-                // "wlan0:123" with no space
-                int colon = line.indexOf(':');
-                if (colon < 0) continue;
-                String name = line.substring(0, colon).trim();
-                String[] n = line.substring(colon + 1).trim().split("\\s+");
-                if (name.equals("lo") || n.length < 9) continue;
-                rx += number(n[0]);
-                tx += number(n[8]);
-            } else if (w[0].equals("cpu") && w.length >= 5) {
-                for (int i = 1; i < w.length && i <= 8; i++) total += number(w[i]);
-                idle = number(w[4]) + (w.length > 5 ? number(w[5]) : 0);
-            } else if (w.length >= 2) {
-                long kb = number(w[1]);
-                switch (w[0]) {
-                    case "MemTotal:": memTotal = kb; break;
-                    case "MemFree:": memFree = kb; break;
-                    case "MemAvailable:": memAvailable = kb; break;
-                    case "Buffers:": buffers = kb; break;
-                    case "Cached:": cached = kb; break;
-                    case "SwapTotal:": swapTotal = kb; break;
-                    case "SwapFree:": swapFree = kb; break;
-                }
-            }
-        }
-        // a kernel before 3.14 does not say what is available
-        if (memAvailable < 0) memAvailable = memFree + buffers + cached;
-
-        float cpu = -1;
-        if (cpuTotal >= 0 && total > cpuTotal) {
-            cpu = 100f * (1f - (float) (idle - cpuIdle) / (total - cpuTotal));
-            cpu = Math.max(0, Math.min(100, cpu));
-        }
-        cpuTotal = total;
-        cpuIdle = idle;
-
-        float down = -1, up = -1;
-        if (netRx >= 0 && at > netAt) {
-            float seconds = (at - netAt) / 1000f;
-            down = Math.max(0, rx - netRx) / seconds;
-            up = Math.max(0, tx - netTx) / seconds;
-        }
-        netRx = rx;
-        netTx = tx;
-        netAt = at;
-
-        final float cpuNow = cpu, downNow = down, upNow = up;
-        final long usedKb = memTotal - memAvailable, totalKb = memTotal;
-        final long swapUsedKb = swapTotal - swapFree, swapTotalKb = swapTotal;
-        final long rxAll = rx, txAll = tx;
-        ui.post(() -> {
-            if (!shown) return;
-            if (cpuNow >= 0) {
-                cpuGraph.add(cpuNow, 0);
-                cpuValue.setText(String.format(Locale.US, "%.0f%%", cpuNow));
-                cpuNote.setText(getString(R.string.status_cores, Runtime.getRuntime().availableProcessors()));
-            }
-            if (totalKb > 0) {
-                memGraph.add(100f * usedKb / totalKb, 0);
-                memValue.setText(megabytes(usedKb) + " / " + megabytes(totalKb));
-                memNote.setText(swapTotalKb > 0
-                        ? getString(R.string.status_swap) + "  " + megabytes(swapUsedKb) + " / " + megabytes(swapTotalKb)
-                        : " ");
-            }
-            if (downNow >= 0) {
-                netGraph.add(downNow, upNow);
-                netValue.setText("↓ " + rate(downNow) + "   ↑ " + rate(upNow));
-                netNote.setText(getString(R.string.status_total) + "  ↓ " + megabytes(rxAll / 1024)
-                        + "   ↑ " + megabytes(txAll / 1024));
-            }
-        });
     }
 
     private static String megabytes(long kb) {
@@ -280,7 +263,7 @@ public class StatusActivity extends AppCompatActivity {
         return String.format(Locale.US, "%.0f B/s", bytes);
     }
 
-    /** A minute of one or two values as lines, the first filled below. */
+    /** HISTORY of one or two values as lines, the first filled below. */
     private static class Graph extends View {
         private final float[] a = new float[HISTORY];
         private final float[] b = new float[HISTORY];
@@ -309,15 +292,11 @@ public class StatusActivity extends AppCompatActivity {
             grid.setStrokeWidth(Math.max(1, d / 2));
         }
 
-        void add(float first, float other) {
-            if (count == HISTORY) {
-                System.arraycopy(a, 1, a, 0, HISTORY - 1);
-                System.arraycopy(b, 1, b, 0, HISTORY - 1);
-                count--;
-            }
-            a[count] = first;
-            b[count] = other;
-            count++;
+        /** The first N of FIRST and OTHER, oldest first, in place of what is drawn. */
+        void set(float[] first, float[] other, int n) {
+            count = Math.min(n, HISTORY);
+            System.arraycopy(first, 0, a, 0, count);
+            System.arraycopy(other, 0, b, 0, count);
             invalidate();
         }
 

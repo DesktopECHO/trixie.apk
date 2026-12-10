@@ -21,6 +21,10 @@ public class App extends Application {
         // the tricerasplash is shown only with Trixie.apk Launcher
         com.freerdp.freerdpcore.presentation.Tricerasplash.setWanted(PrefStore.isTrixieLauncher(this));
 
+        // The Status screen's graphs have their last five minutes when it
+        // opens: sampled from now on (StatsHistory)
+        StatsHistory.start(this);
+
         // The desktop's guard of Android's bars asks the app's one root
         // shell: no su, and no message of the root manager, of its own.
         com.freerdp.freerdpcore.presentation.BarGuard.root =

@@ -3,6 +3,7 @@
 ## [1.3.0] - 2026-12-09
 
 ### Added
+- Status: the graphs show the last five minutes, a value every 5 seconds, and are full when the screen opens: the app samples the processor, memory, network and storage all the while it runs (`StatsHistory`), with the root shell it has open anyway and nothing written to storage. A fourth graph shows how full the storage the container is on is. The graphs showed one minute before, from the moment the screen opened.
 - Held upright, title bars have no minimize button, only the one that closes; a program's button in the panel minimizes its window. Turned on its side, the device shows the minimize button again.
 - The Whisker menu opens at once when the last program's window is closed or minimized, where it could take from a second to twenty.
 - The Whisker menu is never dismissed while no program is in the panel: a tap beside it, Escape and its own button leave it open, where it closed and opened again a moment later. A program started from it leaves the menu open until the program's window comes.

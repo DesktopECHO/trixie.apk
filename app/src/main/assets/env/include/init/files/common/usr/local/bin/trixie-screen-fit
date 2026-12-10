@@ -184,6 +184,29 @@ snap_edges() {
 		xfconf-query -c xfwm4 -p /general/snap_width -n -t int -s "${width}" 2>/dev/null
 }
 
+# Title bars have no maximize button: a window dragged to the top of the
+# screen is maximized, and a maximized one dragged down is restored. Held
+# upright (the screen taller than wide) they have no minimize button either,
+# only the one that closes: a program's button in the panel minimizes its
+# window. Both xfwm4's title bars and the header bars of GTK programs; set
+# at the start and each time the screen changes.
+title_buttons() {
+	set -- $(xprop -root _NET_DESKTOP_GEOMETRY 2>/dev/null | sed -n 's/^.*= //p' | sed 's/,/ /g')
+	case "$1$2" in
+	''|*[!0-9]*) set -- 2 1 ;;
+	esac
+	if [ "$2" -gt "$1" ]
+	then
+		set -- 'O|C' 'menu:close'
+	else
+		set -- 'O|HC' 'menu:minimize,close'
+	fi
+	[ "$(xfconf-query -c xfwm4 -p /general/button_layout 2>/dev/null)" = "$1" ] ||
+		xfconf-query -c xfwm4 -p /general/button_layout -n -t string -s "$1" 2>/dev/null
+	[ "$(xfconf-query -c xsettings -p /Gtk/DecorationLayout 2>/dev/null)" = "$2" ] ||
+		xfconf-query -c xsettings -p /Gtk/DecorationLayout -n -t string -s "$2" 2>/dev/null
+}
+
 if [ "$1" = --menu ]
 then
 	fit_menu
@@ -225,6 +248,7 @@ do
 	# not at the start, when there is no size before it
 	[ -n "${last_size:-}" ] && changed=1 || changed=
 	last_size=${size}
+	title_buttons
 	# the screen turned, or is another: its width changed. Not when only
 	# its height did (resize_menu).
 	width=${size##*= }
@@ -313,11 +337,7 @@ done
 		-r 2>/dev/null
 ) &
 
-# Title bars have no maximize button: a window dragged to the top of the
-# screen is maximized, and a maximized one dragged down is restored. Both
-# xfwm4's title bars and the header bars of GTK programs.
-xfconf-query -c xfwm4 -p /general/button_layout -n -t string -s 'O|HC' 2>/dev/null
-xfconf-query -c xsettings -p /Gtk/DecorationLayout -n -t string -s 'menu:minimize,close' 2>/dev/null
+title_buttons
 
 # The desktop's wallpaper is black, with no picture: on the screen xrdp gives
 # the session, and wherever else xfdesktop has settings. Once for each user,

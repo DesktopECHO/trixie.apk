@@ -3,6 +3,9 @@
 ## [1.3.0] - 2026-12-09
 
 ### Added
+- Held upright, title bars have no minimize button, only the one that closes; a program's button in the panel minimizes its window. Turned on its side, the device shows the minimize button again.
+- The Whisker menu opens at once when the last program's window is closed or minimized, where it could take from a second to twenty.
+- The Whisker menu is never dismissed while no program is in the panel: a tap beside it, Escape and its own button leave it open, where it closed and opened again a moment later. A program started from it leaves the menu open until the program's window comes.
 - While the Whisker menu is open, a grey bar in the panel's colour fills the rest of the top row, from the panel's end to the screen's edge: the window behind the menu is inactive then, and its title bar and buttons showed there in a darker grey.
 - Taps in an Android app's window are no longer lost before Android 14: a finger on the desktop took Android's focus from the app's display, and the button under it let go of its press, the more often the longer the tap. While an Android app's window is in front, and no keyboard is open, the desktop's window takes no focus.
 - The keyboard opens again after Android has lost track of it: the key bar came alone and went after three seconds, in every program, once the window's record said a keyboard was shown that was not (seen on Android 11). The keyboard is now asked for as well, and the record is put right when none comes.

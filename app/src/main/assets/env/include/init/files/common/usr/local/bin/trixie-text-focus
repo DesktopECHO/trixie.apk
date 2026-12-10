@@ -1142,10 +1142,29 @@ def close_menu():
     """Closes the menu if it is open: it toggles, so a menu closed
     meanwhile would open again."""
     global whisker_closed_at
+    hold_menu(False)
     if menu_open():
         popup()
         whisker_closed_at = time.monotonic()
     return False
+
+
+# The menu is held open: its own closing is refused (trixie-dialogs.c reads
+# _TRIXIE_MENU_HOLD on the root window), while no program's window is shown.
+menu_held = False
+
+
+def hold_menu(on):
+    global menu_held
+    fit = globals().get("window_fit")
+    if on == menu_held or fit is None:
+        return
+    menu_held = on
+    log("the menu is held open" if on else "the menu may close")
+    value = ctypes.c_ulong(1 if on else 0)
+    fit.x.XChangeProperty(fit.dpy, fit.root, fit.x.XInternAtom(fit.dpy, b"_TRIXIE_MENU_HOLD", 0),
+                          6, 32, 0, ctypes.byref(value), 1)
+    fit.x.XFlush(fit.dpy)
 
 
 # When the menu was last asked to open again.
@@ -3725,6 +3744,10 @@ class FrontWindow:
                 changed = True
         if changed:
             self.front_changed()
+            # the last window may have closed or been minimized
+            home = globals().get("menu_home")
+            if home is not None:
+                home.soon()
         return True
 
     def start(self):
@@ -3929,38 +3952,31 @@ front_window = FrontWindow()
 class MenuHome:
     """Keeps the Whisker menu open while no program's window is on the
     desktop: the menu is the desktop's home, front and centre until a program
-    is opened, and again when the last one is closed or minimized. Every
-    LOOK_MS, once the session's first menu is through (FirstMenu): with no
-    window of a program shown and the menu closed for two looks, the menu is
-    opened. A menu that closed because a program was started from it is not
-    opened over that program: a process of the user's that was not there
-    while the menu was open is waited for, LAUNCH_S at most, until its
-    window comes."""
+    is opened, and again when the last one is closed or minimized. While it
+    is open with no program's window shown it is held open (hold_menu): a
+    tap beside it, Escape or its button do not close it, and a program
+    started from it leaves it open until the program's window comes. Looked
+    at every LOOK_MS, and SOON_MS after the window in front changes (the
+    last window closing or being minimized), once the session's first menu
+    is through (FirstMenu): with no window of a program shown and the menu
+    closed, the menu is opened at once."""
     LOOK_MS = 1000
-    LAUNCH_S = 20
+    SOON_MS = 120
     ASKED_S = 3
 
     def __init__(self):
-        self.pids = set()
-        self.closed_at = None
         self.asked_at = 0.0
+        self.soon_timer = 0
         GLib.timeout_add(self.LOOK_MS, self.look)
 
-    @staticmethod
-    def processes():
-        mine, pids = os.getuid(), set()
-        try:
-            names = os.listdir("/proc")
-        except OSError:
-            return pids
-        for name in names:
-            if name.isdigit():
-                try:
-                    if os.stat("/proc/" + name).st_uid == mine:
-                        pids.add(int(name))
-                except OSError:
-                    pass
-        return pids
+    def soon(self):
+        if not self.soon_timer:
+            self.soon_timer = GLib.timeout_add(self.SOON_MS, self.look_soon)
+
+    def look_soon(self):
+        self.soon_timer = 0
+        self.look()
+        return False
 
     @staticmethod
     def programs():
@@ -3991,25 +4007,25 @@ class MenuHome:
 
     def looked(self):
         now = time.monotonic()
-        if first_menu.pending or menu_turning or now < reopening_until \
-                or now - self.asked_at < self.ASKED_S or now - whisker_closed_at < 2:
-            self.closed_at = None
+        if first_menu.pending or menu_turning or now < reopening_until:
             return
         if self.programs():
-            self.closed_at = None
+            if menu_held:
+                # held open as a program was started from it, or a window
+                # came by itself: it closes now
+                hold_menu(False)
+                log("a program's window: the held menu closes")
+                close_menu()
             return
         if menu_open():
-            self.pids = self.processes()
-            self.closed_at = None
+            hold_menu(True)
             return
-        if self.closed_at is None:
-            self.closed_at = now
-            return
-        if now - self.closed_at < self.LAUNCH_S and self.processes() - self.pids:
+        if now - self.asked_at < self.ASKED_S:
+            # asked for: it toggles, and a second request would close it
             return
         log("no program's window: the menu opens")
         self.asked_at = now
-        self.closed_at = None
+        hold_menu(True)
         popup()
 
 

@@ -2459,6 +2459,28 @@ static int fade_gap(void)
     return took > FADE_GAP_MOST_MS ? FADE_GAP_MOST_MS : (int)took;
 }
 
+/* Whether the Whisker menu is held open: trixie-text-focus writes
+ * _TRIXIE_MENU_HOLD (1) on the root window while no program's window is
+ * shown, and takes it away before it closes the menu itself. */
+static int menu_held(void)
+{
+    static unsigned long atom;
+    void *display = gdk_x11_get_default_xdisplay();
+    unsigned long type, items, left;
+    unsigned char *data = (void *)0;
+    int format, held = 0;
+
+    if (atom == 0)
+        atom = XInternAtom(display, "_TRIXIE_MENU_HOLD", 0);
+    if (XGetWindowProperty(display, XDefaultRootWindow(display), atom, 0, 1, 0, XA_CARDINAL, &type,
+                           &format, &items, &left, &data) == 0 && data != (void *)0) {
+        if (type == XA_CARDINAL && format == 32 && items == 1)
+            held = *(unsigned long *)(void *)data != 0;
+        XFree(data);
+    }
+    return held;
+}
+
 static int fade_step(void *window)
 {
     void *own = gtk_widget_get_window(window);
@@ -2485,12 +2507,18 @@ static int fade_step(void *window)
 /* A window is hidden (GtkWindow's handler of "hide", in place of GTK's,
  * which it calls): the Whisker menu's, while it is on the screen, fades
  * first, and is hidden when it has faded; hidden again while it fades (the
- * panel's button pressed again), it goes on fading. Any other at once. */
+ * panel's button pressed again), it goes on fading. Any other at once.
+ * Held open (menu_held), the menu is not hidden at all: with no program's
+ * window on the desktop it never goes. */
 static void hide_slowly(void *window)
 {
     void *own = gtk_widget_get_window(window);
     long fading = (long)g_object_get_data(window, FADING_OUT);
 
+    if (fading == 0 && whisker_menu(window) && menu_held()) {
+        TR("menu-held", 0, 0);
+        return;
+    }
     if (whisker_menu(window) && fading != 2) {
         int gap = fading == 0 && own != (void *)0 && gdk_window_is_visible(own) ? fade_gap() : 0;
 

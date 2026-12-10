@@ -48,6 +48,7 @@ sc_input_manager_init(struct sc_input_manager *im,
     im->vfinger_invert_y = false;
 
     im->pinch_down = false;
+    im->touch_click = false;
     im->display_dpi = params->display_dpi;
 
     im->mouse_buttons_state = 0;
@@ -872,6 +873,11 @@ sc_input_manager_process_mouse_motion(struct sc_input_manager *im,
         return;
     }
 
+    if (im->touch_click) {
+        // Trixie.apk: the pointer the X server moves for a finger
+        return;
+    }
+
     // Ika: captured, the mouse moves the keyboard gamepad's stick
     if (sc_input_manager_gamepad_has_mouse(im)) {
         sc_keyboard_gamepad_handle_mouse_motion(im->kg, event->xrel,
@@ -965,6 +971,48 @@ sc_input_manager_get_binding(const struct sc_mouse_binding_set *bindings,
     }
 }
 
+// Trixie.apk: whether a click of the left button is the one the X server
+// makes of a finger on its touch screen. A window manager that takes the
+// first click on a window (xfwm4) hands that click on to the window, and the
+// finger follows it as a touch: the app would get a mouse's button held
+// where the finger went down and the finger beside it, two pointers, and
+// would not scroll. Such a click comes with its finger right behind it, so a
+// press waits up to 10 ms for a finger where the X server has a touch
+// screen; with one, the press and its release are left out.
+static bool
+sc_input_manager_is_touch_click(struct sc_input_manager *im,
+                                const SDL_MouseButtonEvent *event) {
+    if (event->button != SDL_BUTTON_LEFT) {
+        return false;
+    }
+    if (!event->down) {
+        bool touch_click = im->touch_click;
+        im->touch_click = false;
+        return touch_click;
+    }
+    im->touch_click = false;
+
+    int count = 0;
+    SDL_TouchID *touch_screens = SDL_GetTouchDevices(&count);
+    SDL_free(touch_screens);
+    if (count <= 0) {
+        return false;
+    }
+
+    for (int i = 0; i <= 10; i++) {
+        if (i) {
+            SDL_Delay(1);
+        }
+        SDL_PumpEvents();
+        if (SDL_PeepEvents(NULL, 0, SDL_PEEKEVENT, SDL_EVENT_FINGER_DOWN,
+                           SDL_EVENT_FINGER_DOWN) > 0) {
+            im->touch_click = true;
+            return true;
+        }
+    }
+    return false;
+}
+
 static void
 sc_input_manager_process_mouse_button(struct sc_input_manager *im,
                                       const SDL_MouseButtonEvent *event) {
@@ -977,6 +1025,10 @@ sc_input_manager_process_mouse_button(struct sc_input_manager *im,
 
     if (event->which == SDL_TOUCH_MOUSEID) {
         // simulated from touch events, so it's a duplicate
+        return;
+    }
+
+    if (sc_input_manager_is_touch_click(im, event)) {
         return;
     }
 

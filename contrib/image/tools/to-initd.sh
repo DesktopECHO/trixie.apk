@@ -129,9 +129,10 @@ if ! cmp -s "${scrcpysrc}" "/${scrcpy}" || ! dpkg-query -W -f '${Status}' trixie
     mkdir -p /usr/local/share/trixie &&
         cp "${scrcpysrc}" "/${new}" && chown 0:0 "/${new}" &&
         chmod 644 "/${new}" || exit 1
-    # sysprep empties the package lists
+    # sysprep empties the package lists. --reinstall: a package built again
+    # has the same version, which apt would leave as it is
     apt-get -q update &&
-        apt-get install -y -q --no-install-recommends "/${new}" &&
+        apt-get install -y -q --reinstall --no-install-recommends "/${new}" &&
         mv -f "/${new}" "/${scrcpy}" || {
             rm -f "/${new}"
             echo "trixie-scrcpy could not be installed" >&2

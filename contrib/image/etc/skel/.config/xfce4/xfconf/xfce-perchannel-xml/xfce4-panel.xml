@@ -81,6 +81,13 @@
         <value type="string" value="xfce4-session-logout.desktop"/>
       </property>
       <property name="confirm-session-command" type="bool" value="false"/>
+      <property name="show-command-shutdown" type="bool" value="true"/>
+      <property name="command-shutdown" type="string" value="trixie-power-ask off"/>
+      <property name="show-command-restart" type="bool" value="true"/>
+      <property name="command-restart" type="string" value="trixie-power-ask restart"/>
+      <property name="show-command-suspend" type="bool" value="false"/>
+      <property name="show-command-hibernate" type="bool" value="false"/>
+      <property name="show-command-switchuser" type="bool" value="false"/>
       <property name="show-command-profile" type="bool" value="false"/>
       <property name="show-command-menueditor" type="bool" value="false"/>
       <property name="show-command-lockscreen" type="bool" value="false"/>

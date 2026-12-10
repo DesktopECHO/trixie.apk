@@ -20,7 +20,7 @@ public class ExecService extends JobIntentService {
     }
 
     private static boolean changes(String cmd) {
-        return "start".equals(cmd) || "stop".equals(cmd) || "deploy".equals(cmd);
+        return "start".equals(cmd) || "stop".equals(cmd) || "deploy".equals(cmd) || "power".equals(cmd);
     }
 
     public static void enqueueWork(Context context, Intent work) {
@@ -73,6 +73,21 @@ public class ExecService extends JobIntentService {
                     } finally {
                         starting.set(false);
                     }
+                    break;
+                case "power":
+                    // The container stops as at STOP, then Android powers off
+                    // or restarts, asked as its own power menu asks: the
+                    // request every version takes, then, for power-off, the
+                    // activity itself where the request does not start it.
+                    // Whether or not the stop went well: Android goes down
+                    // either way, and ends what is left.
+                    EnvUtils.cli(getApplicationContext(), "stop", "-u");
+                    if ("restart".equals(args))
+                        RootShell.run("am start -a android.intent.action.REBOOT >/dev/null 2>&1; true", 20000);
+                    else
+                        RootShell.run("am start -a com.android.internal.intent.action.REQUEST_SHUTDOWN >/dev/null 2>&1; "
+                                + "am start -n android/com.android.internal.app.ShutdownActivity >/dev/null 2>&1; true",
+                                20000);
                     break;
                 default:
                     PrefStore.showNotification(getBaseContext(), null);

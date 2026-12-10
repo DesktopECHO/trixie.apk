@@ -3,6 +3,7 @@
 ## [1.3.0] - 2026-12-09
 
 ### Added
+- The Whisker menu has a restart and a power-off button at its foot, beside the one for Xfce's settings: they restart or power off the device. A question first fills the screen, 80% opaque, and counts 30 seconds down before it goes ahead; one button goes ahead at once, and the one under it cancels and goes back to the opened menu. The app stops the container first, as its STOP button does. `reboot` and `poweroff` in a terminal do the same.
 - Android's apps in the desktop: the Android menu opens each app of the device in a window of its own, on an Android display made for the window that has its size and follows it, and the window sends the app the pointer and the keyboard. The menu follows the apps installed on Android, with their names and icons.
 - Windows dissolve into one another: a window brought to the front from the taskbar, opened, closed or minimized fades over the one before it instead of being drawn in pieces. Each step of the dissolve waits until the app has shown the last, so an old device shows fewer steps in the same time, and one too slow for a dissolve gets the new window at once.
 - A tap on the desktop shows a tiny drop of water where the finger landed: a bead with a ring spreading from it.

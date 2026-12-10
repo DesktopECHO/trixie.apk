@@ -1,0 +1,3 @@
+# The desktop's user (uid 1100, whatever its name) powers the device off or
+# restarts it from the Whisker menu's two buttons (trixie-power).
+#1100 ALL=(root) NOPASSWD: /usr/local/sbin/trixie-power off, /usr/local/sbin/trixie-power restart

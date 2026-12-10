@@ -121,6 +121,9 @@ init_install()
     # Windows that are not maximized turn with the device, which only root
     # can ask Android about (trixie-turn-windows, trixie-android-rotation).
     init_copy "${INIT_FILES}/common/etc/sudoers.d/trixie-rotation" /etc/sudoers.d/trixie-rotation 440 || return 1
+    # The Whisker menu's power-off and restart buttons ask Android, as root
+    # (trixie-power).
+    init_copy "${INIT_FILES}/common/etc/sudoers.d/trixie-power" /etc/sudoers.d/trixie-power 440 || return 1
     # The menu's Android category (etc/xdg/menus in the image) and the icon
     # of the category and of an app that has none.
     init_copy "${INIT_FILES}/common/usr/local/share/desktop-directories/trixie-android.directory" \

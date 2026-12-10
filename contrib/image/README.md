@@ -721,6 +721,23 @@ the text size wide (`min-width: 5em`), easy to tap: it was as narrow as its
 icon; it is 10% of the way from the window's colour to white, so that where
 to tap shows.
 
+Beside it at the menu's foot are a restart and a power-off button, for the
+device itself. Each runs `trixie-power-ask` (`restart`, `off`), which asks
+on the whole screen, 80% opaque so that the desktop shows through, and
+counts 30 seconds down before it goes ahead; its two buttons, one over the
+other, go ahead at once or cancel, which goes back to the Whisker menu,
+opened again. Going ahead runs
+`/usr/local/sbin/trixie-power` as root through `/etc/sudoers.d/trixie-power`.
+That script asks the app (a broadcast to its
+`ActionReceiver`), which stops the container as its STOP button does, every
+service in turn, and then has Android restart or power off as its own power
+menu does: `am start -a android.intent.action.REBOOT`, or
+`com.android.internal.intent.action.REQUEST_SHUTDOWN` followed by Android's
+`ShutdownActivity`. The settings are in the image's panel settings in
+`/etc/skel`; a user made before them gets them once from `trixie-screen-fit`. The
+commands `reboot` and `poweroff` (`/usr/local/sbin`, with links in
+`/usr/sbin` that `/etc/trixie/boot` makes) do the same from a terminal.
+
 The desktop looks the same on every phone: the image's settings are made for
 the moto e20's 280 dpi, and on another screen every size is scaled by
 density/280. `/etc/trixie/boot` reads, at every start and without changing

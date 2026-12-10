@@ -86,6 +86,16 @@ public class ActionReceiver extends BroadcastReceiver {
             copyPassword(context, goAsync());
             return;
         }
+        // The desktop's power-off and restart buttons (the container's
+        // trixie-power): the container is stopped as STOP stops it, every
+        // service in turn, and then Android powers off or restarts.
+        // am broadcast -n .../.receiver.ActionReceiver -a ...BROADCAST_ACTION --es power off|restart
+        if (intent.hasExtra("power")) {
+            String how = intent.getStringExtra("power");
+            if ("off".equals(how) || "restart".equals(how))
+                EnvUtils.execService(context, "power", how);
+            return;
+        }
         // am broadcast -a com.desktopecho.trixie.BROADCAST_ACTION --user 0 --esn "hide"
         if (intent.hasExtra("hide")) {
             hideNotification(context);

@@ -1,0 +1,146 @@
+#!/usr/bin/python3
+"""trixie-power-ask off|restart: asks before the device is powered off or
+restarted, then has it done (sudo trixie-power). The Whisker menu's two
+buttons at its foot run it.
+
+The question fills the screen, 80% opaque, so the desktop shows through
+it: a tap beside the menu's button cannot power the device off, and there
+is no small dialog to hit. It counts 30 seconds down and then goes ahead,
+as its upper button does at once; the button under it, as wide (the
+screen's width when the device is held upright), cancels
+(as Escape does) and goes back to the Whisker menu, opened again, where
+the button was pressed. It does not fade in: it is there at once.
+"""
+import os
+import subprocess
+import sys
+
+# It is there at once: without Trixie's GTK module, which would have its
+# window dissolve in and out as other windows do.
+os.environ.pop("GTK_MODULES", None)
+
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk
+
+# the line that counts down, the button that goes ahead, the one that
+# cancels, the icon
+ASK = {
+    "off": ("Powering off in %d seconds", "Power Off", "Cancel Power Off", "system-shutdown"),
+    "restart": ("Restarting in %d seconds", "Restart", "Cancel Restart", "system-reboot"),
+}
+SECONDS = 30
+CSS = b"""
+window.trixie-power { background-color: rgba(0, 0, 0, 0.8); }
+window.trixie-power label.question { font-size: 160%; color: white; }
+window.trixie-power button { font-size: 130%; padding: 0.8em 1.6em; min-width: 12em; }
+"""
+
+
+def menu_again():
+    """The Whisker menu, opened: its command closes an open one."""
+    shown = subprocess.run(["xwininfo", "-name", "Whisker Menu"], capture_output=True, text=True)
+    if "IsViewable" not in shown.stdout:
+        subprocess.Popen(["xfce4-popup-whiskermenu"])
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1] not in ASK:
+        sys.stderr.write("usage: trixie-power-ask off|restart\n")
+        return 2
+    how = sys.argv[1]
+    counting, yes, no, icon = ASK[how]
+
+    provider = Gtk.CssProvider()
+    provider.load_from_data(CSS)
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
+                                             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+    window = Gtk.Window(title=yes)
+    window.get_style_context().add_class("trixie-power")
+    window.set_decorated(False)
+    window.set_skip_taskbar_hint(True)
+    window.set_skip_pager_hint(True)
+    window.set_keep_above(True)
+    # the black is 80% opaque (CSS), on a window with an alpha channel, which
+    # Xfce's compositor blends with the desktop; the text and the buttons
+    # are solid
+    visual = window.get_screen().get_rgba_visual()
+    if visual is not None:
+        window.set_visual(visual)
+    window.fullscreen()
+
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=32)
+    box.set_halign(Gtk.Align.CENTER)
+    box.set_valign(Gtk.Align.CENTER)
+    box.add(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.DIALOG))
+    label = Gtk.Label(label=counting % SECONDS)
+    label.get_style_context().add_class("question")
+    box.add(label)
+    # one over the other, as wide as each other
+    buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=38, homogeneous=True)
+    buttons.set_halign(Gtk.Align.CENTER)
+    # three times the box's own spacing under the line that counts down
+    buttons.set_margin_top(64)
+    go = Gtk.Button(label=yes)
+    go.get_style_context().add_class("destructive-action")
+    cancel = Gtk.Button(label=no)
+    buttons.add(go)
+    buttons.add(cancel)
+    box.add(buttons)
+    window.add(box)
+
+    # Held upright, the buttons are as wide as the screen, less a margin;
+    # on its side they are as wide as their text needs. Followed as the
+    # device turns.
+    def shape(_window, event):
+        upright = event.height > event.width
+        box.set_halign(Gtk.Align.FILL if upright else Gtk.Align.CENTER)
+        buttons.set_halign(Gtk.Align.FILL if upright else Gtk.Align.CENTER)
+        margin = 16 if upright else 0
+        buttons.set_margin_start(margin)
+        buttons.set_margin_end(margin)
+        return False
+
+    window.connect("configure-event", shape)
+
+    answer = {"go": False, "left": SECONDS}
+
+    def close(go_on):
+        answer["go"] = go_on
+        Gtk.main_quit()
+
+    def tick():
+        answer["left"] -= 1
+        if answer["left"] <= 0:
+            close(True)
+            return False
+        label.set_text(counting % answer["left"] if answer["left"] != 1
+                       else (counting % 1).replace("seconds", "second"))
+        return True
+
+    timer = GLib.timeout_add_seconds(1, tick)
+
+    cancel.connect("clicked", lambda *_: close(False))
+    go.connect("clicked", lambda *_: close(True))
+    window.connect("delete-event", lambda *_: close(False))
+    window.connect("key-press-event",
+                   lambda _w, event: close(False) if event.keyval == Gdk.KEY_Escape else None)
+    window.show_all()
+    cancel.grab_focus()
+    Gtk.main()
+    if answer["left"] > 0:
+        GLib.source_remove(timer)
+    window.destroy()
+    while Gtk.events_pending():
+        Gtk.main_iteration()
+
+    if not answer["go"]:
+        menu_again()
+        return 0
+    return subprocess.call(["sudo", "-n", "/usr/local/sbin/trixie-power", how])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

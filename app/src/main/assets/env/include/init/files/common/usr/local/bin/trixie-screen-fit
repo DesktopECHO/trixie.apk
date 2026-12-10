@@ -222,6 +222,28 @@ own_theme() {
 	[ "$(xfconf-query -c xfwm4 -p /general/theme 2>/dev/null)" = Default ] && title_bars
 }
 
+# The Whisker menu has a power-off and a restart button at its foot, which
+# ask first, on the whole screen (trixie-power-ask), and then the app.
+# A user made before the buttons gets them here, once: afterwards the
+# settings are the user's.
+xfconf-query -c xfce4-panel -p /plugins -l -v 2>/dev/null |
+while read -r plugin type rest
+do
+	[ "${type}" = "whiskermenu" ] || continue
+	xfconf-query -c xfce4-panel -p "${plugin}/command-shutdown" >/dev/null 2>&1 && continue
+	xfconf-query -c xfce4-panel -p "${plugin}/command-shutdown" -n -t string \
+		-s 'trixie-power-ask off'
+	xfconf-query -c xfce4-panel -p "${plugin}/command-restart" -n -t string \
+		-s 'trixie-power-ask restart'
+	for setting in "show-command-shutdown true" "show-command-restart true" \
+		"confirm-session-command false" "show-command-suspend false" \
+		"show-command-hibernate false" "show-command-switchuser false"
+	do
+		set -- ${setting}
+		xfconf-query -c xfce4-panel -p "${plugin}/$1" -n -t bool -s "$2"
+	done
+done
+
 # Super+Space opens the Whisker menu, and closes an open one: the client's
 # button sends it when it is tapped. Xfce copies its own
 # shortcuts to the user's at the start of the first session, which would

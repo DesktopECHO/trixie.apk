@@ -82,10 +82,8 @@
 #define FADE_START "trixie-dialogs-fade-start" /* the frame a fade started on (microseconds, low bits; 0: not yet) */
 #define FADE_LAST "trixie-dialogs-fade-last" /* the frame its opacity last changed on */
 #define TICKING "trixie-dialogs-ticking" /* pane_tick called each frame */
-#define HOLD_MS 600 /* a finger is held this long on a button at the Whisker menu's foot */
-#define HELD "trixie-dialogs-held" /* such a button, once it takes a held finger only */
+#define HELD "trixie-dialogs-held" /* a button at the Whisker menu's foot, once it takes the right button only */
 #define FAVORED "trixie-dialogs-favored" /* the Whisker menu, its keys watched */
-#define HOLDING "trixie-dialogs-holding" /* the timer of the finger on it now */
 #define FADING_OUT "trixie-dialogs-fading-out" /* the Whisker menu fading as it closes (1), or faded (2) */
 #define ITEM_GAP 18  /* pixels added between the places of Thunar's side pane, half above each, half below (its rows have no separator of their own, which would be painted with the lines between groups) */
 #define STACKED "trixie-dialogs-stacked"
@@ -291,7 +289,6 @@ extern unsigned int g_signal_handlers_unblock_matched(void *instance, int mask,
                                                       unsigned int signal, unsigned int detail,
                                                       void *closure, void *func, void *data);
 extern void g_signal_emit_by_name(void *instance, const char *signal, ...);
-extern int g_source_remove(unsigned int tag);
 extern void *gtk_widget_get_toplevel(void *widget);
 extern int gtk_widget_get_scale_factor(void *widget);
 extern unsigned long gtk_button_box_get_type(void);
@@ -1763,41 +1760,24 @@ static int whisker_menu(void *widget)
 }
 
 /* The three buttons at the Whisker menu's foot (Xfce's settings, restart,
- * power off) take a finger held on them, HOLD_MS long, not a tap: a tap
- * beside the search field, or one that missed the list's last row, lands on
- * them. What the menu does on a button's "clicked" is blocked; the held
- * finger (the client's right click, or a mouse's button kept down) unblocks
- * it for one "clicked" of its own. The finger lifted
- * before then does nothing. */
-static int held(void *button)
+ * power off) take the mouse's right button, which is a finger held still in
+ * Trixie.apk's client, and nothing else: a tap beside the search field, or
+ * one that missed the list's last row, lands on them. What the menu does on
+ * a button's "clicked" is blocked; a press of the right button unblocks it
+ * for one "clicked" of its own. */
+static void right_clicked(void *button)
 {
     unsigned int clicked = g_signal_lookup("clicked", gtk_button_get_type());
 
-    g_object_set_data(button, HOLDING, (void *)0);
+    /* the button may go with the menu's window: kept until this is through */
+    g_object_ref(button);
     g_signal_handlers_unblock_matched(button, 1 /* by signal */, clicked, 0, (void *)0, (void *)0,
                                       (void *)0);
     g_signal_emit_by_name(button, "clicked");
-    /* the button may be gone with the menu's window; ours is a reference */
     g_signal_handlers_block_matched(button, 1, clicked, 0, (void *)0, (void *)0, (void *)0);
     g_object_unref(button);
-    return 0;
 }
 
-static void hold_ends(void *button)
-{
-    unsigned long timer = (unsigned long)g_object_get_data(button, HOLDING);
-
-    if (timer != 0) {
-        g_object_set_data(button, HOLDING, (void *)0);
-        g_source_remove((unsigned int)timer);
-        g_object_unref(button);
-    }
-}
-
-/* The finger, or the mouse's button, down on it and up again: GTK's buttons
- * no longer say "pressed" and "released" themselves. Trixie.apk's client
- * makes a finger held still the mouse's right button, which is the held
- * finger then, at once. */
 struct button_event {   /* GdkEventButton */
     int type;
     void *window;
@@ -1808,35 +1788,14 @@ struct button_event {   /* GdkEventButton */
     unsigned int state, button;
 };
 
-static int hold_event(void *button, const int *event, void *data)
+static int right_event(void *button, const int *event, void *data)
 {
     (void)data;
-    switch (*event) {
-    case 4:  /* GDK_BUTTON_PRESS */
-        if (((const struct button_event *)event)->button == 3) {
-            hold_ends(button);
-            held(g_object_ref(button));
-            return 1;
-        }
-        /* fall through */
-    case 37: /* GDK_TOUCH_BEGIN */
-        if (g_object_get_data(button, HOLDING) == (void *)0)
-            g_object_set_data(button, HOLDING, (void *)(unsigned long)g_timeout_add(
-                                                   HOLD_MS, held, g_object_ref(button)));
-        break;
-    case 7:  /* GDK_BUTTON_RELEASE */
-    case 39: /* GDK_TOUCH_END */
-    case 40: /* GDK_TOUCH_CANCEL */
-        hold_ends(button);
-        break;
+    if (*event == 4 /* GDK_BUTTON_PRESS */ && ((const struct button_event *)event)->button == 3) {
+        right_clicked(button);
+        return 1;
     }
     return 0;
-}
-
-static void hold_over(void *button, void *data)
-{
-    (void)data;
-    hold_ends(button);
 }
 
 static void whisker_hold(void *widget)
@@ -1849,8 +1808,7 @@ static void whisker_hold(void *widget)
     g_object_set_data(widget, HELD, (void *)1L);
     g_signal_handlers_block_matched(widget, 1, g_signal_lookup("clicked", gtk_button_get_type()), 0,
                                     (void *)0, (void *)0, (void *)0);
-    g_signal_connect_data(widget, "event", (void *)hold_event, (void *)0, (void *)0, 0);
-    g_signal_connect_data(widget, "unmap", (void *)hold_over, (void *)0, (void *)0, 0);
+    g_signal_connect_data(widget, "event", (void *)right_event, (void *)0, (void *)0, 0);
 }
 
 /* Android's Home, with Trixie.apk Launcher, is Super+Shift+Space: the

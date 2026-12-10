@@ -830,17 +830,10 @@ public class SessionActivity extends AppCompatActivity
 					floatingToolbar.reportPlace();
 				}
 			}
-			@Override public void onHoldButtons(java.util.List<android.graphics.Rect> buttons)
-			{
-				if (sessionView != null)
-					sessionView.setHoldButtons(buttons);
-			}
 			@Override public void onMenu(android.graphics.Rect button, int icon)
 			{
 				// the menu stays where it opened: the desktop does not move under it
 				boolean open = button != null;
-				if (!open && sessionView != null)
-					sessionView.setHoldButtons(null);
 				if (open != menuOpen)
 				{
 					menuOpen = open;

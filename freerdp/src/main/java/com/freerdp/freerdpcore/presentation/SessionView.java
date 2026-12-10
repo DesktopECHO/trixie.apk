@@ -1011,29 +1011,6 @@ public class SessionView extends View
 		return false;
 	}
 
-	// the open Whisker menu's buttons that take a finger held, on the desktop
-	// (trixie-text-focus's "holds"); empty while the menu is closed
-	private volatile java.util.List<android.graphics.Rect> holdButtons = java.util.Collections.emptyList();
-
-	public void setHoldButtons(java.util.List<android.graphics.Rect> buttons)
-	{
-		holdButtons = buttons == null ? java.util.Collections.emptyList() : buttons;
-	}
-
-	private boolean onHoldButton(MotionEvent e)
-	{
-		java.util.List<android.graphics.Rect> buttons = holdButtons;
-		if (buttons.isEmpty())
-			return false;
-		MotionEvent mapped = mapTouchEvent(e);
-		int x = (int)mapped.getX(), y = (int)mapped.getY();
-		mapped.recycle();
-		for (android.graphics.Rect r : buttons)
-			if (r.contains(x, y))
-				return true;
-		return false;
-	}
-
 	public interface SessionViewListener
 	{
 		void onSessionViewBeginTouch();
@@ -1158,13 +1135,11 @@ public class SessionView extends View
 		}
 
 		// A long press right-clicks where the finger rests: the context menu
-		// opens while the finger is still down. On the Whisker menu's buttons
-		// that take a finger held (power off, restart: holdButtons) it does so
-		// with one-finger scrolling too, at once, not when the finger is lifted. Dragging is a one-finger drag (onScroll). The rest of the
+		// opens while the finger is still down. Dragging is a one-finger drag (onScroll). The rest of the
 		// touch does nothing, so the finger can be lifted or moved off.
 		public void onLongPress(MotionEvent e)
 		{
-			if (fingerScroll && !onHoldButton(e))
+			if (fingerScroll)
 			{
 				// One-finger scrolling: the finger now drags, or right-clicks
 				// when it is lifted without moving (onLongPressUp).

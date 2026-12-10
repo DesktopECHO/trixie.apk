@@ -82,7 +82,6 @@ final class TextFocusListener
 		// the session's first menu (Whisker) is still to open
 		void onMenuComing();
 		// the open menu's buttons that take a finger held on them (its foot's)
-		void onHoldButtons(java.util.List<Rect> buttons);
 		// the desktop's windows are in their places after a turn of the device
 		void onTurned();
 		// answer N to askTitleBar: that place is, or is not, a window's title bar,
@@ -372,26 +371,6 @@ final class TextFocusListener
 		if (line.equals("menucoming"))
 		{
 			ui.post(callback::onMenuComing);
-			return;
-		}
-		if (line.startsWith("holds "))
-		{
-			final String[] word = line.split("\\s+");
-			final java.util.List<Rect> buttons = new java.util.ArrayList<>();
-			try
-			{
-				for (int i = 1; i + 3 < word.length; i += 4)
-				{
-					int x = Integer.parseInt(word[i]), y = Integer.parseInt(word[i + 1]);
-					buttons.add(new Rect(x, y, x + Integer.parseInt(word[i + 2]),
-					                     y + Integer.parseInt(word[i + 3])));
-				}
-			}
-			catch (NumberFormatException e)
-			{
-				// not an answer
-			}
-			ui.post(() -> callback.onHoldButtons(buttons));
 			return;
 		}
 		if (line.equals("nomenu"))

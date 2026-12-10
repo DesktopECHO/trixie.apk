@@ -32,10 +32,6 @@
 #                     with an icon of S pixels in its middle: the client's
 #                     own button stays in the panel's row, where a tap
 #                     closes the menu
-#     holds X Y W H...  after "menu": the places of the menu's buttons at its
-#                     foot (power off, restart, settings), which take a finger
-#                     held on them (trixie-dialogs.c): a long press there
-#                     right-clicks at once, not when the finger is lifted
 #     nomenu          the Whisker menu has closed
 #     front android   an Android app's window (android-app) came to the front:
 #                     before Android 14 the client's window stops taking
@@ -585,7 +581,7 @@ def send_menu(line):
     which drops a line it sent last: these come between the lines about text
     and must not have one of those sent twice."""
     global sock, last_menu
-    if line == last_menu and line.startswith(("menu ", "holds ")):
+    if line == last_menu and line.startswith("menu "):
         return
     last_menu = line
     log("send " + line)
@@ -636,44 +632,6 @@ def category_icon():
     return sizes[1]
 
 
-def push_buttons(obj, found, depth=0):
-    """The push buttons under obj, not those in lists of programs: in the
-    Whisker menu, the buttons at its foot."""
-    if depth > 14:
-        return found
-    for i in range(obj.get_child_count()):
-        child = obj.get_child_at_index(i)
-        if child is None:
-            continue
-        role = child.get_role_name()
-        if role == "push button":
-            found.append(child)
-        elif role not in ("table", "tree table", "list", "icon"):
-            push_buttons(child, found, depth + 1)
-    return found
-
-
-def hold_places():
-    """Tells the client where the open menu's buttons at its foot are, in
-    the screen's pixels: from the top of the menu, which is under the panel
-    or about to be moved there (MenuWindow)."""
-    if menu_frame is None:
-        return
-    places = []
-    try:
-        for button in push_buttons(menu_frame, []):
-            r = button.get_extents(Atspi.CoordType.SCREEN)
-            top = button.get_extents(Atspi.CoordType.WINDOW).y
-            if r.width > 0 and r.height > 0 and r.x > -10000 and 0 <= top < 10000:
-                k = scale_of(button)
-                places.append("%d %d %d %d" % (r.x * k, top * k + menu_top(), r.width * k,
-                                               r.height * k))
-    except GLib.Error:
-        return
-    if places:
-        send_menu("holds " + " ".join(places))
-
-
 def menu_place(tries=10):
     """Tells the client where the open menu's first category button is. The
     menu is still being laid out as it opens: it is asked again."""
@@ -699,7 +657,6 @@ def menu_place(tries=10):
                 k = scale_of(menu_button)
                 send_menu("menu %d %d %d %d %d" % (r.x * k, top * k + menu_top(), r.width * k,
                                                    r.height * k, category_icon() * k))
-                hold_places()
                 return False
     except GLib.Error:
         menu_button = None

@@ -31,9 +31,10 @@ import java.util.Locale;
 /**
  * Status, from the main screen's menu: what "trixie status" prints, laid
  * out as cards (battery protection as a level bar and figures, read again
- * every 5 seconds), under four graphs of the last five minutes of the
+ * every 5 seconds), and four graphs of the last five minutes of the
  * processor, the memory, the network and the storage, a value every 5
- * seconds. The samples are StatsHistory's, taken all the while the app's
+ * seconds. Held upright the battery's card is at the top; on its side the
+ * battery, the processor, the memory and the storage are two by two. The samples are StatsHistory's, taken all the while the app's
  * process lives: the graphs are full when this opens.
  *
  * The views are made here, not in a layout:
@@ -51,6 +52,10 @@ public class StatusActivity extends AppCompatActivity {
     private static final Typeface LIGHT = Typeface.create("sans-serif-light", Typeface.NORMAL);
 
     private LinearLayout page;
+    // where the battery's card goes: across the top, or (batteryBeside) one
+    // of four beside the graphs
+    private LinearLayout batterySlot;
+    private boolean batteryBeside;
     private LinearLayout cards;
     private Graph cpuGraph, memGraph, netGraph, diskGraph;
     private TextView cpuValue, cpuNote, memValue, memNote, netValue, netNote, diskValue, diskNote;
@@ -87,8 +92,20 @@ public class StatusActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         setContentView(scroll);
 
-        // The four graphs: two by two where there is room, else stacked
-        boolean wide = getResources().getConfiguration().screenWidthDp >= 600;
+        // Held upright: the battery's card across the top, then the four
+        // graphs, two by two where there is room, else stacked. On its side:
+        // the battery, the processor, the memory and the storage two by two,
+        // each as large as the others, and the network across under them.
+        boolean landscape = getResources().getConfiguration().orientation
+                == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        boolean wide = landscape || getResources().getConfiguration().screenWidthDp >= 600;
+        batterySlot = new LinearLayout(this);
+        batterySlot.setOrientation(LinearLayout.VERTICAL);
+        batterySlot.setVisibility(View.GONE);
+        batteryBeside = landscape;
+        if (!landscape)
+            page.addView(batterySlot, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout graphs = new LinearLayout(this);
         graphs.setOrientation(LinearLayout.VERTICAL);
         page.addView(graphs, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
@@ -106,18 +123,27 @@ public class StatusActivity extends AppCompatActivity {
                 graphs.addView(row, p);
             }
         }
+        if (landscape) {
+            first.addView(batterySlot, graphParams(true, false));
+            // the second row as tall as the first, which has the battery
+            final LinearLayout upper = first, lower = second;
+            upper.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                if (lower.getMinimumHeight() != b - t) lower.post(() -> lower.setMinimumHeight(b - t));
+            });
+        }
 
         cpuGraph = new Graph(this, ContextCompat.getColor(this, R.color.action), 0);
         cpuGraph.fixedMax = 100;
         cpuValue = new TextView(this);
         cpuNote = new TextView(this);
-        first.addView(graphCard(getString(R.string.status_cpu), cpuValue, cpuNote, cpuGraph), graphParams(wide, false));
+        first.addView(graphCard(getString(R.string.status_cpu), cpuValue, cpuNote, cpuGraph), graphParams(wide, landscape));
 
         memGraph = new Graph(this, ContextCompat.getColor(this, R.color.statusRunning), 0);
         memGraph.fixedMax = 100;
         memValue = new TextView(this);
         memNote = new TextView(this);
-        first.addView(graphCard(getString(R.string.status_memory), memValue, memNote, memGraph), graphParams(wide, true));
+        (landscape ? second : first).addView(graphCard(getString(R.string.status_memory), memValue, memNote, memGraph),
+                graphParams(wide, !landscape));
 
         // each graph its own colour: blue, green, purple (with what is
         // sent in amber) and rose
@@ -125,7 +151,8 @@ public class StatusActivity extends AppCompatActivity {
                 ContextCompat.getColor(this, R.color.statusBusy));
         netValue = new TextView(this);
         netNote = new TextView(this);
-        second.addView(graphCard(getString(R.string.status_network), netValue, netNote, netGraph), graphParams(wide, !wide));
+        View netCard = graphCard(getString(R.string.status_network), netValue, netNote, netGraph);
+        if (!landscape) second.addView(netCard, graphParams(wide, !wide));
 
         // the storage the container is on
         diskGraph = new Graph(this, ContextCompat.getColor(this, R.color.graphStorage), 0);
@@ -133,6 +160,7 @@ public class StatusActivity extends AppCompatActivity {
         diskValue = new TextView(this);
         diskNote = new TextView(this);
         second.addView(graphCard(getString(R.string.status_filesystems), diskValue, diskNote, diskGraph), graphParams(wide, true));
+        if (landscape) graphs.addView(netCard, graphParams(false, true));
 
         cards = new LinearLayout(this);
         cards.setOrientation(LinearLayout.VERTICAL);
@@ -361,6 +389,8 @@ public class StatusActivity extends AppCompatActivity {
      */
     private void show(String answer) {
         cards.removeAllViews();
+        batterySlot.removeAllViews();
+        batterySlot.setVisibility(View.GONE);
         batteryLevel = null;
         String title = getString(R.string.status_system);
         boolean system = true;
@@ -414,7 +444,18 @@ public class StatusActivity extends AppCompatActivity {
                          List<String> items) {
         if (pairs.isEmpty() && states.isEmpty() && items.isEmpty()) return;
         if (title.startsWith("Battery protection")) {
-            batteryCard(card(title, 0));
+            LinearLayout box = box();
+            TextView heading = heading(title);
+            heading.setPadding(0, 0, 0, dp(4));
+            box.addView(heading);
+            LinearLayout.LayoutParams p = batteryBeside
+                    ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1)
+                    : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                                                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (!batteryBeside) p.bottomMargin = dp(10);
+            batterySlot.addView(box, p);
+            batterySlot.setVisibility(View.VISIBLE);
+            batteryCard(box);
             StringBuilder lines = new StringBuilder();
             for (String item : items) lines.append(item).append('\n');
             showBattery(lines.toString());
@@ -949,7 +990,9 @@ public class StatusActivity extends AppCompatActivity {
         value.setText("–");
         top.addView(value);
         box.addView(top);
-        LinearLayout.LayoutParams g = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56));
+        // at least so tall, and taller where its card is stretched to its row
+        graph.setMinimumHeight(dp(56));
+        LinearLayout.LayoutParams g = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1);
         g.topMargin = dp(8);
         box.addView(graph, g);
         if (note != null) {

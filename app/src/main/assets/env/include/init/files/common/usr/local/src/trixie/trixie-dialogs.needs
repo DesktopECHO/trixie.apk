@@ -59,7 +59,6 @@ g_signal_handlers_block_matched
 g_signal_handlers_unblock_matched
 g_signal_lookup
 g_signal_override_class_handler
-g_source_remove
 g_timeout_add
 g_type_check_instance_is_a
 g_type_class_ref

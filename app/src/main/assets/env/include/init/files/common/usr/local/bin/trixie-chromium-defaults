@@ -1,9 +1,9 @@
 #!/usr/bin/python3
 """Chromium's defaults, for every user: pages at 100%, the font size
-"Large" and the theme "GTK" (Settings, Appearance). A page's text is small
-on a phone's screen at "Medium", a zoom makes a page laid out for a narrow
-screen wider than the screen, and with GTK's theme Chromium's own bars
-have the desktop's colours.
+"Large" and the theme "Classic" (Settings, Appearance). A page's text is
+small on a phone's screen at "Medium", a zoom makes a page laid out for a
+narrow screen wider than the screen, and "Classic" is Chromium's own look,
+not GTK's.
 
   trixie-chromium-defaults            the profiles of the user who runs it
   trixie-chromium-defaults --system   /etc/chromium/master_preferences (root)
@@ -19,8 +19,8 @@ settings over them.
   marked there (trixie.font_size), so that a size the user chooses later,
   "Medium" too, is kept, and a size an earlier version set here follows
   this one.
-- The theme once in a profile (trixie.theme): "Classic", chosen later, is
-  kept.
+- The theme once in a profile (trixie.theme): "GTK", chosen later, is
+  kept. A profile an earlier version set to "GTK" follows this one.
 - The page zoom back to 100% where it is still the 150% an earlier version
   set for "Chromium (Mobile)". A zoom the user chose, for every page or for
   one site, is kept.
@@ -36,7 +36,7 @@ import glob, json, math, os, sys
 # fixed-width font is 3 smaller, as Chromium's setting makes it.
 FONT_SIZE = 20
 # Chromium's ui::SystemTheme: 0 its own ("Classic"), 1 GTK, 2 Qt.
-THEME = 1
+THEME = 0
 # Chromium's zoom level: each step is a factor of 1.2.
 OLD_MOBILE_ZOOM = math.log(150 / 100) / math.log(1.2)
 MASTER = "/etc/chromium/master_preferences"

@@ -619,7 +619,7 @@ thin glyphs and a red close button under the pointer.
   `/etc/chromium/master_preferences`, which `to-initd.sh` sets ("Use system
   title bar and borders" in Chromium's appearance settings). Its own would
   draw the header bar's buttons and a border of its own. It takes the font size
-  "Large" and the theme "GTK" from there too.
+  "Large" and the theme "Classic" from there too.
 
 Hooks
 -----

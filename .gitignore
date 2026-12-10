@@ -31,3 +31,4 @@ local.properties
 # The packages contrib/scrcpy/build.sh builds (it copies them to contrib/image)
 /contrib/scrcpy/out/
 /contrib/sdl3/out/
+/app/src/main/assets/env/include/init/files/common/usr/local/sbin/__pycache__

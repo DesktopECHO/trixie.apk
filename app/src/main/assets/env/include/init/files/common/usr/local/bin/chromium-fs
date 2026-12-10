@@ -27,7 +27,7 @@ TAB_STRIP=40
 MOBILE_AGENT="Mozilla/5.0 (Linux; Android 9; SM-A325N) AppleWebKit/537.36 (KHTML like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
 
 # Pages are shown at 100%, with Chromium's font size "Large" and its theme
-# "GTK", in both entries, as in every Chromium a user starts: Chromium's
+# "Classic", in both entries, as in every Chromium a user starts: Chromium's
 # start script sets them in the profile (/etc/chromium.d/trixie-defaults,
 # trixie-chromium-defaults).
 

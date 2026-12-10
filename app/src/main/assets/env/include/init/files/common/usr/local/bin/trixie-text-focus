@@ -1991,11 +1991,15 @@ class MenuWindow:
         if at is None and follow is not None:
             follow.find()
             at = follow.place()
+        left = at[0] + at[2] if at is not None else 0
         if not size or at is None or at[1] > at[3]:
-            # no panel at the top of the screen: no row to fill
-            return False
-        left = at[0] + at[2]
-        if left < size[0]:
+            # no panel at the top of the screen, or not found yet (as the
+            # session starts): no row to fill for now
+            if self.bar_shown:
+                self.bar_shown = False
+                self.x.XUnmapWindow(self.dpy, self.bar_window)
+                self.x.XFlush(self.dpy)
+        elif left < size[0]:
             if not self.bar_window:
                 self.bar_window = self.override_window(1, 1, self.ROW_GREY)
                 self.x.XStoreName(self.dpy, self.bar_window, b"trixie-menu-row")
@@ -2007,9 +2011,11 @@ class MenuWindow:
             self.bar_shown = False
             self.x.XUnmapWindow(self.dpy, self.bar_window)
             self.x.XFlush(self.dpy)
+        # often at first, then now and again for as long as the menu is
+        # open: held open, it stays while the panel changes and the screen
+        # turns, and the panel may not be there yet as the session starts
         self.bar_looks += 1
-        if self.bar_looks < 8:
-            self.bar_timer = GLib.timeout_add(250, self.row_bar, True)
+        self.bar_timer = GLib.timeout_add(250 if self.bar_looks < 8 else 1000, self.row_bar, True)
         return False
 
     def override_window(self, width, height, pixel=None):
@@ -4019,6 +4025,9 @@ class MenuHome:
             return
         if menu_open():
             hold_menu(True)
+            if not menu_window.bar_timer:
+                # a menu that was open before this started
+                menu_window.row_bar(True)
             return
         if now - self.asked_at < self.ASKED_S:
             # asked for: it toggles, and a second request would close it

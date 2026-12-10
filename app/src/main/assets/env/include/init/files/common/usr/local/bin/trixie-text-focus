@@ -2430,6 +2430,12 @@ class WindowFit:
                 return 0
             if not (0 <= wx.value < attrs.width and 0 <= wy.value < attrs.height):
                 return 0
+            # a title bar the window draws itself (an Android app's) is the
+            # mouse's, as the window manager's is: a finger there drags the
+            # window, or tears it from the top
+            own = self.longs(window, self.OWN_TITLE_BAR)
+            if own and wy.value < own[0]:
+                return 0
         # one finger on Chromium: a touch, but the mouse if it is held still
         return 2 if inside and "chromium" in program else 1
 

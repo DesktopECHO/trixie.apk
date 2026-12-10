@@ -33,6 +33,7 @@
 - An Android app's window sticks to the desktop's edges as it is dragged near them, as other windows do, and its border has the colour of its title bar.
 - One finger dragged in an Android app's window scrolls the app every time: the app also got a mouse click held where the finger went down, so most drags did nothing.
 - A finger held still in Chromium opens its menu with Paste again, instead of a small Paste bubble that did not paste.
+- A finger on the top bar of an Android app's window moves the window again, and takes a maximized one off the top.
 
 ### Fixed
 - SSH logins work on devices with a kernel older than 3.17 (Android 5 and 6 boxes, older phones). OpenSSH 10 closed every connection before the key exchange there, as glibc could not get randomness inside sshd's sandbox without the kernel's `getrandom()`. `libtrixie-random.so` gives sshd and other programs `arc4random()` on those kernels only (`contrib/random`). A container made from an earlier image gets it with `sudo trixie-lib-build random` and a restart of the container.

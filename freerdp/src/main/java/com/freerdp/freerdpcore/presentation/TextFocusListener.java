@@ -85,7 +85,8 @@ final class TextFocusListener
 		void onTorn(int id);
 		// answer N to askPinch: the window there takes touches, or not; N is
 		// -1 when the script went before it answered
-		void onPinch(int id, boolean touch);
+		// held: a finger held still there is the mouse after all (Chromium)
+		void onPinch(int id, boolean touch, boolean held);
 		// answer to askBack: what Android's Back is to do on the desktop, "done",
 		// "esc", "xback" or "home" (trixie-text-focus, WindowFit.back)
 		void onBack(String action);
@@ -271,7 +272,7 @@ final class TextFocusListener
 				// nothing says when the menu closes now
 				ui.post(() -> callback.onMenu(null, 0));
 				// nor answers a pinch's question
-				ui.post(() -> callback.onPinch(-1, false));
+				ui.post(() -> callback.onPinch(-1, false, false));
 			}
 		}
 		catch (IOException e)
@@ -324,8 +325,9 @@ final class TextFocusListener
 			try
 			{
 				final int id = Integer.parseInt(word[1]);
-				final boolean touch = word.length > 2 && word[2].equals("1");
-				ui.post(() -> callback.onPinch(id, touch));
+				final boolean held = word.length > 2 && word[2].equals("2");
+				final boolean touch = held || (word.length > 2 && word[2].equals("1"));
+				ui.post(() -> callback.onPinch(id, touch, held));
 			}
 			catch (NumberFormatException | ArrayIndexOutOfBoundsException e)
 			{

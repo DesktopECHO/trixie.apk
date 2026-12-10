@@ -115,10 +115,15 @@ public class SessionView extends View
 	 * of a maximized window, or not. */
 	/** The desktop's answer to pinch question ID (-1: no answer will
 	 * come): the window there takes touches, or not. */
-	public void onPinch(int id, boolean touch)
+	public void onPinch(int id, boolean touch, boolean held)
 	{
 		if (fingerMode == FINGER_ASKED && (id == fingerAsked || id == -1))
-			onFingerAnswer(touch);
+		{
+			if (touch && held)
+				onFingerHeldAnswer();
+			else
+				onFingerAnswer(touch);
+		}
 		doubleListener.onPinchAnswer(id, touch);
 	}
 
@@ -133,6 +138,7 @@ public class SessionView extends View
 	private static final int FINGER_MOUSE = 0;
 	private static final int FINGER_ASKED = 1;
 	private static final int FINGER_TOUCH = 2;
+	private static final int FINGER_HELD = 3;
 	private int fingerMode = FINGER_MOUSE;
 	// questions to the desktop, a pinch's and a finger's alike
 	private int touchAsked;
@@ -140,8 +146,49 @@ public class SessionView extends View
 	private final java.util.ArrayList<MotionEvent> fingerWaiting = new java.util.ArrayList<>();
 	private final boolean[] fingerDown = new boolean[10];
 
+	// On Chromium a finger is a touch once it moves or lifts, and the mouse if
+	// it is held still first: Chromium's own menu for a held touch (a bubble
+	// with Paste) does not paste, and the mouse's menu does. Until one or the
+	// other, its events wait (FINGER_HELD).
+	private static final int FINGER_HELD_MS = 300;
+	private final Runnable fingerHeld = () ->
+	{
+		if (fingerMode == FINGER_HELD)
+			onFingerAnswer(false);
+	};
+
+	private boolean fingerMovedOrLifted()
+	{
+		if (fingerWaiting.isEmpty())
+			return false;
+		MotionEvent down = fingerWaiting.get(0);
+		for (MotionEvent e : fingerWaiting)
+		{
+			int action = e.getActionMasked();
+			if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL ||
+			    action == MotionEvent.ACTION_POINTER_DOWN)
+				return true;
+			if (Math.hypot(e.getX() - down.getX(), e.getY() - down.getY()) > touchSlop)
+				return true;
+		}
+		return false;
+	}
+
+	private void onFingerHeldAnswer()
+	{
+		if (fingerWaiting.isEmpty() || fingerMovedOrLifted())
+		{
+			onFingerAnswer(true);
+			return;
+		}
+		fingerMode = FINGER_HELD;
+		long left = FINGER_HELD_MS - (android.os.SystemClock.uptimeMillis() - fingerWaiting.get(0).getDownTime());
+		postDelayed(fingerHeld, Math.max(0, left));
+	}
+
 	private void onFingerAnswer(boolean touch)
 	{
+		removeCallbacks(fingerHeld);
 		fingerMode = touch ? FINGER_TOUCH : FINGER_MOUSE;
 		java.util.ArrayList<MotionEvent> waiting = new java.util.ArrayList<>(fingerWaiting);
 		fingerWaiting.clear();
@@ -717,7 +764,7 @@ public class SessionView extends View
 		if (action == MotionEvent.ACTION_DOWN)
 		{
 			// a touch left waiting (none should be): what it had goes as the mouse
-			if (fingerMode == FINGER_ASKED)
+			if (fingerMode == FINGER_ASKED || fingerMode == FINGER_HELD)
 				onFingerAnswer(false);
 			fingerMode = FINGER_MOUSE;
 			if (fingerScroll && titleBarAsker != null && onPicture(event))
@@ -733,6 +780,13 @@ public class SessionView extends View
 		if (fingerMode == FINGER_ASKED)
 		{
 			fingerWaiting.add(MotionEvent.obtain(event));
+			return true;
+		}
+		if (fingerMode == FINGER_HELD)
+		{
+			fingerWaiting.add(MotionEvent.obtain(event));
+			if (fingerMovedOrLifted())
+				onFingerAnswer(true);
 			return true;
 		}
 		if (fingerMode == FINGER_TOUCH)

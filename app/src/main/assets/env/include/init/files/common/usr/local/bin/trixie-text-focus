@@ -147,6 +147,9 @@
 # finger is a touch too, from the place it went down, and the page scrolls,
 # flings, selects and long-presses as on a phone, and an Android app gets
 # the finger as its own; elsewhere it is the mouse and the wheel, as before.
+# On Chromium the answer is "2": a touch as it moves or lifts, but a finger
+# held still is the mouse, whose menu has Paste (Chromium's own bubble for a
+# held touch does not paste).
 #
 # The client answers on the same connection with "keyboard H": how much of
 # the desktop, from its top, Android's keyboard leaves in view, or 0 when it
@@ -2427,7 +2430,8 @@ class WindowFit:
                 return 0
             if not (0 <= wx.value < attrs.width and 0 <= wy.value < attrs.height):
                 return 0
-        return 1
+        # one finger on Chromium: a touch, but the mouse if it is held still
+        return 2 if inside and "chromium" in program else 1
 
     class Attributes(ctypes.Structure):
         _fields_ = [("x", ctypes.c_int), ("y", ctypes.c_int), ("width", ctypes.c_int),

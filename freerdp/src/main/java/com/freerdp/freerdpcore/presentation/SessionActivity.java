@@ -719,10 +719,10 @@ public class SessionActivity extends AppCompatActivity
 				if (sessionView != null)
 					sessionView.onTitleBar(id, titleBar, maximized);
 			}
-			@Override public void onPinch(int id, boolean touch)
+			@Override public void onPinch(int id, boolean touch, boolean held)
 			{
 				if (sessionView != null)
-					sessionView.onPinch(id, touch);
+					sessionView.onPinch(id, touch, held);
 			}
 			@Override public void onTorn(int id)
 			{

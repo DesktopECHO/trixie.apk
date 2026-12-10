@@ -78,7 +78,6 @@ cd /root ; rm -rf .cache .pcsc* .ssh .vnc .rnd .pki .local .Xauthority .xsession
 rm -rf .config/pulse/cookie .dbus .gvfs
 rm -rf /etc/unbound/*.key /etc/unbound/*.pem  /etc/pihole/tls*
 echo
-echo "The user is gone: Install or Configure in Trixie.apk makes it again,"
-echo "and a start on this device needs one of the two first."
+echo "User setup not complete, run Configure or Install"
 read -p "Turn off this instance and run image backup or hit [Enter] to exit"
 exit

@@ -301,8 +301,16 @@ its place:
   are left alone.
 - `user-runtime-dir@UID.service` makes `/run/user/UID` when it is missing,
   without mounting a fresh one over what Trixie keeps there.
-- `user@UID.service` and other units are only marked started; there is no
-  per-user service manager.
+- `user@UID.service` starts `android-systemd-dbus --user` as the user, in
+  place of systemd's per-user manager, and ends it when the user's last
+  login is over (when logind stops `user-runtime-dir@UID.service`). It
+  answers on `$XDG_RUNTIME_DIR/systemd/private`, to that user's programs
+  only, for what they ask of `systemd --user`: `systemd-run --user --scope`
+  runs its command in a scope, with an invocation ID, so Ptyxis's tabs open
+  a shell. The scope's processes stay in their login's session, and the
+  scope is over once they have ended. It runs no services: any other unit,
+  `systemd-run --user` without `--scope` among them, is "not found".
+- Other units are only marked started.
 - Power and sleep targets are ignored, so nothing stops the phone through
   logind, and no process is ever killed.
 

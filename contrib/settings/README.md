@@ -18,11 +18,11 @@ has no setting for any of it, and GTK's style sheets cannot say it.
 - 20 pixels between one item and the next;
 - each category's heading at 1.4 times the text size, with 16 pixels
   between the line under it and the first item;
-- the window's own buttons (Help, All Settings, Close) half as wide again and
-  two and a quarter times as tall, spread evenly across the window;
-- a scroll bar 40 pixels wide, to take hold of with a finger, that stays in
-  view for as long as the list is longer than the window, where GTK would
-  show it only under the pointer.
+- the window's own buttons (Help, All Settings, Close) a quarter wider and
+  three quarters taller, with text a third larger and a line around each,
+  spread evenly across the window;
+- no scroll bar, and no room kept for one: the list is scrolled by a drag
+  or the wheel, as the desktop's other windows are.
 
 The sizes are the constants at the top of `trixie-settings.c` (see the end of this page). The number of
 columns goes by the screen's shape, not the window's width: the columns'

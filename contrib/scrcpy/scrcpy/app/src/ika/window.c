@@ -198,6 +198,16 @@ sc_ika_window_is_in_content(struct sc_ika_window *iw, float x, float y) {
     return x >= m && y >= m + iw->bar && x < w - m && y < h - m;
 }
 
+// Whether the window's screen is portrait, where the title bar has no
+// Minimize button
+static bool
+sc_ika_window_screen_is_portrait(struct sc_ika_window *iw) {
+    SDL_Rect bounds;
+    SDL_DisplayID display = SDL_GetDisplayForWindow(iw->window);
+    return display && SDL_GetDisplayBounds(display, &bounds)
+        && bounds.h > bounds.w;
+}
+
 // The title bar's button at (x, y), in window coordinates
 static enum sc_ika_titlebar_button
 sc_ika_window_titlebar_button_at(struct sc_ika_window *iw, float x, float y) {
@@ -205,6 +215,7 @@ sc_ika_window_titlebar_button_at(struct sc_ika_window *iw, float x, float y) {
     if (!iw->bar || !SDL_GetWindowSizeInPixels(iw->window, &w, &h)) {
         return SC_IKA_TITLEBAR_NONE;
     }
+    iw->titlebar.no_minimize = sc_ika_window_screen_is_portrait(iw);
     float density = sc_ika_window_get_pixel_density(iw->window);
     return sc_ika_titlebar_button_at(&iw->titlebar, w, x * density,
                                      y * density);
@@ -2018,6 +2029,7 @@ sc_ika_window_render_titlebar(struct sc_ika_window *iw,
     if (!iw->bar || !SDL_GetWindowSizeInPixels(iw->window, &w, &h)) {
         return;
     }
+    iw->titlebar.no_minimize = sc_ika_window_screen_is_portrait(iw);
     sc_ika_titlebar_render(&iw->titlebar, renderer, w);
 }
 

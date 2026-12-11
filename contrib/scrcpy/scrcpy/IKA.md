@@ -330,7 +330,8 @@ Android device whose apps it shows (`contrib/scrcpy/README.md` there):
   keyboard's focus, and Trixie.apk moves the pointer as a pinch ends.
 - `IKA_TITLE_BAR=FOLDER` has the window draw its own title bar from an xfwm4
   theme's images, with a Back button, and name its height in the window
-  property `_TRIXIE_TITLE_BAR`.
+  property `_TRIXIE_TITLE_BAR`. On a portrait screen the bar has no Minimize
+  button, as the desktop's own windows have none there.
 - The server reports a new display without an activity at once (`APP_AWAY`,
   `AppEndWatcher`, which now looks every 100 ms), before it reports the app
   ended a second later: the client hides the window meanwhile, and shows it

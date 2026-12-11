@@ -22,10 +22,9 @@
  * would and, when one is expected, note it. Once Settings has finished the
  * window (when the program is next idle), each view gets the rest: the
  * icon's size, the columns, where a name wraps, and the spacing.
- * The scroll bar beside the list stays in view while there is more to
- * scroll to (the "overlay-scrolling" property of the scrolled window the
- * views are in, off), and is wider, by a style sheet of the library's own
- * for that scrolled window, which also has the categories' headings larger.
+ * The list has no scroll bar, as the desktop's other windows have none: it
+ * is scrolled by a drag or the wheel, and keeps no room for one. A style
+ * sheet of the library's own has the categories' headings larger.
  * The columns follow the screen as it is turned, and each name wraps at
  * its column's width.
  * A later xfce4-settings that makes its views another way gets its own
@@ -91,21 +90,23 @@ extern int unsetenv(const char *name);
 #define COLUMN_SPACING 16 /* between one column and the next */
 #define TWO_COLUMNS 650 /* the least width of an upright screen for two columns */
 #define NAME_EDGES 8    /* the room the view keeps around a name */
-#define BESIDE 120      /* the width of what is beside the list: the window's
-                           edges, the list's and its scroll bar */
+#define BESIDE 80       /* the width of what is beside the list: the window's
+                           edges and the list's */
 #define SPACING 16      /* between an item's icon and its name */
 #define LIST "trixie-settings-list" /* the list's name in style sheets */
-/* The list's scroll bar, wide enough to take hold of with a finger; each
+/* Each
  * category's heading (a label, then a line, above the category's view),
  * larger, with room between its line and the first item; the window's own
- * buttons (Help, All Settings, Close), with text half as large again
- * (enlarge() gives the buttons their size). Above a user's own
- * style sheet (800), which has the desktop's width for the scroll bar. */
+ * buttons (Help, All Settings, Close), with text a third larger and a line
+ * around each, in a row that stays a little way off the window's edges and
+ * the list (enlarge() gives the buttons their size). Above a user's own
+ * style sheet (800). */
 #define STYLE \
-    "#" LIST " scrollbar slider { min-width: 40px; }" \
     "#" LIST " box > label { font-size: 140%; }" \
     "#" LIST " box > separator { margin-top: 4px; margin-bottom: 16px; }" \
-    ".dialog-action-area button { font-size: 150%; }"
+    ".dialog-action-area button { font-size: 130%;" \
+    " border: 2px solid alpha(currentColor, 0.4); border-radius: 8px; }" \
+    ".dialog-action-area { margin: 12px 20px; }"
 #define STYLE_PRIORITY 801
 #define SETTLED 250     /* milliseconds until a view has laid its items out */
 #define VIEWS 32        /* more categories than Settings has */
@@ -185,8 +186,8 @@ static void enlarge(void *view)
 
     for (button = buttons; button != (void *)0; button = button->next) {
         gtk_widget_get_preferred_size(button->data, size, (void *)0);
-        /* Half as wide again, and half as tall again twice over. */
-        gtk_widget_set_size_request(button->data, size[0] * 3 >> 1, size[1] * 9 >> 2);
+        /* A quarter wider, and three quarters taller. */
+        gtk_widget_set_size_request(button->data, size[0] * 5 >> 2, size[1] * 7 >> 2);
         /* Help stays first: the row has its secondary button there, and
          * with the buttons spread out it would come last, as Settings
          * added it last. */
@@ -232,15 +233,15 @@ static int to_list(void *data)
     }
     g_object_set(view->view, "row-spacing", ROW_SPACING, "column-spacing",
                  COLUMN_SPACING, "spacing", SPACING, (void *)0);
-    /* A scroll bar beside the list for as long as the list is longer than
-     * the window, not one that shows only under the pointer. */
+    /* No scroll bar, and no room kept for one (GTK_POLICY_EXTERNAL): the
+     * list is scrolled by a drag or the wheel. */
     scrolled = gtk_widget_get_ancestor(view->view, gtk_scrolled_window_get_type());
     if (scrolled != (void *)0) {
         /* The window can be narrower than the list (GTK_POLICY_EXTERNAL
          * across): two columns are wider than an upright screen, and the
          * window is given the upright screen's width before the list is
          * back to one. */
-        g_object_set(scrolled, "overlay-scrolling", 0, "hscrollbar-policy", 3,
+        g_object_set(scrolled, "hscrollbar-policy", 3, "vscrollbar-policy", 3,
                      (void *)0);
         gtk_widget_set_name(scrolled, LIST);
     }

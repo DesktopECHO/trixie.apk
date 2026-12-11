@@ -55,7 +55,9 @@ public class FloatingToolbar
 	// rule for that pane (skel's gtk.css), 5% from the window's colour to white
 	private static final int MENU_COLOR = 0xFF2D2D31;
 	private android.graphics.drawable.Drawable ownBackground;
-	private int ownPadding, ownButton;
+	private int ownPadding, ownButton, ownButtonWidth;
+	// where the panel's menu button starts from the screen's left
+	private int buttonLeft;
 	// the toolbar is getting its own size back, and then its place
 	private boolean restoring;
 	private android.widget.ImageView keyboardButton;
@@ -122,28 +124,43 @@ public class FloatingToolbar
 	}
 
 	/**
-	 * The desktop's panel is HEIGHT pixels high in the toolbar's parent: the
-	 * button is as high and as wide while the menu is closed.
+	 * The desktop's panel is HEIGHT pixels high in the toolbar's parent, and
+	 * its menu button WIDTH wide (0 or less: as wide as it is high), LEFT from
+	 * the screen's left, after what the panel has before it: the button is as
+	 * high and as wide and starts there, so that it covers the panel's
+	 * exactly. Its icon is in the middle of LEFT and WIDTH together, which
+	 * is the middle of the menu's column of categories, over their icons.
 	 */
-	public void setPanel(int height)
+	public void setPanel(int height, int width, int left)
 	{
 		if (height <= 0)
 			return;
-		if (kept.getInt(KEPT_SIZE, 0) != height)
-			kept.edit().putInt(KEPT_SIZE, height).apply();
+		if (width <= 0)
+			width = height;
+		left = Math.max(0, left);
+		if (kept.getInt(KEPT_SIZE, 0) != height || kept.getInt(KEPT_WIDTH, 0) != width ||
+		    kept.getInt(KEPT_LEFT, 0) != left)
+			kept.edit().putInt(KEPT_SIZE, height).putInt(KEPT_WIDTH, width)
+			    .putInt(KEPT_LEFT, left).apply();
+		boolean moved = left != buttonLeft;
+		buttonLeft = left;
 		// a tenth of it around the icon, as the panel leaves around its own
 		int border = Math.max(1, Math.round(height * 0.1f));
 		if (menuPlace != null)
 		{
 			// the size it gets back as the menu closes
 			ownButton = height;
-			ownKeyPadding = new int[] { border, border, border, border };
+			ownButtonWidth = width;
+			ownKeyPadding = new int[] { border, border, border + left, border };
 			return;
 		}
-		if (keyboardButton.getLayoutParams().width == height)
+		if (!moved && keyboardButton.getLayoutParams().width == width &&
+		    keyboardButton.getLayoutParams().height == height)
 			return;
-		size(keyboardButton, height, height);
-		keyboardButton.setPadding(border, border, border, border);
+		size(keyboardButton, width, height);
+		// LEFT more room at the right: the icon's middle is LEFT/2 left of the
+		// button's, which is the middle of the column under it
+		keyboardButton.setPadding(border, border, border + left, border);
 		resnapToSameEdge();
 	}
 
@@ -165,7 +182,8 @@ public class FloatingToolbar
 		{
 			ownBackground = container.getBackground();
 			ownPadding = container.getPaddingLeft();
-			ownButton = keyboardButton.getLayoutParams().width;
+			ownButton = keyboardButton.getLayoutParams().height;
+			ownButtonWidth = keyboardButton.getLayoutParams().width;
 			ownScale = keyboardButton.getScaleType();
 			ownKeyPadding = new int[] { keyboardButton.getPaddingLeft(), keyboardButton.getPaddingTop(),
 				                        keyboardButton.getPaddingRight(),
@@ -199,7 +217,7 @@ public class FloatingToolbar
 			container.setPadding(ownPadding, ownPadding, ownPadding, ownPadding);
 			size(container, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
 			size(buttons, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-			size(keyboardButton, ownButton, ownButton);
+			size(keyboardButton, ownButtonWidth, ownButton);
 			keyboardButton.setScaleType(ownScale);
 			keyboardButton.setPadding(ownKeyPadding[0], ownKeyPadding[1], ownKeyPadding[2],
 			                          ownKeyPadding[3]);
@@ -235,6 +253,8 @@ public class FloatingToolbar
 	// its session runs; till then the button was its own size, and grew or
 	// shrank as the desktop showed.
 	private static final String KEPT_SIZE = "trixie.toolbar_size";
+	private static final String KEPT_WIDTH = "trixie.toolbar_width";
+	private static final String KEPT_LEFT = "trixie.toolbar_left";
 	private final Listener listener;
 	private final android.content.SharedPreferences kept;
 
@@ -270,16 +290,31 @@ public class FloatingToolbar
 				y = ph - h - insetBottom;
 				break;
 		}
-		return new float[] { Math.max(insetLeft, Math.min(x, pw - w - insetRight)),
-			                 Math.max(insetTop, Math.min(y, ph - h - insetBottom)) };
+		x = Math.max(insetLeft, Math.min(x, pw - w - insetRight));
+		y = Math.max(insetTop, Math.min(y, ph - h - insetBottom));
+		return new float[] { overButton(x, w, pw), y };
+	}
+
+	// The panel is put where the toolbar says it is (reportPlace), and its menu
+	// button starts after what the panel has before it: the toolbar is that
+	// far to the right of the place it reports, where there is room.
+	private float overButton(float x, float w, float pw)
+	{
+		return x + buttonLeft <= pw - w - insetRight ? x + buttonLeft : x;
 	}
 
 	/** Tells the listener the button's own place. */
 	public void reportPlace()
 	{
 		float[] at = home();
-		if (at != null)
-			listener.onPlace(snappedEdge.name().toLowerCase(java.util.Locale.ROOT), at[0], at[1]);
+		View parent = (View)container.getParent();
+		if (at == null || parent == null)
+			return;
+		// the place without what overButton added
+		float x = at[0] - buttonLeft;
+		if (overButton(x, container.getWidth(), parent.getWidth()) != at[0])
+			x = at[0];
+		listener.onPlace(snappedEdge.name().toLowerCase(java.util.Locale.ROOT), x, at[1]);
 	}
 
 	public FloatingToolbar(Activity activity, Listener listener)
@@ -305,8 +340,10 @@ public class FloatingToolbar
 		if (size > 0)
 		{
 			int border = Math.max(1, Math.round(size * 0.1f));
-			size(keyboard, size, size);
-			keyboard.setPadding(border, border, border, border);
+			int width = kept.getInt(KEPT_WIDTH, 0);
+			buttonLeft = kept.getInt(KEPT_LEFT, 0);
+			size(keyboard, width > 0 ? width : size, size);
+			keyboard.setPadding(border, border, border + buttonLeft, border);
 		}
 		// A long press handled here shows no tooltip, so the button has none.
 		keyboard.setOnLongClickListener(ignored -> {
@@ -427,7 +464,7 @@ public class FloatingToolbar
 			tx = Math.max(insetLeft, Math.min(tx, pw - w - insetRight));
 			// its own place, or just above Android's keyboard when that covers it
 			ty = Math.max(insetTop, Math.min(ty, ph - h - bottom()));
-			container.animate().x(tx).y(ty).setDuration(250).start();
+			container.animate().x(overButton(tx, w, pw)).y(ty).setDuration(250).start();
 			reportPlace();
 		});
 	}
@@ -521,7 +558,8 @@ public class FloatingToolbar
 
 		container.post(() -> {
 			float w = container.getWidth(), h = container.getHeight();
-			float tx = container.getX(), ty = container.getY();
+			// where it was let go, without what overButton adds again
+			float tx = Math.max(insetLeft, container.getX() - buttonLeft), ty = container.getY();
 			switch (snappedEdge)
 			{
 				case LEFT:
@@ -551,7 +589,7 @@ public class FloatingToolbar
 				snappedFraction =
 				    available > 0 ? Math.max(0f, Math.min(1f, (tx - insetLeft) / available)) : 0.5f;
 			}
-			container.animate().x(tx).y(ty).setDuration(250).start();
+			container.animate().x(overButton(tx, w, pw)).y(ty).setDuration(250).start();
 			kept.edit()
 			    .putString(KEPT_EDGE, snappedEdge.name())
 			    .putFloat(KEPT_FRACTION, snappedFraction)

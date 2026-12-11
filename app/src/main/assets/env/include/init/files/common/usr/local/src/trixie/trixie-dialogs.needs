@@ -222,3 +222,6 @@ gtk_window_maximize
 gtk_window_resize
 gtk_window_set_geometry_hints
 gtk_window_unmaximize
+gtk_widget_translate_coordinates
+gdk_window_get_origin
+gdk_x11_window_get_xid

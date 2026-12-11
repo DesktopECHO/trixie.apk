@@ -344,10 +344,10 @@ def connect():
     last_sent = None
     GLib.io_add_watch(sock.fileno(), GLib.PRIORITY_DEFAULT,
                       GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, on_reply, sock)
-    height = panel_height()
-    if height:
-        log("send panel %d" % height)
-        sock.sendall(("panel %d\n" % height).encode())
+    line = panel_line()
+    if line:
+        log("send %s" % line)
+        sock.sendall((line + "\n").encode())
     front = globals().get("front_window")
     if front is not None and front.program:
         line = front.front_line()
@@ -1032,6 +1032,27 @@ def set_menu_height(room):
     return True
 
 
+def panel_line():
+    """What the client is told of the panel: its height and, once
+    trixie-dialogs.c has made the menu button as wide as the menu's column
+    of categories (_TRIXIE_MENU_BUTTON on the root window), that width and where
+    the button starts from the screen's left, in the screen's pixels. None without a panel."""
+    height = panel_height()
+    if not height:
+        return None
+    width, left = menu_button_width()
+    return "panel %d %d %d" % (height, width, left) if width else "panel %d" % height
+
+
+def menu_button_width():
+    """The menu button's width and where it starts from the screen's left."""
+    fit = globals().get("window_fit")
+    if fit is None:
+        return 0, 0
+    values = fit.longs(fit.root, fit.x.XInternAtom(fit.dpy, b"_TRIXIE_MENU_BUTTON", 0))
+    return (int(values[0]), int(values[1]) if len(values) > 1 else 0) if values else (0, 0)
+
+
 def panel_height():
     """How high the first panel is, in the screen's pixels; 0 when xfconfd
     cannot be asked or there is none."""
@@ -1073,7 +1094,7 @@ def on_setting(connection, sender, path, interface, signal, parameters):
         height = panel_height()
         panel_known = height or None
         if height:
-            send_menu("panel %d" % height)
+            send_menu(panel_line())
     elif channel == "trixie" and name == "/turned":
         # trixie-turn-windows has placed the windows after a turn
         try:
@@ -1928,8 +1949,9 @@ class MenuWindow:
 
     def row_bar(self, on):
         """While the menu is open, a grey bar takes the rest of the top row,
-        from the panel's end (its CPU meter, with no window open) to the
-        screen's right edge: the window behind the menu is not the active
+        from where the panel's menu button ends, on the line between the
+        menu's categories and its programs (the panel's end, until the
+        button's width is known), to the screen's right edge: the window behind the menu is not the active
         one meanwhile, and its title bar would show there in the darker grey
         of an inactive window, beside the panel. Placed again a few times,
         as the panel may still be growing or shrinking."""
@@ -1942,6 +1964,11 @@ class MenuWindow:
                 self.x.XUnmapWindow(self.dpy, self.bar_window)
                 self.x.XFlush(self.dpy)
             return False
+        if "menu_home" in globals() and MenuHome.asking():
+            # trixie-power-ask's question keeps itself over everything: the
+            # bar raised again each time would show through it, on and off
+            self.bar_timer = GLib.timeout_add(1000, self.row_bar, True)
+            return False
         follow = globals().get("panel_follow")
         size = self.root_size()
         at = follow.place() if follow is not None else None
@@ -1949,6 +1976,11 @@ class MenuWindow:
             follow.find()
             at = follow.place()
         left = at[0] + at[2] if at is not None else 0
+        if at is not None:
+            # from where the menu button ends, over the panel's other items
+            width, start = menu_button_width()
+            if 0 < start + width < at[2]:
+                left = at[0] + start + width
         if not size or at is None or at[1] > at[3]:
             # no panel at the top of the screen, or not found yet (as the
             # session starts): no row to fill for now
@@ -1961,7 +1993,8 @@ class MenuWindow:
                 self.bar_window = self.override_window(1, 1, self.ROW_GREY)
                 self.x.XStoreName(self.dpy, self.bar_window, b"trixie-menu-row")
             self.x.XMoveResizeWindow(self.dpy, self.bar_window, left, at[1], size[0] - left, at[3])
-            self.x.XMapRaised(self.dpy, self.bar_window)
+            if not self.bar_shown:
+                self.x.XMapRaised(self.dpy, self.bar_window)
             self.bar_shown = True
             self.x.XFlush(self.dpy)
         elif self.bar_shown:
@@ -3930,6 +3963,7 @@ class MenuHome:
     def __init__(self):
         self.asked_at = 0.0
         self.soon_timer = 0
+        self.button_width = (0, 0)
         GLib.timeout_add(self.LOOK_MS, self.look)
 
     def soon(self):
@@ -3987,6 +4021,13 @@ class MenuHome:
             return
         if self.asking():
             return
+        width = menu_button_width()
+        if width != self.button_width:
+            # the menu button got its width: the client's covers it
+            self.button_width = width
+            line = panel_line()
+            if line:
+                send_menu(line)
         if self.programs():
             if menu_held:
                 # held open as a program was started from it, or a window
@@ -4040,7 +4081,7 @@ def whisker_in_menu_order():
 
 GLib.idle_add(whisker_in_menu_order)
 notify_bridge = NotifyBridge()
-GLib.idle_add(lambda: send_menu("panel %d" % panel_height()) and False)
+GLib.idle_add(lambda: send_menu(panel_line() or "panel 0") and False)
 # the client is looked for at once and then every half second: the
 # session's first menu waits for it
 GLib.idle_add(lambda: look_for_client() and False)

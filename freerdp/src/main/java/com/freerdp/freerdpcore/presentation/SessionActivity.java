@@ -801,6 +801,8 @@ public class SessionActivity extends AppCompatActivity
 			}
 			// the panel's height on the desktop, 0 until the desktop has said
 			private int panel;
+			// its menu button's width, of the desktop's pixels (0: the panel's height)
+			private int panelButton, panelButtonLeft;
 			@Override public void onTurned()
 			{
 				turnPlacedAt = SystemClock.uptimeMillis();
@@ -820,12 +822,16 @@ public class SessionActivity extends AppCompatActivity
 				androidInFront = android;
 				applyWindowFocusable();
 			}
-			@Override public void onPanel(int height)
+			@Override public void onPanel(int height, int width, int left)
 			{
 				panel = height;
+				panelButton = width;
+				panelButtonLeft = left;
 				if (floatingToolbar != null && sessionView != null)
 				{
-					floatingToolbar.setPanel(Math.round(panel * sessionView.getZoom()));
+					floatingToolbar.setPanel(Math.round(panel * sessionView.getZoom()),
+					                        Math.round(panelButton * sessionView.getZoom()),
+					                        Math.round(panelButtonLeft * sessionView.getZoom()));
 					// the desktop may not have heard where the button is
 					floatingToolbar.reportPlace();
 				}
@@ -845,7 +851,9 @@ public class SessionActivity extends AppCompatActivity
 					return;
 				// the desktop may be shown at another size since the panel's height came
 				if (panel > 0 && sessionView != null)
-					floatingToolbar.setPanel(Math.round(panel * sessionView.getZoom()));
+					floatingToolbar.setPanel(Math.round(panel * sessionView.getZoom()),
+					                        Math.round(panelButton * sessionView.getZoom()),
+					                        Math.round(panelButtonLeft * sessionView.getZoom()));
 				// The toolbar, the menu's button, keeps its place and its look: the
 				// menu opens under the panel's row, where the button is.
 			}

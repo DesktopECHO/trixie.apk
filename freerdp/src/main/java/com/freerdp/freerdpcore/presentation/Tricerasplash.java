@@ -21,9 +21,9 @@ import java.util.List;
 
 /**
  * Trixie: the tricerasplash. The blue triceratops on black, in the top third of the
- * screen, and just under it, in the middle of the screen's width, what the app's console says as the container starts: white on
+ * screen, and at the foot of the screen, in the middle of its width, what the app's console says as the container starts: white on
  * black with the console's marks in their colours, no frame, in the console's font and
- * size, its last lines as far as they fit.
+ * size, its last lines as far as they fit under the triceratops, the last one at the foot.
  *
  * It is on the screen from the start of the container until the desktop has appeared:
  * over the app's own screen while the container starts (MainActivity), as Trixie
@@ -69,7 +69,8 @@ public class Tricerasplash extends FrameLayout
 		addView(content, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
 
 		// the triceratops a centimetre above the middle of the screen's top third; the console's text
-		// from just under it, its block in the middle of the screen's width
+		// at the foot of the screen, in the room from just under the triceratops
+		// down, its block in the middle of the screen's width
 		// (place(), as the screen's size is known)
 		logo = new ImageView(context);
 		logo.setImageResource(R.drawable.tricerasplash);
@@ -83,6 +84,9 @@ public class Tricerasplash extends FrameLayout
 		text.setTextSize(TypedValue.COMPLEX_UNIT_SP, consoleSp);
 		// a line too long for the screen is cut at its edge, not folded
 		text.setHorizontallyScrolling(true);
+		// its lines at the foot of its room: the last line stays where it is, at
+		// the foot of the screen, and the lines before it go up as more come
+		text.setGravity(Gravity.BOTTOM);
 		int pad = Math.round(10 * dp);
 		// room under it: the text ends above the screen's rounded corners and a
 		// navigation bar that shows over it

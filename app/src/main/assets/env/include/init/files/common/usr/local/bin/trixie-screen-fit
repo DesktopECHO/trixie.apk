@@ -291,6 +291,35 @@ own_theme() {
 	[ "$(xfconf-query -c xfwm4 -p /general/theme 2>/dev/null)" = Default ] && title_bars
 }
 
+# The CPU meter is the panel's first item, at the screen's edge, and the menu
+# button comes after it (trixie-dialogs.c has the button end on the line
+# between the Whisker menu's categories and its programs). A user whose
+# panel has the meter right after the menu button gets the two changed
+# round here, once: afterwards the order is the user's.
+if [ "$(xfconf-query -c trixie -p /meter-first 2>/dev/null)" != true ]; then
+	order= before= before_type= moved=
+	for id in $(xfconf-query -c xfce4-panel -p /panels/panel-1/plugin-ids 2>/dev/null |
+	            grep -E '^[0-9]+$')
+	do
+		type=$(xfconf-query -c xfce4-panel -p "/plugins/plugin-${id}" 2>/dev/null)
+		if [ "${type}" = cpugraph ] && [ "${before_type}" = whiskermenu ] && [ -z "${moved}" ]; then
+			# the meter, then the menu button that was before it
+			order="${order} ${id}"
+			moved=1
+		else
+			[ -n "${before}" ] && order="${order} ${before}"
+			before=${id} before_type=${type}
+		fi
+	done
+	[ -n "${before}" ] && order="${order} ${before}"
+	if [ -n "${moved}" ]; then
+		set --
+		for id in ${order}; do set -- "$@" -t int -s "${id}"; done
+		xfconf-query -c xfce4-panel -p /panels/panel-1/plugin-ids -a "$@" && xfce4-panel -r
+	fi
+	xfconf-query -c trixie -p /meter-first -n -t bool -s true
+fi
+
 # The Whisker menu has a power-off and a restart button at its foot, which
 # ask first, on the whole screen (trixie-power-ask), and then the app.
 # A user made before the buttons gets them here, once, and so does a user

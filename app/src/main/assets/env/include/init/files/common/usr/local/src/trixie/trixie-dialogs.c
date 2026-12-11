@@ -196,6 +196,8 @@ extern unsigned int g_timeout_add(unsigned int milliseconds, int (*function)(voi
 extern int gtk_window_get_type_hint(void *window);
 extern int gtk_window_get_window_type(void *window);
 extern void *gtk_widget_get_window(void *widget);
+extern int gdk_window_get_origin(void *window, int *x, int *y);
+extern unsigned long gdk_x11_window_get_xid(void *window);
 extern void gdk_window_set_opacity(void *window, double opacity);
 extern unsigned long gtk_file_chooser_get_type(void);
 extern void *gtk_file_chooser_get_extra_widget(void *chooser);
@@ -295,6 +297,7 @@ extern int gtk_widget_get_scale_factor(void *widget);
 extern unsigned long gtk_button_box_get_type(void);
 extern void *gtk_bin_get_child(void *bin);
 extern int gtk_widget_get_allocated_width(void *widget);
+extern int gtk_widget_translate_coordinates(void *from, void *to, int x, int y, int *to_x, int *to_y);
 extern void *gtk_cell_layout_get_area(void *cell_layout);
 extern void gtk_cell_layout_clear_attributes(void *cell_layout, void *cell);
 extern void gtk_orientable_set_orientation(void *orientable, int orientation);
@@ -2353,6 +2356,69 @@ static void whisker_closes(void *window, void *data)
     home_grab();
 }
 
+/* The panel's menu button ends where the open menu's column of categories
+ * does, on the line that divides the categories from the programs, and the
+ * panel's next item starts there. The button starts after what the panel
+ * has before it (the CPU meter), so it is that much narrower than the
+ * column. The column's width is the first category button's right edge in
+ * the menu's window, known once the menu has been laid out: looked at as
+ * the menu opens, and a few times after. The button's width and where it
+ * starts, in the screen's pixels, are _TRIXIE_MENU_BUTTON on the root
+ * window: trixie-text-focus tells Trixie.apk's client, whose own button
+ * covers the panel's exactly. */
+static unsigned long frame_of(void *display, unsigned long window);
+
+static int button_to_divider(void *window)
+{
+    void *entry = (void *)0, *category = (void *)0, *button, *display;
+    long tries = (long)g_object_get_data(window, "trixie-divider-tries");
+    int x = 0, y = 0, width, scale, left = 0, top = 0;
+    unsigned long said[2], panel;
+    struct x_window_attributes place;
+
+    whisker_find(window, &entry, &category, 16);
+    button = home.plugin != (void *)0 ? gtk_bin_get_child(home.plugin) : (void *)0;
+    width = category != (void *)0 ? gtk_widget_get_allocated_width(category) : 0;
+    if (button != (void *)0 && width > 1 && gtk_widget_get_visible(window) &&
+        gtk_widget_translate_coordinates(category, window, 0, 0, &x, &y) && x >= 0) {
+        width += x;
+        scale = gtk_widget_get_scale_factor(window);
+        if (scale < 1)
+            scale = 1;
+        display = gdk_x11_get_default_xdisplay();
+        /* where the button starts in the panel: what the panel has before it */
+        if (display != (void *)0 && gtk_widget_get_window(button) != (void *)0) {
+            gdk_window_get_origin(gtk_widget_get_window(button), &left, &top);
+            panel = frame_of(display, gdk_x11_window_get_xid(gtk_widget_get_window(button)));
+            if (panel != 0 && XGetWindowAttributes(display, panel, &place))
+                /* the panel's place in GTK's pixels, without a division, which
+                 * a 32-bit ARM library would take from libgcc */
+                for (x = place.x; x >= scale; x -= scale)
+                    left--;
+            else
+                left = 0;
+        }
+        if (left < 0 || left * 2 >= width)
+            left = 0;
+        width -= left;
+        gtk_widget_set_size_request(button, width, -1);
+        said[0] = (unsigned long)(width * scale);
+        said[1] = (unsigned long)(left * scale);
+        if (display != (void *)0)
+            XChangeProperty(display, XDefaultRootWindow(display),
+                            XInternAtom(display, "_TRIXIE_MENU_BUTTON", 0), XA_CARDINAL, 32, 0,
+                            said, 2);
+        TR("menu-button", width, scale);
+    }
+    if (tries > 1) {
+        g_object_set_data(window, "trixie-divider-tries", (void *)(tries - 1));
+        return 1;
+    }
+    g_object_set_data(window, "trixie-divider-tries", (void *)0);
+    g_object_unref(window);
+    return 0;
+}
+
 static void whisker_opens(void *window)
 {
     if (g_object_get_data(window, FAVORED) == (void *)0) {
@@ -2362,6 +2428,10 @@ static void whisker_opens(void *window)
     }
     home_ungrab();
     whisker_favorites(window);
+    if (g_object_get_data(window, "trixie-divider-tries") == (void *)0) {
+        g_object_set_data(window, "trixie-divider-tries", (void *)5L);
+        g_timeout_add(200, button_to_divider, g_object_ref(window));
+    }
 }
 
 /* The Whisker menu's programs, shown as icons with their names below: half

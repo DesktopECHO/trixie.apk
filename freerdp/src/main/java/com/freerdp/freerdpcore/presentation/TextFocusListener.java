@@ -72,8 +72,10 @@ final class TextFocusListener
 		// its category buttons is there on the desktop, with an icon of that many
 		// pixels in its middle; or, with null, it closed
 		void onMenu(Rect button, int icon);
-		// the desktop's panel is that many of its pixels high
-		void onPanel(int height);
+		// the desktop's panel is that many of its pixels high, and its menu button
+		// that many wide (0: as wide as the panel is high), that far from the
+		// screen's left
+		void onPanel(int height, int width, int left);
 		// the desktop's panel is on the screen
 		void onPanelShown();
 		// an Android app's window came to the front of the desktop, or one of the
@@ -312,8 +314,11 @@ final class TextFocusListener
 		{
 			try
 			{
-				final int height = Integer.parseInt(line.substring(6).trim());
-				ui.post(() -> callback.onPanel(height));
+				final String[] word = line.substring(6).trim().split("\\s+");
+				final int height = Integer.parseInt(word[0]);
+				final int width = word.length > 1 ? Integer.parseInt(word[1]) : 0;
+				final int left = word.length > 2 ? Integer.parseInt(word[2]) : 0;
+				ui.post(() -> callback.onPanel(height, width, left));
 			}
 			catch (NumberFormatException e)
 			{

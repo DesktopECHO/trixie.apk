@@ -12,8 +12,8 @@
       <property name="icon-size" type="uint" value="48"/>
       <property name="size" type="uint" value="67"/>
       <property name="plugin-ids" type="array">
-        <value type="int" value="19"/>
         <value type="int" value="3"/>
+        <value type="int" value="19"/>
         <value type="int" value="4"/>
         <value type="int" value="2"/>
         <value type="int" value="5"/>

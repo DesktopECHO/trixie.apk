@@ -4,6 +4,7 @@
 
 ### Added
 - The buttons at the Whisker menu's foot (Xfce's settings, Restart, Power Off) work on a right click, which is a finger held still: nothing else sets them off. The earlier rules are gone, a hold of 0.6 seconds and the client acting on them at once, before the finger was lifted.
+- The app's top bar says the state with its coloured dot alone, twice as large, without the word (which the menu's header still has), and the host name there has a capital first letter.
 - The app's Stop button, held, restarts the container: it asks with the same countdown as a stop, then stops the container and starts it again. The icon in the desktop's restart and power-off question is a quarter smaller.
 - The app's top bar says the container's host name, in place of the profile's name, in larger text. The first profile is still called Debian.
 - The panel's CPU meter is its first item, at the screen's edge, and the menu button after it ends on the line that divides the Whisker menu's categories from its programs: Trixie.apk's own button covers it exactly, in the same grey as the categories, and its icon is over the categories' icons. A panel that had the meter after the button is changed round once. The tricerasplash shows the console's lines at the foot of the screen, and its triceratops in the middle of the top third. The grey bar beside the panel no longer flickers behind the restart and power-off question.

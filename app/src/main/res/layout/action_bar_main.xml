@@ -16,7 +16,8 @@
         android:layout_marginStart="8dp"
         android:ellipsize="end"
         android:singleLine="true"
-        android:textAppearance="@style/TextAppearance.AppCompat.Widget.ActionBar.Title" />
+        android:textAppearance="@style/TextAppearance.AppCompat.Widget.ActionBar.Title"
+        android:textSize="23sp" />
 
     <!-- a dot in the state's colour, the state and the address -->
     <TextView

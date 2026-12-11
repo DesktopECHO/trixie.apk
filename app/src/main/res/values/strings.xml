@@ -62,6 +62,12 @@
         <item quantity="one">Stopping services and unmounting the container in %d second. Tap outside to cancel.</item>
         <item quantity="other">Stopping services and unmounting the container in %d seconds. Tap outside to cancel.</item>
     </plurals>
+    <string name="confirm_restart_title">Restart</string>
+    <string name="confirm_restart_now">Restart now</string>
+    <plurals name="confirm_restart_countdown">
+        <item quantity="one">Stopping the container and starting it again in %d second. Tap outside to cancel.</item>
+        <item quantity="other">Stopping the container and starting it again in %d seconds. Tap outside to cancel.</item>
+    </plurals>
     <string name="confirm_stop_message">Stop services and unmount the container?</string>
     <string name="new_profile_title">Profile name</string>
     <string name="edit_profile_title">Profile name</string>

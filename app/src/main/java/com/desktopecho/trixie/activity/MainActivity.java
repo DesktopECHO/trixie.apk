@@ -168,6 +168,12 @@ public class MainActivity extends AppCompatActivity {
         toggleText.setText(up ? R.string.menu_stop : R.string.menu_start);
         setIcon(R.id.toggleIcon, up ? R.drawable.ic_stop_24dp : R.drawable.ic_play_arrow_24dp, false);
         toggle.setOnClickListener(up ? this::containerStop : this::containerStart);
+        // held, Stop restarts the container: it stops and starts again
+        toggle.setOnLongClickListener(up ? v -> {
+            containerRestart(v);
+            return true;
+        } : null);
+        toggle.setLongClickable(up);
         enable(toggle, !busy && installed);
 
         if (statusView == null) return;
@@ -740,7 +746,9 @@ public class MainActivity extends AppCompatActivity {
         // Root refused earlier is asked for again when the user comes back
         RootShell.retry();
 
-        setTitle(PrefStore.getProfileName(this));
+        // the bar says the container's host name; the profile keeps its own
+        // name (Profiles)
+        setTitle(PrefStore.getHostName(this));
 
         // The buttons and the bar's status follow the container, and the
         // address the network, from now until the screen is left.
@@ -796,23 +804,46 @@ public class MainActivity extends AppCompatActivity {
      * @param view
      */
     public void containerStop(View view) {
+        askThen(R.string.confirm_stop_title, R.plurals.confirm_stop_countdown,
+                R.string.confirm_stop_now, this::stopNow);
+    }
+
+    /**
+     * Restart container action: the Stop button held. Asked as a stop is.
+     *
+     * @param view
+     */
+    public void containerRestart(View view) {
+        askThen(R.string.confirm_restart_title, R.plurals.confirm_restart_countdown,
+                R.string.confirm_restart_now, this::restartNow);
+    }
+
+    private void restartNow() {
+        // the console starts empty
+        Logger.clear(this);
+        output.setText("");
+        EnvUtils.execService(getBaseContext(), "restart", "-m");
+        showButtons();
+    }
+
+    private void askThen(int title, final int countdown, int now, final Runnable then) {
         // Asked with a countdown, as the desktop's menu asks before the
         // device restarts or powers off: the container stops when the
         // STOP_SECONDS have run out, or at once with the dialog's button. A
         // tap beside the dialog, or Back, cancels.
-        final AlertDialog dialog = new AlertDialog.Builder(this).setTitle(R.string.confirm_stop_title)
-                .setMessage(getResources().getQuantityString(R.plurals.confirm_stop_countdown,
+        final AlertDialog dialog = new AlertDialog.Builder(this).setTitle(title)
+                .setMessage(getResources().getQuantityString(countdown,
                         STOP_SECONDS, STOP_SECONDS))
                 .setIcon(R.drawable.ic_warning_24dp)
                 .setCancelable(true)
-                .setPositiveButton(R.string.confirm_stop_now, null)
+                .setPositiveButton(now, null)
                 .create();
         dialog.setCanceledOnTouchOutside(true);
         final android.os.CountDownTimer timer = new android.os.CountDownTimer(STOP_SECONDS * 1000L, 250) {
             @Override
             public void onTick(long left) {
                 int seconds = (int) ((left + 999) / 1000);
-                dialog.setMessage(getResources().getQuantityString(R.plurals.confirm_stop_countdown,
+                dialog.setMessage(getResources().getQuantityString(countdown,
                         seconds, seconds));
             }
 
@@ -820,13 +851,13 @@ public class MainActivity extends AppCompatActivity {
             public void onFinish() {
                 if (!dialog.isShowing()) return;
                 dialog.dismiss();
-                stopNow();
+                then.run();
             }
         };
         dialog.setOnDismissListener(d -> timer.cancel());
-        dialog.setButton(AlertDialog.BUTTON_POSITIVE, getString(R.string.confirm_stop_now), (d, id) -> {
+        dialog.setButton(AlertDialog.BUTTON_POSITIVE, getString(now), (d, id) -> {
             timer.cancel();
-            stopNow();
+            then.run();
         });
         dialog.show();
         timer.start();

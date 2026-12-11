@@ -36,10 +36,10 @@ from gi.repository import Gdk, GdkX11, GLib, Gtk
 
 RAISE_MS = 500
 ICON_PX = 48        # a dialog's icon
-ICON_TIMES = 7
+ICON_TIMES = 5.25
 ICON_DOWN = 0.33
 SPACING = 32
-ICON_MOST = 0.4     # of the screen's shorter side, at most
+ICON_MOST = 0.3     # of the screen's shorter side, at most
 
 # the line that counts down, the button that goes ahead, the icon
 ASK = {

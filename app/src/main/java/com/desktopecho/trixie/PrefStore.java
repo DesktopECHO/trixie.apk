@@ -658,6 +658,18 @@ public class PrefStore {
      * @return the host name
      */
     public static String hostName(String value) {
+        return cleanHostName(value);
+    }
+
+    /**
+     * The container's host name, as Properties has it: without one there,
+     * the device's name.
+     */
+    public static String getHostName(Context c) {
+        return cleanHostName(PROPERTIES.get(c, "host_name"));
+    }
+
+    private static String cleanHostName(String value) {
         if (value == null || value.trim().isEmpty()) value = android.os.Build.DEVICE;
         if (value == null) value = "";
         value = value.trim().replaceAll("[ _]", "-").replaceAll("[^A-Za-z0-9-]", "")

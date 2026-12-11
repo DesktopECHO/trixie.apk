@@ -20,7 +20,8 @@ public class ExecService extends JobIntentService {
     }
 
     private static boolean changes(String cmd) {
-        return "start".equals(cmd) || "stop".equals(cmd) || "deploy".equals(cmd) || "power".equals(cmd);
+        return "start".equals(cmd) || "stop".equals(cmd) || "deploy".equals(cmd) || "power".equals(cmd)
+                || "restart".equals(cmd);
     }
 
     public static void enqueueWork(Context context, Intent work) {
@@ -91,6 +92,22 @@ public class ExecService extends JobIntentService {
                     try {
                         PrefStore.showNotification(getBaseContext(), null);
                         EnvUtils.cli(getApplicationContext(), cmd, args);
+                    } finally {
+                        com.freerdp.freerdpcore.presentation.Tricerasplash.hideConsoleAfter(CONSOLE_KEPT_MS);
+                        starting.set(false);
+                    }
+                    break;
+                case "restart":
+                    // The container stops as at STOP and then starts as at
+                    // START, one after the other in this thread: a start
+                    // asked for separately would not wait for the stop.
+                    PrefStore.showNotification(getBaseContext(), null);
+                    EnvUtils.cli(getApplicationContext(), "stop", "-u");
+                    if (!starting.compareAndSet(false, true))
+                        break;
+                    com.freerdp.freerdpcore.presentation.Tricerasplash.setConsoleShown(true);
+                    try {
+                        EnvUtils.cli(getApplicationContext(), "start", "-m");
                     } finally {
                         com.freerdp.freerdpcore.presentation.Tricerasplash.hideConsoleAfter(CONSOLE_KEPT_MS);
                         starting.set(false);

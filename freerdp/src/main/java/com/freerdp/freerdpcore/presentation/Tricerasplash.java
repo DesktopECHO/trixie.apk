@@ -90,7 +90,7 @@ public class Tricerasplash extends FrameLayout
 		int pad = Math.round(10 * dp);
 		// room under it: the text ends above the screen's rounded corners and a
 		// navigation bar that shows over it
-		text.setPadding(pad, 0, pad, Math.round(32 * dp));
+		text.setPadding(pad, 0, pad, Math.round(6.4f * dp));
 		gap = Math.round(12 * dp);
 		content.addView(text, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT,
 		                                       Gravity.CENTER_HORIZONTAL | Gravity.TOP));

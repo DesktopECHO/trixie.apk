@@ -198,6 +198,7 @@ extern int gtk_window_get_window_type(void *window);
 extern void *gtk_widget_get_window(void *widget);
 extern int gdk_window_get_origin(void *window, int *x, int *y);
 extern unsigned long gdk_x11_window_get_xid(void *window);
+extern void gtk_widget_get_size_request(void *widget, int *width, int *height);
 extern void gdk_window_set_opacity(void *window, double opacity);
 extern unsigned long gtk_file_chooser_get_type(void);
 extern void *gtk_file_chooser_get_extra_widget(void *chooser);
@@ -2368,6 +2369,36 @@ static void whisker_closes(void *window, void *data)
  * covers the panel's exactly. */
 static unsigned long frame_of(void *display, unsigned long window);
 
+/* Whisker makes its panel button anew when its icon is set, as
+ * trixie-text-focus does each time the app's client joins or leaves, and the
+ * new button is of the panel's own width again: the width it was given is
+ * given again whenever the plugin is laid out with a button of another. */
+static int divider_width, divider_pending;
+
+static int divider_again(void *nothing)
+{
+    void *button = home.plugin != (void *)0 ? gtk_bin_get_child(home.plugin) : (void *)0;
+    int width = -1, height = -1;
+
+    (void)nothing;
+    divider_pending = 0;
+    if (button != (void *)0 && divider_width > 0) {
+        gtk_widget_get_size_request(button, &width, &height);
+        if (width != divider_width)
+            gtk_widget_set_size_request(button, divider_width, -1);
+    }
+    return 0;
+}
+
+static void divider_laid_out(void *plugin, void *allocation, void *nothing)
+{
+    (void)plugin, (void)allocation, (void)nothing;
+    if (divider_width > 0 && !divider_pending) {
+        divider_pending = 1;
+        g_timeout_add(0, divider_again, (void *)0);
+    }
+}
+
 static int button_to_divider(void *window)
 {
     void *entry = (void *)0, *category = (void *)0, *button, *display;
@@ -2402,6 +2433,10 @@ static int button_to_divider(void *window)
             left = 0;
         width -= left;
         gtk_widget_set_size_request(button, width, -1);
+        if (divider_width == 0)
+            g_signal_connect_data(home.plugin, "size-allocate", (void *)divider_laid_out,
+                                  (void *)0, (void *)0, 1 /* after */);
+        divider_width = width;
         said[0] = (unsigned long)(width * scale);
         said[1] = (unsigned long)(left * scale);
         if (display != (void *)0)

@@ -1609,6 +1609,10 @@ class MenuWindow:
             self.mapped = True
             self.mapped_at = time.monotonic()
             self.level = 1.0
+            # shown before it was watched (a panel that started again opens
+            # its menu in a new window): the bar beside the panel too
+            self.bar_looks = 0
+            self.row_bar(True)
             self.to_top()
             self.settle()
         else:
@@ -1960,9 +1964,8 @@ class MenuWindow:
 
     def row_bar(self, on):
         """While the menu is open, a grey bar takes the rest of the top row,
-        from where the panel's menu button ends, on the line between the
-        menu's categories and its programs (the panel's end, until the
-        button's width is known), to the screen's right edge: the window behind the menu is not the active
+        from the panel's end (after the icons of its open windows; the
+        panel is of the same grey) to the screen's right edge: the window behind the menu is not the active
         one meanwhile, and its title bar would show there in the darker grey
         of an inactive window, beside the panel. Placed again a few times,
         as the panel may still be growing or shrinking."""
@@ -1987,11 +1990,6 @@ class MenuWindow:
             follow.find()
             at = follow.place()
         left = at[0] + at[2] if at is not None else 0
-        if at is not None:
-            # from where the menu button ends, over the panel's other items
-            width, start = menu_button_width()
-            if 0 < start + width < at[2]:
-                left = at[0] + start + width
         if not size or at is None or at[1] > at[3]:
             # no panel at the top of the screen, or not found yet (as the
             # session starts): no row to fill for now

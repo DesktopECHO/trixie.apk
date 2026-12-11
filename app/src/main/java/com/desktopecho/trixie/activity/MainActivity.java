@@ -862,6 +862,13 @@ public class MainActivity extends AppCompatActivity {
             then.run();
         });
         dialog.show();
+        // a wide button: it is the one thing to press here
+        android.widget.Button go = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        if (go != null) {
+            int wide = Math.round(220 * getResources().getDisplayMetrics().density);
+            go.setMinWidth(wide);
+            go.setMinimumWidth(wide);
+        }
         timer.start();
     }
 

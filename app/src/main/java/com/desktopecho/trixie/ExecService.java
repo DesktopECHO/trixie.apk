@@ -41,6 +41,15 @@ public class ExecService extends JobIntentService {
     /** How long the splash keeps the console's lines after a start, at most. */
     private static final long CONSOLE_KEPT_MS = 20000;
 
+    // A stop of the container starts with an empty console, wherever it was
+    // asked for (the app's button, the notification, the desktop's power
+    // question, a restart): what it prints starts at the top, on the app's
+    // screen and on the tricerasplash.
+    private void clearConsole() {
+        Logger.clear(getApplicationContext());
+        com.desktopecho.trixie.activity.MainActivity.showLog("");
+    }
+
     /** Whether the container is being started now. */
     public static boolean isStarting() {
         return starting.get();
@@ -102,6 +111,7 @@ public class ExecService extends JobIntentService {
                     // START, one after the other in this thread: a start
                     // asked for separately would not wait for the stop.
                     PrefStore.showNotification(getBaseContext(), null);
+                    clearConsole();
                     EnvUtils.cli(getApplicationContext(), "stop", "-u");
                     if (!starting.compareAndSet(false, true))
                         break;
@@ -120,6 +130,7 @@ public class ExecService extends JobIntentService {
                     // activity itself where the request does not start it.
                     // Whether or not the stop went well: Android goes down
                     // either way, and ends what is left.
+                    clearConsole();
                     EnvUtils.cli(getApplicationContext(), "stop", "-u");
                     if ("restart".equals(args))
                         RootShell.run("am start -a android.intent.action.REBOOT >/dev/null 2>&1; true", 20000);
@@ -130,6 +141,8 @@ public class ExecService extends JobIntentService {
                     break;
                 default:
                     PrefStore.showNotification(getBaseContext(), null);
+                    if ("stop".equals(cmd) && "-u".equals(args))
+                        clearConsole();
                     EnvUtils.cli(getApplicationContext(), cmd, args);
             }
           } finally {

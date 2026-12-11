@@ -693,6 +693,10 @@ def touch_rules(gtk):
     return "".join(out)
 
 
+# GTK pixels between the panel and the Whisker menu's first icons
+WHISKER_TOP = 10
+
+
 def whisker_categories():
     """The Whisker menu's categories, icons without names, have about half
     an icon of room on each side: the list of them, a button's border of 1
@@ -706,6 +710,8 @@ def whisker_categories():
     the menu searches, its results (the box beside the contents' grid) keep
     that width free at their left, where the categories were: the panel's
     menu button, over the menu's top left corner, covered the first result.
+    The first category and the first row of programs are WHISKER_TOP pixels
+    under the panel.
     Written for the icon size the menu has (category-icon-size) at the
     session's start."""
     panel = CHANNEL("xfce4-panel")
@@ -724,7 +730,13 @@ def whisker_categories():
                     ".whiskermenu .categories .category-button {"
                     " padding-left: %dpx; padding-right: %dpx; }\n"
                     ".whiskermenu stack.contents > box { margin-left: %dpx; }\n"
-                    % (left, right, icon + room + 2))
+                    # the first category and the first row of programs a
+                    # little way under the panel, not right against it
+                    ".whiskermenu .categories .category-button:first-child {"
+                    " margin-top: %dpx; }\n"
+                    ".whiskermenu stack.contents scrolledwindow.frame {"
+                    " padding-top: %dpx; }\n"
+                    % (left, right, icon + room + 2, WHISKER_TOP, WHISKER_TOP))
     return ""
 
 

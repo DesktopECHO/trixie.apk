@@ -225,3 +225,4 @@ gtk_window_unmaximize
 gtk_widget_translate_coordinates
 gdk_window_get_origin
 gdk_x11_window_get_xid
+gtk_widget_get_size_request

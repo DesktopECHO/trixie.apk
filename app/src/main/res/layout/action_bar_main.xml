@@ -1,35 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The main screen's bar after the menu button: the title (the profile),
-     then at the end what the container does and the device's address. On a
-     screen too narrow for all of it (MainActivity) the address is what
-     stays. -->
+<!-- The main screen's bar after the menu button: the title (the host
+     name), then a dot for what the container does and the device's
+     address. On a screen too narrow for all of it (MainActivity) the dot
+     and the address are what stay. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:gravity="center_vertical"
     android:orientation="horizontal">
 
+    <!-- the host name takes the room that is left, and is cut short at its
+         end when there is too little -->
     <TextView
         android:id="@+id/action_bar_title"
-        android:layout_width="wrap_content"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
         android:layout_marginStart="8dp"
+        android:layout_weight="1"
         android:ellipsize="end"
         android:singleLine="true"
         android:textAppearance="@style/TextAppearance.AppCompat.Widget.ActionBar.Title"
         android:textSize="23sp" />
 
-    <!-- a dot in the state's colour and the address -->
+    <!-- a dot in the state's colour, between the host name and the address,
+         its middle at the middle of their lines -->
+    <View
+        android:id="@+id/status_dot"
+        android:layout_width="16dp"
+        android:layout_height="16dp"
+        android:layout_marginStart="12dp" />
+
+    <!-- the address -->
     <TextView
         android:id="@+id/status_text"
-        android:layout_width="0dp"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="8dp"
+        android:layout_marginStart="10dp"
         android:layout_marginEnd="16dp"
-        android:layout_weight="1"
-        android:ellipsize="end"
-        android:gravity="end"
         android:singleLine="true"
-        android:textAppearance="@style/TextAppearance.AppCompat.Small" />
+        android:textAppearance="@style/TextAppearance.AppCompat.Medium"
+        android:textSize="19sp" />
 
 </LinearLayout>

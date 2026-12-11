@@ -199,21 +199,17 @@ public class MainActivity extends AppCompatActivity {
         int icons = width < 260 ? View.GONE : View.VISIBLE;
         findViewById(R.id.primaryIcon).setVisibility(icons);
         findViewById(R.id.toggleIcon).setVisibility(icons);
-        android.text.SpannableStringBuilder status = new android.text.SpannableStringBuilder();
-        if (word != 0) {
-            status.append("\u25cf");
-            status.setSpan(new android.text.style.ForegroundColorSpan(ContextCompat.getColor(this, color)),
-                    0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            // the dot alone says the state, twice the text's size: the word
-            // is in the menu's header
-            status.setSpan(new android.text.style.RelativeSizeSpan(2f),
-                    0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        // the dot says the state, in its colour; then the address
+        View dot = findViewById(R.id.status_dot);
+        if (dot != null) {
+            android.graphics.drawable.GradientDrawable round = new android.graphics.drawable.GradientDrawable();
+            round.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+            round.setColor(ContextCompat.getColor(this, color));
+            dot.setBackground(round);
+            dot.setVisibility(word != 0 ? View.VISIBLE : View.GONE);
         }
-        if (address != null) {
-            if (status.length() > 0) status.append("  ");
-            status.append(address);
-        }
-        statusView.setText(status);
+        statusView.setText(address != null ? address : "");
+        statusView.setVisibility(address != null ? View.VISIBLE : View.GONE);
 
         // the menu's header says the same, in full
         TextView drawerStatus = findViewById(R.id.drawer_status);

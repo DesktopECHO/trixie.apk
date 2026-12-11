@@ -71,7 +71,7 @@ public class Tricerasplash extends FrameLayout
 		// the triceratops a centimetre above the middle of the screen's top third; the console's text
 		// at the foot of the screen, in the room from just under the triceratops
 		// down, its block in the middle of the screen's width
-		// (place(), as the screen's size is known)
+		// (place(), as the screen's size and this view's place are known)
 		logo = new ImageView(context);
 		logo.setImageResource(R.drawable.tricerasplash);
 		logo.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -96,19 +96,39 @@ public class Tricerasplash extends FrameLayout
 		                                       Gravity.CENTER_HORIZONTAL | Gravity.TOP));
 	}
 
-	private void place(int height)
+	// The triceratops is at one place on the screen, whichever activity shows
+	// this and whatever that one leaves for it: under a title bar, beside or
+	// under Android's bars, or on the whole screen. So its place is told from
+	// the whole screen's size, and from where this view is on the screen.
+	private void place()
 	{
-		// a centimetre above the middle of the top third
+		android.graphics.Point screen = new android.graphics.Point();
+		((android.view.WindowManager)getContext().getSystemService(Context.WINDOW_SERVICE))
+		    .getDefaultDisplay()
+		    .getRealSize(screen);
+		int[] here = new int[2];
+		getLocationOnScreen(here);
+		// a centimetre above the middle of the screen's top third
 		int up = Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_MM, 10,
 		                                              getResources().getDisplayMetrics()));
-		int top = Math.max(height / 6 - logoSize / 2 - up, gap);
+		int top = Math.max(Math.max(screen.y / 6 - logoSize / 2 - up, gap) - here[1], 0);
+		// the middle of the screen's width
+		float aside = screen.x / 2f - (here[0] + getWidth() / 2f);
+		if (logo.getTranslationX() != aside)
+			logo.setTranslationX(aside);
 		LayoutParams at = (LayoutParams)logo.getLayoutParams();
+		if (at.topMargin == top && placed)
+			return;
+		placed = true;
 		at.topMargin = top;
 		logo.setLayoutParams(at);
 		at = (LayoutParams)text.getLayoutParams();
 		at.topMargin = top + logoSize + gap;
 		text.setLayoutParams(at);
+		post(this::fill);
 	}
+
+	private boolean placed;
 
 	/** The triceratops and the console's text, or the black alone. */
 	public void setContentShown(boolean on)
@@ -289,12 +309,11 @@ public class Tricerasplash extends FrameLayout
 		super.onDetachedFromWindow();
 	}
 
-	@Override protected void onSizeChanged(int w, int h, int oldw, int oldh)
+	@Override protected void onLayout(boolean changed, int left, int top, int right, int bottom)
 	{
-		super.onSizeChanged(w, h, oldw, oldh);
-		post(() -> {
-			place(h);
-			post(this::fill);
-		});
+		super.onLayout(changed, left, top, right, bottom);
+		// after this layout: where the view is on the screen is known then,
+		// and place() asks for another only when the place changed
+		post(this::place);
 	}
 }

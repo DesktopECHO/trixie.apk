@@ -1311,7 +1311,18 @@ class FirstMenu:
                              "(a{sv})")[0]
             menus = [name for name, kind in plugins.items() if kind == "whiskermenu"]
             menu = min(int(plugins[name + "/menu-width"]) for name in menus) * scale
-            high = (keyboard_room or area[1]) // scale
+            # as trixie-screen-fit's fit_menu gives it: the work area under
+            # the panel, or the room above an open keyboard and MENU_OVERLAP
+            # behind it
+            panels = xfconf("GetAllProperties", GLib.Variant("(ss)", ("xfce4-panel", "/panels")),
+                            "(a{sv})")[0]
+            rows = sorted(name for name in panels if name.endswith("/size"))
+            under = int(panels[rows[0]]) * max(int(panels.get(rows[0][:-len("size")] + "nrows",
+                                                              1)), 1) * scale if rows else 0
+            if keyboard_room:
+                high = max(keyboard_room + MENU_OVERLAP + scale - 1 - under, scale) // scale
+            else:
+                high = max(area[1] - under, scale) // scale
             tall = all(int(plugins.get(name + "/menu-height", 0)) == high for name in menus)
             out = subprocess.run(["xwininfo", "-name", "Whisker Menu"], capture_output=True,
                                  text=True, timeout=5).stdout

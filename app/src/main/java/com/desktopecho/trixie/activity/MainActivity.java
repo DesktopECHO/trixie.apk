@@ -192,7 +192,7 @@ public class MainActivity extends AppCompatActivity {
         }
         // On a screen too narrow for it all (a Rabbit r1's is some 213dp
         // to 320dp wide), the bar keeps the dot and the address and the
-        // buttons their labels: the title, the state's word and the icons go.
+        // buttons their labels: the title and the icons go.
         int width = getResources().getConfiguration().screenWidthDp;
         boolean narrow = width < 340;
         if (titleView != null) titleView.setVisibility(narrow ? View.GONE : View.VISIBLE);
@@ -204,10 +204,13 @@ public class MainActivity extends AppCompatActivity {
             status.append("\u25cf");
             status.setSpan(new android.text.style.ForegroundColorSpan(ContextCompat.getColor(this, color)),
                     0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            if (!narrow || address == null) status.append("  ").append(getString(word));
+            // the dot alone says the state, twice the text's size: the word
+            // is in the menu's header
+            status.setSpan(new android.text.style.RelativeSizeSpan(2f),
+                    0, 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         if (address != null) {
-            if (status.length() > 0) status.append(narrow ? "  " : "  \u00b7  ");
+            if (status.length() > 0) status.append("  ");
             status.append(address);
         }
         statusView.setText(status);
@@ -748,7 +751,10 @@ public class MainActivity extends AppCompatActivity {
 
         // the bar says the container's host name; the profile keeps its own
         // name (Profiles)
-        setTitle(PrefStore.getHostName(this));
+        // (shown with a capital first letter; the name itself is as it is)
+        String host = PrefStore.getHostName(this);
+        setTitle(host.isEmpty() ? host : host.substring(0, 1).toUpperCase(java.util.Locale.ROOT)
+                + host.substring(1));
 
         // The buttons and the bar's status follow the container, and the
         // address the network, from now until the screen is left.

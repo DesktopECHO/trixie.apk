@@ -82,6 +82,7 @@
 - A click or drag just after a touch lands where the finger is, not where the touch before it ended.
 
 ### Fixed
+- The Whisker menu opens half a second after the desktop's client connects to a new session, not 30 seconds: the check that waits for the menu's size expected the whole work area's height, not the height under the panel that the menu is given, and ran into its time limit. The tricerasplash's triceratops is at one place on the screen in every stage of a start, whichever screen of the app shows it.
 - SSH logins work on devices with a kernel older than 3.17 (Android 5 and 6 boxes, older phones). OpenSSH 10 closed every connection before the key exchange there, as glibc could not get randomness inside sshd's sandbox without the kernel's `getrandom()`. `libtrixie-random.so` gives sshd and other programs `arc4random()` on those kernels only (`contrib/random`). A container made from an earlier image gets it with `sudo trixie-lib-build random` and a restart of the container.
 - A container set up before this version also gets no scrollbars in programs and Chromium's pages, and the wide button for Xfce's settings in the Whisker menu: they came only with a new Debian image.
 - Message dialogs, menus, drop-down lists, popovers and tooltips have square corners too, in GTK and Qt programs, like windows.

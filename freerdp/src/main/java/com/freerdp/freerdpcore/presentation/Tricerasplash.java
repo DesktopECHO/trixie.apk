@@ -233,6 +233,11 @@ public class Tricerasplash extends FrameLayout
 	// the last lines, as many as there is room for
 	private void fill()
 	{
+		// As the container starts, the lines stand on the console's bottom edge.
+		// As it stops, they start at its top and go down.
+		int gravity = wholeConsole ? Gravity.TOP : Gravity.BOTTOM;
+		if (text.getGravity() != (gravity | Gravity.START))
+			text.setGravity(gravity);
 		int room = text.getHeight() - text.getPaddingBottom();
 		int line = text.getLineHeight();
 		if (room <= 0 || line <= 0 || !consoleShown)

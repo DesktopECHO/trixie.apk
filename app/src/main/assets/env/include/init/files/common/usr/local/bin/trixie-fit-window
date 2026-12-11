@@ -1,8 +1,11 @@
 #!/bin/sh
 # Fits a window whose smallest size is larger than the screen, which the
-# window manager will not maximize. The side that fits fills the desktop;
-# the other is as small as the window allows, centred, so it overflows
-# equally on both sides. A window fitted like this that fits again after the
+# window manager will not maximize (Synaptic on an upright phone). The side
+# that fits fills the desktop; the other is as small as the window allows:
+# too wide, it is centred across, so it overflows equally on both sides; too
+# high, its top is at the desktop's top. It is fitted so as it opens, and
+# again when it is let go at the desktop's top (trixie-turn-windows), as
+# another window dragged there is maximized. A window fitted like this that fits again after the
 # screen changes (the device turns) is maximized again. A window taken out
 # of being maximized, by its program or by the user, stays so.
 #
@@ -84,10 +87,9 @@ fit() {
 		w=${min_w}
 		x=$(( x + (work_w - w - fl - fr) / 2 ))
 	fi
-	if [ "${min_h}" -gt "${room_h}" ]; then
-		h=${min_h}
-		y=$(( y + (work_h - h - ft - fb) / 2 ))
-	fi
+	# too high: its top stays at the desktop's top, where its title bar is
+	# seen and taken hold of, and it overflows at the bottom
+	[ "${min_h}" -le "${room_h}" ] || h=${min_h}
 	x=$(( x - sl )) y=$(( y - st ))
 	w=$(( w + sl + sr )) h=$(( h + st + sb ))
 	# wmctrl reads -1 as "leave as it is"

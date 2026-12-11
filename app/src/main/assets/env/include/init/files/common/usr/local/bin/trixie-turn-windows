@@ -21,6 +21,11 @@
 # sudo); a screen that changes size without a turn, as when the session
 # moves to another computer, moves nothing.
 #
+# A window too large to maximize (trixie-fit-window's, as Synaptic on an
+# upright phone) that is let go at the top of the desktop is fitted again:
+# its top at the desktop's top, centred across. Dragged there, another window
+# is maximized by the window manager, which maximizes none of these.
+#
 # Run by trixie-screen-fit, for the length of the session.
 
 import ctypes
@@ -38,6 +43,10 @@ ROTATION = ["sudo", "-n", "/usr/local/sbin/trixie-android-rotation"]
 # are placed (told()), so that none moves after the desktop shows again:
 # the sooner they are placed, the shorter the screen stays black.
 SETTLE = 0.15
+# A window too large to maximize is at the desktop's top within this many
+# pixels of it (the window manager stops its title bar there, or snaps it).
+SNAP_TOP = 4
+FIT = "/usr/local/bin/trixie-fit-window"
 PLACE_AFTER = 0.1
 PLACE_LATEST = 1.5
 
@@ -66,6 +75,10 @@ x11.XGetGeometry.argtypes = [
 x11.XTranslateCoordinates.argtypes = [
     ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_int, ctypes.c_int, ctypes.POINTER(ctypes.c_int),
     ctypes.POINTER(ctypes.c_int), c_ulong_p]
+x11.XQueryPointer.argtypes = [
+    ctypes.c_void_p, ctypes.c_ulong, c_ulong_p, c_ulong_p, ctypes.POINTER(ctypes.c_int),
+    ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int),
+    ctypes.POINTER(ctypes.c_uint)]
 x11.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_long, ctypes.c_void_p]
 ERROR_HANDLER = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)
 x11.XSetErrorHandler.argtypes = [ERROR_HANDLER]
@@ -170,6 +183,56 @@ def turning(dpy, root, win):
     if seen[2] <= 0 or seen[3] <= 0:
         return None
     return seen, frame, shadow
+
+
+def held(dpy, root):
+    """Whether a pointer button is down: a window is still being dragged."""
+    r, child = ctypes.c_ulong(), ctypes.c_ulong()
+    rx, ry, wx, wy = ctypes.c_int(), ctypes.c_int(), ctypes.c_int(), ctypes.c_int()
+    mask = ctypes.c_uint()
+    if not x11.XQueryPointer(dpy, root, ctypes.byref(r), ctypes.byref(child), ctypes.byref(rx),
+                             ctypes.byref(ry), ctypes.byref(wx), ctypes.byref(wy), ctypes.byref(mask)):
+        return False
+    return bool(mask.value & 0x1f00)  # Button1Mask to Button5Mask
+
+
+def oversized_top(dpy, root, win, area):
+    """What is seen of a window too large to maximize (x, y, width, height)
+    if it is at the desktop's top; None for any other window."""
+    if (prop(dpy, win, "_TRIXIE_OVERSIZED") or [0])[0] != 1:
+        return None
+    place = geometry(dpy, root, win)
+    if not place:
+        return None
+    frame = signed((prop(dpy, win, "_NET_FRAME_EXTENTS") or []) + [0, 0, 0, 0])[:4]
+    shadow = signed((prop(dpy, win, "_GTK_FRAME_EXTENTS") or []) + [0, 0, 0, 0])[:4]
+    seen = (place[0] - frame[0] + shadow[0], place[1] - frame[2] + shadow[2], place[2], place[3])
+    return seen if seen[1] <= area[1] + SNAP_TOP else None
+
+
+def snap(dpy, root, snapped):
+    """Fits again each window too large to maximize that was let go at the
+    desktop's top, once: snapped has where each was left."""
+    area = signed((prop(dpy, root, "_NET_WORKAREA") or [])[:4])
+    if len(area) != 4:
+        return
+    clients = prop(dpy, root, "_NET_CLIENT_LIST", 4096) or []
+    for win in list(snapped):
+        if win not in clients:
+            del snapped[win]
+    for win in clients:
+        seen = oversized_top(dpy, root, win, area)
+        if seen is None:
+            snapped.pop(win, None)
+        elif snapped.get(win) != seen:
+            try:
+                subprocess.run([FIT, "--again", "0x%x" % win], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=5)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            x11.XSync(dpy, 0)
+            time.sleep(0.1)
+            snapped[win] = oversized_top(dpy, root, win, area) or seen
 
 
 def note(dpy, root):
@@ -282,6 +345,7 @@ def main():
     turn = rotation()
     windows = note(dpy, root)
     dirty = None      # when the windows last moved, to note them again
+    snapped = {}      # windows too large to maximize, as left at the top
     pending = None    # (windows, size, turn, since, last move) of a turn under way
     event = XEvent()
     while True:
@@ -329,8 +393,14 @@ def main():
                 wait = due - now
         elif dirty is not None:
             if now >= dirty + SETTLE:
-                windows = note(dpy, root)
-                dirty = None
+                if held(dpy, root):
+                    # still dragged: looked at once it is let go
+                    dirty = now
+                    wait = SETTLE
+                else:
+                    snap(dpy, root, snapped)
+                    windows = note(dpy, root)
+                    dirty = None
             else:
                 wait = dirty + SETTLE - now
         select.select([fd], [], [], wait)

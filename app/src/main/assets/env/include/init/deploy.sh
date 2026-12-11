@@ -121,6 +121,9 @@ init_install()
     # Windows that are not maximized turn with the device, which only root
     # can ask Android about (trixie-turn-windows, trixie-android-rotation).
     init_copy "${INIT_FILES}/common/etc/sudoers.d/trixie-rotation" /etc/sudoers.d/trixie-rotation 440 || return 1
+    # The Whisker menu's power-off and restart buttons ask Android, as root
+    # (trixie-power).
+    init_copy "${INIT_FILES}/common/etc/sudoers.d/trixie-power" /etc/sudoers.d/trixie-power 440 || return 1
     # The menu's Android category (etc/xdg/menus in the image) and the icon
     # of the category and of an app that has none.
     init_copy "${INIT_FILES}/common/usr/local/share/desktop-directories/trixie-android.directory" \
@@ -133,6 +136,12 @@ init_install()
     # Chromium's Memory Saver on, at Maximum, as recommended policies the
     # user can change in Chromium's Settings > Performance.
     init_copy "${INIT_FILES}/common/etc/chromium/policies/recommended/trixie.json" /etc/chromium/policies/recommended/trixie.json 644 || return 1
+    # Chromium's page zoom, font size and theme, set in the profile of
+    # whoever starts it: Chromium's start script reads this, and it runs
+    # trixie-chromium-defaults. Only where Chromium is installed.
+    if [ -d "${CHROOT_DIR}/etc/chromium.d" ]; then
+        init_copy "${INIT_FILES}/common/etc/chromium.d/trixie-defaults" /etc/chromium.d/trixie-defaults 644 || return 1
+    fi
     # QTerminal, qt6ct and the terminal start through trixie-qt, at the
     # desktop's scale.
     for dst in qterminal qt6ct x-terminal-emulator; do
@@ -226,12 +235,13 @@ do_install()
 # trixie-init runs as root with a clean environment, not through "su - root":
 # su opens a login session (pam_systemd, logind), and "stop" stops D-Bus
 # before su could close it, which logged "pam_systemd: Failed to connect to
-# system bus" at every stop.
+# system bus" at every stop. DESKTOP is what a start does with the desktop
+# (cli.sh start -d): open, warm or none.
 init_ctl()
 {
     chroot_exec /usr/bin/env -i HOME=/root \
         PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-        DESKTOP_AUTOSTART="${DESKTOP_AUTOSTART:-true}" \
+        DESKTOP="${DESKTOP:-open}" \
         "${INIT_CTL}" "$1"
 }
 

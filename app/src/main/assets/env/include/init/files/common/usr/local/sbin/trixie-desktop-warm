@@ -14,8 +14,7 @@
 #                                           (the app, through chroot)
 #
 # Only while /run/trixie/desktop-warm is there: trixie-init makes it at a
-# start that opens the desktop (the checkbox beside "Desktop" in the app's
-# menu, DESKTOP_AUTOSTART) and takes it away first at a stop, so no session
+# start (which opens the desktop) and takes it away first at a stop, so no session
 # starts while the container stops. Nothing starts when the user has a
 # session already. A spare session is started only while Android has
 # MIN_FREE_KB of memory available besides: an idle session takes about

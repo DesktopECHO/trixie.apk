@@ -277,6 +277,8 @@ public class SessionInputManager
 		keyboard.setVisibility(View.GONE);
 		keyboardMapper.clearlAllModifiers();
 		scrollView.requestApplyInsets();
+		if (context instanceof SessionActivity)
+			((SessionActivity)context).applyWindowFocusable();
 	}
 
 	// Android may refuse to show the IME (shown only for a moment, or not at all): the key bar
@@ -291,10 +293,23 @@ public class SessionInputManager
 		if (softInputRequested && !softInputVisible)
 		{
 			softInputRequested = false;
+			forgetImeShown();
 			hideKeyBarWithoutIme();
 			refreshSystemBars();
 		}
 	};
+
+	// The keyboard was asked for and did not come: this window's record of it must not
+	// stay "shown", or Android takes the next request for one already met (Android 11 and
+	// newer, where the window keeps such a record).
+	private void forgetImeShown()
+	{
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
+			return;
+		android.view.WindowInsetsController controller = sessionView.getWindowInsetsController();
+		if (controller != null)
+			controller.hide(android.view.WindowInsets.Type.ime());
+	}
 
 	private void refreshSystemBars()
 	{
@@ -306,6 +321,9 @@ public class SessionInputManager
 	{
 		final boolean wasVisible = softInputVisible;
 		softInputRequested = state;
+		// before the keyboard is asked for: the window takes the focus again, if it did not
+		if (context instanceof SessionActivity)
+			((SessionActivity)context).applyWindowFocusable();
 		scrollView.removeCallbacks(imeGoneCheck);
 		imeGoing = false;
 		imeComing = false;
@@ -379,6 +397,14 @@ public class SessionInputManager
 					    return;
 				    settled[0] = true;
 				    animation.finish(show);
+				    // Android answers a take-over at once, without asking the keyboard to
+				    // come, when this window's own record says the keyboard is shown
+				    // already. That record can be wrong (seen on Android 11: shown in the
+				    // window's record, with no keyboard on the screen), and then no
+				    // keyboard came however often it was asked for. So the keyboard is
+				    // asked for as well, which changes nothing when it is coming or there.
+				    if (show && softInputRequested && !softInputVisible)
+					    asBefore.run();
 			    }
 
 			    @Override
@@ -544,6 +570,48 @@ public class SessionInputManager
 	@Override public void onSessionViewEndTouch()
 	{
 		scrollView.setScrollEnabled(true);
+	}
+
+	// Where each finger sent to the desktop as a touch last was, and how
+	// many are down.
+	private final int[][] touchAt = new int[10][2];
+	private final boolean[] touchDown = new boolean[10];
+
+	/** A finger went to the desktop as a touch ("d ID X Y", "m ID X Y" or
+	 *  "u ID"). X moves its pointer with a touch, which the desktop's mouse
+	 *  does not learn: it leaves out a move to where it last put the pointer
+	 *  itself, so a press there after a touch landed where the touch ended
+	 *  (a window's title bar, dragged twice from one place, did not move the
+	 *  second time). As the last finger lifts, the mouse is moved to where
+	 *  it was, which is where the pointer is. */
+	public void noteTouch(String line)
+	{
+		String[] word = line.split(" ");
+		int id;
+		try
+		{
+			id = Integer.parseInt(word[1]);
+			if (id < 0 || id >= touchDown.length)
+				return;
+			if (word.length == 4)
+			{
+				touchAt[id][0] = Integer.parseInt(word[2]);
+				touchAt[id][1] = Integer.parseInt(word[3]);
+				touchDown[id] = true;
+				return;
+			}
+		}
+		catch (RuntimeException e)
+		{
+			return;
+		}
+		touchDown[id] = false;
+		for (boolean down : touchDown)
+			if (down)
+				return;
+		if (instance != 0)
+			LibFreeRDP.sendCursorEvent(instance, insideX(touchAt[id][0]), insideY(touchAt[id][1]),
+			                           Mouse.getMoveEvent());
 	}
 
 	@Override public void onSessionViewLeftTouch(int x, int y, boolean down)

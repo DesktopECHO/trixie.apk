@@ -57,9 +57,11 @@ case "${sdk}" in
 ''|*[!0-9]*) ;;
 *) [ "${sdk}" -lt 33 ] && user=1000 ;;
 esac
+chroot=$(command -v chroot)
 # shellcheck disable=SC2086 # one word per variable, checked above
-chroot --userspec="${user}:${user}" --groups="${SHELL_GROUPS}" /proc/1/cwd \
-	/system/bin/env -i ${env} CLASSPATH="${DST}" /system/bin/app_process / \
+# The environment is set here, by this side's env: Android 5 has none.
+env -i ${env} CLASSPATH="${DST}" "${chroot}" --userspec="${user}:${user}" --groups="${SHELL_GROUPS}" /proc/1/cwd \
+	/system/bin/app_process / \
 	com.genymobile.scrcpy.Server "${version}" "$@" &
 server=$!
 trap 'kill "${server}" 2>/dev/null' EXIT HUP INT TERM

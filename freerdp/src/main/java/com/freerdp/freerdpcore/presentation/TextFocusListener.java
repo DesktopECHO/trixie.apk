@@ -68,21 +68,26 @@ final class TextFocusListener
 		void onTextField(Rect field, boolean pan);
 		// the desktop keeps the window in front above the keyboard, or no longer does
 		void onWindowFitted(boolean fitted);
-		// the desktop's menu (Whisker) opened, and the first of its category buttons is
-		// there on the desktop, with an icon of that many pixels in its middle; or,
-		// with null, it closed
+		// the desktop's menu (Whisker) opened, under the panel's row, and the first of
+		// its category buttons is there on the desktop, with an icon of that many
+		// pixels in its middle; or, with null, it closed
 		void onMenu(Rect button, int icon);
-		// the desktop's panel is that many of its pixels high
-		void onPanel(int height);
+		// the desktop's panel is that many of its pixels high, and its menu button
+		// that many wide (0: as wide as the panel is high), that far from the
+		// screen's left
+		void onPanel(int height, int width, int left);
 		// the desktop's panel is on the screen
 		void onPanelShown();
+		// an Android app's window came to the front of the desktop, or one of the
+		// desktop's own did
+		void onFrontAndroid(boolean android);
+		// the session's first menu (Whisker) is still to open
+		void onMenuComing();
+		// the open menu's buttons that take a finger held on them (its foot's)
 		// the desktop's windows are in their places after a turn of the device
 		void onTurned();
 		// answer N to askTitleBar: that place is, or is not, a window's title bar,
-		// and the window is, or is not, maximized
-		void onTitleBar(int id, boolean titleBar, boolean maximized);
-		// answer N to tearTitleBar: the window is out of maximize
-		void onTorn(int id);
+		void onTitleBar(int id, boolean titleBar);
 		// answer N to askPinch: the window there takes touches, or not; N is
 		// -1 when the script went before it answered
 		// held: a finger held still there is the mouse after all (Chromium)
@@ -176,13 +181,6 @@ final class TextFocusListener
 		sendOnce("at " + id + " " + Math.max(0, x) + " " + Math.max(0, y));
 	}
 
-	// Has the script take the maximized window whose title bar is at that
-	// place out of maximize, to be dragged from there: Callback.onTorn
-	// answers, with the same id, once it is.
-	void tearTitleBar(int id, int x, int y)
-	{
-		sendOnce("tear " + id + " " + Math.max(0, x) + " " + Math.max(0, y));
-	}
 
 	// Asks the script whether the window at that place takes touches:
 	// Callback.onPinch answers, with the same id. False, and no answer, when
@@ -306,12 +304,21 @@ final class TextFocusListener
 			ui.post(callback::onFrontWindowHadKeyboard);
 			return;
 		}
+		if (line.startsWith("front "))
+		{
+			final boolean android = line.equals("front android");
+			ui.post(() -> callback.onFrontAndroid(android));
+			return;
+		}
 		if (line.startsWith("panel "))
 		{
 			try
 			{
-				final int height = Integer.parseInt(line.substring(6).trim());
-				ui.post(() -> callback.onPanel(height));
+				final String[] word = line.substring(6).trim().split("\\s+");
+				final int height = Integer.parseInt(word[0]);
+				final int width = word.length > 1 ? Integer.parseInt(word[1]) : 0;
+				final int left = word.length > 2 ? Integer.parseInt(word[2]) : 0;
+				ui.post(() -> callback.onPanel(height, width, left));
 			}
 			catch (NumberFormatException e)
 			{
@@ -342,8 +349,7 @@ final class TextFocusListener
 			{
 				final int id = Integer.parseInt(word[1]);
 				final boolean titleBar = word.length > 2 && !word[2].equals("0");
-				final boolean maximized = word.length > 2 && word[2].equals("2");
-				ui.post(() -> callback.onTitleBar(id, titleBar, maximized));
+				ui.post(() -> callback.onTitleBar(id, titleBar));
 			}
 			catch (NumberFormatException | ArrayIndexOutOfBoundsException e)
 			{
@@ -357,19 +363,6 @@ final class TextFocusListener
 			ui.post(() -> callback.onBack(action));
 			return;
 		}
-		if (line.startsWith("torn "))
-		{
-			try
-			{
-				final int id = Integer.parseInt(line.substring(5).trim());
-				ui.post(() -> callback.onTorn(id));
-			}
-			catch (NumberFormatException e)
-			{
-				// not an answer
-			}
-			return;
-		}
 		if (line.equals("turned"))
 		{
 			ui.post(callback::onTurned);
@@ -378,6 +371,11 @@ final class TextFocusListener
 		if (line.equals("panelshown"))
 		{
 			ui.post(callback::onPanelShown);
+			return;
+		}
+		if (line.equals("menucoming"))
+		{
+			ui.post(callback::onMenuComing);
 			return;
 		}
 		if (line.equals("nomenu"))

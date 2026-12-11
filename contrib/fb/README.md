@@ -61,6 +61,18 @@ How it works
   Android's compositor has nothing to turn; one that cannot turn a buffer
   in hardware would draw every frame with the GPU. Android 8 has a call for
   that; before it the window is told through `perform()`.
+- The surface and its buffers keep their size when the desktop gets lower
+  at the same width, as it does while Android's keyboard is open and the
+  desktop ends at it: the lower picture is drawn at the top, and the rows
+  under it, which the keyboard is over, keep what they showed (the canvas in
+  `trixie-fb.c`, `DirectView`). The desktop's new size reaches the client
+  from xrdp and the picture of that size from `trixie-fb`, at different
+  moments; a surface that changed size with one and buffers that changed
+  with the other were stretched to each other in between.
+- After the screen changed size it is black until the desktop has drawn
+  itself again. `trixie-fb` sends the first frame of the new size once
+  nothing has changed for 0.12 seconds, 0.6 seconds after the change at the
+  latest; the client shows the picture of the size before until then.
 - When the first frame is on the surface, the session view stops drawing
   and the client sends xrdp RDP's Suppress Output; xorgxrdp then captures
   nothing and xrdp encodes nothing. When `trixie-fb` goes, or is silent for

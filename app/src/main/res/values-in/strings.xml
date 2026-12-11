@@ -100,10 +100,8 @@
     <!-- Show icon -->
     <!-- Autostart -->
     <string name="title_autostart_preference">"Otomatis Mulai"</string>
-    <string name="summary_autostart_preference">"Jalankan container secara otomatis saat memulai Android"</string>
     <!-- Autostart delay -->
     <string name="title_autostart_delay_preference">"Penundaan autostart"</string>
-    <string name="title_desktop_autostart_preference">"Desktop otomatis"</string>
     <string name="dialog_title_autostart_delay_preference">"Tunda (detik)"</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">"Lacak perubahan jaringan"</string>
@@ -269,8 +267,6 @@
 "     pemasangan selesai."\n\n\n
 " Lingkungan desktop akan dimulai"\n
 " otomatis setelah pemasangan selesai."\n\n
-" Untuk mematikannya: menu ( ≡ ),"\n
-" Pengaturan aplikasi, Desktop otomatis."\n\n
 " Untuk membuka atau menyambung kembali"\n
 " sesi desktop:"\n\n
 "  - Ketuk \"Desktop\" di bawah."
@@ -282,6 +278,6 @@
 
     <!-- Trixie Launcher -->
     <string name="desktop_notification_channel_name">Notifikasi desktop</string>
-    <string name="launcher_title">Trixie Launcher</string>
+    <string name="launcher_title">Trixie.apk Launcher</string>
     <string name="summary_launcher_preference">Gunakan desktop sebagai layar utama</string>
 </resources>

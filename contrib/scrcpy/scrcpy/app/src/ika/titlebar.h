@@ -12,7 +12,8 @@
  *
  * IKA_TITLE_BAR names a folder of the window manager's title bar images, as
  * xfwm4's theme has them (Trixie.apk's scaled theme): title-3-*.png give the
- * bar's colour and its height, hide-*.png the Minimize button and back-*.png
+ * bar's colour and its height, hide-*.png the Minimize button (which a
+ * portrait screen's windows do not have) and back-*.png
  * (Trixie.apk's own) the Back button, each in its four states (active,
  * inactive, prelight, pressed). The window is borderless; the bar goes across
  * its top, above the content, with Minimize and Back at its right, as the
@@ -51,6 +52,9 @@ struct sc_ika_titlebar {
     uint8_t color[2][3]; // the bar's, active and inactive
 
     bool active; // the window has the focus
+    // No Minimize button: on a portrait screen, as the window manager's own
+    // title bars have none there (trixie-screen-fit)
+    bool no_minimize;
     enum sc_ika_titlebar_button hover;
     enum sc_ika_titlebar_button pressed;
     // The bar looks different (hover, press, focus): to be drawn again

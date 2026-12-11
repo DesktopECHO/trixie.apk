@@ -9,13 +9,14 @@
 # Sound is played by Trixie.apk, from the output "android", with or without a
 # session (android-pulseaudio.service), so that output is made the default
 # again. Trixie.apk reads it as a stream on port 4711 that records
-# "android.monitor" (module-simple-protocol-tcp). PulseAudio moves that
-# stream to the microphone, which just became the default source. A stream
-# moved back is left asking for PulseAudio's shortest latency, 1 ms, which
-# keeps PulseAudio busy a thousand times a second, all the time: the module
-# is loaded again instead, with the arguments it had, and its new stream
-# records "android.monitor" at the module's own 30 ms. Trixie.apk connects
-# again within three seconds.
+# "android.monitor" (module-simple-protocol-tcp). PulseAudio would move that
+# stream to the microphone as it becomes the default source: xrdp would then
+# have the client record for a moment, and Android shows that its microphone
+# is in use (a green mark, which brings its status bar down over the
+# desktop). So the module goes before xrdp's modules are loaded and comes
+# back after them, with the arguments it had: its new stream records
+# "android.monitor", at the module's own 30 ms. Trixie.apk connects again
+# within three seconds.
 #
 # The session's own sound follows the session's screen. While it is on the
 # phone (Trixie.apk's client), the user's programs play on "android", as
@@ -58,15 +59,16 @@ if [ "$1" = --move ]; then
 	exit 0
 fi
 
+# Trixie.apk's stream goes first, and its module comes back after xrdp's
+tcp=$(pactl list short modules | awk '$2 == "module-simple-protocol-tcp" { $2 = ""; print }')
+printf '%s\n' "${tcp}" | while read -r index args; do
+	[ -n "${index}" ] && pactl unload-module "${index}"
+done
 /usr/libexec/pulseaudio-module-xrdp/load_pa_modules.sh
 pactl set-default-sink android
-pactl list short modules | while read -r index name args
-do
-	if [ "${name}" = "module-simple-protocol-tcp" ]; then
-		pactl unload-module "${index}"
-		# shellcheck disable=SC2086 # the arguments are words without spaces
-		pactl load-module module-simple-protocol-tcp ${args}
-	fi
+printf '%s\n' "${tcp}" | while read -r index args; do
+	# shellcheck disable=SC2086 # the arguments are words without spaces
+	[ -n "${index}" ] && pactl load-module module-simple-protocol-tcp ${args}
 done
 
 # Each new stream of the user's on the session's output, until the session

@@ -83,13 +83,10 @@ public class SessionView extends View
 	// scrolls. Only the desktop knows where title bars are, so it is asked as
 	// the finger goes down (TextFocusListener), and has answered long before
 	// the finger has left the tap's area; unanswered, the finger scrolls.
-	// A maximized window's title bar dragged takes the window out of
-	// maximize first, to 3/4 of the desktop under the finger (the desktop's
-	// tear), as a title bar pushed to the top maximizes it: the button goes
-	// down once the desktop has answered, or after TEAR_WAIT_MS.
+	// A maximized window's title bar is dragged as any other: the window
+	// manager takes the window out of maximize, as it does for a mouse.
 	public interface TitleBarAsker {
 		void ask(int id, int x, int y);
-		void tear(int id, int x, int y);
 		// Asks whether the window at that place takes touches: onPinch
 		// answers. False when nothing can answer (no session script).
 		boolean askPinch(int id, int x, int y);
@@ -100,19 +97,15 @@ public class SessionView extends View
 		// touch screen
 		void touch(String line);
 	}
-	private static final long TEAR_WAIT_MS = 250;
 	private TitleBarAsker titleBarAsker;
 	private int titleBarAsked;
 	private boolean downOnTitleBar;
-	private boolean downMaximized;
 
 	public void setTitleBarAsker(TitleBarAsker asker)
 	{
 		titleBarAsker = asker;
 	}
 
-	/** The desktop's answer to question ID: the finger is on a title bar, or not,
-	 * of a maximized window, or not. */
 	/** The desktop's answer to pinch question ID (-1: no answer will
 	 * come): the window there takes touches, or not. */
 	public void onPinch(int id, boolean touch, boolean held)
@@ -236,12 +229,12 @@ public class SessionView extends View
 			fingerMode = FINGER_MOUSE;
 	}
 
-	public void onTitleBar(int id, boolean titleBar, boolean maximized)
+	/** The desktop's answer to question ID: the finger is on a title bar, or not. */
+	public void onTitleBar(int id, boolean titleBar)
 	{
 		if (id == titleBarAsked)
 		{
 			downOnTitleBar = titleBar;
-			downMaximized = maximized;
 			titleBarAnswered = true;
 		}
 	}
@@ -254,12 +247,6 @@ public class SessionView extends View
 	private boolean titleBarAnswered = true;
 	private static final long TITLE_WAIT_MS = 250;
 
-	/** The desktop's answer to tear ID: the window is out of maximize. */
-	public void onTorn(int id)
-	{
-		if (id == titleBarAsked)
-			gestureListener.startTornDrag();
-	}
 	private float fingerUnitsX;
 	private float fingerUnitsY;
 	// One-finger scrolling keeps to the way a drag starts, as on a phone: one
@@ -823,8 +810,6 @@ public class SessionView extends View
 					fingerVelocity = VelocityTracker.obtain();
 				fingerVelocity.clear();
 				downOnTitleBar = false;
-				downMaximized = false;
-				gestureListener.cancelTear();
 				titleBarAsked++;
 				titleBarAnswered = true;
 				if (titleBarAsker != null && event.getPointerCount() == 1)
@@ -1132,55 +1117,13 @@ public class SessionView extends View
 
 		public boolean onUp(MotionEvent e)
 		{
-			cancelTear();
 			endDrag(e);
 			sessionViewListener.onSessionViewEndTouch();
 			return true;
 		}
 
-		// A drag of a maximized window's title bar, waiting for the desktop
-		// to take the window out of maximize: where the finger went down,
-		// on the desktop, and where it is now.
-		boolean tearPending = false;
-		private int tearX;
-		private int tearY;
-		private MotionEvent tearLast;
-		private final Runnable tearTimeout = this::startTornDrag;
-
-		void cancelTear()
-		{
-			if (!tearPending)
-				return;
-			tearPending = false;
-			removeCallbacks(tearTimeout);
-			if (tearLast != null)
-				tearLast.recycle();
-			tearLast = null;
-		}
-
-		// The window is out of maximize (or the desktop did not answer in
-		// time): the button goes down where the finger went down, on its
-		// title bar still, and the window follows the finger from there.
-		void startTornDrag()
-		{
-			if (!tearPending)
-				return;
-			MotionEvent last = tearLast;
-			tearLast = null;
-			cancelTear();
-			dragInProgress = true;
-			sessionViewListener.onSessionViewBeginTouch();
-			sessionViewListener.onSessionViewLeftTouch(tearX, tearY, true);
-			MotionEvent mappedEvent = mapDragEvent(last);
-			sessionViewListener.onSessionViewMove((int)mappedEvent.getX(),
-			                                      (int)mappedEvent.getY());
-			mappedEvent.recycle();
-			last.recycle();
-		}
-
 		void endDrag(MotionEvent e)
 		{
-			cancelTear();
 			if (!dragInProgress)
 				return;
 			dragInProgress = false;
@@ -1238,13 +1181,6 @@ public class SessionView extends View
 			if (longPressInProgress)
 				return true;
 
-			if (tearPending)
-			{
-				tearLast.recycle();
-				tearLast = MotionEvent.obtain(e2);
-				return true;
-			}
-
 			if (dragInProgress)
 			{
 				MotionEvent mappedEvent = mapDragEvent(e2);
@@ -1292,18 +1228,6 @@ public class SessionView extends View
 			if (getZoom() <= baseZoom * 1.01f && e2.getPointerCount() == 1 &&
 			    dx * dx + dy * dy > touchSlopSquare)
 			{
-				if (fingerScroll && downOnTitleBar && downMaximized && titleBarAsker != null)
-				{
-					MotionEvent start = mapTouchEvent(e1);
-					tearX = (int)start.getX();
-					tearY = (int)start.getY();
-					start.recycle();
-					tearPending = true;
-					tearLast = MotionEvent.obtain(e2);
-					titleBarAsker.tear(titleBarAsked, tearX, tearY);
-					postDelayed(tearTimeout, TEAR_WAIT_MS);
-					return true;
-				}
 				dragInProgress = true;
 				sessionViewListener.onSessionViewBeginTouch();
 				MotionEvent start = mapTouchEvent(e1);

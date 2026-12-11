@@ -159,7 +159,8 @@ final class DirectDisplay implements SurfaceHolder.Callback, DisplayManager.Disp
 		listener.onDirectShown(now);
 	}
 
-	// called by the library, on its own thread
+	// called by the library, on its own thread. With STATE_CONNECTED, the size of the
+	// surface's buffers: the picture's, or higher (DirectView.setCanvas)
 	@SuppressWarnings("unused") private void onState(final int state, final int width, final int height)
 	{
 		final int from = run;
@@ -169,7 +170,8 @@ final class DirectDisplay implements SurfaceHolder.Callback, DisplayManager.Disp
 			switch (state)
 			{
 				case STATE_CONNECTED:
-					Log.i(TAG, "trixie-fb sends " + width + "x" + height);
+					Log.i(TAG, "trixie-fb sends a picture, on a surface of " + width + "x" + height);
+					view.setCanvas(width, height);
 					view.setVisibility(View.VISIBLE);
 					connected = sizePending = true;
 					break;

@@ -282,9 +282,12 @@ Android device whose apps it shows (`contrib/scrcpy/README.md` there):
   cut to the window, with the window's background around it in a larger
   window. A frame of the size asked for ends the hold 100 ms later, with no
   fade, and a resize with no mouse button held is asked for at once.
-- `IKA_SNAP_WIDTH=N`: a window dragged by its own title bar sticks to the
-  screen's edges within N pixels. Under its own title bar the window's
-  border has the bar's colour instead of a shade of the theme's background.
+- Under its own title bar the window's border has the bar's colour instead
+  of a shade of the theme's background. The window manager moves the window
+  by that bar (the hit test answers `SDL_HITTEST_DRAGGABLE` there, off its
+  buttons), so it does what it does for its own title bars: out of
+  maximize, a half of the screen at the left or right edge, maximized at
+  the top, and its attraction to the screen's edges.
 - `--start-app` starts the app without Android's animation of an opening
   app (`Device.launchOptions`).
 - `IKA_WINDOW_MAXIMIZED=1` maximizes the window as soon as it is shown, and
@@ -327,7 +330,8 @@ Android device whose apps it shows (`contrib/scrcpy/README.md` there):
   keyboard's focus, and Trixie.apk moves the pointer as a pinch ends.
 - `IKA_TITLE_BAR=FOLDER` has the window draw its own title bar from an xfwm4
   theme's images, with a Back button, and name its height in the window
-  property `_TRIXIE_TITLE_BAR`.
+  property `_TRIXIE_TITLE_BAR`. On a portrait screen the bar has no Minimize
+  button, as the desktop's own windows have none there.
 - The server reports a new display without an activity at once (`APP_AWAY`,
   `AppEndWatcher`, which now looks every 100 ms), before it reports the app
   ended a second later: the client hides the window meanwhile, and shows it

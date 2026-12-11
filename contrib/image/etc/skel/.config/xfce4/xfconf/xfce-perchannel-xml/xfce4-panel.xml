@@ -12,8 +12,8 @@
       <property name="icon-size" type="uint" value="48"/>
       <property name="size" type="uint" value="67"/>
       <property name="plugin-ids" type="array">
-        <value type="int" value="19"/>
         <value type="int" value="3"/>
+        <value type="int" value="19"/>
         <value type="int" value="4"/>
         <value type="int" value="2"/>
         <value type="int" value="5"/>
@@ -81,6 +81,13 @@
         <value type="string" value="xfce4-session-logout.desktop"/>
       </property>
       <property name="confirm-session-command" type="bool" value="false"/>
+      <property name="show-command-shutdown" type="bool" value="true"/>
+      <property name="command-shutdown" type="string" value="trixie-power-ask off"/>
+      <property name="show-command-restart" type="bool" value="true"/>
+      <property name="command-restart" type="string" value="trixie-power-ask restart"/>
+      <property name="show-command-suspend" type="bool" value="false"/>
+      <property name="show-command-hibernate" type="bool" value="false"/>
+      <property name="show-command-switchuser" type="bool" value="false"/>
       <property name="show-command-profile" type="bool" value="false"/>
       <property name="show-command-menueditor" type="bool" value="false"/>
       <property name="show-command-lockscreen" type="bool" value="false"/>

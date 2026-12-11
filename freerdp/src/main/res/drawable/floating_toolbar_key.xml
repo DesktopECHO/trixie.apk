@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The toolbar's button lightens only while it is pressed. It has no
+     highlight for focus or a pointer over it, which the theme's own
+     background draws: over the panel's menu button that made it a lighter
+     grey than the Whisker menu's categories under it. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_pressed="true">
+        <color android:color="#33FFFFFF" />
+    </item>
+    <item>
+        <color android:color="@android:color/transparent" />
+    </item>
+</selector>

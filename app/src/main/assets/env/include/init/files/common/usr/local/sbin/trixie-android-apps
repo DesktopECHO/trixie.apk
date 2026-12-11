@@ -54,8 +54,10 @@ env=$(tr '\0' '\n' <"/proc/${zygote}/environ" |
 [ -n "${env}" ] || { echo "trixie-android-apps: no Android environment" >&2; exit 1; }
 
 rm -rf "${ROOT}${DEVICE_ICONS}"
+# The environment is set here, by this side's env: Android 5 has none.
+chroot=$(command -v chroot)
 # shellcheck disable=SC2086 # one word per variable, checked above
-list=$(timeout 60 chroot "${ROOT}" /system/bin/env -i ${env} CLASSPATH="${DEVICE_JAR}" \
+list=$(timeout 60 env -i ${env} CLASSPATH="${DEVICE_JAR}" "${chroot}" "${ROOT}" \
 	/system/bin/app_process / com.desktopecho.trixie.apps.AppList "${DEVICE_ICONS}" "${SIZE}")
 [ -n "${list}" ] || { echo "trixie-android-apps: Android listed no apps" >&2; exit 1; }
 

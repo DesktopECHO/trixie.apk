@@ -1,0 +1,22 @@
+#!/bin/sh
+# trixie-power off|restart: powers the device off, or restarts it. The
+# Whisker menu's two buttons at its foot run it once the user has said yes
+# (trixie-power-ask), as do reboot and poweroff, as root through
+# /etc/sudoers.d/trixie-power: only root reaches Android's side.
+#
+# It asks the app, which stops the container as its STOP button does, every
+# service in turn, and then has Android power off or restart
+# (receiver/ActionReceiver.java, ExecService.java). The stop ends this
+# script and the desktop with it, so nothing here waits for an answer.
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+APP=com.desktopecho.trixie
+
+case "$1" in
+off|restart) ;;
+*) echo "usage: trixie-power off|restart" >&2; exit 2 ;;
+esac
+[ "$(id -u)" = 0 ] || { echo "trixie-power: run as root" >&2; exit 1; }
+
+sync
+exec timeout 20 unchroot am broadcast -n "${APP}/.receiver.ActionReceiver" \
+	-a "${APP}.BROADCAST_ACTION" --es power "$1" >/dev/null 2>&1

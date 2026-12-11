@@ -217,34 +217,14 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
                 EnvUtils.execService(getContext(), "telnetd", "restart");
                 break;
             case "autostart":
-                // set autostart settings
+            case "autostart_server":
+                // the boot receiver, on when any of Autostart's boxes is ticked
                 PrefStore.applyAutostart(getContext());
-                // without it the launcher would find no container after a boot
-                if (!PrefStore.isAutostart(getContext())) {
-                    CheckBoxPreference launcherPref = findPreference("trixie_launcher");
-                    if (launcherPref != null && launcherPref.isChecked())
-                        launcherPref.setChecked(false);
-                }
                 break;
-            case "trixie_launcher": {
-                boolean on = PrefStore.isTrixieLauncher(getContext());
-                com.desktopecho.trixie.TrixieLauncher.set(getContext(), on);
-                // the launcher opens the desktop with the container
-                CheckBoxPreference desktop = findPreference("desktop_autostart");
-                if (on && desktop != null && !desktop.isChecked()) desktop.setChecked(true);
-                // and the container starts with Android
-                CheckBoxPreference autostart = findPreference("autostart");
-                if (on && autostart != null && !autostart.isChecked()) autostart.setChecked(true);
+            case "trixie_launcher":
+                com.desktopecho.trixie.TrixieLauncher.set(getContext(),
+                        PrefStore.isTrixieLauncher(getContext()));
                 break;
-            }
-            case "desktop_autostart": {
-                // without it the launcher could not open the desktop
-                CheckBoxPreference launcher = findPreference("trixie_launcher");
-                if (!PrefStore.isDesktopAutostart(getContext()) && launcher != null && launcher.isChecked())
-                    launcher.setChecked(false);
-                PrefStore.dumpSettings(getContext());
-                break;
-            }
         }
     }
 

@@ -100,10 +100,8 @@
     <!-- Show icon -->
     <!-- Autostart -->
     <string name="title_autostart_preference">开机自动启动</string>
-    <string name="summary_autostart_preference">在 Android 启动时自动运行容器</string>
     <!-- Autostart delay -->
     <string name="title_autostart_delay_preference">启动延迟</string>
-    <string name="title_desktop_autostart_preference">桌面自动启动</string>
     <string name="dialog_title_autostart_delay_preference">延迟时长（单位：秒）</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">跟踪网络变化</string>
@@ -269,8 +267,6 @@
 "     直到安装完成。"\n\n\n
 " 安装完成后，"\n
 " 桌面环境会自动启动。"\n\n
-" 如需关闭：菜单( ≡ )，应用设置，"\n
-" 桌面自动启动。"\n\n
 " 打开或重新连接桌面会话："\n\n
 "  - 点击下方的 \"桌面\"。"
     </string>
@@ -281,6 +277,6 @@
 
     <!-- Trixie Launcher -->
     <string name="desktop_notification_channel_name">桌面通知</string>
-    <string name="launcher_title">Trixie Launcher</string>
+    <string name="launcher_title">Trixie.apk Launcher</string>
     <string name="summary_launcher_preference">将桌面用作主屏幕</string>
 </resources>

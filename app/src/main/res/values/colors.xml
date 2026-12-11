@@ -31,6 +31,8 @@
     <color name="logMark">#5B93E6</color>
     <!-- Status: the network graph (the processor's is action, the memory's statusRunning) -->
     <color name="graphNetwork">#A07BE0</color>
+    <!-- Status: the storage graph -->
+    <color name="graphStorage">#D9728A</color>
     <!-- the main screen's menu -->
     <color name="dialogDark">#36363A</color>
     <color name="drawerDark">#222226</color>

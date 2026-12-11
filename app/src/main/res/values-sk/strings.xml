@@ -100,10 +100,8 @@
     <!-- Show icon -->
     <!-- Autostart -->
     <string name="title_autostart_preference">Automatické spustenie</string>
-    <string name="summary_autostart_preference">Automaticky spustí kontajner po spustení Androidu</string>
     <!-- Autostart delay -->
     <string name="title_autostart_delay_preference">Oneskorenie automatického spustenia</string>
-    <string name="title_desktop_autostart_preference">Automatické spustenie plochy</string>
     <string name="dialog_title_autostart_delay_preference">Oneskorenie (v sekundách)</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">Sledovať zmeny siete</string>
@@ -270,9 +268,6 @@
 "     inštalácia dokončí."\n\n\n
 " Pracovné prostredie sa spustí"\n
 " automaticky po dokončení inštalácie."\n\n
-" Vypnutie: ponuka ( ≡ ),"\n
-" Nastavenia aplikácie,"\n
-" Automatické spustenie plochy."\n\n
 " Otvorenie relácie pracovnej plochy"\n
 " alebo opätovné pripojenie k nej:"\n\n
 "  - Ťuknite dole na \"Pracovná plocha\"."
@@ -284,6 +279,6 @@
 
     <!-- Trixie Launcher -->
     <string name="desktop_notification_channel_name">Upozornenia pracovnej plochy</string>
-    <string name="launcher_title">Trixie Launcher</string>
+    <string name="launcher_title">Trixie.apk Launcher</string>
     <string name="summary_launcher_preference">Používať plochu ako domovskú obrazovku</string>
 </resources>

@@ -1,0 +1,9 @@
+#!/bin/sh
+# reboot: restarts the device, as the Whisker menu's button does: the app stops the
+# container, every service in turn, and Android does the rest
+# (trixie-power). For root, and for the desktop's user through sudo.
+if [ "$(id -u)" = 0 ]
+then
+	exec /usr/local/sbin/trixie-power restart
+fi
+exec sudo -n /usr/local/sbin/trixie-power restart

@@ -100,10 +100,8 @@
     <!-- Show icon -->
     <!-- Autostart -->
     <string name="title_autostart_preference">Início automático</string>
-    <string name="summary_autostart_preference">Executar automaticamente o container ao iniciar o Android</string>
     <!-- Autostart delay -->
     <string name="title_autostart_delay_preference">Atraso do início automático</string>
-    <string name="title_desktop_autostart_preference">Início automático da área de trabalho</string>
     <string name="dialog_title_autostart_delay_preference">Atraso (segundos)</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">Monitorar mudanças de rede</string>
@@ -270,9 +268,6 @@
 "     instalação terminar."\n\n\n
 " O ambiente de trabalho será iniciado"\n
 " automaticamente ao fim da instalação."\n\n
-" Para desativar: menu ( ≡ ),"\n
-" Configurações do app, Início"\n
-" automático da área de trabalho."\n\n
 " Para abrir ou reconectar uma sessão"\n
 " da área de trabalho:"\n\n
 "  - Toque em \"Área de trabalho\", abaixo."
@@ -284,6 +279,6 @@
 
     <!-- Trixie Launcher -->
     <string name="desktop_notification_channel_name">Notificações da área de trabalho</string>
-    <string name="launcher_title">Trixie Launcher</string>
+    <string name="launcher_title">Trixie.apk Launcher</string>
     <string name="summary_launcher_preference">Usar a área de trabalho como tela inicial</string>
 </resources>

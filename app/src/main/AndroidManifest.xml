@@ -46,8 +46,10 @@
             </intent-filter>
         </activity-alias>
 
-        <!-- Trixie Launcher: Android's home screen opens the desktop. Off until
-             its checkbox turns it on (TrixieLauncher). -->
+        <!-- Trixie Launcher: Android's home screen opens the desktop. The app
+             is among Android's home apps from its first start, when it turns
+             the alias on and keeps the default home app as it was; its
+             checkbox also makes it the default one (TrixieLauncher). -->
         <activity
             android:name=".activity.HomeActivity"
             android:exported="false"
@@ -71,6 +73,16 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity-alias>
+
+        <!-- The tricerasplash with the console while the device powers off or
+             restarts from the desktop. -->
+        <activity
+            android:name=".activity.PowerActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="com.desktopecho.trixie.power"
+            android:launchMode="singleTask"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
 
         <!-- Opens the desktop: the container's start hook starts it. -->
         <activity

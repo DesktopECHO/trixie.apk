@@ -678,7 +678,9 @@ def touch_rules(gtk):
     margin in the Whisker menu). In GTK 3 the Whisker menu's button for
     Xfce's settings, at its bottom right, is 5 times the text size wide,
     easy to tap (it was as narrow as its icon), and 10% of the way from the
-    window's colour to white, so that where to tap shows."""
+    window's colour to white, so that where to tap shows; the buttons to
+    restart and to power off, beside it, are the same, and the three stand
+    8 pixels apart."""
     bars = ["scrollbar", "scrollbar *"]
     if gtk == 3:
         whisker = ".whiskermenu.whiskermenu grid > scrolledwindow > scrollbar"
@@ -686,9 +688,13 @@ def touch_rules(gtk):
     out = ["%s {\n  min-width: 0; min-height: 0; margin: 0; padding: 0;"
            " border: 0; opacity: 0; }\n" % ", ".join(bars)]
     if gtk == 3:
-        out.append(".whiskermenu .command-button { min-width: 5em;"
+        out.append(".whiskermenu .command-button { min-width: 5em; margin-left: 8px;"
                    " background-color: mix(@window_bg_color, white, 0.1); }\n")
     return "".join(out)
+
+
+# GTK pixels between the panel and the Whisker menu's first icons
+WHISKER_TOP = 10
 
 
 def whisker_categories():
@@ -704,6 +710,8 @@ def whisker_categories():
     the menu searches, its results (the box beside the contents' grid) keep
     that width free at their left, where the categories were: the panel's
     menu button, over the menu's top left corner, covered the first result.
+    The first category and the first row of programs are WHISKER_TOP pixels
+    under the panel.
     Written for the icon size the menu has (category-icon-size) at the
     session's start."""
     panel = CHANNEL("xfce4-panel")
@@ -722,7 +730,13 @@ def whisker_categories():
                     ".whiskermenu .categories .category-button {"
                     " padding-left: %dpx; padding-right: %dpx; }\n"
                     ".whiskermenu stack.contents > box { margin-left: %dpx; }\n"
-                    % (left, right, icon + room + 2))
+                    # the first category and the first row of programs a
+                    # little way under the panel, not right against it
+                    ".whiskermenu .categories .category-button:first-child {"
+                    " margin-top: %dpx; }\n"
+                    ".whiskermenu stack.contents scrolledwindow.frame {"
+                    " padding-top: %dpx; }\n"
+                    % (left, right, icon + room + 2, WHISKER_TOP, WHISKER_TOP))
     return ""
 
 

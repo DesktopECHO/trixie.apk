@@ -45,7 +45,10 @@ do_start() {
         chown -R shairport-sync /var/lib/trixie/airplay
         chmod 755 /var/lib/trixie /var/lib/trixie/airplay ; chmod 644 /var/lib/trixie/airplay/volume.conf
         rm -f /usr/sbin/halt /usr/sbin/poweroff /usr/sbin/shutdown /usr/sbin/telinit
-        rm -f /usr/sbin/reboot ; echo  "unchroot am start -a android.intent.action.REBOOT" > /usr/sbin/reboot ; chmod +x /usr/sbin/reboot
+        # reboot and poweroff are Trixie's (/usr/local/sbin): the app stops
+        # the container, then Android restarts or powers off
+        rm -f /usr/sbin/reboot ; ln -s /usr/local/sbin/reboot /usr/sbin/reboot
+        ln -s /usr/local/sbin/poweroff /usr/sbin/poweroff
 
         # The first start of an image: the mark is written when the set-up
         # below is through, and "sysprep" takes it away again. (It used to

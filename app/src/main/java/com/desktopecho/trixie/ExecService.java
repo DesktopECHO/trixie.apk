@@ -20,7 +20,8 @@ public class ExecService extends JobIntentService {
     }
 
     private static boolean changes(String cmd) {
-        return "start".equals(cmd) || "stop".equals(cmd) || "deploy".equals(cmd);
+        return "start".equals(cmd) || "stop".equals(cmd) || "deploy".equals(cmd) || "power".equals(cmd)
+                || "restart".equals(cmd);
     }
 
     public static void enqueueWork(Context context, Intent work) {
@@ -36,6 +37,23 @@ public class ExecService extends JobIntentService {
     // wait for a start, which can take a minute.
     private static final java.util.concurrent.atomic.AtomicBoolean starting =
             new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** How long the splash keeps the console's lines after a start, at most. */
+    private static final long CONSOLE_KEPT_MS = 20000;
+
+    // A stop of the container starts with an empty console, wherever it was
+    // asked for (the app's button, the notification, the desktop's power
+    // question, a restart): what it prints starts at the top, on the app's
+    // screen and on the tricerasplash.
+    private void clearConsole() {
+        Logger.clear(getApplicationContext());
+        com.desktopecho.trixie.activity.MainActivity.showLog("");
+    }
+
+    /** Whether the container is being started now. */
+    public static boolean isStarting() {
+        return starting.get();
+    }
 
     @Override
     protected void onHandleWork(@NonNull Intent intent) {
@@ -54,7 +72,16 @@ public class ExecService extends JobIntentService {
                 return;
             }
 
+            // this version's scripts, if the app was updated and its screen
+            // has not been opened since; not for the update's own stop of
+            // telnetd, which comes from the update
+            if (!"telnetd".equals(cmd))
+                EnvUtils.updateEnvIfOld(getApplicationContext());
+
             switch (cmd) {
+                case "update":
+                    // only the update above (UpdateReceiver)
+                    break;
                 case "telnetd":
                     EnvUtils.telnetd(getBaseContext(), args);
                     break;
@@ -67,15 +94,55 @@ public class ExecService extends JobIntentService {
                 case "start":
                     if (!starting.compareAndSet(false, true))
                         break;
+                    // the tricerasplash has the console's lines from the start
+                    // until the desktop's client opens; a start that does not
+                    // open it takes them away CONSOLE_KEPT_MS after it
+                    com.freerdp.freerdpcore.presentation.Tricerasplash.setConsoleShown(true);
                     try {
                         PrefStore.showNotification(getBaseContext(), null);
                         EnvUtils.cli(getApplicationContext(), cmd, args);
                     } finally {
+                        com.freerdp.freerdpcore.presentation.Tricerasplash.hideConsoleAfter(CONSOLE_KEPT_MS);
                         starting.set(false);
                     }
                     break;
+                case "restart":
+                    // The container stops as at STOP and then starts as at
+                    // START, one after the other in this thread: a start
+                    // asked for separately would not wait for the stop.
+                    PrefStore.showNotification(getBaseContext(), null);
+                    clearConsole();
+                    EnvUtils.cli(getApplicationContext(), "stop", "-u");
+                    if (!starting.compareAndSet(false, true))
+                        break;
+                    com.freerdp.freerdpcore.presentation.Tricerasplash.setConsoleShown(true);
+                    try {
+                        EnvUtils.cli(getApplicationContext(), "start", "-m");
+                    } finally {
+                        com.freerdp.freerdpcore.presentation.Tricerasplash.hideConsoleAfter(CONSOLE_KEPT_MS);
+                        starting.set(false);
+                    }
+                    break;
+                case "power":
+                    // The container stops as at STOP, then Android powers off
+                    // or restarts, asked as its own power menu asks: the
+                    // request every version takes, then, for power-off, the
+                    // activity itself where the request does not start it.
+                    // Whether or not the stop went well: Android goes down
+                    // either way, and ends what is left.
+                    clearConsole();
+                    EnvUtils.cli(getApplicationContext(), "stop", "-u");
+                    if ("restart".equals(args))
+                        RootShell.run("am start -a android.intent.action.REBOOT >/dev/null 2>&1; true", 20000);
+                    else
+                        RootShell.run("am start -a com.android.internal.intent.action.REQUEST_SHUTDOWN >/dev/null 2>&1; "
+                                + "am start -n android/com.android.internal.app.ShutdownActivity >/dev/null 2>&1; true",
+                                20000);
+                    break;
                 default:
                     PrefStore.showNotification(getBaseContext(), null);
+                    if ("stop".equals(cmd) && "-u".equals(args))
+                        clearConsole();
                     EnvUtils.cli(getApplicationContext(), cmd, args);
             }
           } finally {

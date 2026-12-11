@@ -78,6 +78,12 @@ FAST = 40           # large frames in a second that make a fast picture
 STEADY = 20         # and those that keep it one when capped
 CAPPED = 1 / 30     # seconds between frames when capped
 SETTLE = 1.0        # seconds without input before a fast picture is capped
+# After the screen changed size it is black, and the desktop draws itself on
+# it again: the first frame of the new size goes once nothing has changed for
+# QUIET seconds, and after MOST at the latest. The client shows the picture
+# of the size before until then.
+QUIET = 0.12
+MOST = 0.6
 
 # Xlib's numbers
 ZPIXMAP = 2
@@ -439,8 +445,10 @@ class Grabber:
                                             DAMAGE_REPORT_NON_EMPTY)
         self.x11.XSelectInput(self.dpy, self.root, STRUCTURE_NOTIFY_MASK)
         try:
+            resized = False
             while True:
-                self.serve_size(sock, damage)
+                self.serve_size(sock, damage, resized)
+                resized = True
         except (Gone, OSError):
             pass
         finally:
@@ -451,8 +459,9 @@ class Grabber:
             self.x11.XSync(self.dpy, 0)
             self.events()
 
-    def serve_size(self, sock, damage):
-        """Sends the picture for as long as the screen keeps its size."""
+    def serve_size(self, sock, damage, resized=False):
+        """Sends the picture for as long as the screen keeps its size.
+        RESIZED: it just took this size, and draws itself again (QUIET)."""
         width, height = self.size()
         row = width * 4
         self.detach()
@@ -479,6 +488,9 @@ class Grabber:
             sent = time.monotonic()
             large = collections.deque()  # when the last second's large frames were sent
             not_before = 0.0    # the next frame's time, when capped
+            # the first frame's time, while the desktop draws itself again
+            latest = sent + MOST if resized else 0.0
+            quiet = min(sent + QUIET, latest)
             while True:
                 more, resized = self.events()
                 changed = changed or more
@@ -487,8 +499,12 @@ class Grabber:
                 now = time.monotonic()
                 if self.input_age(now) < SETTLE:
                     not_before = 0.0
+                if whole and more:
+                    quiet = min(now + QUIET, latest)
+                if not whole:
+                    quiet = 0.0
                 if (waiting is None and (whole or changed) and
-                        now >= not_before):
+                        now >= not_before and now >= quiet):
                     if whole:
                         self.xdamage.XDamageSubtract(self.dpy, damage, 0, 0)
                         x, y, w, h = 0, 0, width, height
@@ -547,10 +563,12 @@ class Grabber:
                 if self.x11.XPending(self.dpy):
                     readable = [sock] if waiting is not None else []
                     readable = select.select(readable, [], [], 0)[0]
-                elif waiting is None and changed:
-                    # held back for the slower rate; input ends that
-                    readable = select.select([self.xfd, sock], [], [],
-                                             max(not_before - now, 0))[0]
+                elif waiting is None and (changed or whole):
+                    # held back for the slower rate; input ends that. Or the
+                    # first frame, for the desktop to draw itself.
+                    readable = select.select(
+                        [self.xfd, sock], [], [],
+                        max(max(not_before, quiet) - now, 0))[0]
                 else:
                     readable = select.select([self.xfd, sock], [], [],
                                              PING_EVERY / 2)[0]

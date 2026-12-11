@@ -161,6 +161,9 @@ sc_ika_titlebar_button_at(const struct sc_ika_titlebar *tb, int w, float x,
         return SC_IKA_TITLEBAR_NONE;
     }
     for (int b = 0; b < SC_IKA_TITLEBAR_BUTTON_COUNT; ++b) {
+        if (b == SC_IKA_TITLEBAR_MINIMIZE && tb->no_minimize) {
+            continue;
+        }
         SDL_FRect r = sc_ika_titlebar_button_rect(tb, w, b);
         if (x >= r.x && x < r.x + r.w) {
             return b;
@@ -203,6 +206,9 @@ sc_ika_titlebar_render(struct sc_ika_titlebar *tb, SDL_Renderer *renderer,
     SDL_RenderFillRect(renderer, &bar);
 
     for (int b = 0; b < SC_IKA_TITLEBAR_BUTTON_COUNT; ++b) {
+        if (b == SC_IKA_TITLEBAR_MINIMIZE && tb->no_minimize) {
+            continue;
+        }
         enum sc_ika_titlebar_state state =
               tb->pressed == b && tb->hover == b ? SC_IKA_TITLEBAR_PRESSED
             : tb->hover == b && tb->pressed == SC_IKA_TITLEBAR_NONE

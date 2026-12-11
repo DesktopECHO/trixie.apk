@@ -27,8 +27,10 @@ redirect="/run/user/$(id -u)/Redirect"
 
 # Cleanup old AirPlay cover art:
 rm -f /tmp/shairport-sync/.cache/coverart/*.jpg
+# The client's drives (Android's files) are in the home folder as Android;
+# the link of the earlier name, Redirect, is taken away.
 # One devilspie2 per user: each copy would act on every new window.
-bash -c "sleep 5 ; [ -e /run/user/$(id -u)/Redirect ] && ln -sfn /run/user/$(id -u)/Redirect $HOME/Redirect ; pgrep -x -u $(id -u) devilspie2 >/dev/null || exec devilspie2" &
+bash -c "sleep 5 ; [ -L $HOME/Redirect ] && rm -f $HOME/Redirect ; [ -e /run/user/$(id -u)/Redirect ] && ln -sfn /run/user/$(id -u)/Redirect $HOME/Android ; pgrep -x -u $(id -u) devilspie2 >/dev/null || exec devilspie2" &
 
 # Scale the desktop to the screen, so that it looks the same on every phone
 # and on a computer's: its settings are made for 280 dpi, and trixie-scale

@@ -183,3 +183,63 @@ uid 1100 (from the container's `/etc/passwd`) and a password. xrdp's
 lets that user in from the loopback address without checking the password.
 The client accepts xrdp's certificate without asking (`/cert:ignore`), so
 the desktop opens with no prompt at all.
+
+The tricerasplash
+-----------------
+
+The tricerasplash shows only while Trixie.apk Launcher is ticked
+(`Tricerasplash.setWanted`, which the app sets from the setting at its
+start and when the box changes): without it, `MainActivity` shows no
+splash, `SessionActivity` hides its own at once, and a power-off or restart
+opens no `PowerActivity`.
+
+From the start of the container until the desktop has appeared, the whole
+screen is black but for the tricerasplash (`Tricerasplash`, a view of this
+module): the blue triceratops near the top (its middle a sixth of the way down, less
+1 cm) and, under it, what the app's console says (`Logger` gives it the
+text, `setConsole`), white with the console's marks in their colours, in the
+console's font and size, the last lines as far as they fit, as a block in
+the middle of the screen's width. The console's lines are shown from the
+one after the start's `core/net` line on, not what comes before it, and
+from the start until the desktop's client opens (`setConsoleShown`, which
+`SessionActivity` turns off as it is made): the client's splash is the
+triceratops alone until the desktop is there. A start that opens no client
+takes the lines away 20 seconds after it is through (`hideConsoleAfter`). Android's bars are hidden under it. Three screens
+show it, one after the other:
+
+- `MainActivity`, over its own window, from a tap on START (or when it is
+  opened while a start runs), until the desktop's
+  client is over it. A tap on it shows the app; so does a start that ended
+  without the desktop, 15 seconds later.
+- `HomeActivity`, Trixie.apk Launcher's home screen, from the end of Android's
+  boot. As the desktop opens, the activity that starts the client is over it
+  for a moment: the app's screen is not shown in between. It shows 1.5
+  seconds after the home screen is back with no client open, and not while
+  the container starts or the client is on its way (`DesktopClient.isOpening`:
+  the client's activity starts some seconds after it is asked for).
+- `SessionActivity` (`tricerasplash` in `session.xml`, `splashWatch`), with
+  the client's own button under it. It fades out once xrdp's picture has
+  come, the desktop has said that its panel is on the screen (`panelshown`)
+  and the picture has been quiet for 0.7 seconds, or 12 seconds after the
+  first picture. A new desktop session opens its Whisker menu once:
+  `trixie-text-focus` says so (`menucoming`), and the splash then stays until
+  the menu is open, 40 seconds at most. A session that was running already
+  when the activity is made again shows at once.
+
+At a power-off or restart from the desktop (`trixie-power`, through
+`ActionReceiver`), the app clears its console and opens `PowerActivity`, a
+tricerasplash that shows the console from its first line
+(`Tricerasplash.showWholeConsole`), not from `core/net`, as the container
+stops, until Android goes down.
+
+`DesktopClient` starts `SessionActivity` with no opening animation (`FLAG_ACTIVITY_NO_ANIMATION`, and
+`ActivityOptions.makeCustomAnimation(0, 0)`), and the session's theme is black from the first frame and has
+no starting window (`windowDisablePreview`; from Android 13 the launch also
+asks for a plain-colour splash screen), so nothing comes between one splash
+and the next.
+
+After that the menu stays open while no program's window is shown
+(`MenuHome` in `trixie-text-focus`): closed with nothing else on the desktop,
+or as the last window closes or is minimized, it is opened again within two
+seconds. A menu that closed because a program was started from it waits for
+that program's window, 20 seconds at most.

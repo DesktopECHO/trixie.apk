@@ -3,7 +3,9 @@ Description=Answers for systemd's manager on D-Bus, for logind
 # systemd-logind asks systemd, as org.freedesktop.systemd1 on the system bus,
 # to start a scope for each login and the user's units, and waits for them;
 # initd runs the services instead, so android-systemd-dbus answers in its place
-# (see the script). It starts nothing and moves or kills no process.
+# (see the script). It starts no service and kills no process; for each
+# user logged in it starts itself again as that user (--user), in place of
+# the user's own manager, for `systemd-run --user --scope`.
 Requires=dbus.service
 
 [Service]

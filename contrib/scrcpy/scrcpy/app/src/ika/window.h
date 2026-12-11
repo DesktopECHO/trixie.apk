@@ -79,15 +79,6 @@ struct sc_ika_window {
     void *on_back_data;
     // A right press on the bar, which opens the window menu when let go
     bool bar_menu_press;
-    // A left press on the bar, which moves the window as the pointer moves:
-    // where the pointer is from the window's top-left corner, and whether it
-    // has moved yet (in screen coordinates)
-    bool bar_drag;
-    bool bar_dragged;
-    float bar_drag_x;
-    float bar_drag_y;
-    float bar_offset_x;
-    float bar_offset_y;
 
     // A left click started in the corner of a fullscreen/maximized window
     bool corner_press;

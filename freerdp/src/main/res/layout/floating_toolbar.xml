@@ -4,7 +4,7 @@
     android:layout_width="wrap_content"
     android:layout_height="wrap_content"
     android:layout_centerInParent="true"
-    android:background="#B3212121"
+    android:background="#FF2D2D31"
     android:elevation="8dp"
     android:orientation="horizontal">
 
@@ -18,7 +18,7 @@
             android:id="@+id/floating_toolbar_sys_keyboard"
             android:layout_width="32dp"
             android:layout_height="32dp"
-            android:background="?android:attr/selectableItemBackground"
+            android:background="@drawable/floating_toolbar_key"
             android:contentDescription="@string/menu_sys_keyboard"
             android:padding="3dp"
             android:scaleType="fitCenter" />

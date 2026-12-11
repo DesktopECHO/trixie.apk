@@ -103,7 +103,13 @@ if [ "${sdk}" -lt 29 ]; then
 	done
 	# the server's request to Android is on its way
 	sleep 1
-	kill -INT "${starter}" 2>/dev/null
+	# (a shell's background job ignores INT)
+	kill -TERM "${starter}" 2>/dev/null
+	i=0
+	while [ $i -lt 20 ] && kill -0 "${starter}" 2>/dev/null; do
+		sleep 0.1; i=$((i + 1))
+	done
+	kill -KILL "${starter}" 2>/dev/null
 	wait "${starter}" 2>/dev/null
 	grep -q 'Starting app' "${log}" 2>/dev/null
 	status=$?

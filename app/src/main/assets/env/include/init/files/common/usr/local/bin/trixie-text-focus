@@ -1965,7 +1965,8 @@ class MenuWindow:
     def row_bar(self, on):
         """While the menu is open, a grey bar takes the rest of the top row,
         from the panel's end (after the icons of its open windows; the
-        panel is of the same grey) to the screen's right edge: the window behind the menu is not the active
+        panel is of the same grey; from the menu button's end when the panel
+        ends just after it) to the screen's right edge: the window behind the menu is not the active
         one meanwhile, and its title bar would show there in the darker grey
         of an inactive window, beside the panel. Placed again a few times,
         as the panel may still be growing or shrinking."""
@@ -1990,6 +1991,15 @@ class MenuWindow:
             follow.find()
             at = follow.place()
         left = at[0] + at[2] if at is not None else 0
+        if at is not None:
+            # A panel that ends a little after the menu button (its own
+            # edge, with no window's icon after the button) showed as a
+            # sliver past the menu's column of categories, which the button
+            # is as wide as: the bar starts at the button's end then, over
+            # it. Less than half the panel's height is no icon.
+            width, start = menu_button_width()
+            if width and 0 < left - (start + width) < at[3] // 2:
+                left = start + width
         if not size or at is None or at[1] > at[3]:
             # no panel at the top of the screen, or not found yet (as the
             # session starts): no row to fill for now

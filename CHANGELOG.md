@@ -1,9 +1,11 @@
 # Changelog
 
-## [1.3.0] - 2026-12-09
+## [2.0] - 2026-12-11
 
 ### Added
 - The buttons at the Whisker menu's foot (Xfce's settings, Restart, Power Off) work on a right click, which is a finger held still: nothing else sets them off. The earlier rules are gone, a hold of 0.6 seconds and the client acting on them at once, before the finger was lifted.
+- While the Whisker menu is open, the grey bar covers the few pixels of the panel that showed past the menu's column of categories when no window's icon follows the menu button.
+- The Android menu fills, and Android apps start from it, on Android 5, which has no env command: the scripts set Android's environment themselves.
 - With Trixie.apk Launcher, the tricerasplash stays up from Android's start where the root manager gives no root until Android has started (SuperSU): the home screen asks again for a minute, and the app's screen shows a start begun behind it under the tricerasplash. The app's console showed in its place.
 - The buttons at the Whisker menu's foot also take a mouse's left button held on them for half a second, as a finger held still: with a mouse only its right button set them off.
 - A container set up by a version that asked for no host name starts: its configuration is given the device's name first, where the start ended at "Missing parameters: HOST_NAME".
@@ -28,12 +30,8 @@
 - Taps in an Android app's window are no longer lost before Android 14: a finger on the desktop took Android's focus from the app's display, and the button under it let go of its press, the more often the longer the tap. While an Android app's window is in front, and no keyboard is open, the desktop's window takes no focus.
 - The keyboard opens again after Android has lost track of it: the key bar came alone and went after three seconds, in every program, once the window's record said a keyboard was shown that was not (seen on Android 11). The keyboard is now asked for as well, and the record is put right when none comes.
 - The Whisker menu has a restart and a power-off button at its foot, beside the one for Xfce's settings: they restart or power off the device. A question first fills the screen, 80% opaque, and counts 30 seconds down before it goes ahead; its button goes ahead at once, and a tap anywhere else cancels and goes back to the opened menu. The three buttons at the menu's foot stand a little apart and take a finger held on them, not a tap. The desktop closes at once, and the app stops the container, as its STOP button does, before Android goes down. `reboot` and `poweroff` in a terminal do the same.
-- Android's apps in the desktop: the Android menu opens each app of the device in a window of its own, on an Android display made for the window that has its size and follows it, and the window sends the app the pointer and the keyboard. The menu follows the apps installed on Android, with their names and icons.
 - Windows dissolve into one another: a window opened, closed or minimized fades over the one before it instead of being drawn in pieces. A change between the programs in the panel, from the taskbar, has no dissolve: the new window is shown at once, whole. The dissolve otherwise takes 150 milliseconds, by the clock: a step that is slow to show makes the next a larger one, not the dissolve longer. Each step of the dissolve waits until the app has shown the last, so an old device shows fewer steps in the same time, and one too slow for a dissolve gets the new window at once.
-- A tap on the desktop shows a tiny drop of water where the finger landed: a bead with a ring spreading from it.
-
 - The tricerasplash: while the container starts and the desktop opens, the whole screen is black, with the blue triceratops in its top third and under it what the console says, in the console's font and colours. It is there from the tap on START (or, with Trixie Launcher as the home app, from the end of Android's boot) until one second after the desktop's client has its first picture; the app's own screen does not show in between. A tap on it over the app's screen shows the app.
-
 - The Whisker menu stays open while no program's window is shown: closed with nothing else on the desktop, or when the last window closes or is minimized, it opens again. A program started from it is waited for, so the menu does not open over it.
 - The tricerasplash's console starts after the start's `core/net` line, and stays until the desktop's client opens over it: the triceratops alone is then shown until the desktop is there.
 - Powering off or restarting from the Whisker menu shows the tricerasplash with the console as the container stops, service by service, until Android goes down.
@@ -59,6 +57,26 @@
 - Android's navigation bar stays hidden while the desktop is on the screen, with Trixie Launcher as the home app too and with the keyboard up; a swipe from the screen's edge shows it for a moment.
 - STOP in the app counts 30 seconds down before the container stops, in place of a yes or no: Stop now stops it at once, and a tap beside the question cancels.
 - Trixie.apk is one of Android's home apps from its first start, so it can be picked in Android's own settings (Default apps, Home app), and Home then opens the desktop. The home app in use stays the default. Ticking Trixie Launcher in App settings also makes Trixie.apk the default home app; clearing it gives the default back to the home app it replaced.
+- An Android app's window dragged to the left or right edge of the screen fills that half, as other windows do: the window manager moves it now.
+- A maximized window dragged off the top by a finger gets the size the window manager gives it, the one it had before it was maximized, in place of a size of Trixie's own.
+- Windows that fill the left and right halves of the screen keep their halves when the device is turned.
+- A window whose program takes it out of being maximized as it opens is left as the program has it; Trixie no longer maximizes it again.
+- Switching between a window with the keyboard and one without changes no window's size twice: a window is fitted above the keyboard once the keyboard has stopped, not while it is on its way.
+- An Android app's window that opened maximized can always be dragged off the top: the image has SDL 3.4, built by `contrib/sdl3/build.sh`, in place of Debian's 3.2, which could lose track of a maximized window.
+- A click or drag just after a touch lands where the finger is, not where the touch before it ended.
+
+### Fixed
+- The Whisker menu opens half a second after the desktop's client connects to a new session, not 30 seconds: the check that waits for the menu's size expected the whole work area's height, not the height under the panel that the menu is given, and ran into its time limit. The tricerasplash's triceratops is at one place on the screen in every stage of a start, whichever screen of the app shows it.
+
+## [1.3.0] - 2026-12-09
+
+### Added
+- Android's apps in the desktop: the Android menu opens each app of the device in a window of its own, on an Android display made for the window that has its size and follows it, and the window sends the app the pointer and the keyboard. The menu follows the apps installed on Android, with their names and icons.
+- A tap on the desktop shows a tiny drop of water where the finger landed: a bead with a ring spreading from it.
+
+
+
+### Changed
 - The app's main screen is laid out anew around the console, which is framed and marks `[OK]`, `[SKIP]`, `[FAIL]` and the lines that open and close a command in colour. One wide button below it is the action of the moment (Install until a container is installed, then Desktop) and one beside it starts or stops the container. The bar says whether the container runs, with the device's address.
 - The app's menu ( ≡ ) is laid out anew: the app and what its container does at the top, App settings and Container setup under "Trixie", "Android settings" (new: it opens the device's own settings) under "Device", Install, Configure, Export and Status under "Maintenance", and About, with the app's version, and Exit at the bottom. It covers most of the screen and has two columns, three with the screen on its side. The menu at the bar's other end ( ⋮ ) is gone, and Clear with it.
 - Status, in the menu, is a screen of its own: graphs of the last minute of the processor, the memory and the network, drawn anew every second, over what Status printed in the console, laid out as cards (the system, the components, the mounted parts). Battery protection, right under the graphs, is the level as a bar (blue below the level charging resumes at, green up to the level it pauses at, yellow above), whether charging is paused, and the temperature, current, voltage and power source, read again every 5 seconds.
@@ -85,16 +103,8 @@
 - One finger dragged in an Android app's window scrolls the app every time: the app also got a mouse click held where the finger went down, so most drags did nothing.
 - A finger held still in Chromium opens its menu with Paste again, instead of a small Paste bubble that did not paste.
 - A finger on the top bar of an Android app's window moves the window again, and takes a maximized one off the top.
-- An Android app's window dragged to the left or right edge of the screen fills that half, as other windows do: the window manager moves it now.
-- A maximized window dragged off the top by a finger gets the size the window manager gives it, the one it had before it was maximized, in place of a size of Trixie's own.
-- Windows that fill the left and right halves of the screen keep their halves when the device is turned.
-- A window whose program takes it out of being maximized as it opens is left as the program has it; Trixie no longer maximizes it again.
-- Switching between a window with the keyboard and one without changes no window's size twice: a window is fitted above the keyboard once the keyboard has stopped, not while it is on its way.
-- An Android app's window that opened maximized can always be dragged off the top: the image has SDL 3.4, built by `contrib/sdl3/build.sh`, in place of Debian's 3.2, which could lose track of a maximized window.
-- A click or drag just after a touch lands where the finger is, not where the touch before it ended.
 
 ### Fixed
-- The Whisker menu opens half a second after the desktop's client connects to a new session, not 30 seconds: the check that waits for the menu's size expected the whole work area's height, not the height under the panel that the menu is given, and ran into its time limit. The tricerasplash's triceratops is at one place on the screen in every stage of a start, whichever screen of the app shows it.
 - SSH logins work on devices with a kernel older than 3.17 (Android 5 and 6 boxes, older phones). OpenSSH 10 closed every connection before the key exchange there, as glibc could not get randomness inside sshd's sandbox without the kernel's `getrandom()`. `libtrixie-random.so` gives sshd and other programs `arc4random()` on those kernels only (`contrib/random`). A container made from an earlier image gets it with `sudo trixie-lib-build random` and a restart of the container.
 - A container set up before this version also gets no scrollbars in programs and Chromium's pages, and the wide button for Xfce's settings in the Whisker menu: they came only with a new Debian image.
 - Message dialogs, menus, drop-down lists, popovers and tooltips have square corners too, in GTK and Qt programs, like windows.

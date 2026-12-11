@@ -206,6 +206,7 @@ extern void *gtk_label_get_mnemonic_widget(void *label);
 extern const char *gtk_label_get_text(void *label);
 extern void gtk_widget_set_tooltip_text(void *widget, const char *text);
 extern void gtk_widget_hide(void *widget);
+extern void gtk_widget_show(void *widget);
 extern void g_list_free(void *list);
 extern int gtk_widget_is_ancestor(void *widget, void *ancestor);
 extern unsigned long g_type_from_name(const char *name);
@@ -1764,7 +1765,33 @@ static int whisker_menu(void *widget)
  * Trixie.apk's client, and nothing else: a tap beside the search field, or
  * one that missed the list's last row, lands on them. What the menu does on
  * a button's "clicked" is blocked; a press of the right button unblocks it
- * for one "clicked" of its own. */
+ * for one "clicked" of its own.
+ *
+ * The menu closes for its own button even while it is held open
+ * (foot_going): what the button starts must not come up behind it. And
+ * Whisker hides these buttons before it hides its window, so a hide that a
+ * held menu refuses (hide_slowly) would leave the menu without them: one
+ * hidden while the menu is held and stays is shown again (shown_again). */
+static int foot_going;
+static int menu_held(void);
+
+static int shown_again(void *button)
+{
+    void *top = gtk_widget_get_toplevel(button);
+
+    if (menu_held() && whisker_menu(top) && gtk_widget_get_visible(top))
+        gtk_widget_show(button);
+    g_object_unref(button);
+    return 0;
+}
+
+static void foot_hidden(void *button, void *data)
+{
+    (void)data;
+    if (!foot_going && menu_held())
+        g_timeout_add(0, shown_again, g_object_ref(button));
+}
+
 static void right_clicked(void *button)
 {
     unsigned int clicked = g_signal_lookup("clicked", gtk_button_get_type());
@@ -1773,7 +1800,9 @@ static void right_clicked(void *button)
     g_object_ref(button);
     g_signal_handlers_unblock_matched(button, 1 /* by signal */, clicked, 0, (void *)0, (void *)0,
                                       (void *)0);
+    foot_going = 1;
     g_signal_emit_by_name(button, "clicked");
+    foot_going = 0;
     g_signal_handlers_block_matched(button, 1, clicked, 0, (void *)0, (void *)0, (void *)0);
     g_object_unref(button);
 }
@@ -1809,6 +1838,7 @@ static void whisker_hold(void *widget)
     g_signal_handlers_block_matched(widget, 1, g_signal_lookup("clicked", gtk_button_get_type()), 0,
                                     (void *)0, (void *)0, (void *)0);
     g_signal_connect_data(widget, "event", (void *)right_event, (void *)0, (void *)0, 0);
+    g_signal_connect_data(widget, "hide", (void *)foot_hidden, (void *)0, (void *)0, 0);
 }
 
 /* Android's Home, with Trixie.apk Launcher, is Super+Shift+Space: the
@@ -2467,13 +2497,14 @@ static int fade_step(void *window)
  * first, and is hidden when it has faded; hidden again while it fades (the
  * panel's button pressed again), it goes on fading. Any other at once.
  * Held open (menu_held), the menu is not hidden at all: with no program's
- * window on the desktop it never goes. */
+ * window on the desktop it never goes, but for a button at its own foot
+ * (foot_going). */
 static void hide_slowly(void *window)
 {
     void *own = gtk_widget_get_window(window);
     long fading = (long)g_object_get_data(window, FADING_OUT);
 
-    if (fading == 0 && whisker_menu(window) && menu_held()) {
+    if (fading == 0 && !foot_going && whisker_menu(window) && menu_held()) {
         TR("menu-held", 0, 0);
         return;
     }

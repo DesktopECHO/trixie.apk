@@ -3961,6 +3961,19 @@ class MenuHome:
             return True
         return False
 
+    @staticmethod
+    def asking():
+        """Whether trixie-power-ask's question is on the screen: its window's
+        number is _TRIXIE_POWER_ASK on the root window, and on that window
+        for as long as it is there. The menu is left as it is then: the
+        question closed it, and opens it again if the answer is no."""
+        fit = window_fit
+        atom = fit.x.XInternAtom(fit.dpy, b"_TRIXIE_POWER_ASK", 0)
+        for window in fit.longs(fit.root, atom):
+            if window and fit.longs(window, atom):
+                return True
+        return False
+
     def look(self):
         try:
             self.looked()
@@ -3971,6 +3984,8 @@ class MenuHome:
     def looked(self):
         now = time.monotonic()
         if first_menu.pending or menu_turning or now < reopening_until:
+            return
+        if self.asking():
             return
         if self.programs():
             if menu_held:

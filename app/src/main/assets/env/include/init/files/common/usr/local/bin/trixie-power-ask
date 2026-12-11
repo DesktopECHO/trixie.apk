@@ -7,8 +7,18 @@ The question fills the screen, 80% opaque, so the desktop shows through
 it: a tap beside the menu's button cannot power the device off, and there
 is no small dialog to hit. It counts 30 seconds down and then goes ahead,
 as its one button does at once (the screen's width when the device is
-held upright). A tap anywhere else cancels, as Escape does, and goes back
+held upright). Its icon is large, midway between the top of the screen and
+the line that counts down, with the button under that. A tap anywhere else cancels, as Escape does, and goes back
 to the Whisker menu, opened again, where the button was pressed. It does not fade in: it is there at once.
+
+Nothing comes over it and it cannot be put away. Its window is not the
+window manager's (override-redirect), so it has no place in the stacking
+the window manager keeps, cannot be minimized, moved or closed by it, and
+is in no window list; it raises itself twice a second over whatever was
+opened since; and it takes the pointer and the keyboard for itself (a
+grab), so nothing under it is reached while it asks. While it asks, its
+window's number is _TRIXIE_POWER_ASK on the root window and on itself:
+trixie-text-focus leaves the Whisker menu closed then.
 """
 import os
 import subprocess
@@ -21,7 +31,15 @@ os.environ.pop("GTK_MODULES", None)
 import gi
 gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
-from gi.repository import Gdk, GLib, Gtk
+gi.require_version("GdkX11", "3.0")
+from gi.repository import Gdk, GdkX11, GLib, Gtk
+
+RAISE_MS = 500
+ICON_PX = 48        # a dialog's icon
+ICON_TIMES = 7
+ICON_DOWN = 0.33
+SPACING = 32
+ICON_MOST = 0.4     # of the screen's shorter side, at most
 
 # the line that counts down, the button that goes ahead, the icon
 ASK = {
@@ -32,9 +50,9 @@ HINT = "Tap anywhere else to cancel"
 SECONDS = 30
 CSS = b"""
 window.trixie-power { background-color: rgba(0, 0, 0, 0.8); }
-window.trixie-power label.question { font-size: 160%; color: white; }
-window.trixie-power label.hint { color: alpha(white, 0.6); }
-window.trixie-power button { font-size: 130%; padding: 0.8em 1.6em; min-width: 12em; }
+window.trixie-power label.question { font-size: 208%; color: white; }
+window.trixie-power label.hint { font-size: 130%; color: alpha(white, 0.6); }
+window.trixie-power button { font-size: 169%; padding: 0.8em 1.6em; min-width: 12em; }
 """
 
 
@@ -57,24 +75,22 @@ def main():
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider,
                                              Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
-    window = Gtk.Window(title=yes)
+    window = Gtk.Window(type=Gtk.WindowType.POPUP, title=yes)
     window.get_style_context().add_class("trixie-power")
-    window.set_decorated(False)
-    window.set_skip_taskbar_hint(True)
-    window.set_skip_pager_hint(True)
-    window.set_keep_above(True)
     # the black is 80% opaque (CSS), on a window with an alpha channel, which
     # Xfce's compositor blends with the desktop; the text and the buttons
     # are solid
     visual = window.get_screen().get_rgba_visual()
     if visual is not None:
         window.set_visual(visual)
-    window.fullscreen()
 
-    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=32)
-    box.set_halign(Gtk.Align.CENTER)
-    box.set_valign(Gtk.Align.CENTER)
-    box.add(Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.DIALOG))
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=SPACING)
+    box.set_halign(Gtk.Align.FILL)
+    # from the top down: the icon, ICON_TIMES a dialog's, its middle
+    # ICON_DOWN of the way down the screen (shape() places it)
+    box.set_valign(Gtk.Align.START)
+    image = Gtk.Image.new_from_icon_name(icon, Gtk.IconSize.DIALOG)
+    box.add(image)
     label = Gtk.Label(label=counting % SECONDS)
     label.get_style_context().add_class("question")
     box.add(label)
@@ -91,19 +107,38 @@ def main():
     box.add(buttons)
     window.add(box)
 
-    # Held upright, the button is as wide as the screen, less a margin;
-    # on its side it is as wide as its text needs. Followed as the
-    # device turns.
-    def shape(_window, event):
-        upright = event.height > event.width
-        box.set_halign(Gtk.Align.FILL if upright else Gtk.Align.CENTER)
+    # The icon's size and place are the screen's. Held upright, the button
+    # is as wide as the screen, less a margin; on its side it is as wide as
+    # its style says. Set from the screen's size before the window is shown
+    # and when the screen turns, and never from what is in the window: the
+    # box is the screen's width, so the line that counts down, which gets
+    # narrower as it goes, does not change the button's width.
+    def shape(width, height):
+        upright = height > width
+        size = int(min(ICON_PX * ICON_TIMES, ICON_MOST * min(width, height)))
+        image.set_pixel_size(size)
+        # The line that counts down is where it would be under an icon
+        # with its middle ICON_DOWN of the way down; the icon itself is
+        # midway between the top of the screen and that line.
+        line = max(0, int(height * ICON_DOWN - size / 2)) + size + SPACING
+        top = max(0, (line - size) // 2)
+        box.set_margin_top(top)
+        image.set_margin_bottom(max(0, line - SPACING - size - top))
         buttons.set_halign(Gtk.Align.FILL if upright else Gtk.Align.CENTER)
         margin = 16 if upright else 0
         buttons.set_margin_start(margin)
         buttons.set_margin_end(margin)
-        return False
 
-    window.connect("configure-event", shape)
+    # the whole screen, as the screen is turned or resized too
+    screen = window.get_screen()
+
+    def fill(*_):
+        window.move(0, 0)
+        window.resize(screen.get_width(), screen.get_height())
+        shape(screen.get_width(), screen.get_height())
+
+    fill()
+    screen.connect("size-changed", fill)
 
     answer = {"go": False, "left": SECONDS}
 
@@ -131,9 +166,38 @@ def main():
     window.connect("key-press-event",
                    lambda _w, event: close(False) if event.keyval == Gdk.KEY_Escape else None)
     window.show_all()
+
+    # Over everything, with the pointer and the keyboard, for as long as it
+    # asks: raised again and again, and the grab taken again if another
+    # window's (an open menu's) kept it from being taken at first
+    own = window.get_window()
+    seat = own.get_display().get_default_seat()
+    grabbed = {"yes": False}
+
+    def on_top():
+        own.raise_()
+        if not grabbed["yes"]:
+            grabbed["yes"] = seat.grab(own, Gdk.SeatCapabilities.ALL, True, None, None,
+                                       None, None) == Gdk.GrabStatus.SUCCESS
+        return True
+
+    def mark(on):
+        number = str(own.get_xid())
+        for where in ("-root", "-id %s" % number):
+            command = ["xprop"] + where.split() + (
+                ["-f", "_TRIXIE_POWER_ASK", "32c", "-set", "_TRIXIE_POWER_ASK", number]
+                if on else ["-remove", "_TRIXIE_POWER_ASK"])
+            subprocess.call(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    mark(True)
+    on_top()
+    raiser = GLib.timeout_add(RAISE_MS, on_top)
     Gtk.main()
+    GLib.source_remove(raiser)
     if answer["left"] > 0:
         GLib.source_remove(timer)
+    mark(False)
+    seat.ungrab()
     window.destroy()
     while Gtk.events_pending():
         Gtk.main_iteration()

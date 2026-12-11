@@ -469,9 +469,42 @@ public class EnvUtils {
      * @return true if success
      */
     public static boolean cli(Context c, String cmd, String args) {
+        fillHostName(c);
         List<String> params = new ArrayList<>();
         cliParams(c, params, cmd, args, false);
         return exec(c, "su", params);
+    }
+
+    /**
+     * Gives the container's configuration a host name when it has none,
+     * before a command reads it: one written by a version that asked for no
+     * host name has no HOST_NAME, and the container does not start without
+     * ("Missing parameters: HOST_NAME"). The name is the one Properties
+     * shows, the device's unless another was typed. The rest of the file is
+     * kept as it is.
+     */
+    private static void fillHostName(Context c) {
+        File conf = PrefStore.getPropertiesConfFile(c);
+        if (!conf.exists()) return;
+        StringBuilder kept = new StringBuilder();
+        try (BufferedReader br = new BufferedReader(new FileReader(conf))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.startsWith("HOST_NAME=")) {
+                    String value = line.substring(10).replace("\"", "").trim();
+                    if (!value.isEmpty()) return;
+                    continue;
+                }
+                kept.append(line).append('\n');
+            }
+        } catch (IOException e) {
+            return;
+        }
+        kept.append("HOST_NAME=\"").append(PrefStore.getHostName(c)).append("\"\n");
+        try (BufferedWriter bw = new BufferedWriter(new FileWriter(conf))) {
+            bw.write(kept.toString());
+        } catch (IOException ignored) {
+        }
     }
 
     /**
@@ -479,6 +512,7 @@ public class EnvUtils {
      * su (one root message)
      */
     public static boolean cli(Context c, String cmd, String args, String thenCmd, String thenArgs) {
+        fillHostName(c);
         List<String> params = new ArrayList<>();
         cliParams(c, params, cmd, args, true);
         cliParams(c, params, thenCmd, thenArgs, false);

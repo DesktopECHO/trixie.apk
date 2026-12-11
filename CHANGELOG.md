@@ -4,6 +4,7 @@
 
 ### Added
 - The buttons at the Whisker menu's foot (Xfce's settings, Restart, Power Off) work on a right click, which is a finger held still: nothing else sets them off. The earlier rules are gone, a hold of 0.6 seconds and the client acting on them at once, before the finger was lifted.
+- A container set up by a version that asked for no host name starts: its configuration is given the device's name first, where the start ended at "Missing parameters: HOST_NAME".
 - A window too large to maximize (Synaptic on an upright phone) opens with its top at the desktop's top, centred across, and is put back there when it is dragged to the top and let go, as another window is maximized there.
 - Settings has one window: opened again, the one that is up comes to the front, where Settings started another.
 - Settings' three buttons along its foot (Help, All Settings, Close) have a line around them, are a little smaller and stand a little way in from the window's edges. Its list has no scroll bar and keeps no room for one.

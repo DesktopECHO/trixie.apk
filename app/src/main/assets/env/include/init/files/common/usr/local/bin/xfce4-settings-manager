@@ -6,6 +6,13 @@
 # (contrib/settings). This comes before /usr/bin in the session's PATH, so
 # the menu's entry and every other launcher use it. Without the library,
 # Settings starts as it is.
+# One Settings window per desktop: if this screen has one, it is brought to
+# the front (taken out of being minimized, on its workspace) and no other is
+# started. Settings itself starts a new window each time.
+window=$(wmctrl -lx 2>/dev/null | awk '$3 == "xfce4-settings-manager.Xfce4-settings-manager" { print $1; exit }')
+if [ -n "${window}" ] && wmctrl -i -a "${window}" 2>/dev/null; then
+    exit 0
+fi
 library=/usr/local/lib/libtrixie-settings.so
 if [ -r "${library}" ]; then
     LD_PRELOAD="${library}${LD_PRELOAD:+:${LD_PRELOAD}}"

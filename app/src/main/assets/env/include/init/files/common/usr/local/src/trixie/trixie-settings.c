@@ -105,7 +105,7 @@ extern int unsetenv(const char *name);
     "#" LIST " box > label { font-size: 140%; }" \
     "#" LIST " box > separator { margin-top: 4px; margin-bottom: 16px; }" \
     ".dialog-action-area button { font-size: 130%;" \
-    " border: 2px solid alpha(currentColor, 0.4); border-radius: 8px; }" \
+    " border: 2px solid alpha(currentColor, 0.14); border-radius: 8px; }" \
     ".dialog-action-area { margin: 12px 20px; }"
 #define STYLE_PRIORITY 801
 #define SETTLED 250     /* milliseconds until a view has laid its items out */

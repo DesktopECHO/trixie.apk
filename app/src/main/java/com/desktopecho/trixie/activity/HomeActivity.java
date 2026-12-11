@@ -140,6 +140,9 @@ public class HomeActivity extends Activity {
         startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     }
 
+    private static final long ROOT_WAIT_MS = 60000;
+    private static final long ROOT_AGAIN_MS = 2000;
+
     private void openDesktop() {
         splash.setContentShown(true);
         opening = true;
@@ -147,8 +150,23 @@ public class HomeActivity extends Activity {
         com.freerdp.freerdpcore.presentation.SessionActivity.menuWhenOpened();
         new Thread(() -> {
             // what runs: the desktop's session (xrdp-sesman), the container (initd)
-            String answer = RootShell.run("d=down; c=down; for f in /proc/[0-9]*/comm; do read n < $f || continue; "
-                    + "case \"$n\" in xrdp-sesman) d=up; c=up; break;; initd) c=up;; esac; done 2>/dev/null; echo $d $c", 5000);
+            String answer = null;
+            // Without root the look is taken again for ROOT_WAIT_MS, under the
+            // tricerasplash: as Android starts, a root manager may give no
+            // root yet (SuperSU gives none until Android has started), and
+            // the app's own screen showed in the tricerasplash's place.
+            long until = android.os.SystemClock.elapsedRealtime() + ROOT_WAIT_MS;
+            while (!gone) {
+                answer = RootShell.run("d=down; c=down; for f in /proc/[0-9]*/comm; do read n < $f || continue; "
+                        + "case \"$n\" in xrdp-sesman) d=up; c=up; break;; initd) c=up;; esac; done 2>/dev/null; echo $d $c", 5000);
+                if (answer != null || android.os.SystemClock.elapsedRealtime() >= until) break;
+                try {
+                    Thread.sleep(ROOT_AGAIN_MS);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                RootShell.retry();
+            }
             if (gone) return;
             if (answer == null) {
                 runOnUiThread(this::showApp);

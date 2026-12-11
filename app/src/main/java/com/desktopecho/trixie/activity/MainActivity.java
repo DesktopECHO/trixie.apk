@@ -102,6 +102,7 @@ public class MainActivity extends AppCompatActivity {
     private com.freerdp.freerdpcore.presentation.Tricerasplash startSplash;
     private final Runnable splashGone = this::hideStartSplash;
     private boolean splashLeaving;
+    private boolean splashTapped;
     private int barsBefore;
 
     private void showStartSplash() {
@@ -109,7 +110,11 @@ public class MainActivity extends AppCompatActivity {
         if (startSplash != null || !com.freerdp.freerdpcore.presentation.Tricerasplash.isWanted()) return;
         com.freerdp.freerdpcore.presentation.Tricerasplash.setConsoleSize(PrefStore.getFontSize(this));
         startSplash = new com.freerdp.freerdpcore.presentation.Tricerasplash(this);
-        startSplash.setOnClickListener(v -> hideStartSplash());
+        startSplash.setOnClickListener(v -> {
+            // tapped away: not shown again for this start
+            splashTapped = true;
+            hideStartSplash();
+        });
         // over the whole window, its bar too, and Android's bars hidden as
         // the desktop's client hides them: the screen is black but for it
         android.view.View decor = getWindow().getDecorView();
@@ -141,6 +146,10 @@ public class MainActivity extends AppCompatActivity {
         boolean changing = com.desktopecho.trixie.ExecService.isChanging();
         if (changing) changingAtLook = true;
         boolean busy = changing || changingAtLook;
+        // a start begun while this screen is up (at boot, once root is
+        // there) is under the tricerasplash like one begun here
+        if (!com.desktopecho.trixie.ExecService.isStarting()) splashTapped = false;
+        else if (startSplash == null && !splashTapped) showStartSplash();
         // the start has ended: the desktop opens, or the app shows again
         if (startSplash != null && !splashLeaving && !busy
                 && !com.desktopecho.trixie.ExecService.isStarting()) {

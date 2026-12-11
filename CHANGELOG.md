@@ -4,6 +4,8 @@
 
 ### Added
 - The buttons at the Whisker menu's foot (Xfce's settings, Restart, Power Off) work on a right click, which is a finger held still: nothing else sets them off. The earlier rules are gone, a hold of 0.6 seconds and the client acting on them at once, before the finger was lifted.
+- With Trixie.apk Launcher, the tricerasplash stays up from Android's start where the root manager gives no root until Android has started (SuperSU): the home screen asks again for a minute, and the app's screen shows a start begun behind it under the tricerasplash. The app's console showed in its place.
+- The buttons at the Whisker menu's foot also take a mouse's left button held on them for half a second, as a finger held still: with a mouse only its right button set them off.
 - A container set up by a version that asked for no host name starts: its configuration is given the device's name first, where the start ended at "Missing parameters: HOST_NAME".
 - A window too large to maximize (Synaptic on an upright phone) opens with its top at the desktop's top, centred across, and is put back there when it is dragged to the top and let go, as another window is maximized there.
 - Settings has one window: opened again, the one that is up comes to the front, where Settings started another.

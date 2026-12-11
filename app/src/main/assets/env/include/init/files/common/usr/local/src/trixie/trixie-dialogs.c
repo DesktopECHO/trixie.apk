@@ -1766,7 +1766,8 @@ static int whisker_menu(void *widget)
 
 /* The three buttons at the Whisker menu's foot (Xfce's settings, restart,
  * power off) take the mouse's right button, which is a finger held still in
- * Trixie.apk's client, and nothing else: a tap beside the search field, or
+ * Trixie.apk's client, or its left button held on them for half a second
+ * (right_event), and nothing else: a tap beside the search field, or
  * one that missed the list's last row, lands on them. What the menu does on
  * a button's "clicked" is blocked; a press of the right button unblocks it
  * for one "clicked" of its own.
@@ -1811,6 +1812,8 @@ static void right_clicked(void *button)
     g_object_unref(button);
 }
 
+#define HOLD_MS 500u /* a left button held this long on a button at the menu's foot is a right click */
+
 struct button_event {   /* GdkEventButton */
     int type;
     void *window;
@@ -1824,9 +1827,27 @@ struct button_event {   /* GdkEventButton */
 static int right_event(void *button, const int *event, void *data)
 {
     (void)data;
-    if (*event == 4 /* GDK_BUTTON_PRESS */ && ((const struct button_event *)event)->button == 3) {
+    const struct button_event *e = (const struct button_event *)event;
+    static void *pressed;
+    static unsigned int pressed_at;
+
+    if (*event == 4 /* GDK_BUTTON_PRESS */ && e->button == 3) {
         right_clicked(button);
         return 1;
+    }
+    /* a mouse has no finger to hold still: its left button held on the
+     * button for HOLD_MS and let go there does the same */
+    if (*event == 4 && e->button == 1) {
+        pressed = button;
+        pressed_at = e->time;
+    } else if (*event == 7 /* GDK_BUTTON_RELEASE */ && e->button == 1) {
+        int held = pressed == button && e->time - pressed_at >= HOLD_MS;
+
+        pressed = (void *)0;
+        if (held) {
+            right_clicked(button);
+            return 1;
+        }
     }
     return 0;
 }

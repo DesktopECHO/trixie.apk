@@ -31,6 +31,7 @@ libtrixie-settings.so: Trixie.apk's own, in the image (built in the container by
 libtrixie-dialogs.so: Trixie.apk's own, in the image (built in the container by trixie-lib-build)
 libtrixie-pidfd.so: Trixie.apk's own, in the image (built in the container by trixie-lib-build)
 libtrixie-random.so: Trixie.apk's own, in the image (built in the container by trixie-lib-build)
+libtrixie-time64.so: Trixie.apk's own, in the armhf image (built in the container by trixie-lib-build)
 libtrixie-shm.so: Trixie.apk's own, in the image (built by contrib/shm/build.sh)
 libtrixie-fb.so: Trixie.apk's own (built by contrib/fb/build.sh)
 trixie-scrcpy: Ika's scrcpy, https://github.com/DesktopECHO/ika (from https://github.com/Genymobile/scrcpy), with Trixie.apk's changes, in the image (built by contrib/scrcpy/build.sh)

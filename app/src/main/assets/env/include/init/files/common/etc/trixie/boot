@@ -140,6 +140,10 @@ do_start() {
           [1-9]*) echo "$sdk" > /run/trixie/sdk ;;
           *) rm -f /run/trixie/sdk ;;
         esac
+        # The processor's name and its cores, for Status, the app's and the
+        # desktop's: from the kernel and Android's names for the chip, which
+        # the app keeps in /var/lib/trixie/soc as it starts the container.
+        /usr/local/bin/trixie-status --cpu > /run/trixie/cpu 2>/dev/null || rm -f /run/trixie/cpu
         font_scale=$(unchroot sh -c 'settings get system font_scale' 2>/dev/null)
         case "$font_scale" in
           [0-9]*) echo "$font_scale" > /run/trixie/font-scale ;;

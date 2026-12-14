@@ -77,6 +77,7 @@
         <value type="string" value="synaptic.desktop"/>
         <value type="string" value="org.pulseaudio.pavucontrol.desktop"/>
         <value type="string" value="htop.desktop"/>
+        <value type="string" value="trixie-status.desktop"/>
         <value type="string" value="trixie-disconnect.desktop"/>
         <value type="string" value="xfce4-session-logout.desktop"/>
       </property>

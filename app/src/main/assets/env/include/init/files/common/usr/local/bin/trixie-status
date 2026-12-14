@@ -1,0 +1,1267 @@
+#!/usr/bin/python3
+"""trixie-status: the app's Status screen on the desktop.
+
+    trixie-status          the window
+    trixie-status --text   a line every 2 seconds in a terminal
+    trixie-status --cpu    the processor's name, its cores and the memory's type
+
+The battery and its protection, and graphs of the last five minutes of
+the processor, the memory, the GPU, the network and the storage, laid out
+as the app lays them out: held upright the battery across the top and the
+graphs under it, on its side two by two. The Network card names the device's address, and at the bottom are
+the figures of the desktop's own system that Xfce's About shows: the device,
+Debian and its kind, Xfce's and GTK's versions, the kernel, the windowing
+system, the processor, the memory, the GPU and the disk.
+
+The figures are the app's own. While the app runs it writes its samples to
+/run/trixie/stats, all of the last five minutes, so the graphs are full when
+this opens; and while this is open (it touches trixie-status-wanted in
+XDG_RUNTIME_DIR every few seconds) it adds "trixie-battery --status" to
+/run/trixie/battery every 2 seconds and "trixie status" to
+/run/trixie/status every minute. Where the app is not running, this samples
+the same files itself, every 2 seconds from when it opens, and says what
+the container itself knows of the system and the battery. A Mali's load
+that only its job trace gives is the app's alone: this has no load of its
+own for it.
+
+The graphs are drawn as SVG, which GdkPixbuf reads, as Python's GTK has no
+cairo in the image.
+"""
+
+import os
+import re
+import socket
+import struct
+import sys
+import time
+
+HISTORY = 150
+EVERY = 2
+STATS = "/run/trixie/stats"
+STATUS = "/run/trixie/status"
+BATTERY = "/run/trixie/battery"
+
+# the app's dark theme, which is the desktop's
+SURROUND = "#2E2E32"
+CARD = "#222226"
+FRAME = "#3D3D42"
+TEXT = "#DEDEE0"
+SECONDARY = "#9E9EA4"
+BLUE = "#4F86D9"      # the processor's, and action
+GREEN = "#3DB489"     # the memory's, and running
+ORANGE = "#E5894B"    # the GPU's
+PURPLE = "#A07BE0"    # the network's
+AMBER = "#E0A030"     # what is sent, and busy
+ROSE = "#D9728A"      # the storage's
+GREY = "#888888"      # idle
+YELLOW = "#E8C33A"
+
+
+def read(path):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def number(text):
+    try:
+        return int(re.sub(r"[^0-9-]", "", text or "") or "x")
+    except ValueError:
+        return 0
+
+
+def boottime_ms():
+    # the app's elapsedRealtime
+    return int(time.clock_gettime(time.CLOCK_BOOTTIME) * 1000)
+
+
+# ---- the samples ----
+
+class Sample:
+    __slots__ = ("at", "cpu_total", "cpu_idle", "mem_total", "mem_used", "swap_total", "swap_used",
+                 "rx", "tx", "disk_total", "disk_used", "gpu_load", "gpu_clock", "gpu_max")
+
+    def __init__(self, values=None):
+        names = self.__slots__
+        values = values or [0] * len(names)
+        for name, value in zip(names, values):
+            setattr(self, name, value)
+        if values is None or len(values) < len(names):
+            self.gpu_load = -1
+
+
+def app_samples():
+    """The app's samples, oldest first, those of the last five minutes; and
+    whether the app is still adding to them."""
+    text = read(STATS)
+    samples = []
+    now = boottime_ms()
+    for line in (text or "").splitlines():
+        words = line.split()
+        if len(words) >= 14:
+            s = Sample([number(w) for w in words[:14]])
+            if now - s.at <= (HISTORY + 1) * EVERY * 1000:
+                samples.append(s)
+    return samples, bool(samples) and now - samples[-1].at <= 15000
+
+
+def gpu_figures(s):
+    """The GPU's load and clock, from where the app reads them."""
+    kgsl = "/sys/class/kgsl/kgsl-3d0"
+    freq = None
+    busy = read(kgsl + "/gpu_busy_percentage")
+    if busy is not None:
+        s.gpu_load = min(100, number(busy.split()[0]))
+        freq = kgsl + "/devfreq"
+    else:
+        try:
+            for name in sorted(os.listdir("/sys/class/devfreq")):
+                if any(k in name for k in ("gpu", "mali", "kgsl")):
+                    freq = "/sys/class/devfreq/" + name
+                    break
+        except OSError:
+            pass
+    if freq and read(freq + "/cur_freq") is not None:
+        s.gpu_clock = number(read(freq + "/cur_freq"))
+        s.gpu_max = number(read(freq + "/max_freq"))
+        load = read(freq + "/load")
+        if load is not None and s.gpu_load < 0:
+            s.gpu_load = min(100, number(load.split("@")[0]))
+    util = read("/proc/mali/utilization")
+    if util is not None and s.gpu_load < 0:
+        m = re.search(r"=\s*(\d+)", util)
+        if m:
+            v = int(m.group(1))
+            s.gpu_load = round(100 * v / 256) if "gpu/gp/pp" in util else min(100, v)
+    clock = read("/sys/class/misc/mali0/device/clock")
+    if clock and not s.gpu_clock:
+        m = re.search(r"current_gpu_clk_freq\s*:\s*(\d+)", clock)
+        if m:
+            s.gpu_clock = int(m.group(1)) * 1000
+            if "possible_freqs" in clock:
+                s.gpu_max = 1000 * max(int(x) for x in re.findall(r"\d+", clock.split("possible_freqs", 1)[1]))
+    dump = read("/proc/gpufreq/gpufreq_var_dump")
+    if dump and not s.gpu_clock:
+        m = re.search(r"frequency\s*=\s*(\d+)", dump)
+        if m:
+            s.gpu_clock = int(m.group(1)) * 1000
+            opp = re.findall(r"freq\s*=\s*(\d+)", read("/proc/gpufreq/gpufreq_opp_dump") or "")
+            if opp:
+                s.gpu_max = 1000 * max(int(x) for x in opp)
+
+
+def gpu_name():
+    """The GPU's name as its driver gives it, as the app names it."""
+    model = read("/sys/class/kgsl/kgsl-3d0/gpu_model")
+    if model:
+        m = re.search(r"(?i)adreno\s*(\d+)", model)
+        return "Adreno " + m.group(1) if m else model
+    info = read("/sys/class/misc/mali0/device/gpuinfo")
+    if info:
+        name = info.split()[0]
+        return name[:-1] + "0" if re.fullmatch(r"Mali-[A-Z]\d+x", name) else name
+    try:
+        if any(n.startswith("mali-utgard") for n in os.listdir("/sys/devices/platform")):
+            return "Mali-400"
+    except OSError:
+        pass
+    return None
+
+
+GPU_NAME = gpu_name()
+
+
+def gpu_path():
+    """The way the desktop's programs draw, as etc/xrdp/startwm.sh picks it,
+    with hybris where programs that ask for it have the vendor's driver,
+    off-screen."""
+    mode = read("/run/gpu/mode")
+    if mode == "turnip":
+        return "Turnip"
+    desktop = "VirGL" if os.path.exists("/run/virgl/ok") and not os.path.exists("/etc/novirgl") \
+        else "LLVMpipe"
+    return "Hybris + " + desktop if mode == "hybris" else desktop
+
+
+def gpu_title():
+    return " \u00b7 ".join(x for x in (gpu_path(), GPU_NAME) if x)
+
+
+def own_sample():
+    """A sample of the same files as the app's."""
+    s = Sample()
+    s.at = boottime_ms()
+    s.gpu_load = -1
+    words = (read("/proc/stat") or "").splitlines()[0].split()
+    if words and words[0] == "cpu":
+        values = [number(w) for w in words[1:9]]
+        s.cpu_total = sum(values)
+        s.cpu_idle = values[3] + (values[4] if len(values) > 4 else 0)
+    mem = {}
+    for line in (read("/proc/meminfo") or "").splitlines():
+        w = line.split()
+        if len(w) >= 2:
+            mem[w[0]] = number(w[1])
+    s.mem_total = mem.get("MemTotal:", 0)
+    available = mem.get("MemAvailable:",
+                        mem.get("MemFree:", 0) + mem.get("Buffers:", 0) + mem.get("Cached:", 0))
+    s.mem_used = s.mem_total - available
+    s.swap_total = mem.get("SwapTotal:", 0)
+    s.swap_used = s.swap_total - mem.get("SwapFree:", 0)
+    for line in (read("/proc/net/dev") or "").splitlines():
+        if ":" not in line:
+            continue
+        name, rest = line.split(":", 1)
+        n = rest.split()
+        if name.strip() == "lo" or len(n) < 9:
+            continue
+        s.rx += number(n[0])
+        s.tx += number(n[8])
+    try:
+        fs = os.statvfs("/")
+        s.disk_total = fs.f_blocks * fs.f_frsize
+        s.disk_used = s.disk_total - fs.f_bavail * fs.f_frsize
+    except OSError:
+        pass
+    gpu_figures(s)
+    return s
+
+
+class History:
+    """The app's samples where it runs, else this one's own."""
+
+    def __init__(self):
+        self.own = []
+        self.from_app = False
+        self.samples = []
+
+    def update(self):
+        app, live = app_samples()
+        if live:
+            self.from_app = True
+            self.samples = app
+            self.own = []
+            return
+        # the app has stopped: what it sampled until then, and this one's
+        # own samples after it
+        if self.from_app or not self.own:
+            self.own = list(app)
+        self.from_app = False
+        if not self.own or boottime_ms() - self.own[-1].at >= EVERY * 1000 - 500:
+            self.own.append(own_sample())
+            del self.own[:-(HISTORY + 1)]
+        self.samples = self.own
+
+    def series(self):
+        """The values between each sample and the one before."""
+        out = {k: [] for k in ("cpu", "mem", "gpu", "down", "up", "disk")}
+        all_ = self.samples[-(HISTORY + 1):]
+        for was, now in zip(all_, all_[1:]):
+            cpu = 0.0
+            if now.cpu_total > was.cpu_total:
+                cpu = 100 * (1 - (now.cpu_idle - was.cpu_idle) / (now.cpu_total - was.cpu_total))
+            seconds = max(1, now.at - was.at) / 1000
+            out["cpu"].append(max(0.0, min(100.0, cpu)))
+            out["down"].append(max(0, now.rx - was.rx) / seconds)
+            out["up"].append(max(0, now.tx - was.tx) / seconds)
+            out["mem"].append(100 * now.mem_used / now.mem_total if now.mem_total else 0)
+            out["disk"].append(100 * now.disk_used / now.disk_total if now.disk_total else 0)
+            out["gpu"].append(gpu_percent(now))
+        # where the newest sample has the GPU's load, the graph is of the
+        # load alone, from the first sample of the run that has it: before
+        # a Status opened, a Mali whose load comes from its job trace had
+        # only its clock, which is another measure
+        if all_ and all_[-1].gpu_load >= 0:
+            run = 0
+            while run < len(out["gpu"]) and all_[-1 - run].gpu_load >= 0:
+                run += 1
+            out["gpu"] = out["gpu"][len(out["gpu"]) - run:]
+        return out
+
+
+def gpu_percent(s):
+    """The GPU's load, or where its driver does not say that, its clock as a
+    share of its highest."""
+    if s.gpu_load >= 0:
+        return s.gpu_load
+    if s.gpu_clock > 0 and s.gpu_max > 0:
+        return min(100, 100 * s.gpu_clock / s.gpu_max)
+    return 0
+
+
+def megabytes(kb):
+    if kb >= 10 * 1024 * 1024:
+        return "%.0f GB" % (kb / 1048576)
+    if kb >= 1024 * 1024:
+        return "%.1f GB" % (kb / 1048576)
+    return "%d MB" % (kb // 1024)
+
+
+def megahertz(hz):
+    return "%d MHz" % (hz // 1000000)
+
+
+def rate(b):
+    if b >= 1048576:
+        return "%.1f MB/s" % (b / 1048576)
+    if b >= 1024:
+        return "%.0f kB/s" % (b / 1024)
+    return "%.0f B/s" % b
+
+
+# ---- what the container knows itself, where the app does not say ----
+
+ANDROID = {21: "5.0", 22: "5.1", 23: "6", 24: "7.0", 25: "7.1", 26: "8.0", 27: "8.1", 28: "9",
+           29: "10", 30: "11", 31: "12", 32: "12L", 33: "13", 34: "14", 35: "15", 36: "16"}
+
+
+def device_name():
+    """The device as Android names it ("motorola moto e20"), from what the
+    container's boot keeps; None where it was not kept."""
+    props = soc_props()
+    model = props.get("ro.product.model")
+    maker = props.get("ro.product.manufacturer")
+    if not model:
+        return None
+    return model if not maker or model.lower().startswith(maker.lower()) else maker + " " + model
+
+
+def own_status():
+    pairs = []
+    if device_name():
+        pairs.append("Device: " + device_name())
+    sdk = number(read("/run/trixie/sdk"))
+    if sdk:
+        pairs.append("Android: " + ANDROID.get(sdk, "API %d" % sdk))
+    u = os.uname()
+    pairs.append("Architecture: " + u.machine)
+    pairs.append("Kernel: " + u.release)
+    pretty = None
+    for line in (read("/etc/os-release") or "").splitlines():
+        if line.startswith("PRETTY_NAME="):
+            pretty = line.split("=", 1)[1].strip('"')
+    if pretty:
+        pairs.append("Installed system: " + pretty)
+    return "\n".join(pairs)
+
+
+def own_battery():
+    base = "/sys/class/power_supply/battery"
+    level = read(base + "/capacity")
+    if level is None:
+        return "No battery"
+    parts = ["%s%%" % level, read(base + "/status") or "Unknown"]
+    temp = read(base + "/temp")
+    if temp is not None:
+        parts.append("%d °C" % round(number(temp) / 10))
+        current = read(base + "/current_now")
+        if current is not None:
+            c = number(current)
+            parts.append("current %d" % (c // 1000 if abs(c) > 20000 else c))
+    lines = ["Battery: " + ", ".join(parts)]
+    volts = read(base + "/voltage_now") or read(base + "/batt_vol")
+    if volts:
+        lines.append("Voltage: " + volts)
+    return "\n".join(lines)
+
+
+def address():
+    """The device's address on its network: the one a packet to elsewhere
+    would leave from (a socket connected, which sends nothing), IPv4 before
+    IPv6; None with no network."""
+    for family, far in ((socket.AF_INET, "192.0.2.1"), (socket.AF_INET6, "2001:db8::1")):
+        try:
+            with socket.socket(family, socket.SOCK_DGRAM) as s:
+                s.connect((far, 9))
+                return s.getsockname()[0]
+        except OSError:
+            pass
+    return None
+
+
+def package_version(name):
+    """An installed package's version, from dpkg's own list."""
+    found = False
+    for line in (read("/var/lib/dpkg/status") or "").splitlines():
+        if line.startswith("Package: "):
+            found = line[9:] == name
+        elif found and line.startswith("Version: "):
+            return line[9:]
+    return None
+
+
+def about(device):
+    """What Xfce's About says of the system on its first tab, as (name,
+    value): the device, the system and its kind, the distributor where
+    the desktop names one, Xfce's and GTK's versions, the kernel, the
+    windowing system, the processor, the memory, the GPU and the disk."""
+    rows = []
+    model = read("/proc/device-tree/model") or read("/sys/firmware/devicetree/base/model")
+    rows.append(("Device", device or device_name() or (model or "").strip("\0 ") or None))
+    pretty = None
+    for line in (read("/etc/os-release") or "").splitlines():
+        if line.startswith("PRETTY_NAME="):
+            pretty = line.split("=", 1)[1].strip('"')
+    rows.append(("OS Name", pretty))
+    rows.append(("OS Type", "%d-bit" % (8 * struct.calcsize("P"))))
+    vendor = None
+    try:
+        for name in sorted(os.listdir("/usr/share/xfce4/vendorinfo")):
+            vendor = (read("/usr/share/xfce4/vendorinfo/" + name) or "").splitlines()[0:1]
+            vendor = vendor[0].strip() if vendor else None
+            if vendor:
+                break
+    except OSError:
+        pass
+    rows.append(("Distributor", vendor))
+    xfce = package_version("xfce4-session") or package_version("libxfce4util7")
+    m = re.match(r"(\d+\.\d+)", xfce or "")
+    rows.append(("Xfce Version", m.group(1) if m else None))
+    rows.append(("GTK Version", "%d.%d.%d" % (Gtk.get_major_version(), Gtk.get_minor_version(),
+                                              Gtk.get_micro_version())))
+    rows.append(("Kernel Version", "Linux " + os.uname().release))
+    rows.append(("Windowing System", "Wayland" if os.environ.get("WAYLAND_DISPLAY") else
+                 "X11" if os.environ.get("DISPLAY") else None))
+    rows.append(("CPU", " \u00b7 ".join(x for x in (CPU_NAME, CPU_CORES) if x)))
+    total = 0
+    for line in (read("/proc/meminfo") or "").splitlines():
+        if line.startswith("MemTotal:"):
+            total = number(line.split()[1])
+    rows.append(("Memory", megabytes(total) if total else None))
+    rows.append(("GPU", gpu_title() or None))
+    try:
+        fs = os.statvfs("/")
+        rows.append(("Disk", megabytes(fs.f_blocks * fs.f_frsize // 1024)))
+    except OSError:
+        pass
+    return [(name, value) for name, value in rows if value]
+
+
+def power_source():
+    for name, label in (("ac", "AC"), ("usb", "USB"), ("wireless", "Wireless"), ("dc", "AC")):
+        if read("/sys/class/power_supply/%s/online" % name) == "1":
+            return label
+    return "Battery"
+
+
+def fresh(path, seconds):
+    try:
+        return time.time() - os.stat(path).st_mtime < seconds
+    except OSError:
+        return False
+
+
+def parse_status(text):
+    """As the app reads "trixie status": a list of (title, system, pairs,
+    states, items), Memory, Swap and binfmt_misc left out."""
+    sections = []
+    title, system = "System", True
+    pairs, states, items = [], [], []
+    for raw in (text + "\nEnd:").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith(":: "):
+            name, _, state = line[3:].partition(" ... ")
+            states.append((name, state.strip()))
+            continue
+        if line.startswith("* "):
+            items.append(line[2:])
+            continue
+        colon = line.find(":")
+        if colon > 0 and colon == len(line) - 1:
+            if pairs or states or items:
+                sections.append((title, system, pairs, states, items))
+            title, system = line[:colon], False
+            pairs, states, items = [], [], []
+        elif colon > 0 and line[colon + 1:colon + 2] == " ":
+            name = line[:colon]
+            if name in ("Memory", "Swap", "Support binfmt_misc", "Voltage"):
+                continue
+            pairs.append((name, line[colon + 2:].strip()))
+        else:
+            items.append(line)
+    return sections
+
+
+# ---- the processor's name ----
+#
+# The chip from the first of these that names one: Android's ro.soc.model
+# (Android 12 and later; the app writes Android's properties to
+# /var/lib/trixie/soc as it starts the container), a MediaTek's ro.mediatek.platform, a Samsung's
+# ro.chipname, the kernel's "Hardware" line (/proc/cpuinfo), the SoC's
+# machine (/sys/devices/soc0), ro.board.platform and the device tree's
+# compatible chip; then the code's name as the maker sells it ("SM4350" is
+# the Snapdragon 480), or the maker and the code where it is not in the
+# table. The cores from /proc/cpuinfo's implementer and part, as lscpu
+# names them (util-linux's lscpu-arm.c), counted by kind.
+
+CHIPS = [
+    # Qualcomm
+    (r"SM8750", "Snapdragon 8 Elite"), (r"SM8650", "Snapdragon 8 Gen 3"), (r"SM8635", "Snapdragon 8s Gen 3"),
+    (r"SM8550", "Snapdragon 8 Gen 2"), (r"SM8475", "Snapdragon 8+ Gen 1"), (r"SM8450", "Snapdragon 8 Gen 1"),
+    (r"SM8350", "Snapdragon 888"), (r"SM8250", "Snapdragon 865"), (r"SM8150", "Snapdragon 855"),
+    (r"SDM845", "Snapdragon 845"), (r"MSM8998", "Snapdragon 835"), (r"MSM8996PRO", "Snapdragon 821"),
+    (r"MSM8996", "Snapdragon 820"), (r"MSM8994", "Snapdragon 810"), (r"MSM8992", "Snapdragon 808"),
+    (r"APQ8084", "Snapdragon 805"), (r"MSM8974PRO.*", "Snapdragon 801"), (r"MSM8974", "Snapdragon 800"),
+    (r"SM7675", "Snapdragon 7+ Gen 3"), (r"SM7550", "Snapdragon 7 Gen 3"), (r"SM7475", "Snapdragon 7+ Gen 2"),
+    (r"SM7450", "Snapdragon 7 Gen 1"), (r"SM7435", "Snapdragon 7s Gen 2"), (r"SM7325", "Snapdragon 778G"),
+    (r"SM7250", "Snapdragon 765G"), (r"SM7225", "Snapdragon 750G"), (r"SM7150", "Snapdragon 730"),
+    (r"SM7125", "Snapdragon 720G"), (r"SDM712", "Snapdragon 712"), (r"SDM710", "Snapdragon 710"),
+    (r"SM6450", "Snapdragon 6 Gen 1"), (r"SM6375", "Snapdragon 695"), (r"SM6350", "Snapdragon 690"),
+    (r"SM6225", "Snapdragon 680"), (r"SM6150", "Snapdragon 675"), (r"SM6125", "Snapdragon 665"),
+    (r"SM6115", "Snapdragon 662"), (r"SDM670", "Snapdragon 670"), (r"SDM660", "Snapdragon 660"),
+    (r"SDM636", "Snapdragon 636"), (r"SDM632", "Snapdragon 632"), (r"SDM630", "Snapdragon 630"),
+    (r"MSM8976", "Snapdragon 652"), (r"MSM8956", "Snapdragon 650"), (r"MSM8953", "Snapdragon 625"),
+    (r"MSM8952", "Snapdragon 617"), (r"MSM8939", "Snapdragon 615"), (r"SM4450", "Snapdragon 4 Gen 2"),
+    (r"SM4375", "Snapdragon 4 Gen 1"), (r"SM4350", "Snapdragon 480"), (r"SM4250", "Snapdragon 460"),
+    (r"SDM450", "Snapdragon 450"), (r"SDM439", "Snapdragon 439"), (r"SDM429", "Snapdragon 429"),
+    (r"MSM8940", "Snapdragon 435"), (r"MSM8937", "Snapdragon 430"), (r"MSM8917", "Snapdragon 425"),
+    (r"MSM8916", "Snapdragon 410"), (r"MSM8926|MSM8226", "Snapdragon 400"), (r"APQ8064", "Snapdragon 600"),
+    # Qualcomm's code names, where the kernel gives only those
+    (r"SUN", "Snapdragon 8 Elite"), (r"PINEAPPLE", "Snapdragon 8 Gen 3"), (r"KALAMA", "Snapdragon 8 Gen 2"),
+    (r"CAPE", "Snapdragon 8+ Gen 1"), (r"TARO", "Snapdragon 8 Gen 1"), (r"LAHAINA", "Snapdragon 888"),
+    (r"KONA", "Snapdragon 865"), (r"MSMNILE", "Snapdragon 855"), (r"YUPIK", "Snapdragon 778G"),
+    (r"LITO", "Snapdragon 765G"), (r"SDMMAGPIE", "Snapdragon 730"), (r"ATOLL", "Snapdragon 720G"),
+    (r"BLAIR", "Snapdragon 695"), (r"KHAJE", "Snapdragon 680"), (r"TRINKET", "Snapdragon 665"),
+    (r"BENGAL", "Snapdragon 662"), (r"HOLI", "Snapdragon 480"),
+    # MediaTek
+    (r"MT6989", "Dimensity 9300"), (r"MT6985", "Dimensity 9200"), (r"MT6983", "Dimensity 9000"),
+    (r"MT6896", "Dimensity 8200"), (r"MT6895", "Dimensity 8100"), (r"MT6893", "Dimensity 1200"),
+    (r"MT6891", "Dimensity 1100"), (r"MT6889", "Dimensity 1000"), (r"MT6885", "Dimensity 1000L"),
+    (r"MT6877", "Dimensity 900"), (r"MT6875", "Dimensity 820"), (r"MT6873", "Dimensity 800"),
+    (r"MT6853", "Dimensity 720"), (r"MT6833", "Dimensity 700"), (r"MT6789", "Helio G99"),
+    (r"MT6781", "Helio G96"), (r"MT6785", "Helio G90/G95"), (r"MT6779", "Helio P90"),
+    (r"MT6771", "Helio P60/P70"), (r"MT6769", "Helio G70/G80/G85"), (r"MT6768", "Helio P65/G85"),
+    (r"MT6765", "Helio P35/G35"), (r"MT6762", "Helio P22/G25"), (r"MT6758", "Helio P30"),
+    (r"MT6757", "Helio P20/P25"), (r"MT6755", "Helio P10"), (r"MT6797", "Helio X20/X25"),
+    (r"MT6795", "Helio X10"),
+    # Samsung, HiSilicon, Google, Unisoc, NVIDIA
+    (r"S5E9945", "Exynos 2400"), (r"S5E9925", "Exynos 2200"), (r"S5E8845", "Exynos 1480"),
+    (r"S5E8835", "Exynos 1380"), (r"S5E8825", "Exynos 1280"), (r"EXYNOS\s*(\d+)", r"Exynos \1"),
+    (r"HI3670", "Kirin 970"), (r"HI3660", "Kirin 960"), (r"HI3650", "Kirin 950"), (r"KIRIN\s*(\d+)", r"Kirin \1"),
+    (r"ZUMAPRO", "Tensor G4"), (r"ZUMA", "Tensor G3"), (r"GS201", "Tensor G2"), (r"GS101", "Tensor"),
+    (r"UMS9230", "Unisoc T606/T612/T616"), (r"UMS512", "Unisoc T610/T618"), (r"UMS9620", "Unisoc T820"),
+    (r"TEGRA210", "Tegra X1"), (r"TEGRA124", "Tegra K1"),
+    # Allwinner's kernel names
+    (r"SUN50IW1P\d", "Allwinner A64"), (r"SUN50IW6P\d", "Allwinner H6"), (r"SUN50IW9P\d", "Allwinner H616"),
+    (r"SUN8IW7P\d", "Allwinner H3"), (r"SUN8IW11P\d", "Allwinner R40"),
+]
+
+MAKERS = [
+    (r"qcom|qualcomm|snapdragon|msm|apq|sdm|sm\d", "Qualcomm"), (r"mediatek|^mt\d", "MediaTek"),
+    (r"sprd|unisoc|spreadtrum|^ums|^sc\d", "Unisoc"), (r"rockchip|^rk\d", "Rockchip"),
+    (r"samsung|exynos|^s5e", "Samsung"), (r"hisilicon|kirin|^hi\d", "HiSilicon"), (r"google|tensor|^gs\d", "Google"),
+    (r"amlogic|^s9\d\d|^t9\d\d|^a311", "Amlogic"), (r"allwinner|^sun\d", "Allwinner"),
+    (r"nvidia|tegra", "NVIDIA"), (r"brcm|broadcom|^bcm", "Broadcom"), (r"marvell|^pxa", "Marvell"),
+    (r"intel|atom", "Intel"),
+]
+
+ARM_PARTS = {
+    0x41: {0xb02: "ARM11 MPCore", 0xb36: "ARM1136", 0xb76: "ARM1176", 0xc05: "Cortex-A5", 0xc07: "Cortex-A7",
+           0xc08: "Cortex-A8", 0xc09: "Cortex-A9", 0xc0d: "Cortex-A17", 0xc0e: "Cortex-A17", 0xc0f: "Cortex-A15",
+           0xd01: "Cortex-A32", 0xd02: "Cortex-A34", 0xd03: "Cortex-A53", 0xd04: "Cortex-A35", 0xd05: "Cortex-A55",
+           0xd06: "Cortex-A65", 0xd07: "Cortex-A57", 0xd08: "Cortex-A72", 0xd09: "Cortex-A73", 0xd0a: "Cortex-A75",
+           0xd0b: "Cortex-A76", 0xd0c: "Neoverse-N1", 0xd0d: "Cortex-A77", 0xd0e: "Cortex-A76AE",
+           0xd40: "Neoverse-V1", 0xd41: "Cortex-A78", 0xd42: "Cortex-A78AE", 0xd44: "Cortex-X1",
+           0xd46: "Cortex-A510", 0xd47: "Cortex-A710", 0xd48: "Cortex-X2", 0xd49: "Neoverse-N2",
+           0xd4a: "Neoverse-E1", 0xd4b: "Cortex-A78C", 0xd4c: "Cortex-X1C", 0xd4d: "Cortex-A715",
+           0xd4e: "Cortex-X3", 0xd4f: "Neoverse-V2", 0xd80: "Cortex-A520", 0xd81: "Cortex-A720",
+           0xd82: "Cortex-X4", 0xd84: "Neoverse-V3", 0xd85: "Cortex-X925", 0xd87: "Cortex-A725",
+           0xd88: "Cortex-A520AE", 0xd89: "Cortex-A720AE"},
+    0x51: {0x00f: "Scorpion", 0x02d: "Scorpion", 0x04d: "Krait", 0x06f: "Krait", 0x201: "Kryo", 0x205: "Kryo",
+           0x211: "Kryo", 0x800: "Kryo 2XX Gold", 0x801: "Kryo 2XX Silver", 0x802: "Kryo 3XX Gold",
+           0x803: "Kryo 3XX Silver", 0x804: "Kryo 4XX Gold", 0x805: "Kryo 4XX Silver", 0xc00: "Falkor",
+           0xc01: "Saphira", 0x001: "Oryon"},
+    0x53: {0x001: "Exynos M1", 0x002: "Exynos M3", 0x003: "Exynos M4", 0x004: "Exynos M5"},
+    0x48: {0xd01: "TaiShan v110", 0xd02: "TaiShan v120", 0xd40: "Cortex-A76", 0xd41: "Cortex-A77"},
+    0x4e: {0x000: "Denver", 0x003: "Denver 2", 0x004: "Carmel"},
+    0x61: {0x022: "Icestorm", 0x023: "Firestorm", 0x024: "Icestorm Pro", 0x025: "Firestorm Pro",
+           0x028: "Icestorm Max", 0x029: "Firestorm Max", 0x032: "Blizzard", 0x033: "Avalanche"},
+}
+
+
+def soc_props():
+    props = {}
+    for line in (read("/var/lib/trixie/soc") or "").splitlines():
+        key, _, value = line.partition("=")
+        if value.strip():
+            props[key.strip()] = value.strip()
+    return props
+
+
+def chip_name(code, maker=None):
+    """The name a chip's code is sold as, with its maker where the name
+    does not say it."""
+    code = code.strip()
+    upper = re.sub(r"[\s_-]+", "", code.upper())
+    # "Unisoc ums9230", "MediaTek MT6765": the code alone as well
+    words = [upper, code.upper()] + code.upper().split()
+    for pattern, name in CHIPS:
+        m = next((m for m in (re.fullmatch(pattern, w) for w in words) if m), None)
+        if m:
+            name = m.expand(name)
+            if name.startswith(("Snapdragon", "Dimensity", "Helio")) and not maker:
+                maker = "Qualcomm" if name.startswith("Snapdragon") else "MediaTek"
+            for prefix in ("Qualcomm", "MediaTek", "Unisoc", "Samsung", "HiSilicon", "Google", "NVIDIA"):
+                if name.startswith(prefix):
+                    return name
+            return (maker + " " + name) if maker in ("MediaTek",) else name
+    if not maker:
+        for pattern, who in MAKERS:
+            if re.search(pattern, code, re.I):
+                maker = who
+                break
+    pretty = upper if re.fullmatch(r"[A-Za-z]+\d+[A-Za-z0-9]*", code) else code
+    if maker and not pretty.lower().startswith(maker.lower()):
+        return maker + " " + pretty
+    return pretty
+
+
+def soc():
+    props = soc_props()
+    hardware = None
+    for line in (read("/proc/cpuinfo") or "").splitlines():
+        if line.lower().startswith("hardware"):
+            hardware = line.split(":", 1)[1].strip()
+    if hardware:
+        hardware = re.sub(r"\(.*?\)|Qualcomm Technologies, Inc\.?|Flattened Device Tree", "", hardware).strip()
+    machine = read("/sys/devices/soc0/machine")
+    family = read("/sys/devices/soc0/family") or ""
+    compatible = [c for c in (read("/proc/device-tree/compatible") or read("/sys/firmware/devicetree/base/compatible")
+                              or "").split("\0") if "," in c]
+    maker = props.get("ro.soc.manufacturer")
+    if maker and maker.lower() in ("qti", "qcom"):
+        maker = "Qualcomm"
+    for code in (props.get("ro.soc.model"), props.get("ro.mediatek.platform"), props.get("ro.chipname"),
+                 hardware, machine, props.get("ro.board.platform")):
+        if code and code.lower() not in ("unknown", "qcom", "mt", "") and not code.lower().startswith("android"):
+            if maker is None and "snapdragon" in family.lower():
+                maker = "Qualcomm"
+            return chip_name(code, maker)
+    # the device tree's chip: the last "maker,chip" that is not a board
+    for c in reversed(compatible):
+        vendor, _, chip = c.partition(",")
+        if chip and not re.search(r"mtp|qrd|cdp|idp|evb|board|sdk", chip):
+            return chip_name(chip, None if vendor in ("qcom", "mediatek") else None)
+    return None
+
+
+def cores():
+    """The cores by kind, as "2× Cortex-A76 + 6× Cortex-A55"; a core the
+    kernel has taken offline counted as the online ones are where they are
+    all one kind."""
+    kinds = []
+    implementer = None
+    for line in (read("/proc/cpuinfo") or "").splitlines():
+        key, _, value = line.partition(":")
+        key = key.strip().lower()
+        if key == "cpu implementer":
+            implementer = number(str(int(value.strip(), 16))) if value.strip().startswith("0x") else None
+        elif key == "cpu part" and value.strip().startswith("0x"):
+            part = int(value.strip(), 16)
+            kinds.append(ARM_PARTS.get(implementer, {}).get(part, "%s 0x%03x" % (
+                {0x41: "ARM", 0x51: "Qualcomm", 0x53: "Samsung", 0x48: "HiSilicon", 0x4e: "NVIDIA",
+                 0x61: "Apple"}.get(implementer, "core"), part)))
+    possible = read("/sys/devices/system/cpu/possible") or ""
+    total = 0
+    for span in possible.split(","):
+        a, _, b = span.partition("-")
+        if a.strip().isdigit():
+            total += (int(b) if b.strip().isdigit() else int(a)) - int(a) + 1
+    total = max(total, len(kinds), os.cpu_count() or 1)
+    if not kinds:
+        return "%d cores" % total
+    if len(set(kinds)) == 1:
+        return "%d× %s" % (total, kinds[0])
+    counted = []
+    for kind in kinds:
+        if kind not in counted:
+            counted.append(kind)
+    # the big cores first, as the makers list them: the fewer, and of as
+    # many, the later (the kernel numbers the small cores first)
+    counted.sort(key=lambda k: (kinds.count(k), -kinds.index(k)))
+    return " + ".join("%d× %s" % (kinds.count(k), k) for k in counted)
+
+
+# Qualcomm's numbers for the memory's type, in the device tree's
+# memory/ddr_device_type
+QCOM_DDR = {2: "LPDDR2", 5: "LPDDR3", 6: "LPDDR4", 7: "LPDDR4X", 8: "LPDDR5", 9: "LPDDR5X"}
+
+
+def memory_type():
+    """The memory's type ("LPDDR4X"), where Android or the device tree says
+    it; None elsewhere."""
+    for key, value in soc_props().items():
+        if re.search(r"(^|[._])(ddr|dram)", key, re.I):
+            m = re.search(r"\b(LP)?DDR\s*(\d)\s*(X)?\b", value, re.I)
+            if m:
+                return ("LP" if m.group(1) else "") + "DDR" + m.group(2) + (m.group(3) or "").upper()
+    for base in ("/proc/device-tree", "/sys/firmware/devicetree/base"):
+        try:
+            with open(base + "/memory/ddr_device_type", "rb") as f:
+                raw = f.read(4)
+            if len(raw) == 4:
+                return QCOM_DDR.get(int.from_bytes(raw, "big"))
+        except OSError:
+            pass
+    return None
+
+
+CPU_NAME, CPU_CORES, MEMORY_TYPE = soc(), cores(), memory_type()
+
+
+# ---- --text ----
+
+def text_mode():
+    history = History()
+    while True:
+        history.update()
+        s = history.samples[-1]
+        series = history.series()
+        cpu = "%3.0f%%" % series["cpu"][-1] if series["cpu"] else "  –"
+        gpu = ("%d%%" % s.gpu_load if s.gpu_load >= 0 else "–") + \
+            ("  %s of %s" % (megahertz(s.gpu_clock), megahertz(s.gpu_max)) if s.gpu_clock else "")
+        print("cpu %s  memory %s / %s  %s %s  (%s)" % (
+            cpu, megabytes(s.mem_used), megabytes(s.mem_total), gpu_title(), gpu,
+            "the app's" if history.from_app else "own"), flush=True)
+        time.sleep(1 if history.from_app else EVERY)
+
+
+if "--cpu" in sys.argv[1:]:
+    # the processor's name, its cores and the memory's type, a line each
+    # (the app reads them
+    # from /run/trixie/cpu, which the container's boot writes)
+    print(CPU_NAME or "")
+    print(CPU_CORES)
+    print(MEMORY_TYPE or "")
+    sys.exit(0)
+if "--text" in sys.argv[1:]:
+    try:
+        text_mode()
+    except KeyboardInterrupt:
+        pass
+    sys.exit(0)
+if sys.argv[1:]:
+    print(__doc__.split("\n\n")[1], file=sys.stderr)
+    sys.exit(2)
+
+# ---- the window ----
+
+import gi  # noqa: E402
+gi.require_version("Gtk", "3.0")
+gi.require_version("GdkPixbuf", "2.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import GdkPixbuf, GLib, Gtk  # noqa: E402
+
+# Sizes as the app's, in dp and sp: the app's body text (14sp) is the
+# desktop's own font, so a dp is a fourteenth of it, and the page is as
+# large next to the desktop's text as the app's is next to Android's.
+def _dp():
+    settings = Gtk.Settings.get_default()
+    try:
+        size = float((settings.props.gtk_font_name or "Sans 10").split()[-1])
+    except ValueError:
+        size = 10.0
+    dpi = settings.props.gtk_xft_dpi / 1024 if settings.props.gtk_xft_dpi > 0 else 96
+    return size * dpi / 72 / 14
+
+
+DP = _dp()
+
+
+def dp(v):
+    return max(1, round(v * DP))
+
+
+CSS = """
+.ts-page { background-color: %(SURROUND)s; }
+.ts-card { background-color: %(CARD)s; border: 1px solid %(FRAME)s; border-radius: {10}px;
+           padding: {12}px {14}px; }
+.ts-heading { font-size: {16}px; font-weight: normal; color: %(SECONDARY)s; }
+.ts-value { font-size: {17}px; font-weight: 600; color: %(TEXT)s; }
+.ts-note { font-size: {16}px; color: %(SECONDARY)s; }
+.ts-head { font-size: {24}px; font-weight: 300; color: %(TEXT)s; }
+.ts-sub { font-size: {15}px; color: %(SECONDARY)s; }
+.ts-system { font-size: {15}px; font-weight: 600; color: %(TEXT)s; }
+.ts-small { font-size: {13}px; color: %(SECONDARY)s; }
+.ts-name { font-size: {17}px; color: %(TEXT)s; }
+.ts-pair-name { font-size: {16}px; color: %(SECONDARY)s; }
+.ts-pair-value { font-size: {16}px; font-weight: 600; color: %(TEXT)s; }
+.ts-level { font-size: {44}px; font-weight: 300; color: %(TEXT)s; }
+.ts-tile { font-size: {18}px; font-weight: 600; color: %(TEXT)s; }
+.ts-badge { font-weight: 600; }
+.ts-graph, .ts-graph * { background-color: transparent; }
+""" % {k: v for k, v in globals().items() if k.isupper() and isinstance(v, str) and v.startswith("#")}
+CSS = re.sub(r"\{(\d+)\}", lambda m: str(dp(int(m.group(1)))), CSS)
+
+
+def label(text, css, xalign=0.0, wrap=False, select=False):
+    w = Gtk.Label(label=text)
+    w.set_xalign(xalign)
+    for c in css.split():
+        w.get_style_context().add_class("ts-" + c)
+    if wrap:
+        w.set_line_wrap(True)
+    if select:
+        w.set_selectable(True)
+    return w
+
+
+def svg_image(svg, image):
+    loader = GdkPixbuf.PixbufLoader.new_with_type("svg")
+    loader.write(svg.encode())
+    loader.close()
+    image.set_from_pixbuf(loader.get_pixbuf())
+
+
+class Drawn(Gtk.Layout):
+    """An SVG as wide as it is given, as tall as asked: a Layout, whose
+    size is what it asks for, not its picture's."""
+
+    def __init__(self, height):
+        super().__init__()
+        self.get_style_context().add_class("ts-graph")
+        self.set_size_request(40, height)
+        self.image = Gtk.Image()
+        self.put(self.image, 0, 0)
+        self.size = (0, 0)
+        self.connect("size-allocate", self._allocated)
+
+    def _allocated(self, widget, allocation):
+        size = (allocation.width, allocation.height)
+        if size != self.size:
+            self.size = size
+            GLib.idle_add(self.redraw)
+
+    def redraw(self):
+        w, h = self.size
+        if w > 1 and h > 1:
+            svg_image(self.svg(w, h), self.image)
+        return False
+
+
+class Graph(Drawn):
+    """HISTORY of one or two values as lines, the first filled below."""
+
+    def __init__(self, color, second=None, fixed_max=100):
+        super().__init__(dp(56))
+        self.color, self.second, self.fixed_max = color, second, fixed_max
+        self.a, self.b = [], []
+
+    def set(self, a, b=None):
+        self.a, self.b = a[-HISTORY:], (b or [])[-HISTORY:]
+        self.redraw()
+
+    def svg(self, w, h):
+        parts = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d">' % (w, h)]
+        for i in (1, 2, 3):
+            y = h * i / 4
+            parts.append('<line x1="0" y1="%.1f" x2="%d" y2="%.1f" stroke="#808080" '
+                         'stroke-opacity="0.13" stroke-width="%.1f"/>' % (y, w, y, max(1, DP / 2)))
+        n = len(self.a)
+        if n >= 2:
+            peak = self.fixed_max or max([10240] + self.a + self.b)
+            step = w / (HISTORY - 1)
+            x0 = w - step * (n - 1)
+            top = 1.5 * DP
+
+            def points(values):
+                return " ".join("%.1f,%.1f" % (x0 + step * i, h - (h - top) * min(1, v / peak))
+                                for i, v in enumerate(values))
+            line = points(self.a)
+            parts.append('<polygon points="%s %d,%d %.1f,%d" fill="%s" fill-opacity="0.2"/>'
+                         % (line, w, h, x0, h, self.color))
+            parts.append('<polyline points="%s" fill="none" stroke="%s" stroke-width="%.1f" '
+                         'stroke-linejoin="round"/>' % (line, self.color, 1.5 * DP))
+            if self.second and len(self.b) == n:
+                parts.append('<polyline points="%s" fill="none" stroke="%s" stroke-width="%.1f" '
+                             'stroke-linejoin="round"/>' % (points(self.b), self.second, 1.5 * DP))
+        parts.append("</svg>")
+        return "".join(parts)
+
+
+class BatteryBar(Drawn):
+    """The level as a bar in three colours, with the two levels protection
+    keeps it between marked on it and named under it."""
+
+    def __init__(self):
+        super().__init__(dp(44))
+        self.level, self.low, self.high, self.color = -1, -1, -1, GREY
+
+    def set(self, level, low, high, color):
+        self.level, self.low, self.high, self.color = level, low, high, color
+        self.redraw()
+
+    def zones(self, w, top, bar, opacity):
+        if self.low >= 0 and self.high > self.low:
+            a, b = w * self.low / 100, w * self.high / 100
+            return "".join('<rect x="%.1f" y="%d" width="%.1f" height="%d" fill="%s" fill-opacity="%s"/>'
+                           % (x, top, x2 - x, bar, c, opacity)
+                           for x, x2, c in ((0, a, BLUE), (a, b, GREEN), (b, w, YELLOW)))
+        return '<rect x="0" y="%d" width="%d" height="%d" fill="%s" fill-opacity="%s"/>' % (
+            top, w, bar, self.color, opacity)
+
+    def svg(self, w, h):
+        bar, top = dp(14), dp(4)
+        level = max(0, min(100, self.level))
+        out = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d">' % (w, h),
+               '<defs><clipPath id="r"><rect x="0" y="%d" width="%d" height="%d" rx="%d"/></clipPath>'
+               '<clipPath id="l"><rect x="0" y="0" width="%.1f" height="%d"/></clipPath></defs>'
+               % (top, w, bar, bar // 2, w * level / 100, h),
+               '<g clip-path="url(#r)"><rect x="0" y="%d" width="%d" height="%d" fill="#808080" '
+               'fill-opacity="0.2"/>' % (top, w, bar),
+               self.zones(w, top, bar, "0.12"),
+               '<g clip-path="url(#l)">' + self.zones(w, top, bar, "1") + "</g></g>"]
+        if self.low >= 0 and self.high > self.low:
+            for at in (self.low, self.high):
+                x = w * at / 100
+                out.append('<line x1="%.1f" y1="%d" x2="%.1f" y2="%d" stroke="%s" stroke-width="%d"/>'
+                           % (x, top - dp(3), x, top + bar + dp(3), SECONDARY, dp(1)))
+                out.append('<text x="%.1f" y="%d" fill="%s" font-family="sans-serif" font-size="%d" '
+                           'text-anchor="middle">%d%%</text>' % (max(dp(14), min(w - dp(14), x)),
+                                                                 top + bar + dp(19), SECONDARY, dp(13), at))
+        out.append("</svg>")
+        return "".join(out)
+
+
+def card():
+    box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+    box.get_style_context().add_class("ts-card")
+    return box
+
+
+class StatusWindow(Gtk.Window):
+
+    def __init__(self):
+        super().__init__(title="Device Info")
+        self.set_icon_name("utilities-system-monitor")
+        # the screen's work area, upright or on its side: the layout is the
+        # window's shape
+        self.set_default_size(900, 720)
+        try:
+            from gi.repository import Gdk
+            display = Gdk.Display.get_default()
+            monitor = display.get_primary_monitor() or display.get_monitor(0)
+            area = monitor.get_workarea()
+            self.set_default_size(area.width, area.height)
+            self.maximize()
+        except (AttributeError, TypeError):
+            pass
+        provider = Gtk.CssProvider()
+        provider.load_from_data(CSS.encode())
+        Gtk.StyleContext.add_provider_for_screen(self.get_screen(), provider,
+                                                 Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.get_style_context().add_class("ts-page")
+        self.add(scroll)
+        self.page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=dp(10))
+        self.page.get_style_context().add_class("ts-page")
+        for side in ("top", "bottom", "start", "end"):
+            getattr(self.page, "set_margin_" + side)(dp(10))
+        scroll.add(self.page)
+        self.scroll = scroll
+        self.history = History()
+        self.layout = None
+        self.status_text = self.battery_text = None
+        self.connect("size-allocate", self._allocated)
+        self.connect("destroy", self._closed)
+        self.wanted = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "trixie-status-wanted")
+        self.tick()
+        GLib.timeout_add_seconds(1, self.tick)
+
+    # which layout: held upright narrow, upright wide, or on its side
+    def _allocated(self, widget, allocation):
+        w, h = allocation.width, allocation.height
+        layout = "side" if w > h else "wide" if w >= dp(600) else "narrow"
+        if layout != self.layout:
+            self.layout = layout
+            GLib.idle_add(self.arrange)
+
+    def _closed(self, *args):
+        try:
+            os.unlink(self.wanted)
+        except OSError:
+            pass
+
+    def graph_card(self, key, title, color, second=None, fixed_max=100):
+        box = card()
+        stacked = self.layout != "narrow"
+        top = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if stacked else Gtk.Orientation.HORIZONTAL)
+        heading = label(title, "heading")
+        heading.set_ellipsize(3)
+        top.pack_start(heading, True, True, 0)
+        value = label("–", "value", 0.0 if stacked else 1.0)
+        top.pack_start(value, False, False, 0)
+        box.pack_start(top, False, False, 0)
+        graph = Graph(color, second, fixed_max)
+        graph.set_margin_top(dp(8))
+        box.pack_start(graph, True, True, 0)
+        note = label(" ", "note")
+        note.set_ellipsize(3)
+        note.set_margin_top(dp(6))
+        box.pack_start(note, False, False, 0)
+        self.w[key] = (graph, value, note)
+        self.w[key + "_heading"] = heading
+        return box
+
+    def battery_card(self):
+        box = card()
+        box.pack_start(label("Battery protection", "heading"), False, False, 0)
+        top = Gtk.Box(spacing=dp(16))
+        level = label("–", "level")
+        top.pack_start(level, False, False, 0)
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        words.set_valign(Gtk.Align.CENTER)
+        state = label("", "name badge")
+        rule = label("", "sub", wrap=True)
+        words.pack_start(state, False, False, 0)
+        words.pack_start(rule, False, False, 0)
+        top.pack_start(words, True, True, 0)
+        box.pack_start(top, False, False, dp(4))
+        bar = BatteryBar()
+        bar.set_margin_top(dp(6))
+        box.pack_start(bar, False, False, 0)
+        tiles = Gtk.Box(homogeneous=True)
+        tiles.set_margin_top(dp(8))
+        values = {}
+        for name in ("Temperature", "Current", "Voltage", "Power"):
+            t = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+            t.pack_start(label(name, "small"), False, False, 0)
+            values[name] = label("–", "tile")
+            t.pack_start(values[name], False, False, 0)
+            tiles.pack_start(t, True, True, 0)
+        box.pack_start(tiles, False, False, 0)
+        switches = label("", "small", wrap=True, select=True)
+        switches.set_margin_top(dp(10))
+        box.pack_start(switches, False, False, 0)
+        self.w["battery"] = (level, state, rule, bar, tiles, values, switches)
+        return box
+
+    def arrange(self):
+        for child in self.page.get_children():
+            self.page.remove(child)
+        self.w = {}
+        battery = self.battery_card()
+        cpu = self.graph_card("cpu", CPU_NAME or "Processor", BLUE)
+        mem = self.graph_card("mem", MEMORY_TYPE or "Memory", GREEN)
+        gpu = self.graph_card("gpu", gpu_title(), ORANGE)
+        net = self.graph_card("net", "Network", PURPLE, AMBER, 0)
+        self.address = None
+        disk = self.graph_card("disk", "File systems", ROSE)
+        if self.layout == "side":
+            # two by two, each row as tall as the others
+            grid = Gtk.Grid(column_homogeneous=True, row_homogeneous=True,
+                            column_spacing=dp(10), row_spacing=dp(10))
+            for i, w in enumerate((battery, cpu, mem, gpu, disk, net)):
+                w.set_hexpand(True)
+                w.set_vexpand(True)
+                grid.attach(w, i % 2, i // 2, 1, 1)
+            self.page.pack_start(grid, False, False, 0)
+        elif self.layout == "wide":
+            self.page.pack_start(battery, False, False, 0)
+            for row in ((cpu, mem, gpu), (net, disk)):
+                box = Gtk.Box(spacing=dp(10), homogeneous=True)
+                for w in row:
+                    box.pack_start(w, True, True, 0)
+                self.page.pack_start(box, False, False, 0)
+        else:
+            for w in (battery, cpu, mem, gpu, net, disk):
+                self.page.pack_start(w, False, False, 0)
+        self.cards = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=dp(10))
+        self.page.pack_start(self.cards, False, False, 0)
+        self.page.show_all()
+        self.status_text = self.battery_text = None
+        self.tick()
+        self.top()
+        return False
+
+    def top(self):
+        # no text has the focus, which GTK gives the first text that can be
+        # selected (the kernel's version) and scrolls to; the page opens at
+        # its top, as the app's does
+        self.set_focus(None)
+        self.scroll.get_vadjustment().set_value(0)
+        GLib.idle_add(lambda: self.set_focus(None) or self.scroll.get_vadjustment().set_value(0) or False)
+
+    # ---- every second: the app's figures, if new ----
+
+    def tick(self):
+        try:
+            os.close(os.open(self.wanted, os.O_WRONLY | os.O_CREAT, 0o644))
+            os.utime(self.wanted)
+        except OSError:
+            pass
+        if not self.layout or "cpu" not in getattr(self, "w", {}):
+            return True
+        last_at = self.history.samples[-1].at if self.history.samples else None
+        self.history.update()
+        if self.history.samples and self.history.samples[-1].at != last_at:
+            self.show_history()
+        status = read(STATUS) if fresh(STATUS, 180) else None
+        status = status or own_status()
+        if status != self.status_text:
+            self.status_text = status
+            self.show_status(status)
+        battery = read(BATTERY) if fresh(BATTERY, 30) else None
+        if battery is None:
+            sections = [s for s in parse_status(status) if s[0].startswith("Battery protection")]
+            battery = "\n".join(sections[0][4]) if sections else None
+        battery = battery or own_battery()
+        if battery != self.battery_text:
+            self.battery_text = battery
+            self.show_battery(battery)
+        return True
+
+    def show_history(self):
+        series = self.history.series()
+        last = self.history.samples[-1]
+        graph, value, note = self.w["cpu"]
+        graph.set(series["cpu"])
+        if series["cpu"]:
+            value.set_text("%.0f%%" % series["cpu"][-1])
+        note.set_text(CPU_CORES)
+        graph, value, note = self.w["mem"]
+        graph.set(series["mem"])
+        if last.mem_total:
+            value.set_text("%s / %s" % (megabytes(last.mem_used), megabytes(last.mem_total)))
+            note.set_text("Swap  %s / %s" % (megabytes(last.swap_used), megabytes(last.swap_total))
+                          if last.swap_total else " ")
+        graph, value, note = self.w["gpu"]
+        graph.set(series["gpu"])
+        clock = None
+        if last.gpu_clock > 0:
+            clock = megahertz(last.gpu_clock) + (" / " + megahertz(last.gpu_max) if last.gpu_max else "")
+        if last.gpu_load >= 0:
+            value.set_text("%d%%" % last.gpu_load)
+            note.set_text(clock or " ")
+        elif last.gpu_clock > 0:
+            value.set_text(megahertz(last.gpu_clock))
+            note.set_text("Clock, of " + (megahertz(last.gpu_max) if last.gpu_max else "–"))
+        else:
+            note.set_text("Its driver does not say")
+        graph, value, note = self.w["net"]
+        # the address, again every sample: it changes with the network
+        ip = address()
+        if ip != self.address:
+            self.address = ip
+            self.w["net_heading"].set_text("Network \u00b7 " + ip if ip else "Network")
+        graph.set(series["down"], series["up"])
+        if series["down"]:
+            value.set_text("↓ %s   ↑ %s" % (rate(series["down"][-1]), rate(series["up"][-1])))
+            note.set_text("Total  ↓ %s   ↑ %s" % (megabytes(last.rx // 1024), megabytes(last.tx // 1024)))
+        graph, value, note = self.w["disk"]
+        graph.set(series["disk"])
+        if last.disk_total:
+            value.set_text("%s / %s" % (megabytes(last.disk_used // 1024), megabytes(last.disk_total // 1024)))
+            note.set_text("%.0f%%" % (100 * last.disk_used / last.disk_total))
+
+    # ---- what "trixie status" says ----
+
+    def show_status(self, text):
+        for child in self.cards.get_children():
+            self.cards.remove(child)
+        # Xfce's About's figures, at the bottom
+        device = next((dict(p).get("Device") for t, system, p, st, it in parse_status(text) if system), None)
+        # in two columns, as Xfce's About has them: the names, then the
+        # values, each column flush left
+        box = card()
+        grid = Gtk.Grid(column_spacing=dp(24), row_spacing=dp(10))
+        for i, (name, value) in enumerate(about(device)):
+            grid.attach(label(name, "pair-name"), 0, i, 1, 1)
+            v = label(value, "pair-value", wrap=True, select=True)
+            v.set_hexpand(True)
+            grid.attach(v, 1, i, 1, 1)
+        box.pack_start(grid, False, False, 0)
+        self.cards.pack_start(box, False, False, 0)
+        self.cards.show_all()
+        if self.get_focus() is not None:
+            self.set_focus(None)
+
+    # ---- the battery ----
+
+    def show_battery(self, text):
+        level_w, state_w, rule_w, bar, tiles, tile, switches_w = self.w["battery"]
+        level, low, high, on, state, running, charging = -1, -1, -1, False, "", "", ""
+        protection = False
+        switches = []
+        for raw in text.splitlines():
+            line = raw.strip()
+            if line.startswith("* "):
+                line = line[2:]
+            if line.startswith("Battery: "):
+                part = line[9:].split(", ")
+                level = number(part[0].split("%")[0]) if part[0].strip()[:1].isdigit() else -1
+                state = part[1] if len(part) > 1 else ""
+                if len(part) > 2:
+                    tile["Temperature"].set_text(part[2])
+                # without its sign, which kernels give either way round for
+                # the same direction: the state says which way it flows
+                if len(part) > 3 and part[3].startswith("current "):
+                    tile["Current"].set_text(part[3][8:].strip().lstrip("-+") + " mA")
+            elif line.startswith("Protection: "):
+                protection = True
+                on = line.startswith("Protection: on")
+                m = re.search(r"pauses at (\d+)%", line)
+                high = int(m.group(1)) if m else -1
+                m = re.search(r"resumes at (\d+)%", line)
+                low = int(m.group(1)) if m else -1
+            elif line.startswith("Running: "):
+                running = line[9:]
+            elif line.startswith("Charging: "):
+                charging = line[10:]
+            elif line.startswith("Switch "):
+                switches.append(line)
+            elif line.startswith("Voltage: "):
+                v = number(line[9:])
+                if v > 100000:
+                    v //= 1000
+                if v > 0:
+                    tile["Voltage"].set_text("%.2f V" % (v / 1000 if v >= 1000 else v))
+            elif line == "No battery":
+                state = line
+        none = state == "No battery"
+        for w in (level_w, bar, tiles, rule_w):
+            w.set_visible(not none)
+        paused = charging.startswith("paused")
+        tint = AMBER if paused else GREEN if state in ("Charging", "Full") else GREY
+        level_w.set_text("%d%%" % level if level >= 0 else "–")
+        state_w.set_markup('<span foreground="%s">●</span>  %s' % (
+            tint, GLib.markup_escape_text("Charging paused" if paused else state)))
+        if not protection:
+            rule = ""
+        elif not on:
+            rule = "Protection off"
+        elif low >= 0 and high >= 0:
+            rule = "Protection on: charges to %d%%, resumes at %d%%" % (high, low)
+        else:
+            rule = ""
+        if on and running == "no":
+            rule += "\nProtection is not running"
+        rule_w.set_text(rule)
+        rule_w.set_visible(bool(rule) and not none)
+        bar.set(level, low if on else -1, high if on else -1, tint)
+        switches_w.set_text("\n".join(switches))
+        switches_w.set_visible(bool(switches))
+        tile["Power"].set_text(power_source())
+
+
+def main():
+    # one window: opened again, the open one comes to the front
+    app = Gtk.Application(application_id="com.desktopecho.trixie.status")
+
+    def activate(app):
+        for window in app.get_windows():
+            window.present()
+            return
+        window = StatusWindow()
+        app.add_window(window)
+        window.show_all()
+    app.connect("activate", activate)
+    app.run([])
+
+
+main()

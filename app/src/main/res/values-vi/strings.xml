@@ -14,6 +14,9 @@
     <string name="nav_maintenance">Bảo trì</string>
     <string name="status_cpu">Bộ xử lý</string>
     <string name="status_memory">Bộ nhớ</string>
+    <string name="status_gpu">GPU</string>
+    <string name="status_gpu_clock">Xung nhịp, trên %1$s</string>
+    <string name="status_gpu_unknown">Trình điều khiển không cho biết</string>
     <string name="status_network">Mạng</string>
     <string name="status_swap">Swap</string>
     <string name="status_system">Hệ thống</string>

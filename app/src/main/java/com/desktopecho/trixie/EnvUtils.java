@@ -279,6 +279,59 @@ public class EnvUtils {
     }
 
     /**
+     * Make the app the owner of everything an update replaces: what the env
+     * assets unpack to and the bin directory, not the container's files,
+     * which can be in the env directory too. Root is asked for only when
+     * something there belongs to another user.
+     *
+     * @param c context
+     */
+    private static void reclaimEnv(Context c) {
+        int uid = android.os.Process.myUid();
+        List<File> paths = new ArrayList<>();
+        try {
+            for (String name : c.getAssets().list("env")) {
+                paths.add(new File(PrefStore.getEnvDir(c), name));
+            }
+        } catch (IOException e) {
+            return;
+        }
+        paths.add(new File(PrefStore.getBinDir(c)));
+        StringBuilder cmd = new StringBuilder();
+        for (File f : paths) {
+            if (ownedByOther(f, uid)) cmd.append(" '").append(f.getAbsolutePath()).append("'");
+        }
+        if (cmd.length() == 0) return;
+        List<String> params = new ArrayList<>();
+        params.add("chown -hR " + uid + ":" + uid + cmd);
+        exec(c, "su", params);
+    }
+
+    /**
+     * Whether a path, or anything under it, belongs to another user. A link
+     * is looked at itself, and not followed.
+     *
+     * @param f   path
+     * @param uid the app's user
+     * @return true if something there is not the app's
+     */
+    private static boolean ownedByOther(File f, int uid) {
+        try {
+            if (android.system.Os.lstat(f.getPath()).st_uid != uid) return true;
+        } catch (android.system.ErrnoException e) {
+            return false;
+        }
+        if (!f.isDirectory() || isSymlink(f)) return false;
+        File[] list = f.listFiles();
+        // a folder the app cannot read is another user's to fix too
+        if (list == null) return true;
+        for (File child : list) {
+            if (ownedByOther(child, uid)) return true;
+        }
+        return false;
+    }
+
+    /**
      * Delete the files and links in a directory (not what links point to)
      *
      * @param dir directory
@@ -327,6 +380,11 @@ public class EnvUtils {
     static synchronized boolean updateEnv(final Context c) {
         // stop services
         execServices(c, new String[]{"telnetd"}, "stop");
+
+        // give the app back what it is about to replace (a file someone
+        // copied in as root or as another user cannot be replaced, and the
+        // update would stop there, keeping the old files)
+        reclaimEnv(c);
 
         // extract env assets
         if (!extractDir(c, PrefStore.getEnvDir(c), "env", "")) return false;

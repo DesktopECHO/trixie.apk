@@ -14,6 +14,9 @@
     <string name="nav_maintenance">Konserwacja</string>
     <string name="status_cpu">Procesor</string>
     <string name="status_memory">Pamięć</string>
+    <string name="status_gpu">GPU</string>
+    <string name="status_gpu_clock">Taktowanie, z %1$s</string>
+    <string name="status_gpu_unknown">Jego sterownik tego nie podaje</string>
     <string name="status_network">Sieć</string>
     <string name="status_swap">Swap</string>
     <string name="status_system">System</string>

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Device Info
+Comment=The battery, the processor, the memory, the GPU, the network and the storage, as the app's Status shows them
+Exec=/usr/local/bin/trixie-status
+Icon=utilities-system-monitor
+Terminal=false
+StartupNotify=true
+Categories=System;Monitor;
+Keywords=status;gpu;cpu;memory;battery;network;storage;

@@ -14,6 +14,9 @@
     <string name="nav_maintenance">Pemeliharaan</string>
     <string name="status_cpu">Prosesor</string>
     <string name="status_memory">Memori</string>
+    <string name="status_gpu">GPU</string>
+    <string name="status_gpu_clock">Clock, dari %1$s</string>
+    <string name="status_gpu_unknown">Drivernya tidak menyebutkannya</string>
     <string name="status_network">Jaringan</string>
     <string name="status_swap">Swap</string>
     <string name="status_system">Sistem</string>

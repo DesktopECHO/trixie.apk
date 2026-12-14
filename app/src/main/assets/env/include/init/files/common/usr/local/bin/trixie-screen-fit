@@ -346,6 +346,33 @@ do
 	done
 done
 
+# "Device Info" (trixie-status) is one of the Whisker menu's favourites,
+# after Htop. A user made before it gets it here, once: afterwards the
+# favourites are the user's, and one taken out stays out.
+if [ "$(xfconf-query -c trixie -p /status-favorite 2>/dev/null)" != true ]; then
+	xfconf-query -c xfce4-panel -p /plugins -l -v 2>/dev/null |
+	while read -r plugin type rest
+	do
+		[ "${type}" = "whiskermenu" ] || continue
+		favorites=$(xfconf-query -c xfce4-panel -p "${plugin}/favorites" 2>/dev/null |
+		            grep -E '\.desktop$')
+		[ -n "${favorites}" ] || continue
+		echo "${favorites}" | grep -qx 'trixie-status.desktop' && continue
+		set --
+		added=
+		for one in ${favorites}; do
+			set -- "$@" -t string -s "${one}"
+			if [ "${one}" = htop.desktop ]; then
+				set -- "$@" -t string -s trixie-status.desktop
+				added=1
+			fi
+		done
+		[ -n "${added}" ] || set -- "$@" -t string -s trixie-status.desktop
+		xfconf-query -c xfce4-panel -p "${plugin}/favorites" -a "$@"
+	done
+	xfconf-query -c trixie -p /status-favorite -n -t bool -s true
+fi
+
 # Super+Space opens the Whisker menu, and closes an open one: the client's
 # button sends it when it is tapped. Xfce copies its own shortcuts to the
 # user's at the start of the first session, which would take this one out,

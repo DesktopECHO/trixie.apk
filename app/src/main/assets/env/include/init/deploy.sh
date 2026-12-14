@@ -130,6 +130,10 @@ init_install()
         /usr/local/share/desktop-directories/trixie-android.directory 644 || return 1
     init_copy "${INIT_FILES}/common/usr/local/share/icons/hicolor/256x256/apps/trixie-android.png" \
         /usr/local/share/icons/hicolor/256x256/apps/trixie-android.png 644 || return 1
+    # The menu's "Device Info" (trixie-status), one of the Whisker menu's
+    # favourites.
+    init_copy "${INIT_FILES}/common/usr/local/share/applications/trixie-status.desktop" \
+        /usr/local/share/applications/trixie-status.desktop 644 || return 1
     # The session's own helpers start as soon as its bus does, not with
     # the other autostart entries after Xfce's programs.
     init_copy "${INIT_FILES}/common/etc/X11/Xsession.d/96trixie-early" /etc/X11/Xsession.d/96trixie-early 644 || return 1
@@ -211,6 +215,14 @@ init_install()
     else
         init_preload /usr/local/lib/libtrixie-random.so off
     fi
+    # A wait with no end, which glibc in a 32-bit container fails at once on
+    # a kernel older than 5.1 (no futex_time64): Mesa's Vulkan windows gave
+    # up before their first picture (contrib/time64).
+    if [ "${arch}" = "armv7" ] && init_kernel_older 5 1; then
+        init_preload /usr/local/lib/libtrixie-time64.so on
+    else
+        init_preload /usr/local/lib/libtrixie-time64.so off
+    fi
 
     # One systemctl. The distribution's own would talk to a systemd that is
     # not running, and a package upgrade can put it back.
@@ -245,9 +257,36 @@ init_ctl()
         "${INIT_CTL}" "$1"
 }
 
+# Android's names for the device, its chip and its memory, kept where the
+# container can read them (/var/lib/trixie/soc): its Status names the
+# device, the processor and the memory's type from them
+# (trixie-status --cpu, which the container's boot runs), and nothing in the
+# container has to ask Android.
+init_soc()
+{
+    local p
+    mkdir -p "${CHROOT_DIR}/var/lib/trixie" || return 0
+    {
+        for p in ro.product.manufacturer ro.product.model \
+            ro.soc.manufacturer ro.soc.model ro.mediatek.platform ro.chipname \
+            ro.board.platform ro.hardware
+        do
+            echo "${p}=$(getprop "${p}" 2>/dev/null)"
+        done
+        # and what it says of its memory ("ro.boot.hardware.ddr: 4GB,Micron,
+        # LPDDR4X" on some): its type, where one of these names it
+        # ("ddr" starting a part of the name, not a Bluetooth "bdaddr")
+        getprop 2>/dev/null | grep -iE '^\[([^]]*[._])?(ddr|dram)[^]]*\]' |
+            sed 's/^\[\([^]]*\)\]: \[\(.*\)\]$/\1=\2/'
+    } > "${CHROOT_DIR}/var/lib/trixie/soc"
+    chmod 644 "${CHROOT_DIR}/var/lib/trixie/soc"
+    return 0
+}
+
 do_start()
 {
     init_install || return 1
+    init_soc
     init_ctl start
 }
 

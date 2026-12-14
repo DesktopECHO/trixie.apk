@@ -14,6 +14,9 @@
     <string name="nav_maintenance">Wartung</string>
     <string name="status_cpu">Prozessor</string>
     <string name="status_memory">Arbeitsspeicher</string>
+    <string name="status_gpu">GPU</string>
+    <string name="status_gpu_clock">Takt, von %1$s</string>
+    <string name="status_gpu_unknown">Sein Treiber sagt es nicht</string>
     <string name="status_network">Netzwerk</string>
     <string name="status_swap">Swap</string>
     <string name="status_system">System</string>

@@ -14,6 +14,9 @@
     <string name="nav_maintenance">유지 관리</string>
     <string name="status_cpu">프로세서</string>
     <string name="status_memory">메모리</string>
+    <string name="status_gpu">GPU</string>
+    <string name="status_gpu_clock">클럭, 최대 %1$s</string>
+    <string name="status_gpu_unknown">드라이버가 알려 주지 않습니다</string>
     <string name="status_network">네트워크</string>
     <string name="status_swap">스왑</string>
     <string name="status_system">시스템</string>

@@ -33,6 +33,8 @@
     <color name="graphNetwork">#A07BE0</color>
     <!-- Status: the storage graph -->
     <color name="graphStorage">#D9728A</color>
+    <!-- Status: the GPU's graph -->
+    <color name="graphGpu">#E5894B</color>
     <!-- the main screen's menu -->
     <color name="dialogDark">#36363A</color>
     <color name="drawerDark">#222226</color>

@@ -14,6 +14,9 @@
     <string name="nav_maintenance">Mantenimiento</string>
     <string name="status_cpu">Procesador</string>
     <string name="status_memory">Memoria</string>
+    <string name="status_gpu">GPU</string>
+    <string name="status_gpu_clock">Frecuencia, de %1$s</string>
+    <string name="status_gpu_unknown">Su controlador no lo indica</string>
     <string name="status_network">Red</string>
     <string name="status_swap">Swap</string>
     <string name="status_system">Sistema</string>

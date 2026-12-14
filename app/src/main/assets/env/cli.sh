@@ -9,6 +9,13 @@
 VERSION="1.0.4"
 CURL="/data/data/com.desktopecho.trixie/files/bin/curl"
 setenforce 0 &> /dev/null
+# Android gives an app in the background a timer slack of tens of
+# milliseconds (40 on a moto e20), and every process started from it,
+# the container's included, inherited it: a timed wait could end that much
+# late, and Vulkan through the renderer, which waits on it for every frame,
+# ran at a quarter of its rate. The kernel's own 50 microseconds again, for
+# this shell and all it starts (/proc/PID/timerslack_ns is Linux 4.6's).
+[ -w "/proc/$$/timerslack_ns" ] && echo 50000 > "/proc/$$/timerslack_ns" 2>/dev/null
 
 ################################################################################
 # Common

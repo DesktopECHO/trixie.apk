@@ -31,10 +31,10 @@ import java.util.Locale;
 /**
  * Status, from the main screen's menu: what "trixie status" prints, laid
  * out as cards (battery protection as a level bar and figures, read again
- * every 5 seconds), and four graphs of the last five minutes of the
- * processor, the memory, the network and the storage, a value every 5
- * seconds. Held upright the battery's card is at the top; on its side the
- * battery, the processor, the memory and the storage are two by two. The samples are StatsHistory's, taken all the while the app's
+ * every 5 seconds), and five graphs of the last five minutes of the
+ * processor, the memory, the GPU, the network (titled with the device's
+ * address) and the storage, a value every 2 seconds. Held upright the battery's card is at the top; on its
+ * side the cards are two by two. The samples are StatsHistory's, taken all the while the app's
  * process lives: the graphs are full when this opens.
  *
  * The views are made here, not in a layout:
@@ -57,8 +57,9 @@ public class StatusActivity extends AppCompatActivity {
     private LinearLayout batterySlot;
     private boolean batteryBeside;
     private LinearLayout cards;
-    private Graph cpuGraph, memGraph, netGraph, diskGraph;
-    private TextView cpuValue, cpuNote, memValue, memNote, netValue, netNote, diskValue, diskNote;
+    private Graph cpuGraph, memGraph, gpuGraph, netGraph, diskGraph;
+    private TextView gpuTitle, cpuTitle, memTitle, netTitle;
+    private TextView cpuValue, cpuNote, memValue, memNote, gpuValue, gpuNote, netValue, netNote, diskValue, diskNote;
     private float density;
     private volatile boolean shown = false;
     private Thread sampler;
@@ -92,10 +93,12 @@ public class StatusActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         setContentView(scroll);
 
-        // Held upright: the battery's card across the top, then the four
-        // graphs, two by two where there is room, else stacked. On its side:
-        // the battery, the processor, the memory and the storage two by two,
-        // each as large as the others, and the network across under them.
+        // Held upright: the battery's card across the top, then the five
+        // graphs, where there is room the processor, the memory and the GPU
+        // in a row and the network and the storage in another, else stacked.
+        // On its side: the battery and the processor, the memory and the
+        // GPU, the storage and the network, two by two, each row as tall as
+        // the first.
         boolean landscape = getResources().getConfiguration().orientation
                 == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
         boolean wide = landscape || getResources().getConfiguration().screenWidthDp >= 600;
@@ -110,57 +113,86 @@ public class StatusActivity extends AppCompatActivity {
         graphs.setOrientation(LinearLayout.VERTICAL);
         page.addView(graphs, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
-        LinearLayout first = graphs, second = graphs;
-        if (wide) {
-            first = new LinearLayout(this);
-            second = new LinearLayout(this);
-            for (LinearLayout row : new LinearLayout[] {first, second}) {
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                row.setBaselineAligned(false);
-                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                if (row == second) p.topMargin = dp(10);
-                graphs.addView(row, p);
+        LinearLayout[] rows = new LinearLayout[landscape ? 3 : 2];
+        for (int i = 0; i < rows.length; i++) {
+            if (!wide) {
+                rows[i] = graphs;
+                continue;
             }
+            rows[i] = new LinearLayout(this);
+            rows[i].setOrientation(LinearLayout.HORIZONTAL);
+            rows[i].setBaselineAligned(false);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (i > 0) p.topMargin = dp(10);
+            graphs.addView(rows[i], p);
         }
         if (landscape) {
-            first.addView(batterySlot, graphParams(true, false));
-            // the second row as tall as the first, which has the battery
-            final LinearLayout upper = first, lower = second;
+            rows[0].addView(batterySlot, graphParams(true, false));
+            // the other rows as tall as the first, which has the battery
+            final LinearLayout upper = rows[0];
+            final LinearLayout[] lower = {rows[1], rows[2]};
             upper.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-                if (lower.getMinimumHeight() != b - t) lower.post(() -> lower.setMinimumHeight(b - t));
+                for (LinearLayout row : lower)
+                    if (row.getMinimumHeight() != b - t) row.post(() -> row.setMinimumHeight(b - t));
             });
         }
 
+        // each graph its own colour: blue, green, orange, purple (with what
+        // is sent in amber) and rose
         cpuGraph = new Graph(this, ContextCompat.getColor(this, R.color.action), 0);
         cpuGraph.fixedMax = 100;
         cpuValue = new TextView(this);
         cpuNote = new TextView(this);
-        first.addView(graphCard(getString(R.string.status_cpu), cpuValue, cpuNote, cpuGraph), graphParams(wide, landscape));
+        View cpuCard = graphCard(getString(R.string.status_cpu), cpuValue, cpuNote, cpuGraph);
+        // titled with the processor's name where the container found it
+        cpuTitle = (TextView) ((ViewGroup) ((ViewGroup) cpuCard).getChildAt(0)).getChildAt(0);
 
         memGraph = new Graph(this, ContextCompat.getColor(this, R.color.statusRunning), 0);
         memGraph.fixedMax = 100;
         memValue = new TextView(this);
         memNote = new TextView(this);
-        (landscape ? second : first).addView(graphCard(getString(R.string.status_memory), memValue, memNote, memGraph),
-                graphParams(wide, !landscape));
+        View memCard = graphCard(getString(R.string.status_memory), memValue, memNote, memGraph);
+        // titled with the memory's type where the container found it
+        memTitle = (TextView) ((ViewGroup) ((ViewGroup) memCard).getChildAt(0)).getChildAt(0);
 
-        // each graph its own colour: blue, green, purple (with what is
-        // sent in amber) and rose
+        // its load, or where its driver does not say that, its clock
+        gpuGraph = new Graph(this, ContextCompat.getColor(this, R.color.graphGpu), 0);
+        gpuGraph.fixedMax = 100;
+        gpuValue = new TextView(this);
+        gpuNote = new TextView(this);
+        View gpuCard = graphCard(getString(R.string.status_gpu), gpuValue, gpuNote, gpuGraph);
+        // titled with the GPU's name where its driver gives it
+        gpuTitle = (TextView) ((ViewGroup) ((ViewGroup) gpuCard).getChildAt(0)).getChildAt(0);
+
         netGraph = new Graph(this, ContextCompat.getColor(this, R.color.graphNetwork),
                 ContextCompat.getColor(this, R.color.statusBusy));
         netValue = new TextView(this);
         netNote = new TextView(this);
         View netCard = graphCard(getString(R.string.status_network), netValue, netNote, netGraph);
-        if (!landscape) second.addView(netCard, graphParams(wide, !wide));
+        // titled with the device's address on its network
+        netTitle = (TextView) ((ViewGroup) ((ViewGroup) netCard).getChildAt(0)).getChildAt(0);
 
         // the storage the container is on
         diskGraph = new Graph(this, ContextCompat.getColor(this, R.color.graphStorage), 0);
         diskGraph.fixedMax = 100;
         diskValue = new TextView(this);
         diskNote = new TextView(this);
-        second.addView(graphCard(getString(R.string.status_filesystems), diskValue, diskNote, diskGraph), graphParams(wide, true));
-        if (landscape) graphs.addView(netCard, graphParams(false, true));
+        View diskCard = graphCard(getString(R.string.status_filesystems), diskValue, diskNote, diskGraph);
+
+        if (landscape) {
+            rows[0].addView(cpuCard, graphParams(true, true));
+            rows[1].addView(memCard, graphParams(true, false));
+            rows[1].addView(gpuCard, graphParams(true, true));
+            rows[2].addView(diskCard, graphParams(true, false));
+            rows[2].addView(netCard, graphParams(true, true));
+        } else {
+            rows[0].addView(cpuCard, graphParams(wide, false));
+            rows[0].addView(memCard, graphParams(wide, true));
+            rows[0].addView(gpuCard, graphParams(wide, true));
+            rows[1].addView(netCard, graphParams(wide, !wide));
+            rows[1].addView(diskCard, graphParams(wide, true));
+        }
 
         cards = new LinearLayout(this);
         cards.setOrientation(LinearLayout.VERTICAL);
@@ -218,7 +250,8 @@ public class StatusActivity extends AppCompatActivity {
         }
     }
 
-    private final float[] cpuA = new float[HISTORY], memA = new float[HISTORY], diskA = new float[HISTORY],
+    private final float[] cpuA = new float[HISTORY], memA = new float[HISTORY], gpuA = new float[HISTORY],
+            diskA = new float[HISTORY],
             downA = new float[HISTORY], upA = new float[HISTORY], none = new float[HISTORY];
 
     /** The graphs and their figures from StatsHistory's samples: a value
@@ -244,27 +277,60 @@ public class StatusActivity extends AppCompatActivity {
             upA[n] = up;
             memA[n] = now.memTotalKb > 0 ? 100f * now.memUsedKb / now.memTotalKb : 0;
             diskA[n] = now.diskTotal > 0 ? 100f * now.diskUsed / now.diskTotal : 0;
+            gpuA[n] = gpuPercent(now);
         }
         cpuGraph.set(cpuA, none, n);
         memGraph.set(memA, none, n);
         netGraph.set(downA, upA, n);
         diskGraph.set(diskA, none, n);
+        // where the newest sample has the GPU's load, the graph is of the
+        // load alone, from the first sample of the run that has it: before
+        // a Status opened, a Mali whose load comes from its job trace had
+        // only its clock, which is another measure
+        int k = n;
+        if (n > 0 && all[all.length - 1].gpuLoad >= 0) {
+            k = 0;
+            while (k < n && all[all.length - 1 - k].gpuLoad >= 0) k++;
+            System.arraycopy(gpuA, n - k, gpuA, 0, k);
+        }
+        gpuGraph.set(gpuA, none, k);
         StatsHistory.Sample last = all[all.length - 1];
         if (cpu >= 0) {
             cpuValue.setText(String.format(Locale.US, "%.0f%%", cpu));
-            cpuNote.setText(getString(R.string.status_cores, Runtime.getRuntime().availableProcessors()));
+            String cores = StatsHistory.cpuCores();
+            cpuNote.setText(cores != null ? cores
+                    : getString(R.string.status_cores, Runtime.getRuntime().availableProcessors()));
+            if (StatsHistory.cpuName() != null) cpuTitle.setText(StatsHistory.cpuName());
         }
+        if (StatsHistory.memoryType() != null) memTitle.setText(StatsHistory.memoryType());
         if (last.memTotalKb > 0) {
             memValue.setText(megabytes(last.memUsedKb) + " / " + megabytes(last.memTotalKb));
             memNote.setText(last.swapTotalKb > 0
                     ? getString(R.string.status_swap) + "  " + megabytes(last.swapUsedKb) + " / " + megabytes(last.swapTotalKb)
                     : " ");
         }
+        String ip = address(this);
+        netTitle.setText(ip != null ? getString(R.string.status_network) + " \u00b7 " + ip
+                : getString(R.string.status_network));
         if (down >= 0) {
             netValue.setText("↓ " + rate(down) + "   ↑ " + rate(up));
             netNote.setText(getString(R.string.status_total) + "  ↓ " + megabytes(last.rx / 1024)
                     + "   ↑ " + megabytes(last.tx / 1024));
         }
+        // the way the container draws, and the GPU: "Turnip · Adreno 619"
+        String path = StatsHistory.gpuPath();
+        String title = path != null && last.gpuName != null ? path + " \u00b7 " + last.gpuName
+                : path != null ? path : last.gpuName;
+        if (title != null) gpuTitle.setText(title);
+        if (last.gpuLoad >= 0) gpuValue.setText(last.gpuLoad + "%");
+        else if (last.gpuClock > 0) gpuValue.setText(megahertz(last.gpuClock));
+        String clock = last.gpuClock <= 0 ? null : last.gpuMax > 0
+                ? megahertz(last.gpuClock) + " / " + megahertz(last.gpuMax) : megahertz(last.gpuClock);
+        // its load as the value, its clock under it; or the clock as the
+        // value, and that it is the clock under it
+        gpuNote.setText(last.gpuLoad >= 0 ? (clock != null ? clock : " ")
+                : last.gpuClock > 0 ? getString(R.string.status_gpu_clock, last.gpuMax > 0 ? megahertz(last.gpuMax) : "\u2013")
+                : getString(R.string.status_gpu_unknown));
         if (last.diskTotal > 0) {
             diskValue.setText(megabytes(last.diskUsed / 1024) + " / " + megabytes(last.diskTotal / 1024));
             diskNote.setText(String.format(Locale.US, "%.0f%%", 100f * last.diskUsed / last.diskTotal));
@@ -277,6 +343,18 @@ public class StatusActivity extends AppCompatActivity {
         } catch (NumberFormatException e) {
             return 0;
         }
+    }
+
+    /** The GPU's load, or where its driver does not say that, its clock
+     *  as a share of its highest; 0 where neither is said. */
+    private static float gpuPercent(StatsHistory.Sample s) {
+        if (s.gpuLoad >= 0) return s.gpuLoad;
+        if (s.gpuClock > 0 && s.gpuMax > 0) return Math.min(100, 100f * s.gpuClock / s.gpuMax);
+        return 0;
+    }
+
+    private static String megahertz(long hz) {
+        return (hz / 1000000) + " MHz";
     }
 
     private static String megabytes(long kb) {
@@ -472,7 +550,7 @@ public class StatusActivity extends AppCompatActivity {
             row.setPadding(0, dp(5), 0, dp(5));
             TextView name = new TextView(this);
             name.setText(state[0]);
-            name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
             name.setTextColor(color(R.attr.color_console_text));
             row.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             row.addView(badge(state[1], stateColor(state[1])));
@@ -514,8 +592,9 @@ public class StatusActivity extends AppCompatActivity {
         if (!under.isEmpty()) {
             TextView sub = new TextView(this);
             sub.setText(under);
-            sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-            sub.setTextColor(color(android.R.attr.textColorSecondary));
+            sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            sub.setTextColor(color(R.attr.color_console_text));
+            sub.setTypeface(MEDIUM);
             sub.setPadding(0, 0, 0, dp(6));
             card.addView(sub);
         }
@@ -554,7 +633,7 @@ public class StatusActivity extends AppCompatActivity {
     private TextView small(String name) {
         TextView n = new TextView(this);
         n.setText(name);
-        n.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        n.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         n.setTextColor(color(android.R.attr.textColorSecondary));
         n.setPadding(0, dp(8), 0, dp(4));
         return n;
@@ -569,7 +648,7 @@ public class StatusActivity extends AppCompatActivity {
         box.addView(n);
         TextView v = new TextView(this);
         v.setText(value);
-        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         v.setTypeface(MEDIUM);
         v.setTextColor(color(R.attr.color_console_text));
         v.setTextIsSelectable(true);
@@ -580,7 +659,7 @@ public class StatusActivity extends AppCompatActivity {
     private TextView pill(String text, int background, int textColor) {
         TextView t = new TextView(this);
         t.setText(text);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         t.setTextColor(textColor);
         t.setSingleLine(true);
         t.setPadding(dp(10), dp(4), dp(10), dp(4));
@@ -685,12 +764,12 @@ public class StatusActivity extends AppCompatActivity {
         LinearLayout words = new LinearLayout(this);
         words.setOrientation(LinearLayout.VERTICAL);
         batteryState = new TextView(this);
-        batteryState.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        batteryState.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         batteryState.setTypeface(MEDIUM);
         batteryState.setTextColor(color(R.attr.color_console_text));
         words.addView(batteryState);
         batteryRule = new TextView(this);
-        batteryRule.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        batteryRule.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         batteryRule.setTextColor(color(android.R.attr.textColorSecondary));
         words.addView(batteryRule);
         LinearLayout.LayoutParams w = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
@@ -717,7 +796,7 @@ public class StatusActivity extends AppCompatActivity {
         batteryTiles = tiles;
 
         batterySwitches = new TextView(this);
-        batterySwitches.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        batterySwitches.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         batterySwitches.setTextColor(color(android.R.attr.textColorSecondary));
         batterySwitches.setTextIsSelectable(true);
         LinearLayout.LayoutParams s = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
@@ -732,12 +811,12 @@ public class StatusActivity extends AppCompatActivity {
         tile.setOrientation(LinearLayout.VERTICAL);
         TextView n = new TextView(this);
         n.setText(name);
-        n.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        n.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         n.setTextColor(color(android.R.attr.textColorSecondary));
         n.setSingleLine(true);
         tile.addView(n);
         TextView v = new TextView(this);
-        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         v.setTypeface(MEDIUM);
         v.setTextColor(color(R.attr.color_console_text));
         v.setSingleLine(true);
@@ -773,8 +852,10 @@ public class StatusActivity extends AppCompatActivity {
                 level = percent(part[0] + " ", "");
                 if (part.length > 1) state = part[1];
                 if (part.length > 2) batteryTemperature.setText(part[2]);
+                // without its sign, which kernels give either way round for
+                // the same direction: the state says which way it flows
                 if (part.length > 3 && part[3].length() > 8)
-                    batteryCurrent.setText(part[3].substring(8).trim() + " mA");
+                    batteryCurrent.setText(part[3].substring(8).trim().replaceFirst("^[-+]", "") + " mA");
             } else if (line.startsWith("Protection: ")) {
                 on = line.startsWith("Protection: on");
                 pause = percent(line, "pauses at ");
@@ -860,7 +941,7 @@ public class StatusActivity extends AppCompatActivity {
             mark.setColor(textColor);
             mark.setStrokeWidth(Math.max(1, d));
             label.setColor(textColor);
-            label.setTextSize(11 * c.getResources().getDisplayMetrics().scaledDensity);
+            label.setTextSize(13 * c.getResources().getDisplayMetrics().scaledDensity);
             label.setTextAlign(Paint.Align.CENTER);
         }
 
@@ -929,6 +1010,7 @@ public class StatusActivity extends AppCompatActivity {
             case "yes":
                 return ContextCompat.getColor(this, R.color.statusRunning);
             case "stopped":
+            case "not used":
                 return ContextCompat.getColor(this, R.color.statusIdle);
             default:
                 return ContextCompat.getColor(this, R.color.statusBusy);
@@ -958,9 +1040,10 @@ public class StatusActivity extends AppCompatActivity {
     private TextView heading(String title) {
         TextView t = new TextView(this);
         t.setText(title);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         t.setTextColor(color(android.R.attr.textColorSecondary));
         t.setSingleLine(true);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         return t;
     }
 
@@ -973,6 +1056,41 @@ public class StatusActivity extends AppCompatActivity {
         return p;
     }
 
+    /**
+     * The device's address on the network Android uses, IPv4 before IPv6
+     * (an IPv6 one that is not the link's own); before Android 6, which
+     * cannot say which network that is, the first such address of an
+     * interface that is up. Null with no network.
+     */
+    static String address(Context context) {
+        List<java.net.InetAddress> found = new ArrayList<>();
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 23) {
+                android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                        context.getSystemService(Context.CONNECTIVITY_SERVICE);
+                android.net.LinkProperties link = cm == null ? null : cm.getLinkProperties(cm.getActiveNetwork());
+                if (link != null)
+                    for (android.net.LinkAddress a : link.getLinkAddresses()) found.add(a.getAddress());
+            } else {
+                for (java.net.NetworkInterface n : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces()))
+                    if (n.isUp() && !n.isLoopback())
+                        found.addAll(java.util.Collections.list(n.getInetAddresses()));
+            }
+        } catch (Exception e) {
+            return null;
+        }
+        java.net.InetAddress six = null;
+        for (java.net.InetAddress a : found) {
+            if (a.isLoopbackAddress() || a.isLinkLocalAddress()) continue;
+            if (a instanceof java.net.Inet4Address) return a.getHostAddress();
+            if (six == null) six = a;
+        }
+        if (six == null) return null;
+        String text = six.getHostAddress();
+        int zone = text.indexOf('%');
+        return zone < 0 ? text : text.substring(0, zone);
+    }
+
     private View graphCard(String title, TextView value, TextView note, Graph graph) {
         LinearLayout box = box();
         LinearLayout top = new LinearLayout(this);
@@ -983,7 +1101,7 @@ public class StatusActivity extends AppCompatActivity {
         top.addView(heading(title), wide
                 ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 : new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        value.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        value.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         value.setTypeface(MEDIUM);
         value.setTextColor(color(R.attr.color_console_text));
         value.setSingleLine(true);
@@ -997,7 +1115,8 @@ public class StatusActivity extends AppCompatActivity {
         box.addView(graph, g);
         if (note != null) {
             note.setText(" ");
-            note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            note.setEllipsize(android.text.TextUtils.TruncateAt.END);
             note.setTextColor(color(android.R.attr.textColorSecondary));
             note.setSingleLine(true);
             LinearLayout.LayoutParams n = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1028,13 +1147,13 @@ public class StatusActivity extends AppCompatActivity {
         row.setPadding(0, dp(5), 0, dp(5));
         TextView n = new TextView(this);
         n.setText(name);
-        n.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        n.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         n.setTextColor(color(android.R.attr.textColorSecondary));
         row.addView(n, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         TextView v = new TextView(this);
         v.setText(value);
-        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         v.setTextColor(color(R.attr.color_console_text));
         v.setTypeface(MEDIUM);
         v.setGravity(Gravity.END);

@@ -1,0 +1,223 @@
+--- a/src/venus/vkr_device.c	2026-02-10 09:43:59
++++ b/src/venus/vkr_device.c	2026-12-13 18:12:38
+@@ -133,6 +133,22 @@
+    ext_count += physical_dev->KHR_external_memory_fd;
+    ext_count += physical_dev->EXT_external_memory_dma_buf;
+    ext_count += physical_dev->KHR_external_fence_fd;
++#ifdef __ANDROID__
++   /* Without dma_buf import, an AHardwareBuffer is imported as one, which
++    * needs its extension and (as its dependency) VK_EXT_queue_family_foreign.
++    */
++   const bool ahb_import = !physical_dev->EXT_external_memory_dma_buf &&
++                           physical_dev->ANDROID_external_memory_android_hardware_buffer;
++   bool want_ahb = ahb_import, want_foreign = ahb_import && physical_dev->EXT_queue_family_foreign;
++   for (uint32_t i = 0; i < args->pCreateInfo->enabledExtensionCount; i++) {
++      const char *name = args->pCreateInfo->ppEnabledExtensionNames[i];
++      if (!strcmp(name, "VK_ANDROID_external_memory_android_hardware_buffer"))
++         want_ahb = false;
++      else if (!strcmp(name, "VK_EXT_queue_family_foreign"))
++         want_foreign = false;
++   }
++   ext_count += want_ahb + want_foreign;
++#endif
+    if (ext_count > args->pCreateInfo->enabledExtensionCount) {
+       exts = malloc(sizeof(*exts) * ext_count);
+       if (!exts) {
+@@ -149,6 +165,12 @@
+          exts[ext_count++] = "VK_EXT_external_memory_dma_buf";
+       if (physical_dev->KHR_external_fence_fd)
+          exts[ext_count++] = "VK_KHR_external_fence_fd";
++#ifdef __ANDROID__
++      if (want_ahb)
++         exts[ext_count++] = "VK_ANDROID_external_memory_android_hardware_buffer";
++      if (want_foreign)
++         exts[ext_count++] = "VK_EXT_queue_family_foreign";
++#endif
+ 
+       ((VkDeviceCreateInfo *)args->pCreateInfo)->ppEnabledExtensionNames = exts;
+       ((VkDeviceCreateInfo *)args->pCreateInfo)->enabledExtensionCount = ext_count;
+@@ -172,6 +194,13 @@
+    }
+ 
+    dev->physical_device = physical_dev;
++#ifdef __ANDROID__
++   if (ahb_import) {
++      dev->get_ahb_properties =
++         (vkr_get_ahb_properties_t)physical_dev->proc_table.GetDeviceProcAddr(
++            dev->base.handle.device, "vkGetAndroidHardwareBufferPropertiesANDROID");
++   }
++#endif
+ 
+    vkr_device_init_proc_table(dev, physical_dev->api_version,
+                               args->pCreateInfo->ppEnabledExtensionNames,
+--- a/src/venus/vkr_device.h	2026-02-10 09:43:59
++++ b/src/venus/vkr_device.h	2026-12-13 18:12:38
+@@ -12,12 +12,40 @@
+ 
+ #include "vkr_context.h"
+ 
++#ifdef __ANDROID__
++/* VkAndroidHardwareBufferPropertiesANDROID and its query, from
++ * vulkan_android.h, which the protocol's headers leave out */
++struct vkr_ahb_properties {
++   VkStructureType sType;
++   void *pNext;
++   VkDeviceSize allocationSize;
++   uint32_t memoryTypeBits;
++};
++typedef VkResult(VKAPI_PTR *vkr_get_ahb_properties_t)(VkDevice device,
++                                                       const void *buffer,
++                                                       struct vkr_ahb_properties *props);
++
++/* VkImportAndroidHardwareBufferInfoANDROID */
++struct vkr_ahb_import_info {
++   VkStructureType sType;
++   const void *pNext;
++   void *buffer;
++};
++#endif
++
+ struct vkr_device {
+    struct vkr_object base;
+ 
+    struct vkr_physical_device *physical_device;
+ 
+    struct vn_device_proc_table proc_table;
++
++#ifdef __ANDROID__
++   /* vkGetAndroidHardwareBufferPropertiesANDROID, set where mapped memory is
++    * imported as an AHardwareBuffer rather than as its dma_buf (the driver
++    * has no VK_EXT_external_memory_dma_buf) */
++   vkr_get_ahb_properties_t get_ahb_properties;
++#endif
+ 
+    struct list_head queues;
+ 
+--- a/src/venus/vkr_device_memory.c	2026-12-13 18:11:36
++++ b/src/venus/vkr_device_memory.c	2026-12-13 18:12:52
+@@ -266,7 +266,7 @@
+ }
+ 
+ static VkResult
+-vkr_gbm_get_fd_info_from_allocation_info(UNUSED struct vkr_physical_device *physical_dev,
++vkr_gbm_get_fd_info_from_allocation_info(struct vkr_physical_device *physical_dev,
+                                          const VkMemoryAllocateInfo *alloc_info,
+                                          void **out_gbm_bo,
+                                          VkImportMemoryFdInfoKHR *out_fd_info)
+@@ -286,10 +286,15 @@
+    if (vkr_ahb.allocate(&desc, &ahb) || !ahb)
+       return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+ 
+-   const int fd = vkr_gbm_bo_get_fd(ahb);
+-   if (fd < 0) {
+-      vkr_ahb.release(ahb);
+-      return VK_ERROR_OUT_OF_HOST_MEMORY;
++   /* A driver without dma_buf import (Adreno) imports the AHardwareBuffer as
++    * one: no fd, and vkr_dispatch_vkAllocateMemory chains the import. */
++   int fd = -1;
++   if (physical_dev->EXT_external_memory_dma_buf) {
++      fd = vkr_gbm_bo_get_fd(ahb);
++      if (fd < 0) {
++         vkr_ahb.release(ahb);
++         return VK_ERROR_OUT_OF_HOST_MEMORY;
++      }
+    }
+ 
+    *out_gbm_bo = ahb;
+@@ -349,6 +354,9 @@
+ 
+    /* translate VkImportMemoryResourceInfoMESA into VkImportMemoryFdInfoKHR in place */
+    VkImportMemoryFdInfoKHR local_import_info = { .fd = -1 };
++#ifdef __ANDROID__
++   struct vkr_ahb_import_info local_ahb_import_info;
++#endif
+    VkImportMemoryResourceInfoMESA *res_info = NULL;
+    VkBaseInStructure *prev_of_res_info = vkr_find_prev_struct(
+       alloc_info, VK_STRUCTURE_TYPE_IMPORT_MEMORY_RESOURCE_INFO_MESA);
+@@ -432,7 +440,11 @@
+                   align(alloc_info->allocationSize, getpagesize());
+             }
+          }
+-      } else if (physical_dev->EXT_external_memory_dma_buf) {
++      } else if (physical_dev->EXT_external_memory_dma_buf
++#ifdef __ANDROID__
++                 || dev->get_ahb_properties
++#endif
++      ) {
+          /* Allocate dma_buf externally and force to import. */
+          if (export_info) {
+             /* Strip export info since valid_fd_types can only be dma_buf here. */
+@@ -457,6 +469,29 @@
+          if (args->ret != VK_SUCCESS)
+             return;
+ 
++#ifdef __ANDROID__
++         if (local_import_info.fd < 0) {
++            /* Import the AHardwareBuffer itself, at the size its driver gives;
++             * mappings still share it through its dma_buf (vkr_gbm_bo_get_fd).
++             */
++            struct vkr_ahb_properties props = {
++               .sType = VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID,
++            };
++            if (dev->get_ahb_properties(dev->base.handle.device, gbm_bo, &props) !=
++                VK_SUCCESS) {
++               vkr_gbm_bo_destroy(gbm_bo);
++               args->ret = VK_ERROR_OUT_OF_DEVICE_MEMORY;
++               return;
++            }
++            local_ahb_import_info = (struct vkr_ahb_import_info){
++               .sType = VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID,
++               .pNext = alloc_info->pNext,
++               .buffer = gbm_bo,
++            };
++            alloc_info->pNext = (const void *)&local_ahb_import_info;
++            alloc_info->allocationSize = props.allocationSize;
++         } else
++#endif
+          alloc_info->pNext = &local_import_info;
+          valid_fd_types = 1 << VIRGL_RESOURCE_FD_DMABUF;
+       }
+--- a/src/venus/vkr_physical_device.c	2026-02-10 09:43:59
++++ b/src/venus/vkr_physical_device.c	2026-12-13 18:12:14
+@@ -227,6 +227,18 @@
+           VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT);
+    }
+ 
++#ifdef __ANDROID__
++   /* Android drivers can claim an export they cannot do: Qualcomm's Adreno
++    * drivers report host-visible memory as exportable as an opaque fd, and
++    * then fail vkGetMemoryFdKHR on every such allocation, so a client's first
++    * mapped memory ended its context and the client waited for ever. On
++    * Android, mapped memory is always allocated as an AHardwareBuffer and
++    * imported (vkr_gbm_get_fd_info_from_allocation_info).
++    */
++   physical_dev->is_dma_buf_fd_export_supported = false;
++   physical_dev->is_opaque_fd_export_supported = false;
++#endif
++
+    /* fallback to gbm allocation with dma-buf import */
+    if (!physical_dev->is_dma_buf_fd_export_supported &&
+        !physical_dev->is_opaque_fd_export_supported &&
+@@ -273,6 +285,11 @@
+          physical_dev->KHR_external_memory_fd = true;
+       else if (!strcmp(props->extensionName, "VK_EXT_external_memory_dma_buf"))
+          physical_dev->EXT_external_memory_dma_buf = true;
++      else if (!strcmp(props->extensionName,
++                       "VK_ANDROID_external_memory_android_hardware_buffer"))
++         physical_dev->ANDROID_external_memory_android_hardware_buffer = true;
++      else if (!strcmp(props->extensionName, "VK_EXT_queue_family_foreign"))
++         physical_dev->EXT_queue_family_foreign = true;
+       else if (!strcmp(props->extensionName, "VK_KHR_external_fence_fd"))
+          physical_dev->KHR_external_fence_fd = true;
+ 
+--- a/src/venus/vkr_physical_device.h	2026-02-10 09:43:59
++++ b/src/venus/vkr_physical_device.h	2026-12-13 18:12:14
+@@ -23,6 +23,8 @@
+ 
+    bool KHR_external_memory_fd;
+    bool EXT_external_memory_dma_buf;
++   bool ANDROID_external_memory_android_hardware_buffer;
++   bool EXT_queue_family_foreign;
+ 
+    bool KHR_external_fence_fd;
+    bool KHR_external_semaphore_fd;

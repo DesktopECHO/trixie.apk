@@ -11,8 +11,15 @@
 # test program has drawn through it. The test leaves the file /run/virgl/ok,
 # and the desktop session uses virgl only when that file is there. Without
 # it, everything stays on software rendering, as before.
+#
+# The same renderer gives the container Vulkan, through Venus: Mesa's
+# virtio Vulkan driver in the container (trixie-turnip-build builds it)
+# sends Vulkan over the socket, and virgl_render_server_android runs it on
+# the phone's own Vulkan driver (Android 8 and newer). Its own test leaves
+# /run/virgl/vulkan, the variables the session needs for it.
 
 VIRGL_SERVER="${ENV_DIR}/bin/virgl_test_server_android"
+VIRGL_RENDER_SERVER="${ENV_DIR}/bin/virgl_render_server_android"
 VIRGL_RUN="/run/virgl"
 VIRGL_SOCKET="${VIRGL_RUN}/vtest.sock"
 VIRGL_PIDFILE="${TEMP_DIR}/virgl-keep.pid"
@@ -24,7 +31,8 @@ virgl_stop()
         kill "$(cat "${VIRGL_PIDFILE}")" 2>/dev/null
         rm -f "${VIRGL_PIDFILE}"
     fi
-    pkill -f "virgl_test_server_android --socket-path ${CHROOT_DIR}${VIRGL_SOCKET}" 2>/dev/null
+    pkill -f "virgl_test_server_android .*--socket-path ${CHROOT_DIR}${VIRGL_SOCKET}" 2>/dev/null
+    pkill -f "${VIRGL_RENDER_SERVER}" 2>/dev/null
     rm -rf "${CHROOT_DIR}${VIRGL_RUN}"
     return 0
 }
@@ -40,8 +48,11 @@ virgl_keep()
     do
         started=$(date +%s)
         # umask 0: the socket is for every user in the container.
-        (umask 0; LD_LIBRARY_PATH="${ENV_DIR}/bin" exec "${VIRGL_SERVER}" \
-            --socket-path "${CHROOT_DIR}${VIRGL_SOCKET}") >/dev/null 2>&1
+        # --venus: Vulkan too, in the render server, which loads the
+        # phone's Vulkan only when a client asks for it.
+        (umask 0; LD_LIBRARY_PATH="${ENV_DIR}/bin" \
+            RENDER_SERVER_EXEC_PATH="${VIRGL_RENDER_SERVER}" exec "${VIRGL_SERVER}" \
+            --venus --socket-path "${CHROOT_DIR}${VIRGL_SOCKET}") >/dev/null 2>&1
         if [ $(( $(date +%s) - started )) -lt 10 ]; then
             failures=$((failures + 1))
         else
@@ -50,27 +61,71 @@ virgl_keep()
         [ -d "${CHROOT_DIR}${VIRGL_RUN}" ] || return 0
         sleep 1
     done
-    rm -f "${CHROOT_DIR}${VIRGL_RUN}/ok"
+    rm -f "${CHROOT_DIR}${VIRGL_RUN}/ok" "${CHROOT_DIR}${VIRGL_RUN}/vulkan"
 }
 
 # Draws once through the renderer, without a window, and marks success.
+#
+# Mesa offers OpenGL ES 3 only where the packed float format (R11G11B10) can
+# be drawn into, as OpenGL 3 asks; OpenGL ES 3 asks it only of a texture,
+# and many GLES 3 drivers (older Malis, which have no float colour buffer)
+# can sample it and not draw into it. Where Mesa would stay at OpenGL ES 2
+# for that alone, the test leaves MESA_EXTENSION_OVERRIDE=+GL_EXT_packed_float
+# in /run/virgl/env for the session: Mesa then works out OpenGL ES 3 itself,
+# from all else it needs, and a framebuffer of that format is still
+# incomplete, as OpenGL ES 3 has it without EXT_color_buffer_float.
 virgl_test()
 {
-    local tries=0 out
+    local tries=0 out run
     while [ ! -S "${CHROOT_DIR}${VIRGL_SOCKET}" ] && [ ${tries} -lt 25 ]
     do
         sleep 0.2
         tries=$((tries + 1))
     done
     [ -S "${CHROOT_DIR}${VIRGL_SOCKET}" ] || return 1
-    out=$(chroot_exec -u root "env -u DISPLAY LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=virpipe VTEST_SOCKET_NAME=${VIRGL_SOCKET} timeout 10 eglinfo -B -p surfaceless" 2>/dev/null)
+    run="env -u DISPLAY LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=virpipe VTEST_SOCKET_NAME=${VIRGL_SOCKET} timeout 10 eglinfo -B -p surfaceless"
+    out=$(chroot_exec -u root "${run}" 2>/dev/null)
     case "${out}" in
     *"renderer: virgl"*)
+        case "${out}" in
+        *"profile version: OpenGL ES 2."*)
+            case "$(chroot_exec -u root "MESA_EXTENSION_OVERRIDE=+GL_EXT_packed_float ${run}" 2>/dev/null)" in
+            *"profile version: OpenGL ES 3"*)
+                echo "MESA_EXTENSION_OVERRIDE=+GL_EXT_packed_float" > "${CHROOT_DIR}${VIRGL_RUN}/env"
+                chmod 644 "${CHROOT_DIR}${VIRGL_RUN}/env"
+            ;;
+            esac
+        ;;
+        esac
         : > "${CHROOT_DIR}${VIRGL_RUN}/ok"
         chmod 644 "${CHROOT_DIR}${VIRGL_RUN}/ok"
     ;;
     esac
+    vulkan_test
     return 0
+}
+
+# Lists the Vulkan devices once through the renderer, keeps the list (or
+# why there is none) in /run/virgl/vulkaninfo, and marks success where
+# Venus's device is one of them: Mesa's virtio driver uses the socket only
+# with VN_DEBUG=vtest. Vulkan windows draw into images of their own, which
+# the driver puts on the screen through X (MESA_VK_WSI_DEBUG=sw), as the
+# desktop's X server has no DRI3 to take them from the GPU. Without Vulkan
+# on the Android side (Android 5.1) vulkaninfo ends at once, with no device.
+# Venus's device is known by its name: where Android's driver has only
+# Vulkan 1.1 (an Adreno 630's on Android 13) the summary gives no driver ID.
+vulkan_test()
+{
+    local env="VN_DEBUG=vtest MESA_VK_WSI_DEBUG=sw" info="${CHROOT_DIR}${VIRGL_RUN}/vulkaninfo"
+    [ -x "${VIRGL_RENDER_SERVER}" ] || return 0
+    chroot_exec -u root "command -v vulkaninfo >/dev/null && env -u DISPLAY ${env} VTEST_SOCKET_NAME=${VIRGL_SOCKET} timeout 20 vulkaninfo --summary" > "${info}" 2>&1
+    chmod 644 "${info}"
+    case "$(cat "${info}")" in
+    *"Virtio-GPU Venus"*)
+        echo "${env}" | tr ' ' '\n' > "${CHROOT_DIR}${VIRGL_RUN}/vulkan"
+        chmod 644 "${CHROOT_DIR}${VIRGL_RUN}/vulkan"
+    ;;
+    esac
 }
 
 do_start()
@@ -82,16 +137,21 @@ do_start()
 
     mkdir -p "${CHROOT_DIR}${VIRGL_RUN}" || return 0
     chmod 755 "${CHROOT_DIR}${VIRGL_RUN}"
-    # Both run beside the rest of the start, and must not keep the output
-    # of the start open, or whatever reads that output through a pipe (the
-    # app, "cli.sh shell CMD | ...", adb) waits for as long as the renderer
-    # runs: cli.sh's copy of it on descriptor 3 included. The redirections are
-    # made with exec inside the subshell: on "( ... ) >/dev/null &" BusyBox's
-    # shell keeps copies of the old descriptors (10 and up) until the
-    # subshell ends, which the renderer's never does.
+    # The renderer runs beside the rest of the start, and must not keep
+    # the output of the start open, or whatever reads that output through a
+    # pipe (the app, "cli.sh shell CMD | ...", adb) waits for as long as the
+    # renderer runs: cli.sh's copy of it on descriptor 3 included. The
+    # redirections are made with exec inside the subshell: on
+    # "( ... ) >/dev/null &" BusyBox's shell keeps copies of the old
+    # descriptors (10 and up) until the subshell ends, which the renderer's
+    # never does.
     ( exec >/dev/null 2>&1 3>&- </dev/null; virgl_keep ) &
     echo $! > "${VIRGL_PIDFILE}"
-    ( exec >/dev/null 2>&1 3>&- </dev/null; virgl_test ) &
+    # The test is part of the container's start, before the desktop's:
+    # what it finds is in /run/virgl when the session starts, which only
+    # reads it. OpenGL's part takes a fifth of a second, Vulkan's about one
+    # (a Mali-G57).
+    virgl_test >/dev/null 2>&1 </dev/null
     return 0
 }
 
@@ -111,8 +171,9 @@ do_status()
 do_help()
 {
 cat <<EOF
-   OpenGL through the device's GPU (virgl) is used when the device can do
-   it. Create /etc/novirgl in the container to keep software rendering.
+   OpenGL through the device's GPU (virgl), and Vulkan (Venus), are used
+   when the device can do them. Create /etc/novirgl in the container to keep
+   software rendering.
 
 EOF
 }

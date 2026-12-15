@@ -83,9 +83,15 @@ C libraries the program has loaded.
 Its source is `app/src/main/assets/env/include/init/files/common/usr/local/src/trixie/trixie-dialogs.c`,
 with the lists of what the library takes (`trixie-dialogs.needs`) and gives
 (`trixie-dialogs.gives`). The app brings them to `/usr/local/src/trixie` in
-the container at every start. The image has the library: `to-initd.sh`
-(`contrib/image`) builds it there as the image is cut, and
-`sudo trixie-lib-build dialogs` builds it again in a container. It builds it
+the container at every start. The app brings the library
+itself too, built for both of its architectures by
+`contrib/image/tools/build-libs.sh` in Debian trixie containers, and puts
+it in `/usr/local/lib` at a start when the container's was not built from
+the sources it brings (`libtrixie-dialogs.so.source` holds the SHA-256 of
+them), so no device compiles it. `sudo trixie-lib-build dialogs` builds it
+by hand in a container, with Debian's gcc: it checks that it links no
+library and takes and gives what the lists say, installs it in
+`/usr/local/lib` with its stamp, and removes gcc again, unless `--keep`. It builds it
 with Debian's gcc, checks that it links no library and takes and gives
 what the lists say, and installs it in `/usr/local/lib` (gcc is installed
 for the build and removed again, unless `--keep`).

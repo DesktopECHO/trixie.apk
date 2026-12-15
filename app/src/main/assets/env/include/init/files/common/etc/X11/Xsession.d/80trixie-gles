@@ -1,0 +1,10 @@
+# This file is sourced by Xsession(5), not executed.
+
+# ssh-agent, which starts the session (90x11-common_ssh-agent), takes the
+# dynamic linker's variables out of the environment, as a program that is
+# set-group-ID does. Where startwm.sh has set them, for the session's
+# programs to draw with the phone's own driver (trixie-gles), the session
+# is started with them again. Neither value has a space.
+if [ "${HYBRIS_EGLPLATFORM:-}" = x11 ] && [ -n "${LD_PRELOAD:-}${LD_LIBRARY_PATH:-}" ]; then
+	STARTUP="/usr/bin/env ${LD_LIBRARY_PATH:+LD_LIBRARY_PATH=$LD_LIBRARY_PATH} ${LD_PRELOAD:+LD_PRELOAD=$LD_PRELOAD} $STARTUP"
+fi

@@ -1,0 +1,535 @@
+#!/bin/sh
+# trixie-turnip-build: builds Mesa's Vulkan driver for Adreno GPUs, Turnip,
+# for the container's architecture from Mesa's source, with the stock
+# Android kernel's GPU device (KGSL, /dev/kgsl-3d0) as its way to the GPU,
+# and installs it in /usr/local, where the Vulkan loader finds it.
+#
+#   sudo trixie-turnip-build [--keep]
+#
+# Debian's Mesa builds Turnip for the mainline kernel's msm driver only,
+# which Android phones do not have; this one also has KGSL. Mesa's OpenGL
+# driver for Adreno (freedreno) has no KGSL support at all: OpenGL on these
+# phones is Zink, Debian's Mesa's OpenGL over Vulkan, on this Turnip. The
+# core/gpu component tries it at each start (/run/gpu/mode says "turnip").
+# Turnip drives the Adreno 6xx and 7xx; older Adrenos take the hybris path.
+#
+# It also builds Mesa's virtio Vulkan driver (Venus), for every other
+# phone: it sends Vulkan to the virgl renderer on the Android side, which
+# runs it on the phone's own Vulkan driver (core/virgl tests it at each
+# start, and leaves /run/virgl/vulkan where it works). Debian's Mesa has it
+# too, in a package twenty times its size with drivers the phones cannot use.
+#
+# Three changes to Mesa's own code, below. The desktop's X server has no DRI3,
+# so Turnip and Venus copy each frame into the window on the CPU, and the
+# patch reads that frame back through cached memory (Turnip on KGSL has no
+# cached coherent memory, so stock Mesa reads it uncached: Zink windows on
+# an Adreno 619 ran at 30 fps instead of 50). And Turnip on KGSL lists the
+# GPU for a program that enables VK_KHR_display: it offers the extension,
+# then found no GPU at all for a program that enabled it, as vkcube does
+# with every driver that offers it. KGSL has no display to give, so such a
+# program now finds the GPU and no display. And a frame is put into the
+# window from a shared memory segment (MIT-SHM), where Mesa sends it through
+# the X socket when the server has no DRI3: the server reads a socket a
+# buffer at a time, and with the 224 KB buffers of an OnePlus Nord N200's kernel a
+# full-screen window drew 28 frames a second whatever the GPU did.
+#
+# The build needs the network and the packages it installs for the build,
+# which are removed afterwards, unless --keep. Nothing here is an apt
+# package, so nothing holds it; run this again for a newer Mesa.
+
+set -e
+
+KEEP=
+case "$1" in
+--keep) KEEP=1 ;;
+"") ;;
+*) sed -n '2,/^$/s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+esac
+
+if [ "$(id -u)" != 0 ]; then
+	echo "trixie-turnip-build: run it as root (sudo trixie-turnip-build)." >&2
+	exit 1
+fi
+
+# What is installed must be readable by every user, whatever umask the
+# shell it was started from had (Android's su has 077).
+umask 022
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
+APT="apt-get -y -q -o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef"
+
+ARCH=$(dpkg --print-architecture)
+case "${ARCH}" in
+arm64) TRIPLET=aarch64-linux-gnu ;;
+armhf) TRIPLET=arm-linux-gnueabihf ;;
+*) echo "trixie-turnip-build: the container is ${ARCH}; Turnip is built here for arm64 and armhf." >&2; exit 1 ;;
+esac
+
+# Mesa's release, the newest of the series Debian's Mesa (and so Zink) is.
+MESA_VERSION=26.1.8
+
+WORK=$(mktemp -d /var/tmp/trixie-turnip-build.XXXXXX)
+MANUAL="${WORK}/manual"
+cat > "${WORK}/wsi-sw-cached-readback.patch" <<'PATCH'
+--- a/src/vulkan/wsi/wsi_common.c
++++ b/src/vulkan/wsi/wsi_common.c
+@@ -50,6 +50,10 @@
+ 
+ uint64_t WSI_DEBUG;
+ 
++static void
++wsi_image_invalidate_cpu_map(const struct wsi_swapchain *chain,
++                             const struct wsi_image *image);
++
+ static const struct debug_control debug_control[] = {
+    { "buffer",       WSI_DEBUG_BUFFER },
+    { "sw",           WSI_DEBUG_SW },
+@@ -230,6 +234,7 @@
+    WSI_GET_CB(SetDebugUtilsObjectNameEXT);
+    WSI_GET_CB(WaitForFences);
+    WSI_GET_CB(MapMemory);
++   WSI_GET_CB(InvalidateMappedMemoryRanges);
+    WSI_GET_CB(UnmapMemory);
+    if (wsi->has_present_wait)
+       WSI_GET_CB(WaitSemaphores);
+@@ -2508,6 +2513,8 @@
+       if (wsi->sw) {
+          wsi->WaitForFences(vk_device_to_handle(dev),
+                             1, &swapchain->fences[image_index], true, ~0ull);
++         wsi_image_invalidate_cpu_map(swapchain,
++            swapchain->get_wsi_image(swapchain, image_index));
+       }
+ 
+       const VkPresentRegionKHR *region = NULL;
+@@ -2706,6 +2713,61 @@
+       req_props |= VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+ 
+    return wsi_select_memory_type(wsi, req_props, 0 /* deny_props */, type_bits);
++}
++
++/* Memory the CPU reads every frame back from, through wsi_image::cpu_map,
++ * and that no other process maps (no alloc_shm). Without a cached coherent
++ * type, a cached one that needs an invalidate before each read is far
++ * faster to read than an uncached coherent one: the whole frame is read
++ * back, and on Arm an uncached read is several times slower. */
++static uint32_t
++wsi_select_cpu_readback_memory_type(const struct wsi_device *wsi,
++                                    uint32_t type_bits)
++{
++   const VkMemoryPropertyFlags cached = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
++                                        VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
++   u_foreach_bit(t, type_bits) {
++      const VkMemoryPropertyFlags flags =
++         wsi->memory_props.memoryTypes[t].propertyFlags;
++      if ((flags & cached) == cached &&
++          (flags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))
++         return t;
++   }
++   u_foreach_bit(t, type_bits) {
++      const VkMemoryPropertyFlags flags =
++         wsi->memory_props.memoryTypes[t].propertyFlags;
++      if ((flags & cached) == cached)
++         return t;
++   }
++   return wsi_select_host_memory_type(wsi, type_bits);
++}
++
++static void
++wsi_image_set_cpu_map(const struct wsi_device *wsi, struct wsi_image *image,
++                      VkDeviceMemory memory, uint32_t type)
++{
++   image->cpu_map_memory = memory;
++   image->cpu_map_noncoherent =
++      !(wsi->memory_props.memoryTypes[type].propertyFlags &
++        VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
++}
++
++/* Makes the GPU's writes to a non-coherent cpu_map visible to the CPU. The
++ * image's rendering must be done. */
++static void
++wsi_image_invalidate_cpu_map(const struct wsi_swapchain *chain,
++                             const struct wsi_image *image)
++{
++   if (!image->cpu_map || !image->cpu_map_noncoherent)
++      return;
++
++   const VkMappedMemoryRange range = {
++      .sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE,
++      .memory = image->cpu_map_memory,
++      .offset = 0,
++      .size = VK_WHOLE_SIZE,
++   };
++   chain->wsi->InvalidateMappedMemoryRanges(chain->device, 1, &range);
+ }
+ 
+ VkResult
+@@ -2788,6 +2850,7 @@
+       __vk_append_struct(&buf_mem_info, &memory_export_info);
+    }
+ 
++   image->blit.memory_type = buf_mem_info.memoryTypeIndex;
+    result = wsi->AllocateMemory(chain->device, &buf_mem_info,
+                                 &chain->alloc, &image->blit.memory);
+    if (result != VK_SUCCESS)
+@@ -3164,6 +3227,9 @@
+    void *sw_host_ptr = NULL;
+    if (info->alloc_shm)
+       sw_host_ptr = info->alloc_shm(image, layout.size);
++   if (sw_host_ptr == NULL)
++      memory_info.memoryTypeIndex =
++         wsi_select_cpu_readback_memory_type(wsi, reqs.memoryTypeBits);
+ 
+    VkImportMemoryHostPointerInfoEXT host_ptr_info;
+    if (sw_host_ptr != NULL) {
+@@ -3184,6 +3250,8 @@
+                            0, VK_WHOLE_SIZE, 0, &image->cpu_map);
+    if (result != VK_SUCCESS)
+       return result;
++   wsi_image_set_cpu_map(wsi, image, image->memory,
++                         memory_info.memoryTypeIndex);
+ 
+    image->num_planes = 1;
+    image->sizes[0] = reqs.size;
+@@ -3208,6 +3276,8 @@
+                                   0, VK_WHOLE_SIZE, 0, &image->cpu_map);
+    if (result != VK_SUCCESS)
+       return result;
++   wsi_image_set_cpu_map(chain->wsi, image, image->blit.memory,
++                         image->blit.memory_type);
+ 
+    return VK_SUCCESS;
+ }
+@@ -3250,7 +3320,9 @@
+                                  1 /* size_align */,
+                                  info);
+ 
+-      info->select_blit_dst_memory_type = wsi_select_host_memory_type;
++      /* With alloc_shm the buffer imports memory another process maps. */
++      info->select_blit_dst_memory_type = params->alloc_shm ?
++         wsi_select_host_memory_type : wsi_select_cpu_readback_memory_type;
+       info->select_image_memory_type = wsi_select_device_memory_type;
+       info->create_mem = wsi_create_cpu_buffer_image_mem;
+    } else {
+--- a/src/vulkan/wsi/wsi_common.h
++++ b/src/vulkan/wsi/wsi_common.h
+@@ -249,6 +249,7 @@
+    WSI_CB(SetDebugUtilsObjectNameEXT);
+    WSI_CB(WaitForFences);
+    WSI_CB(MapMemory);
++   WSI_CB(InvalidateMappedMemoryRanges);
+    WSI_CB(UnmapMemory);
+    WSI_CB(WaitSemaphores);
+ #undef WSI_CB
+--- a/src/vulkan/wsi/wsi_common_private.h
++++ b/src/vulkan/wsi/wsi_common_private.h
+@@ -163,6 +163,7 @@
+       VkBuffer buffer;
+       VkImage image;
+       VkDeviceMemory memory;
++      uint32_t memory_type;
+       VkCommandBuffer *cmd_buffers;
+       /* Whether the backing memory of the blit dst buffer is shared directly
+        * with the compositor instead of being mapped via vkMapMemory locally.
+@@ -188,6 +189,10 @@
+    int dma_buf_fd;
+ #endif
+    void *cpu_map;
++   /* cpu_map is in memory that is not host-coherent: invalidated before
++    * the CPU reads a frame (wsi_image_invalidate_cpu_map()). */
++   bool cpu_map_noncoherent;
++   VkDeviceMemory cpu_map_memory;
+ 
+    VkQueryPool query_pool;
+    VkCommandBuffer *timestamp_cmd_buffers;
+PATCH
+cleanup() {
+	rm -rf "${WORK}"
+}
+trap cleanup EXIT INT TERM
+
+cat > "${WORK}/wsi-x11-shm-put.patch" <<'PATCH'
+--- a/src/vulkan/wsi/wsi_common_x11.c
++++ b/src/vulkan/wsi/wsi_common_x11.c
+@@ -87,6 +87,9 @@
+    bool is_proprietary_x11;
+    bool is_xwayland;
+    bool has_mit_shm;
++   /* No DRI3 or Present, but a local server with MIT-SHM: a CPU-copied
++    * frame is put from a shared segment instead of sent through the socket. */
++   bool has_shm_put;
+    bool has_xfixes;
+ };
+ 
+@@ -357,6 +360,13 @@
+       wsi_conn->has_mit_shm = x11_xcb_display_supports_xshm(conn, NULL);
+    }
+ #endif
++   wsi_conn->has_shm_put = false;
++#ifdef HAVE_SYS_SHM_H
++   /* Needs no host memory import, which wants_shm is for. */
++   if (wsi_dev->sw && !(WSI_DEBUG & WSI_DEBUG_NOSHM) &&
++       !wsi_conn->has_mit_shm)
++      wsi_conn->has_shm_put = x11_xcb_display_supports_xshm(conn, NULL);
++#endif
+ 
+    free(dri3_reply);
+    free(pres_reply);
+@@ -1120,6 +1130,7 @@
+ 
+    bool                                         has_dri3_modifiers;
+    bool                                         has_mit_shm;
++   bool                                         has_shm_put;
+    bool                                         has_async_may_tear;
+ 
+    xcb_connection_t *                           conn;
+@@ -1498,6 +1509,49 @@
+ }
+ #endif
+ /**
++ * Copy the frame into the image's segment and have the X server put it from
++ * there: a frame sent through the socket is read by the server a socket
++ * buffer at a time, which a small buffer makes several times slower than
++ * the copy (a 2272x972 window at 28 frames a second instead of 88, with the
++ * 224 KB buffers of one phone's kernel).
++ */
++static void
++x11_shm_put(struct x11_swapchain *chain, struct x11_image *image)
++{
++   const uint8_t *src = image->base.cpu_map;
++   const size_t stride_b = image->base.row_pitches[0];
++   xcb_void_cookie_t cookie;
++
++   if (image->rectangle_count > 0) {
++      for (int i = 0; i < image->rectangle_count; i++) {
++         xcb_rectangle_t rect = image->rects[i];
++         size_t offset = (rect.y * stride_b) + (rect.x * 4);
++         for (int j = 0; j < rect.height; j++) {
++            memcpy(image->shmaddr + offset, src + offset, rect.width * 4);
++            offset += stride_b;
++         }
++         cookie = xcb_shm_put_image(chain->conn, chain->window, chain->gc,
++                                    stride_b / 4, chain->extent.height,
++                                    rect.x, rect.y, rect.width, rect.height,
++                                    rect.x, rect.y, chain->depth,
++                                    XCB_IMAGE_FORMAT_Z_PIXMAP, 0,
++                                    image->shmseg, 0);
++         xcb_discard_reply(chain->conn, cookie.sequence);
++      }
++   } else {
++      memcpy(image->shmaddr, src, stride_b * chain->extent.height);
++      cookie = xcb_shm_put_image(chain->conn, chain->window, chain->gc,
++                                 stride_b / 4, chain->extent.height,
++                                 0, 0, chain->extent.width,
++                                 chain->extent.height,
++                                 0, 0, chain->depth,
++                                 XCB_IMAGE_FORMAT_Z_PIXMAP, 0,
++                                 image->shmseg, 0);
++      xcb_discard_reply(chain->conn, cookie.sequence);
++   }
++}
++
++/**
+  * Send image to X server unaccelerated (software drivers).
+  */
+ static VkResult
+@@ -1506,6 +1560,11 @@
+    assert(!chain->base.image_info.explicit_sync);
+    struct x11_image *image = &chain->images[image_index];
+ 
++   /* Before the geometry query below: its reply then says the server has
++    * read the segment, which the next frame of this image is copied into. */
++   if (image->shmaddr)
++      x11_shm_put(chain, image);
++
+    /* Begin querying this before submitting the frame for improved async performance.
+     * In this _sw() mode we're expecting network round-trip delay, not just UNIX socket delay. */
+    xcb_get_geometry_cookie_t geom_cookie = xcb_get_geometry(chain->conn, chain->window);
+@@ -1517,7 +1576,9 @@
+    size_t size = (hdr_len + stride_b * chain->extent.height) >> 2;
+    uint64_t max_req_len = xcb_get_maximum_request_length(chain->conn);
+ 
+-   if (image->rectangle_count > 0) {
++   if (image->shmaddr) {
++      /* put above */
++   } else if (image->rectangle_count > 0) {
+       for (int i = 0; i < image->rectangle_count; i++) {
+          xcb_rectangle_t rect = chain->images[image_index].rects[i];
+          const uint8_t *data = (const uint8_t*)myptr + (rect.y * stride_b) + (rect.x * 4);
+@@ -2093,6 +2154,41 @@
+ #endif
+ }
+ 
++/* A segment of the image's size that the X server has attached, for
++ * x11_shm_put(). Without one, the frames go through the socket. */
++static void
++x11_image_init_shm_put(struct x11_swapchain *chain, struct x11_image *image,
++                       uint32_t height)
++{
++#ifdef HAVE_SYS_SHM_H
++   if (!image->base.cpu_map)
++      return;
++
++   int shmid = shmget(IPC_PRIVATE, (size_t)image->base.row_pitches[0] * height,
++                      IPC_CREAT | 0600);
++   if (shmid < 0)
++      return;
++
++   uint8_t *addr = (uint8_t *)shmat(shmid, 0, 0);
++   if (addr != (uint8_t *) -1) {
++      xcb_shm_seg_t seg = xcb_generate_id(chain->conn);
++      xcb_generic_error_t *error =
++         xcb_request_check(chain->conn,
++                           xcb_shm_attach_checked(chain->conn, seg, shmid, 0));
++      if (error) {
++         free(error);
++         shmdt(addr);
++      } else {
++         image->shmseg = seg;
++         image->shmid = shmid;
++         image->shmaddr = addr;
++      }
++   }
++   /* Both sides have it attached, or neither: gone with the last detach. */
++   shmctl(shmid, IPC_RMID, 0);
++#endif
++}
++
+ static VkResult
+ x11_image_init(VkDevice device_h, struct x11_swapchain *chain,
+                const VkSwapchainCreateInfoKHR *pCreateInfo,
+@@ -2107,8 +2203,11 @@
+       return result;
+ 
+    image->update_region = None;
+-   if (chain->base.wsi->sw && !chain->has_mit_shm)
++   if (chain->base.wsi->sw && !chain->has_mit_shm) {
++      if (chain->has_shm_put)
++         x11_image_init_shm_put(chain, image, pCreateInfo->imageExtent.height);
+       return VK_SUCCESS;
++   }
+ 
+ #ifdef HAVE_X11_DRM
+    xcb_void_cookie_t cookie;
+@@ -2283,6 +2382,11 @@
+ #endif
+    }
+ 
++   if (chain->base.wsi->sw && !chain->has_mit_shm && image->shmaddr) {
++      cookie = xcb_shm_detach(chain->conn, image->shmseg);
++      xcb_discard_reply(chain->conn, cookie.sequence);
++   }
++
+    wsi_destroy_image(&chain->base, &image->base);
+ #ifdef HAVE_SYS_SHM_H
+    if (image->shmaddr)
+@@ -2746,6 +2850,7 @@
+    chain->status = VK_SUCCESS;
+    chain->has_dri3_modifiers = wsi_conn->has_dri3_modifiers;
+    chain->has_mit_shm = wsi_conn->has_mit_shm;
++   chain->has_shm_put = wsi_conn->has_shm_put;
+    chain->has_async_may_tear = present_caps & XCB_PRESENT_CAPABILITY_ASYNC_MAY_TEAR;
+ 
+    /* When images in the swapchain don't fit the window, X can still present them, but it won't
+PATCH
+
+cat > "${WORK}/kgsl-khr-display.patch" <<'PATCH'
+diff --git a/src/freedreno/vulkan/tu_knl_kgsl.cc b/src/freedreno/vulkan/tu_knl_kgsl.cc
+--- a/src/freedreno/vulkan/tu_knl_kgsl.cc
++++ b/src/freedreno/vulkan/tu_knl_kgsl.cc
+@@ -1781,11 +1781,6 @@
+ VkResult
+ tu_knl_kgsl_load(struct tu_instance *instance, int fd)
+ {
+-   if (instance->vk.enabled_extensions.KHR_display) {
+-      return vk_errorf(instance, VK_ERROR_INITIALIZATION_FAILED,
+-                       "I can't KHR_display");
+-   }
+-
+    struct tu_physical_device *device = (struct tu_physical_device *)
+       vk_zalloc(&instance->vk.alloc, sizeof(*device), 8,
+                 VK_SYSTEM_ALLOCATION_SCOPE_INSTANCE);
+PATCH
+
+# What is installed before the build, to remove afterwards exactly what it
+# added: autoremove alone keeps the compilers, as packages the image has
+# recommend build-essential or what came with it.
+dpkg-query -W -f '${binary:Package} ${db:Status-Abbrev}\n' | awk '$2 == "ii" { print $1 }' | sort > "${WORK}/before"
+apt-mark showmanual | sort > "${MANUAL}"
+
+echo "== Installing what the build needs"
+apt-get update -q
+${APT} install --no-install-recommends \
+	build-essential meson ninja-build pkg-config python3-mako python3-yaml \
+	python3-packaging bison flex glslang-tools patch curl ca-certificates \
+	libdrm-dev libexpat1-dev zlib1g-dev libudev-dev \
+	libx11-dev libxext-dev libxrandr-dev libx11-xcb-dev libxcb1-dev \
+	libxcb-dri3-dev libxcb-present-dev libxcb-randr0-dev libxcb-shm0-dev \
+	libxcb-sync-dev libxcb-xfixes0-dev libxshmfence-dev libxxf86vm-dev \
+	libwayland-dev wayland-protocols libwayland-bin
+
+echo "== Fetching Mesa ${MESA_VERSION}"
+cd "${WORK}"
+curl -fsSL "https://gitlab.freedesktop.org/mesa/mesa/-/archive/mesa-${MESA_VERSION}/mesa-mesa-${MESA_VERSION}.tar.gz" -o mesa.tar.gz
+tar xzf mesa.tar.gz
+cd "mesa-mesa-${MESA_VERSION}"
+for p in wsi-sw-cached-readback wsi-x11-shm-put kgsl-khr-display; do
+	if ! patch -p1 --dry-run < "${WORK}/${p}.patch" >/dev/null; then
+		echo "trixie-turnip-build: Mesa ${MESA_VERSION} changed where the ${p} patch goes; nothing was installed." >&2
+		exit 1
+	fi
+	patch -p1 < "${WORK}/${p}.patch" >/dev/null
+done
+
+echo "== Building Turnip and Venus for ${ARCH}"
+# Only Turnip and Venus: Debian's Mesa stays everything else. KGSL is the stock
+# phone's way to the GPU, msm the mainline kernel's. Nothing more is
+# downloaded (--wrap-mode=nofallback): what Mesa would fetch for itself
+# (libarchive, libxml2) is for freedreno's debugging tools.
+meson setup build \
+	--wrap-mode=nofallback \
+	--prefix=/usr/local \
+	--libdir="lib/${TRIPLET}" \
+	--buildtype=release \
+	-Dgallium-drivers= \
+	-Dvulkan-drivers=freedreno,virtio \
+	-Dfreedreno-kmds=kgsl,msm \
+	-Dplatforms=x11,wayland \
+	-Dglx=disabled -Degl=disabled -Dgbm=disabled \
+	-Dgles1=disabled -Dgles2=disabled -Dopengl=false \
+	-Dllvm=disabled -Dvalgrind=disabled -Dlibunwind=disabled -Dzstd=disabled \
+	-Dvulkan-layers= -Dtools= -Dbuild-tests=false
+# One compiler per CPU, as far as the memory a phone has free lets: Mesa's
+# C++ takes up to about a gigabyte a compiler.
+JOBS=$(nproc)
+MEM=$(awk '/^MemAvailable:/ { print int($2 / 1048576) }' /proc/meminfo)
+[ -n "${MEM}" ] && [ "${MEM}" -lt "${JOBS}" ] && JOBS=${MEM}
+[ "${JOBS}" -ge 1 ] || JOBS=1
+ninja -C build -j"${JOBS}"
+
+echo "== Installing"
+rm -rf "${WORK}/root"
+DESTDIR="${WORK}/root" ninja -C build install >/dev/null
+for lib in libvulkan_freedreno.so libvulkan_virtio.so; do
+	install -D -m 644 "${WORK}/root/usr/local/lib/${TRIPLET}/${lib}" \
+		"/usr/local/lib/${TRIPLET}/${lib}"
+done
+for icd in "${WORK}"/root/usr/local/share/vulkan/icd.d/freedreno_icd.*.json \
+           "${WORK}"/root/usr/local/share/vulkan/icd.d/virtio_icd.*.json; do
+	install -D -m 644 "${icd}" "/usr/local/share/vulkan/icd.d/${icd##*/}"
+done
+cat > "/usr/local/lib/${TRIPLET}/trixie-turnip-build" <<EOF
+mesa ${MESA_VERSION}: Turnip with -Dfreedreno-kmds=kgsl,msm, and Venus (virtio), with Trixie.apk's patches for CPU-copied windows (cached readback, MIT-SHM) and VK_KHR_display on KGSL
+arch ${ARCH}
+EOF
+chmod 644 "/usr/local/lib/${TRIPLET}/trixie-turnip-build"
+
+if [ -z "${KEEP}" ]; then
+	echo "== Removing what only the build needed"
+	apt-mark showmanual | sort | comm -13 "${MANUAL}" - | xargs -r apt-mark auto >/dev/null
+	dpkg-query -W -f '${binary:Package} ${db:Status-Abbrev}\n' | awk '$2 == "ii" { print $1 }' | sort |
+		comm -13 "${WORK}/before" - | xargs -r ${APT} purge
+	${APT} autoremove --purge
+fi
+
+echo
+echo "Turnip and Venus ${MESA_VERSION} are installed in /usr/local."
+echo "Restart the container from the app (STOP, START) to use it."

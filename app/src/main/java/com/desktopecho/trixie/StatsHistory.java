@@ -203,10 +203,10 @@ public final class StatsHistory {
     /**
      * The way the container's programs draw, as its desktop session picks
      * it (etc/xrdp/startwm.sh): "Turnip", "VirGL" or "LLVMpipe" (Mesa
-     * drawing on the processor), and "Hybris + VirGL" or "Hybris + LLVMpipe"
-     * where programs that ask for it
-     * have the vendor's driver, off-screen; null where the container is not
-     * running.
+     * drawing on the processor), "Hybris" where the session's programs
+     * have the vendor's driver, and "Hybris + VirGL" or "Hybris + LLVMpipe"
+     * where only programs that ask for it do (/etc/novirgl); null where
+     * the container is not running.
      */
     public static String gpuPath() {
         return gpuPath;
@@ -241,7 +241,10 @@ public final class StatsHistory {
                 + "[ -n \"$i\" ] || exit 0; echo \"initd $i\"; "
                 // the GPU's path: core/gpu's mode, else virgl where its test passed
                 + "c=/proc/$i/root; m=; [ -r $c/run/gpu/mode ] && read m < $c/run/gpu/mode; "
-                + "[ -e $c/run/virgl/ok ] && [ ! -e $c/etc/novirgl ] && v=virgl || v=; echo \"gpupath $m $v\"; "
+                + "[ -e $c/run/virgl/ok ] && [ ! -e $c/etc/novirgl ] && v=virgl || v=; "
+                // the session's programs on the vendor's driver
+                + "[ ! -e $c/etc/novirgl ] && [ -e $c/usr/lib/hybris/libhybris/eglplatform_x11.so ] && v=\"$v driver\"; "
+                + "echo \"gpupath $m $v\"; "
                 + "[ -r $c/run/trixie/cpu ] && { { read n; read k; read t; } < $c/run/trixie/cpu; echo \"cpuname $n\"; echo \"cpucores $k\"; echo \"memtype $t\"; }; "
                 + "r=$c/run/trixie; [ -d $r ] || exit 0; "
                 + "cat > $r/stats.new <<'TRIXIE_STATS'\n" + lines + "TRIXIE_STATS\n"
@@ -265,7 +268,8 @@ public final class StatsHistory {
                 String words = " " + line.substring(7).trim() + " ";
                 String desktop = words.contains(" virgl ") ? "VirGL" : "LLVMpipe";
                 path = words.contains(" turnip ") ? "Turnip"
-                        : words.contains(" hybris ") ? "Hybris + " + desktop : desktop;
+                        : words.contains(" hybris ") ? (words.contains(" driver ") ? "Hybris" : "Hybris + " + desktop)
+                        : desktop;
             }
             else if (line.equals("status")) statusAt = now;
         }

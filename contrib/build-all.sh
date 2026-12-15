@@ -44,6 +44,8 @@ step "FreeRDP (contrib/freerdp)"
 "${HERE}/freerdp/build.sh" "${FREERDP}" "${NDK}"
 step "The desktop's picture through shared memory (contrib/fb)"
 "${HERE}/fb/build.sh" "${NDK}"
+step "libhybris's window buffers (contrib/hybris-ui)"
+"${HERE}/hybris-ui/build.sh" "${NDK}"
 
 echo
 echo "All built. Now build the APK, for example: ./gradlew assembleRelease"

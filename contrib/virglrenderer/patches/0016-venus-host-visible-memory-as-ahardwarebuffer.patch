@@ -1,0 +1,113 @@
+--- a/src/venus/vkr_device_memory.c
++++ b/src/venus/vkr_device_memory.c
+@@ -189,6 +189,110 @@
+    }
+ 
+    *out_gbm_bo = (void *)gbm_bo;
++   *out_fd_info = (VkImportMemoryFdInfoKHR){
++      .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
++      .pNext = alloc_info->pNext,
++      .fd = fd,
++      .handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
++   };
++   return VK_SUCCESS;
++}
++
++#elif defined(__ANDROID__)
++/* Android has no gbm. Its drivers import dma_bufs but may not export
++ * host-visible memory as one (Mali does not), so the memory a client maps
++ * is allocated as an AHardwareBuffer, Android's dma_buf, and imported. The
++ * AHardwareBuffer stands where the gbm_bo would. libnativewindow is loaded
++ * at run time, as Android 7 and older have none.
++ */
++#include <dlfcn.h>
++
++#define VKR_AHB_FORMAT_BLOB 0x21
++#define VKR_AHB_USAGE_CPU_READ_RARELY 2ULL
++#define VKR_AHB_USAGE_CPU_WRITE_RARELY (2ULL << 4)
++#define VKR_AHB_USAGE_GPU_DATA_BUFFER (1ULL << 24)
++
++struct vkr_ahb_desc {
++   uint32_t width, height, layers, format;
++   uint64_t usage;
++   uint32_t stride, rfu0;
++   uint64_t rfu1;
++};
++
++struct vkr_native_handle {
++   int version, numFds, numInts;
++   int data[];
++};
++
++static struct {
++   bool loaded;
++   int (*allocate)(const struct vkr_ahb_desc *, void **);
++   void (*release)(void *);
++   const struct vkr_native_handle *(*get_native_handle)(const void *);
++} vkr_ahb;
++
++static bool
++vkr_ahb_load(void)
++{
++   if (!vkr_ahb.loaded) {
++      vkr_ahb.loaded = true;
++      void *lib = dlopen("libnativewindow.so", RTLD_NOW | RTLD_LOCAL);
++      if (lib) {
++         *(void **)&vkr_ahb.allocate = dlsym(lib, "AHardwareBuffer_allocate");
++         *(void **)&vkr_ahb.release = dlsym(lib, "AHardwareBuffer_release");
++         *(void **)&vkr_ahb.get_native_handle = dlsym(lib, "AHardwareBuffer_getNativeHandle");
++      }
++      if (!vkr_ahb.allocate || !vkr_ahb.release || !vkr_ahb.get_native_handle) {
++         vkr_log("no AHardwareBuffer: host-visible memory cannot be shared");
++         vkr_ahb.allocate = NULL;
++      }
++   }
++   return vkr_ahb.allocate;
++}
++
++static inline int
++vkr_gbm_bo_get_fd(void *gbm_bo)
++{
++   const struct vkr_native_handle *handle = vkr_ahb.get_native_handle(gbm_bo);
++   if (!handle || handle->numFds < 1)
++      return -1;
++   return os_dupfd_cloexec(handle->data[0]);
++}
++
++static inline void
++vkr_gbm_bo_destroy(void *gbm_bo)
++{
++   vkr_ahb.release(gbm_bo);
++}
++
++static VkResult
++vkr_gbm_get_fd_info_from_allocation_info(UNUSED struct vkr_physical_device *physical_dev,
++                                         const VkMemoryAllocateInfo *alloc_info,
++                                         void **out_gbm_bo,
++                                         VkImportMemoryFdInfoKHR *out_fd_info)
++{
++   if (!vkr_ahb_load() || alloc_info->allocationSize > UINT32_MAX)
++      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
++
++   const struct vkr_ahb_desc desc = {
++      .width = align(alloc_info->allocationSize, getpagesize()),
++      .height = 1,
++      .layers = 1,
++      .format = VKR_AHB_FORMAT_BLOB,
++      .usage = VKR_AHB_USAGE_CPU_READ_RARELY | VKR_AHB_USAGE_CPU_WRITE_RARELY |
++               VKR_AHB_USAGE_GPU_DATA_BUFFER,
++   };
++   void *ahb = NULL;
++   if (vkr_ahb.allocate(&desc, &ahb) || !ahb)
++      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
++
++   const int fd = vkr_gbm_bo_get_fd(ahb);
++   if (fd < 0) {
++      vkr_ahb.release(ahb);
++      return VK_ERROR_OUT_OF_HOST_MEMORY;
++   }
++
++   *out_gbm_bo = ahb;
+    *out_fd_info = (VkImportMemoryFdInfoKHR){
+       .sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR,
+       .pNext = alloc_info->pNext,

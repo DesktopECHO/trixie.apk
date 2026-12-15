@@ -83,6 +83,35 @@ init_preload()
     return 0
 }
 
+# init_libs ARCH: Trixie's small libraries (libtrixie-*.so), which the app
+# brings prebuilt for each architecture (contrib/image/tools/build-libs.sh),
+# into the container's /usr/local/lib. Each one's LIB.source is the SHA-256
+# of the sources it was built from (trixie-NAME.c, .needs, .gives); one is
+# copied only when it was built from the sources this app brings, and the
+# container's was not, so a container has a new library with no compiler,
+# and a library built in the container from the same sources
+# (trixie-lib-build) stays as it is.
+init_libs()
+{
+    local pre src lib want have
+    for pre in "${INIT_FILES}/$1"/usr/local/lib/libtrixie-*.so; do
+        [ -f "${pre}" ] || continue
+        lib="${pre##*/}"
+        src="${INIT_FILES}/common/usr/local/src/trixie/${lib#lib}"
+        src="${src%.so}"
+        want=$(cat "${src}.c" "${src}.needs" "${src}.gives" 2>/dev/null | sha256sum | cut -d' ' -f1)
+        if [ "$(cat "${pre}.source" 2>/dev/null)" != "${want}" ]; then
+            msg "${lib}: the app's prebuilt one is not built from its sources; not copied."
+            continue
+        fi
+        have=$(cat "${CHROOT_DIR}/usr/local/lib/${lib}.source" 2>/dev/null)
+        [ "${have}" = "${want}" ] && [ -f "${CHROOT_DIR}/usr/local/lib/${lib}" ] && continue
+        init_copy "${pre}" "/usr/local/lib/${lib}" 644 || return 1
+        init_copy "${pre}.source" "/usr/local/lib/${lib}.source" 644 || return 1
+    done
+    return 0
+}
+
 # Puts initd, its systemctl and Trixie's own scripts in the container, at
 # every start, so the container always has the init system and the scripts
 # of the Trixie.apk that starts it.
@@ -112,6 +141,8 @@ init_install()
     for src in "${INIT_FILES}"/common/usr/local/src/trixie/*; do
         init_copy "${src}" "${src#"${INIT_FILES}/common"}" 644 || return 1
     done
+    # Those libraries, built: the ones /etc/ld.so.preload lists below.
+    init_libs "${arch}" || return 1
     init_copy "${INIT_FILES}/common/etc/xrdp/startwm.sh" /etc/xrdp/startwm.sh 755 || return 1
     # Android apps in windows: the desktop's user starts scrcpy's server on
     # Android through sudo, and hears which apps ask for the keyboard, and
@@ -136,6 +167,7 @@ init_install()
         /usr/local/share/applications/trixie-status.desktop 644 || return 1
     # The session's own helpers start as soon as its bus does, not with
     # the other autostart entries after Xfce's programs.
+    init_copy "${INIT_FILES}/common/etc/X11/Xsession.d/80trixie-gles" /etc/X11/Xsession.d/80trixie-gles 644 || return 1
     init_copy "${INIT_FILES}/common/etc/X11/Xsession.d/96trixie-early" /etc/X11/Xsession.d/96trixie-early 644 || return 1
     # Chromium's Memory Saver on, at Maximum, as recommended policies the
     # user can change in Chromium's Settings > Performance.

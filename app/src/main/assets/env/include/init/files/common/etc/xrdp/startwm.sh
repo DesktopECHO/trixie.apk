@@ -84,19 +84,74 @@ export XDG_CONFIG_HOME=$HOME/.config
 export XDG_CACHE_HOME=$HOME/.cache
 export XDG_DATA_DIRS=$HOME/.local/share:/usr/local/share:/usr/share
 export XDG_DATA_HOME=$HOME/.local/share
-export MOZ_FORCE_DISABLE_E10S=1
-export MOZ_LAYERS_ALLOW_SOFTWARE_GL=1
-export LIBGL_DRI2_DISABLE=true
-export LIBGL_DRI3_DISABLE=true
-export LIBGL_ALWAYS_SOFTWARE=1
-# OpenGL through the device's GPU (virgl), on a device where Trixie.apk has
-# seen it work at this start. Anywhere else programs keep software rendering.
-# "touch /etc/novirgl" turns it off; "GALLIUM_DRIVER=llvmpipe PROGRAM" does
-# for one program.
-if [ -e /run/virgl/ok ] && [ -S /run/virgl/vtest.sock ] && [ ! -e /etc/novirgl ]; then
-        export GALLIUM_DRIVER=virpipe
-        export VTEST_SOCKET_NAME=/run/virgl/vtest.sock
-fi
+# Which GPU path programs use. core/gpu tests the device at each start and
+# writes the path it chose to /run/gpu/mode:
+# - turnip (Qualcomm Adreno): Zink turns OpenGL into Vulkan for Turnip,
+#   Mesa's Adreno driver.
+# - anything else: virgl, where its test passed, sends OpenGL through a
+#   socket to a renderer that draws with Android's own driver; otherwise
+#   programs draw in software.
+# - hybris (Android's driver loaded through libhybris) has OpenGL ES only,
+#   and OpenGL up to 2.1 through gl4es, and is several times as fast as
+#   virgl or software in a window (GPU.md has the figures), so every
+#   program of the session uses it: the session sets trixie-gles's
+#   variables (below). "trixie-gles --mesa PROGRAM" starts one program
+#   with Mesa, on virgl or in software as set here, for a program that
+#   needs OpenGL 3 or newer. The shim libraries its driver may need are
+#   exported below.
+# "touch /etc/novirgl" turns all of it off; "GALLIUM_DRIVER=llvmpipe
+# PROGRAM" does for one program.
+GPU_MODE=
+[ -e /run/gpu/mode ] && GPU_MODE="$(cat /run/gpu/mode)"
+GPU_SHIMS=
+[ -e /run/gpu/shims ] && GPU_SHIMS="$(cat /run/gpu/shims)"
+[ -n "${GPU_SHIMS}" ] && export HYBRIS_LD_SHIM_LIBS="${GPU_SHIMS}"
+case "${GPU_MODE}" in
+turnip)
+        export GALLIUM_DRIVER=zink
+        # The desktop's X server has no DRI3. Without it Mesa's GLX loads
+        # Zink without Kopper, which draws but shows nothing: black
+        # windows. LIBGL_KOPPER_DRI2 keeps Kopper, and Mesa's software
+        # presentation lets Turnip put the frames in the window without DRI3.
+        export LIBGL_KOPPER_DRI2=1
+        export MESA_VK_WSI_DEBUG=sw
+        ;;
+*)
+        # The fallback is virgl, whose own test leaves /run/virgl/ok and
+        # whose virpipe driver is chosen as a software path, so Mesa does
+        # not probe the hardware DRI it cannot reach.
+        if [ -e /run/virgl/ok ] && [ -S /run/virgl/vtest.sock ] && [ ! -e /etc/novirgl ]; then
+                export LIBGL_ALWAYS_SOFTWARE=1
+                export GALLIUM_DRIVER=virpipe
+                export VTEST_SOCKET_NAME=/run/virgl/vtest.sock
+                # What Mesa needs to offer OpenGL ES 3 there, where the
+                # test found it does (core/virgl says when).
+                if [ -e /run/virgl/env ]; then
+                        while read -r v; do
+                                [ -n "${v}" ] && export "${v}"
+                        done < /run/virgl/env
+                fi
+        else
+                export LIBGL_ALWAYS_SOFTWARE=1
+        fi
+        # Vulkan through the same renderer (Venus), where its own test
+        # found it works: /run/virgl/vulkan has the variables Mesa's virtio
+        # Vulkan driver needs, a variable a line. Turnip is the phone's
+        # Vulkan itself, so not beside it.
+        if [ -e /run/virgl/vulkan ] && [ -S /run/virgl/vtest.sock ] && [ ! -e /etc/novirgl ]; then
+                export VTEST_SOCKET_NAME=/run/virgl/vtest.sock
+                while read -r v; do
+                        [ -n "${v}" ] && export "${v}"
+                done < /run/virgl/vulkan
+        fi
+        # The phone's own driver for the session's programs, where
+        # core/gpu found libhybris working. Mesa's variables above stay,
+        # for a program started with "trixie-gles --mesa". trixie-gles
+        # prints nothing where the driver is not in use (/etc/novirgl).
+        [ "${GPU_MODE}" = hybris ] && [ -x /usr/local/bin/trixie-gles ] &&
+                eval "$(/usr/local/bin/trixie-gles --env)"
+        ;;
+esac
 
 # The desktop's picture goes to Trixie.apk's own client through shared
 # memory when that client is on the screen (trixie-fb says how); to any

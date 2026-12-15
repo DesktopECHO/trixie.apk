@@ -1,0 +1,1455 @@
+#!/bin/sh
+# trixie-hybris-build: builds libhybris for the container's architecture from
+# its source and installs the EGL/GLES wrappers in /usr/lib/hybris, where the
+# desktop session and Chromium find them (LD_LIBRARY_PATH=/usr/lib/hybris,
+# LD_PRELOAD=/usr/lib/hybris/libtrixie-tlspad.so) when /run/gpu/mode says
+# "hybris".
+#
+#   sudo trixie-hybris-build [--keep]
+#
+# libhybris lets the container's glibc programs load the Android vendor GPU
+# driver (libGLES_mali.so, an older Adreno's libGLESv2_adreno.so and their
+# kind) that the device already carries; nothing is downloaded or copied:
+# /system, /vendor and /apex are mounted in (core/gpu), and the wrapper
+# loads the driver from there.
+#
+# The source is Droidian's libhybris, which is upstream's with the fixes
+# Droidian needs for newer Android (its linkers, exit, TLS), and with the
+# change below: Droidian runs on Halium's patched Android libc, Trixie.apk
+# on the phone's own, which keeps some of its state where glibc keeps its
+# own, so the functions that read it are glibc's here. Two more changes let
+# a program draw into a window of the desktop (HYBRIS_EGLPLATFORM=x11): the
+# driver never gets glibc's thread key 0, which libhybris reads as "no key"
+# (a Mali-450 lost its current context there and crashed in its first
+# eglSwapBuffers); the image a frame is copied to the window through
+# follows the window's size, has X's order of red and blue (swapped with
+# NEON where the processor has it: it is most of a frame's cost), and is sent to
+# the X server at once (a menu, which draws once, stayed empty); and an EGL
+# config goes with the screen's own visual, not a 32-bit one, which made
+# a window see-through. A config with alpha is also listed once for each
+# 32-bit visual, as Mesa lists it, since Chromium has chosen its window's
+# visual before it looks for a config. A config with a stencil buffer is
+# listed once more as one without, where the driver has depth only together
+# with stencil (a Mali-450): glmark2 takes only a config without stencil,
+# and found none. On an Android before 8, libhybris
+# takes Android's properties from /run/gpu/android.prop, which core/gpu
+# writes: a desktop user's program cannot read the kernel's command line,
+# missed ro.hardware and loaded the wrong gralloc module. EGL's client
+# extensions name X11 as a platform there, and eglTerminate() takes a
+# display that is none: mpv asks for its display only as a platform's, and
+# ended in a crash without one. gl4es is built too, for programs that draw
+# desktop OpenGL (trixie-gles); it refuses a context of OpenGL 3 or newer,
+# which it said yes to and then did not have (a GTK 4 program stopped at
+# its first window on a Mali-450; refused, it draws without OpenGL), and
+# names for a config the visual EGL gives it, and says of the other visuals
+# that they have no OpenGL: GTK 3 picks its windows' visuals among those
+# that have, and found no config for the one it took (Xfce's About named no
+# GPU). The headers are
+# Droidian's android-headers for Android 11 (Apache-2.0 header files): with
+# them libhybris builds its linker for every Android version, and picks the
+# one for the device's Android when a program starts, so one build serves
+# every device of an architecture.
+#
+# The build needs the network and the packages it installs for the build,
+# which are removed afterwards, unless --keep. The wrappers are not an apt
+# package, so nothing holds them; run this again for a newer libhybris.
+
+set -e
+
+KEEP=
+case "$1" in
+--keep) KEEP=1 ;;
+"") ;;
+*) sed -n '2,/^$/s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+esac
+
+if [ "$(id -u)" != 0 ]; then
+	echo "trixie-hybris-build: run it as root (sudo trixie-hybris-build)." >&2
+	exit 1
+fi
+
+# What is installed must be readable by every user, whatever umask the
+# shell it was started from had (Android's su has 077).
+umask 022
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C.UTF-8
+APT="apt-get -y -q -o Dpkg::Options::=--force-confold -o Dpkg::Options::=--force-confdef"
+
+# The architecture of the container: arm64 or armhf only.
+ARCH=$(dpkg --print-architecture)
+case "${ARCH}" in
+arm64) HYBRIS_ARCH=arm64 ;;
+armhf) HYBRIS_ARCH=arm ;;
+*) echo "trixie-hybris-build: the container is ${ARCH}; libhybris is for arm64 and armhf." >&2; exit 1 ;;
+esac
+
+HYBRIS_REPO=droidian/libhybris
+HYBRIS_SHA=9cfe3f583156881f5971b158011a197ca5a0f6df
+HDR_REPO=droidian/android-headers-30
+HDR_SHA=7438d904e9db7d66e9da4e726bbeeb077d74f610
+GL4ES_REPO=ptitSeb/gl4es
+GL4ES_SHA=806c8089e60c2a266588f2580a4a3d90452c7b6d
+
+WORK=$(mktemp -d /var/tmp/trixie-hybris-build.XXXXXX)
+MANUAL="${WORK}/manual"
+cleanup() {
+	rm -rf "${WORK}"
+}
+trap cleanup EXIT INT TERM
+
+cat > "${WORK}/trixie.patch" <<'PATCH'
+diff --git a/hybris/common/hooks.c b/hybris/common/hooks.c
+--- a/hybris/common/hooks.c
++++ b/hybris/common/hooks.c
+@@ -54,6 +54,9 @@
+ #include <sys/ipc.h>
+ #include <sys/shm.h>
+ #include <fcntl.h>
++#include <sys/epoll.h>
++#include <sys/eventfd.h>
++#include <sys/socket.h>
+ 
+ #include <linux/futex.h>
+ #include <sys/syscall.h>
+@@ -439,6 +442,22 @@ static int _hybris_hook_pthread_setspecific(pthread_key_t key, const void *ptr)
+     return pthread_setspecific(key, ptr);
+ }
+ 
++/*
++ * glibc's first key is 0, which bionic never gives out and which
++ * pthread_getspecific below answers with NULL: a driver that got it lost
++ * what it kept there (a Mali-450's current context, so its first
++ * eglSwapBuffers crashed). Key 0 is kept, unused, and the next one given.
++ */
++static int _hybris_hook_pthread_key_create(pthread_key_t *key, void (*destructor)(void *))
++{
++    int ret = pthread_key_create(key, destructor);
++
++    if (ret == 0 && *key == 0)
++        ret = pthread_key_create(key, destructor);
++
++    return ret;
++}
++
+ static void* _hybris_hook_pthread_getspecific(pthread_key_t key)
+ {
+     TRACE_HOOK("key %d", key);
+@@ -2889,6 +2908,46 @@ int _hybris_hook_android_fdsan_close_with_tag(int fd, uint64_t tag)
+     return close(fd);
+ }
+ 
++/*
++ * A stock Android libc (not Halium's patched bionic) keeps its per-thread
++ * state behind the thread pointer, where glibc keeps its own: the functions
++ * below read it there, so they are glibc's here, or do nothing.
++ */
++extern size_t __ctype_get_mb_cur_max(void);
++extern int __cxa_thread_atexit_impl(void (*func)(void *), void *obj, void *dso_symbol);
++extern int __open_2(const char *path, int flags);
++extern int __openat_2(int dirfd, const char *path, int flags);
++
++static int _hybris_hook_android_fdsan_set_error_level(int level)
++{
++    (void)level;
++    return 0; /* ANDROID_FDSAN_ERROR_LEVEL_DISABLED */
++}
++
++static bool _hybris_hook_android_fdtrack_get_enabled(void)
++{
++    return 0;
++}
++
++static bool _hybris_hook_android_fdtrack_set_enabled(bool enabled)
++{
++    (void)enabled;
++    return 0;
++}
++
++static size_t _hybris_hook_android_unsafe_frame_pointer_chase(uintptr_t *buf, size_t num_entries)
++{
++    (void)buf;
++    (void)num_entries;
++    return 0;
++}
++
++static pid_t _hybris_hook_vfork(void)
++{
++    /* bionic's vfork marks its thread; fork is what a wrapper can do. */
++    return fork();
++}
++
+ // old property hooks for pre-android 8 approach
+ static struct _hook hooks_properties[] = {
+     HOOK_INDIRECT(property_get),
+@@ -3020,7 +3079,7 @@ static struct _hook hooks_common[] = {
+     HOOK_DIRECT_NO_DEBUG(pthread_getname_np),
+     HOOK_INDIRECT(pthread_setname_np),
+     HOOK_DIRECT_NO_DEBUG(pthread_once),
+-    HOOK_DIRECT_NO_DEBUG(pthread_key_create),
++    HOOK_INDIRECT(pthread_key_create),
+     HOOK_DIRECT(pthread_setspecific),
+     HOOK_INDIRECT(pthread_getspecific),
+     HOOK_INDIRECT(pthread_attr_init),
+@@ -3236,6 +3295,32 @@ static struct _hook hooks_mm[] = {
+     HOOK_TO(__hybris_set_errno_internal, _hybris_hook___set_errno),
+     HOOK_DIRECT_NO_DEBUG(getservbyname),
+     HOOK_DIRECT_NO_DEBUG(close), /* avoid calling fdsan functions */
++    /* stock bionic reads its own thread state in these */
++    HOOK_DIRECT_NO_DEBUG(__ctype_get_mb_cur_max),
++    HOOK_DIRECT_NO_DEBUG(__cxa_thread_atexit_impl),
++    HOOK_TO(open64, _hybris_hook_open),
++    HOOK_DIRECT_NO_DEBUG(openat),
++    HOOK_TO(openat64, openat),
++    HOOK_DIRECT_NO_DEBUG(__open_2),
++    HOOK_DIRECT_NO_DEBUG(__openat_2),
++    HOOK_DIRECT_NO_DEBUG(dup),
++    HOOK_DIRECT_NO_DEBUG(dup2),
++    HOOK_DIRECT_NO_DEBUG(dup3),
++    HOOK_DIRECT_NO_DEBUG(fcntl),
++    HOOK_DIRECT_NO_DEBUG(pipe),
++    HOOK_DIRECT_NO_DEBUG(pipe2),
++    HOOK_DIRECT_NO_DEBUG(socket),
++    HOOK_DIRECT_NO_DEBUG(socketpair),
++    HOOK_DIRECT_NO_DEBUG(accept4),
++    HOOK_DIRECT_NO_DEBUG(recvmsg),
++    HOOK_DIRECT_NO_DEBUG(epoll_create),
++    HOOK_DIRECT_NO_DEBUG(epoll_create1),
++    HOOK_DIRECT_NO_DEBUG(eventfd),
++    HOOK_INDIRECT(vfork),
++    HOOK_INDIRECT(android_fdsan_set_error_level),
++    HOOK_INDIRECT(android_fdtrack_get_enabled),
++    HOOK_INDIRECT(android_fdtrack_set_enabled),
++    HOOK_INDIRECT(android_unsafe_frame_pointer_chase),
+     /* libgen.h */
+     HOOK_INDIRECT(basename),
+     HOOK_INDIRECT(dirname),
+diff --git a/hybris/common/legacy_properties/cache.c b/hybris/common/legacy_properties/cache.c
+--- a/hybris/common/legacy_properties/cache.c
++++ b/hybris/common/legacy_properties/cache.c
+@@ -51,6 +51,7 @@ static void cache_add_internal(const char *key, const char *value);
+ static void cache_repopulate_internal(FILE *f);
+ static void cache_empty_internal();
+ static void cache_repopulate_cmdline_internal();
++static void cache_override_internal(FILE *f);
+ 
+ /* the inode/mtime of the prop cache, used for invalidation */
+ static ino_t static_prop_inode;
+@@ -126,6 +127,15 @@ static void cache_update()
+ 
+ 		/* sort by keys */
+ 		qsort(prop_array, max_prop, sizeof(struct hybris_prop_value), prop_qcmp);
++
++		/* Trixie.apk: Android's own values, which core/gpu writes at each
++		 * start of the container. build.prop has no ro.hardware, and
++		 * /proc/cmdline is root's to read on many devices. */
++		FILE *t = fopen("/run/gpu/android.prop", "r");
++		if (t) {
++			cache_override_internal(t);
++			fclose(t);
++		}
+ 	}
+ 
+ out:
+@@ -224,6 +234,41 @@ static void cache_repopulate_internal(FILE *f)
+ 	}
+ }
+ 
++/* private:
++ * takes the properties of file `f' (key=value lines) into the sorted prop
++ * cache: a key the cache has gets f's value, another one is added.
++ */
++static void cache_override_internal(FILE *f)
++{
++	char buf[1024];
++	char *value;
++	struct hybris_prop_value key, *p;
++	int sorted = max_prop;
++
++	while (fgets(buf, sizeof(buf), f) != NULL) {
++		buf[strcspn(buf, "\r\n")] = '\0';
++
++		value = strchr(buf, '=');
++		if (!value || value == buf)
++			continue;
++		*value++ = '\0';
++		if (strlen(value) >= PROP_VALUE_MAX - 1)
++			continue;
++
++		key.key = buf;
++		p = bsearch(&key, prop_array, sorted, sizeof(struct hybris_prop_value), prop_qcmp);
++		if (p) {
++			free(p->value);
++			p->value = strdup(value);
++		} else if (max_prop < MAX_PROPS - 1) {
++			prop_array[max_prop].key = strdup(buf);
++			prop_array[max_prop++].value = strdup(value);
++		}
++	}
++
++	qsort(prop_array, max_prop, sizeof(struct hybris_prop_value), prop_qcmp);
++}
++
+ /* private:
+  * repopulate the prop cache from /proc/cmdline
+  */
+diff --git a/hybris/common/q/linker.cpp b/hybris/common/q/linker.cpp
+--- a/hybris/common/q/linker.cpp
++++ b/hybris/common/q/linker.cpp
+@@ -771,6 +771,71 @@ using linked_list_t = LinkedList<T, TypeBasedAllocator<LinkedListEntry<T>>>;
+ 
+ typedef linked_list_t<soinfo> SoinfoLinkedList;
+ typedef linked_list_t<const char> StringLinkedList;
++
++// Shim libraries, as LineageOS's linker has them: "PATH|SHIM" pairs, joined
++// by ':', and each SHIM is loaded as a DT_NEEDED of the library at PATH.
++// LineageOS builds its list into the device's own linker, and a vendor
++// library may need what a shim gives (a Fire's gralloc, Amazon's
++// lab126_log_write from libshim_log.so); without them it does not load.
++
++typedef std::pair<std::string, std::string> ShimDescriptor;
++static std::vector<ShimDescriptor> g_ld_all_shim_libs;
++
++// The shims still eligible to be loaded; one is taken off the list before
++// it loads, so a shim that links against its own library loads once.
++static linked_list_t<const ShimDescriptor> g_active_shim_libs;
++
++static void reset_g_active_shim_libs(void) {
++  g_active_shim_libs.clear();
++  for (const auto& pair : g_ld_all_shim_libs) {
++    g_active_shim_libs.push_back(&pair);
++  }
++}
++
++void parse_LD_SHIM_LIBS(const char* path) {
++  g_ld_all_shim_libs.clear();
++  if (path != nullptr) {
++    std::string list(path);
++    size_t start = 0;
++    while (start <= list.size()) {
++      size_t end = list.find_first_of(" :", start);
++      if (end == std::string::npos) end = list.size();
++      std::string pair = list.substr(start, end - start);
++      size_t bar = pair.find('|');
++      if (bar != std::string::npos && bar > 0 && bar < pair.size() - 1) {
++        std::string lib = pair.substr(0, bar);
++        char buf[PATH_MAX];
++        if (access(lib.c_str(), R_OK) == 0 && realpath(lib.c_str(), buf) != nullptr) {
++          lib = buf;
++        }
++        g_ld_all_shim_libs.push_back(ShimDescriptor(lib, pair.substr(bar + 1)));
++      }
++      start = end + 1;
++    }
++  }
++  reset_g_active_shim_libs();
++}
++
++template<typename F>
++static void for_each_matching_shim(const char *const path, F action) {
++  if (path == nullptr) return;
++  std::vector<const ShimDescriptor *> matched;
++
++  g_active_shim_libs.for_each([&](const ShimDescriptor *a_pair) {
++    if (a_pair->first == path) {
++      matched.push_back(a_pair);
++    }
++  });
++
++  g_active_shim_libs.remove_if([&](const ShimDescriptor *a_pair) {
++    return a_pair->first == path;
++  });
++
++  for (const auto& one_pair : matched) {
++    INFO("Injecting shim lib \"%s\" as needed for %s", one_pair->second.c_str(), path);
++    action(one_pair->second.c_str());
++  }
++}
+ typedef std::vector<LoadTask*> LoadTaskList;
+ 
+ enum walk_action_result_t : uint32_t {
+@@ -1421,6 +1486,10 @@ static bool load_library(android_namespace_t* ns,
+   }
+ #endif
+ 
++  for_each_matching_shim(realpath.c_str(), [&](const char* name) {
++    load_tasks->push_back(LoadTask::create(name, si, ns, task->get_readers_map()));
++  });
++
+   for_each_dt_needed(task->get_elf_reader(), [&](const char* name) {
+     LD_LOG(kLogDlopen, "load_library(ns=%s, task=%s): Adding DT_NEEDED task: %s",
+            ns->get_name(), task->get_name(), name);
+@@ -2300,6 +2369,7 @@ void* do_dlopen(const char* name, int flags,
+   }
+ 
+   ProtectedDataGuard guard;
++  reset_g_active_shim_libs();
+   soinfo* si = find_library(ns, translated_name, flags, extinfo, caller);
+   loading_trace.End();
+ 
+diff --git a/hybris/common/q/linker_main.cpp b/hybris/common/q/linker_main.cpp
+--- a/hybris/common/q/linker_main.cpp
++++ b/hybris/common/q/linker_main.cpp
+@@ -32,6 +32,8 @@
+ 
+ #include <link.h>
+ #include <sys/auxv.h>
++#include <stdio.h>
++#include <string>
+ #include <sys/cdefs-android.h>
+ #include <stdarg.h>
+ 
+@@ -783,6 +785,52 @@ static const char* get_executable_path() {
+   return executable_path.c_str();
+ }
+ 
++extern void parse_LD_SHIM_LIBS(const char* path);
++
++// LineageOS's linker holds its shim list as one string, "PATH|SHIM" pairs
++// joined by ':', each PATH absolute. Returns the longest such string in the
++// device's linker, or "" where there is none (any other Android).
++static bool is_shim_list(const std::string& s) {
++  if (s.empty() || s[0] != '/') return false;
++  size_t start = 0;
++  while (start < s.size()) {
++    size_t end = s.find(':', start);
++    if (end == std::string::npos) end = s.size();
++    std::string pair = s.substr(start, end - start);
++    size_t bar = pair.find('|');
++    if (pair.empty() || pair[0] != '/' || bar == std::string::npos ||
++        pair.find('|', bar + 1) != std::string::npos ||
++        pair.size() < bar + 4 || pair.compare(pair.size() - 3, 3, ".so") != 0)
++      return false;
++    start = end + 1;
++  }
++  return true;
++}
++
++static std::string read_device_shim_libs() {
++#if defined(__LP64__)
++  const char* linker_path = "/system/bin/linker64";
++#else
++  const char* linker_path = "/system/bin/linker";
++#endif
++  std::string best;
++  FILE* f = fopen(linker_path, "re");
++  if (f == nullptr) return best;
++  std::string cur;
++  int c;
++  while ((c = fgetc(f)) != EOF) {
++    if (c >= 0x20 && c < 0x7f) {
++      cur.push_back(static_cast<char>(c));
++      continue;
++    }
++    if (cur.size() > best.size() && cur.find('|') != std::string::npos && is_shim_list(cur))
++      best = cur;
++    cur.clear();
++  }
++  fclose(f);
++  return best;
++}
++
+ void* (*_get_hooked_symbol)(const char *sym, const char *requester);
+ hybris_tls_patcher_t _tls_patcher;
+ #ifdef WANT_ARM_TRACING
+@@ -811,6 +859,16 @@ extern "C" void android_linker_init(int sdk_version, void* (*get_hooked_symbol)(
+     parse_LD_LIBRARY_PATH(DEFAULT_HYBRIS_LD_LIBRARY_PATH);
+   parse_LD_PRELOAD(ldpreload_env);
+ 
++  // The shim libraries: HYBRIS_LD_SHIM_LIBS, or else the list LineageOS
++  // built into the device's own linker.
++  const char* ldshim_env = getauxval(AT_SECURE) ? nullptr : getenv("HYBRIS_LD_SHIM_LIBS");
++  if (ldshim_env != nullptr) {
++    parse_LD_SHIM_LIBS(ldshim_env);
++  } else {
++    std::string device_shims = read_device_shim_libs();
++    parse_LD_SHIM_LIBS(device_shims.empty() ? nullptr : device_shims.c_str());
++  }
++
+   DEBUG("sdk_version %d\n", sdk_version);
+ 
+   if (sdk_version > 0)
+diff --git a/hybris/egl/egl.c b/hybris/egl/egl.c
+--- a/hybris/egl/egl.c
++++ b/hybris/egl/egl.c
+@@ -26,6 +26,7 @@
+ #include <GLES2/gl2.h>
+ #include <GLES2/gl2ext.h>
+ #include <dlfcn.h>
++#include <pthread.h>
+ #include <stddef.h>
+ #include <stdint.h>
+ #include <stdlib.h>
+@@ -37,6 +38,7 @@
+ 
+ #include <hybris/common/binding.h>
+ #include <stdlib.h>
++#include <stdio.h>
+ #include <string.h>
+ 
+ #include <system/window.h>
+@@ -384,6 +386,11 @@ EGLBoolean eglTerminate(EGLDisplay dpy)
+ 	HYBRIS_DLSYSM(egl, &_eglTerminate, "eglTerminate");
+ 
+ 	struct _EGLDisplay *display = hybris_egl_display_get_mapping(dpy);
++	/* A program that got no display may end it all the same (mpv). */
++	if (display == NULL) {
++		__eglHybrisSetError(EGL_BAD_DISPLAY);
++		return EGL_FALSE;
++	}
+ 	EGLDisplay real_display = display->dpy;
+ #ifdef WANT_WAYLAND
+ 	if (loaded_ws == EGL_PLATFORM_WAYLAND_KHR && current_display == dpy)
+@@ -395,16 +402,292 @@ EGLBoolean eglTerminate(EGLDisplay dpy)
+ 	if (hybris_egl_display_get_mapping_for_real_display((EGLNativeDisplayType)real_display) == EGL_NO_DISPLAY) {
+ 		return (*_eglTerminate)(real_display);
+ 	}
++	return EGL_TRUE;
+ }
+ 
+ const char * eglQueryString(EGLDisplay dpy, EGLint name)
+ {
++	const char *ret;
++
+ 	HYBRIS_DLSYSM(egl, &_eglQueryString, "eglQueryString");
+-	return ws_eglQueryString(hybris_egl_get_real_display(dpy), name, _eglQueryString);
++	ret = ws_eglQueryString(hybris_egl_get_real_display(dpy), name, _eglQueryString);
++	/* An EGL 1.4 driver (Android 5 to 7) has no client extensions and
++	 * returns NULL here; programs written for Mesa's EGL take the string
++	 * as given. This library answers the query, which is what
++	 * EGL_EXT_client_extensions says. */
++	if (ret == NULL && dpy == EGL_NO_DISPLAY && name == EGL_EXTENSIONS)
++		ret = "EGL_EXT_client_extensions";
++	/* Where windows are X's, the client extensions name X11 as a
++	 * platform, which eglGetPlatformDisplay() here takes: a program that
++	 * asks for its display only that way finds it (mpv). */
++	if (ret != NULL && dpy == EGL_NO_DISPLAY && name == EGL_EXTENSIONS &&
++			strcmp(_defaultEglPlatform(), "x11") == 0) {
++		static char client_extensions[1024];
++		static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
++
++		pthread_mutex_lock(&lock);
++		if (client_extensions[0] == '\0')
++			snprintf(client_extensions, sizeof(client_extensions), "%s%s%s", ret,
++				strstr(ret, "EGL_EXT_platform_base") ? "" : " EGL_EXT_platform_base",
++				" EGL_EXT_platform_x11 EGL_KHR_platform_x11");
++		pthread_mutex_unlock(&lock);
++		ret = client_extensions;
++	}
++	return ret;
++}
++
++/* The window of eglCreatePlatformWindowSurface(): for X11 a pointer to the
++ * Window, where eglCreateWindowSurface() takes the Window itself. */
++static EGLNativeWindowType platform_window(void *native_window)
++{
++	if (loaded_ws == EGL_PLATFORM_X11_KHR && native_window != NULL)
++		return (EGLNativeWindowType) *(unsigned long *) native_window;
++	return (EGLNativeWindowType) (uintptr_t) native_window;
++}
++
++/*
++ * A config of the driver goes with one visual of the window system, the one
++ * eglGetConfigAttrib(EGL_NATIVE_VISUAL_ID) names. A program that has chosen
++ * its window's visual itself (Chromium takes one of X's 32-bit visuals) looks
++ * for a config with exactly that visual, as Mesa has one for every visual.
++ * So each config with alpha that can draw to a window is listed once more
++ * for every other visual the platform names (ws_configVisuals): an alias,
++ * which differs from the driver's config in EGL_NATIVE_VISUAL_ID and
++ * EGL_CONFIG_ID only. The driver's own config comes first, so a program that
++ * takes the first config keeps the visual it had.
++ */
++struct config_alias {
++	EGLConfig real;
++	EGLint visual;		/* 0: the real config's */
++	int no_stencil;		/* says it has no stencil buffer */
++};
++#define CONFIG_ALIAS_ID_BASE 0x10000
++#define CONFIG_ALIAS_MAX_VISUALS 64
++
++static struct config_alias *config_aliases = NULL;
++static int config_aliases_count = 0;
++static int config_aliases_built = 0;
++static pthread_mutex_t config_aliases_lock = PTHREAD_MUTEX_INITIALIZER;
++
++static EGLBoolean (*_eglGetConfigs)(EGLDisplay dpy, EGLConfig *configs,
++		EGLint config_size, EGLint *num_config) FP_ATTRIB = NULL;
++static EGLBoolean (*_eglChooseConfig)(EGLDisplay dpy, const EGLint *attrib_list,
++		EGLConfig *configs, EGLint config_size, EGLint *num_config) FP_ATTRIB = NULL;
++
++static struct config_alias *config_alias_of(EGLConfig config)
++{
++	struct config_alias *a = (struct config_alias *) config;
++
++	if (config_aliases != NULL && a >= config_aliases && a < config_aliases + config_aliases_count)
++		return a;
++	return NULL;
++}
++
++static EGLConfig config_real(EGLConfig config)
++{
++	struct config_alias *a = config_alias_of(config);
++
++	return a ? a->real : config;
++}
++
++/* Whether the driver has a config like this one but for its stencil buffer,
++ * which it lacks. */
++static int config_has_twin_without_stencil(struct _EGLDisplay *display,
++		const EGLConfig *all, EGLint count, EGLConfig config)
++{
++	static const EGLint same[] = { EGL_RED_SIZE, EGL_GREEN_SIZE, EGL_BLUE_SIZE,
++		EGL_ALPHA_SIZE, EGL_DEPTH_SIZE, EGL_SAMPLES, EGL_SURFACE_TYPE,
++		EGL_RENDERABLE_TYPE };
++	EGLint i;
++	size_t k;
++
++	for (i = 0; i < count; i++) {
++		EGLint stencil = -1;
++
++		if (all[i] == config)
++			continue;
++		(*_eglGetConfigAttrib)(display->dpy, all[i], EGL_STENCIL_SIZE, &stencil);
++		if (stencil != 0)
++			continue;
++		for (k = 0; k < sizeof(same) / sizeof(same[0]); k++) {
++			EGLint a = 0, b = 0;
++
++			(*_eglGetConfigAttrib)(display->dpy, all[i], same[k], &a);
++			(*_eglGetConfigAttrib)(display->dpy, config, same[k], &b);
++			if (a != b)
++				break;
++		}
++		if (k == sizeof(same) / sizeof(same[0]))
++			return 1;
++	}
++	return 0;
++}
++
++static void config_aliases_build(struct _EGLDisplay *display)
++{
++	EGLint visuals[CONFIG_ALIAS_MAX_VISUALS];
++	EGLConfig *all = NULL;
++	EGLint count = 0;
++	int nvisuals, i, v, n = 0;
++
++	pthread_mutex_lock(&config_aliases_lock);
++	if (config_aliases_built)
++		goto out;
++
++	/* A display with no X display behind it names no visuals, and is not
++	 * the last word: gl4es looks at the driver through the default
++	 * display before it opens the program's. */
++	nvisuals = ws_configVisuals(display, visuals, CONFIG_ALIAS_MAX_VISUALS);
++	if (nvisuals <= 0)
++		goto out;
++	config_aliases_built = 1;
++
++	HYBRIS_DLSYSM(egl, &_eglGetConfigs, "eglGetConfigs");
++	HYBRIS_DLSYSM(egl, &_eglGetConfigAttrib, "eglGetConfigAttrib");
++	if (!(*_eglGetConfigs)(display->dpy, NULL, 0, &count) || count <= 0)
++		goto out;
++	all = calloc(count, sizeof(EGLConfig));
++	if (all == NULL || !(*_eglGetConfigs)(display->dpy, all, count, &count))
++		goto out;
++	config_aliases = calloc((size_t) count * (nvisuals + 1), sizeof(struct config_alias));
++	if (config_aliases == NULL)
++		goto out;
++
++	for (i = 0; i < count; i++) {
++		EGLint alpha = 0, type = 0, stencil = 0;
++
++		(*_eglGetConfigAttrib)(display->dpy, all[i], EGL_ALPHA_SIZE, &alpha);
++		(*_eglGetConfigAttrib)(display->dpy, all[i], EGL_SURFACE_TYPE, &type);
++		(*_eglGetConfigAttrib)(display->dpy, all[i], EGL_STENCIL_SIZE, &stencil);
++		if (!(type & EGL_WINDOW_BIT))
++			continue;
++		/* A driver may have a depth buffer only together with a stencil
++		 * buffer (a Mali-450 has no config with alpha and depth and no
++		 * stencil). A program that takes only a config without stencil,
++		 * as glmark2 does unless told otherwise, found none: such a
++		 * config is listed once more as one without, where the driver
++		 * has none that differs in the stencil buffer alone. The
++		 * buffer is there, and the program does not use it. */
++		if (stencil > 0 && !config_has_twin_without_stencil(display, all, count, all[i])) {
++			config_aliases[n].real = all[i];
++			config_aliases[n].visual = 0;
++			config_aliases[n].no_stencil = 1;
++			n++;
++		}
++		if (alpha <= 0)
++			continue;
++		for (v = 0; v < nvisuals; v++) {
++			config_aliases[n].real = all[i];
++			config_aliases[n].visual = visuals[v];
++			n++;
++		}
++	}
++	config_aliases_count = n;
++out:
++	free(all);
++	pthread_mutex_unlock(&config_aliases_lock);
++}
++
++/* The driver's list with each config's aliases after it. */
++static void config_list_expand(const EGLConfig *in, EGLint in_count, int want_stencil,
++		EGLConfig *configs, EGLint config_size, EGLint *num_config)
++{
++	EGLint i, n = 0;
++	int a;
++
++	for (i = 0; i < in_count; i++) {
++		if (configs == NULL || n < config_size) {
++			if (configs != NULL)
++				configs[n] = in[i];
++			n++;
++		}
++		for (a = 0; a < config_aliases_count; a++) {
++			if (config_aliases[a].real != in[i])
++				continue;
++			/* not for a program that asked for a stencil buffer */
++			if (config_aliases[a].no_stencil && want_stencil)
++				continue;
++			if (configs == NULL || n < config_size) {
++				if (configs != NULL)
++					configs[n] = (EGLConfig) &config_aliases[a];
++				n++;
++			}
++		}
++	}
++	if (num_config != NULL)
++		*num_config = n;
+ }
+ 
+-HYBRIS_EGL_IMPLEMENT_FUNCTION4(egl, EGLBoolean, eglGetConfigs, EGLDisplay, EGLConfig *, EGLint, EGLint *);
+-HYBRIS_EGL_IMPLEMENT_FUNCTION5(egl, EGLBoolean, eglChooseConfig, EGLDisplay, const EGLint *, EGLConfig *, EGLint, EGLint *);
++EGLBoolean eglGetConfigs(EGLDisplay dpy, EGLConfig *configs, EGLint config_size, EGLint *num_config)
++{
++	struct _EGLDisplay *display = hybris_egl_display_get_mapping(dpy);
++	EGLConfig *all;
++	EGLint count = 0;
++
++	HYBRIS_DLSYSM(egl, &_eglGetConfigs, "eglGetConfigs");
++	if (display == NULL)
++		return (*_eglGetConfigs)(hybris_egl_get_real_display(dpy), configs, config_size, num_config);
++	config_aliases_build(display);
++	if (config_aliases_count == 0 || num_config == NULL)
++		return (*_eglGetConfigs)(display->dpy, configs, config_size, num_config);
++
++	if (!(*_eglGetConfigs)(display->dpy, NULL, 0, &count))
++		return EGL_FALSE;
++	all = calloc(count > 0 ? count : 1, sizeof(EGLConfig));
++	if (all == NULL || !(*_eglGetConfigs)(display->dpy, all, count, &count)) {
++		free(all);
++		return EGL_FALSE;
++	}
++	config_list_expand(all, count, 0, configs, config_size, num_config);
++	free(all);
++	return EGL_TRUE;
++}
++
++EGLBoolean eglChooseConfig(EGLDisplay dpy, const EGLint *attrib_list, EGLConfig *configs,
++		EGLint config_size, EGLint *num_config)
++{
++	struct _EGLDisplay *display = hybris_egl_display_get_mapping(dpy);
++	const EGLint *p;
++	EGLConfig *all;
++	EGLint count = 0;
++	int want_stencil = 0;
++
++	HYBRIS_DLSYSM(egl, &_eglGetConfigs, "eglGetConfigs");
++	HYBRIS_DLSYSM(egl, &_eglChooseConfig, "eglChooseConfig");
++	if (display == NULL)
++		return (*_eglChooseConfig)(hybris_egl_get_real_display(dpy), attrib_list, configs, config_size, num_config);
++	config_aliases_build(display);
++	if (config_aliases_count == 0 || num_config == NULL)
++		return (*_eglChooseConfig)(display->dpy, attrib_list, configs, config_size, num_config);
++
++	for (p = attrib_list; p != NULL && *p != EGL_NONE; p += 2)
++		if (*p == EGL_STENCIL_SIZE && p[1] > 0)
++			want_stencil = 1;
++
++	/* A config asked for by its ID: that one alone, alias or not. */
++	for (p = attrib_list; p != NULL && *p != EGL_NONE; p += 2) {
++		if (*p != EGL_CONFIG_ID || p[1] == EGL_DONT_CARE)
++			continue;
++		if (p[1] >= CONFIG_ALIAS_ID_BASE && p[1] < CONFIG_ALIAS_ID_BASE + config_aliases_count) {
++			if (configs != NULL && config_size > 0)
++				configs[0] = (EGLConfig) &config_aliases[p[1] - CONFIG_ALIAS_ID_BASE];
++			*num_config = (configs == NULL || config_size > 0) ? 1 : 0;
++			return EGL_TRUE;
++		}
++		return (*_eglChooseConfig)(display->dpy, attrib_list, configs, config_size, num_config);
++	}
++
++	if (!(*_eglGetConfigs)(display->dpy, NULL, 0, &count))
++		return EGL_FALSE;
++	all = calloc(count > 0 ? count : 1, sizeof(EGLConfig));
++	if (all == NULL || !(*_eglChooseConfig)(display->dpy, attrib_list, all, count, &count)) {
++		free(all);
++		return EGL_FALSE;
++	}
++	config_list_expand(all, count, want_stencil, configs, config_size, num_config);
++	free(all);
++	return EGL_TRUE;
++}
+ 
+ EGLSurface eglCreateWindowSurface(EGLDisplay dpy, EGLConfig config,
+ 		EGLNativeWindowType win,
+@@ -419,7 +702,7 @@ EGLSurface eglCreateWindowSurface(EGLDisplay dpy, EGLConfig config,
+ 	assert(((struct ANativeWindow *) win)->common.magic == ANDROID_NATIVE_WINDOW_MAGIC);
+ 
+ 	HYBRIS_TRACE_BEGIN("native-egl", "eglCreateWindowSurface", "");
+-	EGLSurface result = (*_eglCreateWindowSurface)(display->dpy, config, win, attrib_list);
++	EGLSurface result = (*_eglCreateWindowSurface)(display->dpy, config_real(config), win, attrib_list);
+ 
+ 	HYBRIS_TRACE_END("native-egl", "eglCreateWindowSurface", "");
+ 
+@@ -432,7 +715,10 @@ EGLSurface eglCreateWindowSurface(EGLDisplay dpy, EGLConfig config,
+ EGLSurface eglCreatePlatformWindowSurface(EGLDisplay dpy, EGLConfig config,
+ 		void *native_window, const EGLAttrib *attrib_list)
+ {
+-	return eglCreateWindowSurface(dpy, config, (uintptr_t) native_window, (const EGLint *) attrib_list);
++	/* No attribute this library knows changes a window surface, and an
++	 * EGLAttrib list is not an EGLint list where pointers are 64-bit. */
++	(void) attrib_list;
++	return eglCreateWindowSurface(dpy, config, platform_window(native_window), NULL);
+ }
+ 
+ static EGLSurface _my_eglCreatePlatformWindowSurfaceEXT(EGLDisplay dpy, EGLConfig config,
+@@ -447,11 +733,24 @@ static EGLSurface _my_eglCreatePlatformWindowSurfaceEXT(EGLDisplay dpy, EGLConfi
+ 	 * EGLNativeWindowType. The patch probably have to patch this function.
+ 	 */
+ 
+-	return eglCreateWindowSurface(dpy, config, (uintptr_t) native_window, attrib_list);
++	return eglCreateWindowSurface(dpy, config, platform_window(native_window), attrib_list);
+ }
+ 
+-HYBRIS_EGL_IMPLEMENT_FUNCTION3(egl, EGLSurface, eglCreatePbufferSurface, EGLDisplay, EGLConfig, const EGLint *);
+-HYBRIS_EGL_IMPLEMENT_FUNCTION4(egl, EGLSurface, eglCreatePixmapSurface, EGLDisplay, EGLConfig, EGLNativePixmapType, const EGLint *);
++EGLSurface eglCreatePbufferSurface(EGLDisplay dpy, EGLConfig config, const EGLint *attrib_list)
++{
++	static EGLSurface (*f)(EGLDisplay, EGLConfig, const EGLint *) FP_ATTRIB = NULL;
++
++	HYBRIS_DLSYSM(egl, &f, "eglCreatePbufferSurface");
++	return f(hybris_egl_get_real_display(dpy), config_real(config), attrib_list);
++}
++
++EGLSurface eglCreatePixmapSurface(EGLDisplay dpy, EGLConfig config, EGLNativePixmapType pixmap, const EGLint *attrib_list)
++{
++	static EGLSurface (*f)(EGLDisplay, EGLConfig, EGLNativePixmapType, const EGLint *) FP_ATTRIB = NULL;
++
++	HYBRIS_DLSYSM(egl, &f, "eglCreatePixmapSurface");
++	return f(hybris_egl_get_real_display(dpy), config_real(config), pixmap, attrib_list);
++}
+ HYBRIS_EGL_IMPLEMENT_FUNCTION4(egl, EGLBoolean, eglSetDamageRegionKHR, EGLDisplay, EGLSurface, EGLint *, EGLint);
+ 
+ EGLBoolean eglDestroySurface(EGLDisplay dpy, EGLSurface surface)
+@@ -475,7 +774,13 @@ HYBRIS_IMPLEMENT_FUNCTION1(egl, EGLBoolean, eglBindAPI, EGLenum);
+ HYBRIS_IMPLEMENT_FUNCTION0(egl, EGLenum, eglQueryAPI);
+ HYBRIS_IMPLEMENT_FUNCTION0(egl, EGLBoolean, eglWaitClient);
+ HYBRIS_IMPLEMENT_FUNCTION0(egl, EGLBoolean, eglReleaseThread);
+-HYBRIS_EGL_IMPLEMENT_FUNCTION5(egl, EGLSurface, eglCreatePbufferFromClientBuffer, EGLDisplay, EGLenum, EGLClientBuffer, EGLConfig, const EGLint *);
++EGLSurface eglCreatePbufferFromClientBuffer(EGLDisplay dpy, EGLenum buftype, EGLClientBuffer buffer, EGLConfig config, const EGLint *attrib_list)
++{
++	static EGLSurface (*f)(EGLDisplay, EGLenum, EGLClientBuffer, EGLConfig, const EGLint *) FP_ATTRIB = NULL;
++
++	HYBRIS_DLSYSM(egl, &f, "eglCreatePbufferFromClientBuffer");
++	return f(hybris_egl_get_real_display(dpy), buftype, buffer, config_real(config), attrib_list);
++}
+ HYBRIS_EGL_IMPLEMENT_FUNCTION4(egl, EGLBoolean, eglSurfaceAttrib, EGLDisplay, EGLSurface, EGLint, EGLint);
+ HYBRIS_EGL_IMPLEMENT_FUNCTION3(egl, EGLBoolean, eglBindTexImage, EGLDisplay, EGLSurface, EGLint);
+ HYBRIS_EGL_IMPLEMENT_FUNCTION3(egl, EGLBoolean, eglReleaseTexImage, EGLDisplay, EGLSurface, EGLint);
+@@ -518,7 +823,7 @@ EGLContext eglCreateContext(EGLDisplay dpy, EGLConfig config,
+ 		p += 2;
+ 	}
+ 
+-	return (*_eglCreateContext)(hybris_egl_get_real_display(dpy), config, share_context, attrib_list);
++	return (*_eglCreateContext)(hybris_egl_get_real_display(dpy), config_real(config), share_context, attrib_list);
+ }
+ 
+ HYBRIS_EGL_IMPLEMENT_FUNCTION2(egl, EGLBoolean, eglDestroyContext, EGLDisplay, EGLContext);
+@@ -789,6 +1094,23 @@ EGLBoolean eglGetConfigAttrib(EGLDisplay dpy, EGLConfig config, EGLint attribute
+ {
+ 	HYBRIS_DLSYSM(egl, &_eglGetConfigAttrib, "eglGetConfigAttrib");
+ 	struct _EGLDisplay *display = hybris_egl_display_get_mapping(dpy);
++	struct config_alias *alias = config_alias_of(config);
++
++	if (alias != NULL) {
++		if (attribute == EGL_NATIVE_VISUAL_ID && value != NULL && alias->visual != 0) {
++			*value = alias->visual;
++			return EGL_TRUE;
++		}
++		if (attribute == EGL_STENCIL_SIZE && value != NULL && alias->no_stencil) {
++			*value = 0;
++			return EGL_TRUE;
++		}
++		if (attribute == EGL_CONFIG_ID && value != NULL) {
++			*value = CONFIG_ALIAS_ID_BASE + (EGLint) (alias - config_aliases);
++			return EGL_TRUE;
++		}
++		config = alias->real;
++	}
+ 
+     EGLBoolean ret = ws_eglGetConfigAttrib(display, config, attribute, value);
+     if (ret == EGL_FALSE) {
+diff --git a/hybris/egl/platforms/x11/eglplatform_x11.cpp b/hybris/egl/platforms/x11/eglplatform_x11.cpp
+--- a/hybris/egl/platforms/x11/eglplatform_x11.cpp
++++ b/hybris/egl/platforms/x11/eglplatform_x11.cpp
+@@ -253,27 +253,46 @@ extern "C" EGLBoolean x11ws_eglGetConfigAttrib(struct _EGLDisplay *display, EGLC
+ 	if (attribute == EGL_NATIVE_VISUAL_ID)
+ 	{
+ 		X11Display *xdpy = (X11Display *)display;
+-		XVisualInfo visinfo_template;
+-		XVisualInfo *visinfo = NULL;
+-		int visinfos_count = 0;
+-
+-		visinfo_template.depth = 32;
+-		visinfo = XGetVisualInfo (xdpy->xl_display,
+-							VisualDepthMask,
+-							&visinfo_template,
+-							&visinfos_count);
+-
+-		if (visinfos_count)
+-		{
+-			TRACE("visinfo.visualid:%i", attribute);
+-			*value = visinfo->visualid;
+-			return EGL_TRUE;
+-		}
+-
++		// The screen's own visual, which has no alpha: a window of a
++		// 32-bit one is see-through wherever the program drew alpha 0,
++		// as most do when they clear. A program that wants a 32-bit
++		// window finds a config for it too (x11ws_configVisuals).
++		if (!xdpy->xl_display)
++			return EGL_FALSE;
++		*value = XVisualIDFromVisual(DefaultVisual(xdpy->xl_display,
++							   DefaultScreen(xdpy->xl_display)));
++		return EGL_TRUE;
+ 	}
+ 	return EGL_FALSE;
+ }
+ 
++// The 32-bit visuals whose pixels are B, G, R, A in memory, as the copy to
++// the window writes them: a config with alpha is offered with each of them.
++extern "C" int x11ws_configVisuals(struct _EGLDisplay *display, EGLint *ids, int max)
++{
++	X11Display *xdpy = (X11Display *)display;
++	XVisualInfo visinfo_template;
++	XVisualInfo *visinfo;
++	int count = 0, n = 0;
++
++	if (!xdpy->xl_display)
++		return 0;
++	visinfo_template.screen = DefaultScreen(xdpy->xl_display);
++	visinfo_template.depth = 32;
++	visinfo_template.c_class = TrueColor;
++	visinfo = XGetVisualInfo(xdpy->xl_display,
++				 VisualScreenMask | VisualDepthMask | VisualClassMask,
++				 &visinfo_template, &count);
++	for (int i = 0; visinfo && i < count && n < max; i++) {
++		if (visinfo[i].red_mask == 0xff0000 && visinfo[i].green_mask == 0xff00 &&
++		    visinfo[i].blue_mask == 0xff)
++			ids[n++] = visinfo[i].visualid;
++	}
++	if (visinfo)
++		XFree(visinfo);
++	return n;
++}
++
+ struct ws_module ws_module_info = {
+ 	x11ws_init_module,
+ 	x11ws_GetDisplay,
+@@ -286,5 +305,6 @@ struct ws_module ws_module_info = {
+ 	x11ws_prepareSwap,
+ 	x11ws_finishSwap,
+ 	x11ws_setSwapInterval,
+-	x11ws_eglGetConfigAttrib
++	x11ws_eglGetConfigAttrib,
++	x11ws_configVisuals
+ };
+diff --git a/hybris/egl/platforms/x11/x11_window.cpp b/hybris/egl/platforms/x11/x11_window.cpp
+--- a/hybris/egl/platforms/x11/x11_window.cpp
++++ b/hybris/egl/platforms/x11/x11_window.cpp
+@@ -144,6 +144,26 @@ X11NativeWindow::~X11NativeWindow()
+ {
+     std::list<X11NativeWindowBuffer *>::iterator it = m_bufList.begin();
+     destroyBuffers();
++    destroyImage();
++}
++
++// The image the buffers are copied to the window through: it is as large as
++// a buffer, so a window that changed its size gets a new one.
++void X11NativeWindow::destroyImage()
++{
++    if (!m_image)
++        return;
++
++    if (m_useShm)
++    {
++        XShmDetach(m_display, &m_shminfo);
++        XSync(m_display, False);
++        shmdt(m_shminfo.shmaddr);
++        shmctl(m_shminfo.shmid, IPC_RMID, 0);
++        m_image->data = NULL;
++    }
++    XDestroyImage(m_image);
++    m_image = 0;
+ }
+ 
+ // overloads from BaseNativeWindow
+@@ -601,6 +621,81 @@ int X11NativeWindow::setUsage(uint64_t usage) {
+     return NO_ERROR;
+ }
+ 
++// A buffer's pixels to the X image's. Android's RGBA_8888 and RGBX_8888 are
++// red, green, blue, alpha in memory and X's 32-bit pixels blue, green, red,
++// alpha, so the two are swapped; RGBX has no alpha, which a window with one
++// would show as see-through.
++// A frame's pixels, from the driver's order (red first) to X's (blue first).
++// It is most of what a frame costs here, so it is done 16 pixels at a time
++// where the processor has NEON: every ARM64 one, and a 32-bit one that
++// says so (Debian's armhf does not assume it).
++#if defined(__aarch64__) || defined(__arm__)
++#include <arm_neon.h>
++#if defined(__arm__)
++#include <sys/auxv.h>
++#include <asm/hwcap.h>
++#define NEON_TARGET __attribute__((target("fpu=neon")))
++static bool haveNeon()
++{
++    static int have = -1;
++    if (have < 0)
++        have = (getauxval(AT_HWCAP) & HWCAP_NEON) ? 1 : 0;
++    return have == 1;
++}
++#else
++#define NEON_TARGET
++static bool haveNeon() { return true; }
++#endif
++
++NEON_TARGET
++static size_t swapRedBlueNeon(uint32_t *dst, const uint32_t *src, size_t count, bool opaque)
++{
++    size_t i = 0;
++    const uint8x16_t full = vdupq_n_u8(0xff);
++
++    for (; i + 16 <= count; i += 16)
++    {
++        uint8x16x4_t p = vld4q_u8((const uint8_t *)(src + i));
++        uint8x16_t red = p.val[0];
++        p.val[0] = p.val[2];
++        p.val[2] = red;
++        if (opaque)
++            p.val[3] = full;
++        vst4q_u8((uint8_t *)(dst + i), p);
++    }
++    return i;
++}
++#else
++static bool haveNeon() { return false; }
++static size_t swapRedBlueNeon(uint32_t *, const uint32_t *, size_t, bool) { return 0; }
++#endif
++
++static void copyPixels(uint32_t *dst, const uint32_t *src, size_t count, int format)
++{
++    if (format == HAL_PIXEL_FORMAT_RGBA_8888)
++    {
++        size_t i = haveNeon() ? swapRedBlueNeon(dst, src, count, false) : 0;
++        for (; i < count; i++)
++        {
++            uint32_t p = src[i];
++            dst[i] = (p & 0xff00ff00) | ((p & 0xff) << 16) | ((p >> 16) & 0xff);
++        }
++    }
++    else if (format == HAL_PIXEL_FORMAT_RGBX_8888)
++    {
++        size_t i = haveNeon() ? swapRedBlueNeon(dst, src, count, true) : 0;
++        for (; i < count; i++)
++        {
++            uint32_t p = src[i];
++            dst[i] = 0xff000000 | (p & 0xff00) | ((p & 0xff) << 16) | ((p >> 16) & 0xff);
++        }
++    }
++    else
++    {
++        memcpy(dst, src, count * 4);
++    }
++}
++
+ void X11NativeWindow::copyToX11(X11NativeWindowBuffer *wnb) {
+     int ret;
+     void *vaddr;
+@@ -611,6 +706,9 @@ void X11NativeWindow::copyToX11(X11NativeWindowBuffer *wnb) {
+     TRACE("wnb:%p lock to vaddr %p", wnb, vaddr);
+     TRACE("wnb:%p width=%d stride=%d height=%d format=%d", wnb, wnb->width, wnb->stride, wnb->height, wnb->format);
+ 
++    if (m_image && (m_image->width != wnb->stride || m_image->height != wnb->height))
++        destroyImage();
++
+     if (!m_image)
+     {
+         if (m_useShm)
+@@ -636,23 +734,32 @@ void X11NativeWindow::copyToX11(X11NativeWindowBuffer *wnb) {
+             m_image = XCreateImage(m_display,
+                                 CopyFromParent,
+                                 m_depth,
+-                                ZPixmap, 0, (char *)vaddr, wnb->stride, wnb->height, 32, 0);
++                                ZPixmap, 0, (char *)malloc(wnb->stride * 4 * wnb->height),
++                                wnb->stride, wnb->height, 32, 0);
+         }
+     }
+ 
++    // No more than the buffer has: the window may have grown since.
++    unsigned int width = m_width < wnb->width ? m_width : wnb->width;
++    unsigned int height = m_height < wnb->height ? m_height : wnb->height;
+ 
+     if (m_useShm)
+     {
+-        memcpy(m_image->data, vaddr, m_image->bytes_per_line * m_image->height);
++        copyPixels((uint32_t *)m_image->data, (const uint32_t *)vaddr,
++                   (size_t)wnb->stride * wnb->height, wnb->format);
+         hybris_gralloc_unlock(wnb->handle);
+-        XShmPutImage(m_display, m_window, m_gc, m_image, 0, 0, 0, 0, m_width, m_height, 0);
++        XShmPutImage(m_display, m_window, m_gc, m_image, 0, 0, 0, 0, width, height, 0);
+     }
+     else
+     {
+-        m_image->data = (char *)vaddr;
+-        XPutImage(m_display, m_window, m_gc, m_image, 0, 0, 0, 0, m_width, m_height);
++        copyPixels((uint32_t *)m_image->data, (const uint32_t *)vaddr,
++                   (size_t)wnb->stride * wnb->height, wnb->format);
+         hybris_gralloc_unlock(wnb->handle);
++        XPutImage(m_display, m_window, m_gc, m_image, 0, 0, 0, 0, width, height);
+     }
++    // Now, not with the next frame's requests: a window that draws once
++    // (a menu, a tooltip) would stay empty until something drew it again.
++    XFlush(m_display);
+ 
+     lock();
+ 
+diff --git a/hybris/egl/platforms/x11/x11_window.h b/hybris/egl/platforms/x11/x11_window.h
+--- a/hybris/egl/platforms/x11/x11_window.h
++++ b/hybris/egl/platforms/x11/x11_window.h
+@@ -32,6 +32,7 @@
+ 
+ extern "C" {
+ #include <X11/Xlib-xcb.h>
++#include <X11/Xutil.h>
+ #include <xcb/present.h>
+ #include <sys/shm.h>
+ #include <X11/extensions/XShm.h>
+@@ -156,6 +157,7 @@ private:
+     int readQueue(bool block);
+ 
+     void copyToX11(X11NativeWindowBuffer *wnb);
++    void destroyImage();
+     void tryEnableDRIHybris();
+     void registerForPresentEvents();
+     void handlePresentEvent(xcb_present_generic_event_t *ge);
+diff --git a/hybris/egl/ws.c b/hybris/egl/ws.c
+--- a/hybris/egl/ws.c
++++ b/hybris/egl/ws.c
+@@ -194,4 +194,12 @@ EGLBoolean ws_eglGetConfigAttrib(struct _EGLDisplay *display, EGLConfig config,
+         return EGL_FALSE;
+ }
+ 
++int ws_configVisuals(struct _EGLDisplay *display, EGLint *ids, int max)
++{
++	assert(ws != NULL);
++	if (ws->configVisuals)
++		return ws->configVisuals(display, ids, max);
++	return 0;
++}
++
+ // vim:ts=4:sw=4:noexpandtab
+diff --git a/hybris/egl/ws.h b/hybris/egl/ws.h
+--- a/hybris/egl/ws.h
++++ b/hybris/egl/ws.h
+@@ -56,6 +56,9 @@ struct ws_module {
+ 	void (*finishSwap)(EGLDisplay dpy, EGLNativeWindowType win);
+ 	void (*setSwapInterval)(EGLDisplay dpy, EGLNativeWindowType win, EGLint interval);
+     EGLBoolean (*eglGetConfigAttrib)(struct _EGLDisplay *display, EGLConfig config, EGLint attribute, EGLint *value);
++	/* The visuals, other than the one eglGetConfigAttrib gives, that a
++	 * window drawn with a config that has alpha may have. Optional. */
++	int (*configVisuals)(struct _EGLDisplay *display, EGLint *ids, int max);
+ };
+ 
+ EGLBoolean ws_init(const char * egl_platform);
+@@ -72,5 +75,6 @@ void ws_prepareSwap(EGLDisplay dpy, EGLNativeWindowType win, EGLint *damage_rect
+ void ws_finishSwap(EGLDisplay dpy, EGLNativeWindowType win);
+ void ws_setSwapInterval(EGLDisplay dpy, EGLNativeWindowType win, EGLint interval);
+ EGLBoolean ws_eglGetConfigAttrib(struct _EGLDisplay *display, EGLConfig config, EGLint attribute, EGLint *value);
++int ws_configVisuals(struct _EGLDisplay *display, EGLint *ids, int max);
+ 
+ #endif
+PATCH
+
+# What is installed before the build, to remove afterwards exactly what it
+# added: autoremove alone keeps the compilers, as packages the image has
+# recommend build-essential or what came with it.
+dpkg-query -W -f '${binary:Package} ${db:Status-Abbrev}\n' | awk '$2 == "ii" { print $1 }' | sort > "${WORK}/before"
+apt-mark showmanual | sort > "${MANUAL}"
+
+echo "== Installing what the build needs"
+apt-get update -q
+${APT} install --no-install-recommends \
+	build-essential autoconf automake libtool pkg-config patch curl ca-certificates \
+	libx11-dev libx11-xcb-dev libxext-dev libxcb-dri3-dev libxcb-present-dev \
+	libwayland-dev cmake
+
+cat > "${WORK}/gl4es.patch" <<'PATCH'
+--- a/src/glx/glx.c
++++ b/src/glx/glx.c
+@@ -897,6 +897,18 @@
+             printf("config is RGBA:%d%d%d%d, depth=%d, stencil=%d, multisample=%d/%d doublebuff=%d, drawable=%d\n", config->redBits, config->greenBits, config->blueBits, config->alphaBits, config->depthBits, config->stencilBits, config->multiSampleSize, config->nMultiSampleBuffers, config->doubleBufferMode, config->drawableType); 
+         else printf("\n");
+     )
++    /* OpenGL here ends at 2.1: a program that asks for a newer one is told
++     * no, as GLX says, and goes on without (GTK 4) or says so itself.
++     * 0x2091 is GLX_CONTEXT_MAJOR_VERSION_ARB. */
++    if(attrib_list) {
++        int i, major = 0;
++        for(i = 0; attrib_list[i] != None; i += 2)
++            if(attrib_list[i] == 0x2091)
++                major = attrib_list[i+1];
++        if(major > 2)
++            return NULL;
++    }
++
+     if(config && config->drawableType==GLX_PBUFFER_BIT) {
+         return createPBufferContext(display, share_context, config);
+     } else {
+@@ -1659,8 +1671,17 @@
+     GLXFBConfig *config = FindFBVisual(visual);
+     if(config)
+         return gl4es_glXGetFBConfigAttrib(display, *config, attribute, value);
+-    else
+-        return get_config_default(display, attribute, value);
++    /* OpenGL only on the visuals a config has: the screen's own, and the
++     * 32-bit ones with X's order of red and blue. A program that picks its
++     * window's visual from all that can do OpenGL (GTK 3) took another
++     * 24-bit one, and then found no config for it. */
++    if(attribute==GLX_USE_GL && visual && value) {
++        *value = (visual->visualid==XVisualIDFromVisual(DefaultVisual(display, DefaultScreen(display))))
++            || (visual->depth==32 && visual->class==TrueColor && visual->red_mask==0xff0000
++                && visual->green_mask==0xff00 && visual->blue_mask==0xff);
++        return 0;
++    }
++    return get_config_default(display, attribute, value);
+ }
+ 
+ 
+@@ -2067,6 +2088,20 @@
+     if (glx_default_depth==0)
+         glx_default_depth = XDefaultDepth(display, 0);
+ 
++    /* The visual EGL names for the config, where it is one of X's: a
++     * program that looks for the config of its window's visual finds it
++     * (GTK 3's GtkGLArea, whose window has a 32-bit visual). */
++    if(config && config->associatedVisualId) {
++        XVisualInfo want = {0};
++        int found = 0;
++        want.visualid = config->associatedVisualId;
++        XVisualInfo *v = XGetVisualInfo(display, VisualIDMask, &want, &found);
++        if(v && found)
++            return v;
++        if(v)
++            XFree(v);
++    }
++
+     int depth = glx_default_depth;
+     /*if(config) {  // seems to upset Colin McRea Rally (Unity game)
+         int d = config->redBits + config->greenBits + config->blueBits + config->alphaBits;
+PATCH
+
+echo "== Fetching the Android headers"
+cd "${WORK}"
+curl -fsSL "https://codeload.github.com/${HDR_REPO}/tar.gz/${HDR_SHA}" -o headers.tar.gz
+tar xzf headers.tar.gz
+HDRDIR=$(find . -mindepth 1 -maxdepth 1 -type d -name 'android-headers-*' | head -n 1)
+[ -n "${HDRDIR}" ] || { echo "trixie-hybris-build: no android-headers in the archive." >&2; exit 1; }
+make -C "${HDRDIR}" install PREFIX="${WORK}/hdr"
+
+echo "== Fetching libhybris"
+cd "${WORK}"
+curl -fsSL "https://codeload.github.com/${HYBRIS_REPO}/tar.gz/${HYBRIS_SHA}" -o libhybris.tar.gz
+tar xzf libhybris.tar.gz
+HYBDIR=$(find . -mindepth 1 -maxdepth 1 -type d -name 'libhybris-*' | head -n 1)
+[ -n "${HYBDIR}" ] || { echo "trixie-hybris-build: no libhybris in the archive." >&2; exit 1; }
+cd "${HYBDIR}"
+if ! patch -p1 --dry-run < "${WORK}/trixie.patch" >/dev/null; then
+	echo "trixie-hybris-build: libhybris ${HYBRIS_SHA} changed where the patch goes; nothing was installed." >&2
+	exit 1
+fi
+patch -p1 < "${WORK}/trixie.patch"
+cd hybris
+
+echo "== Building libhybris for ${ARCH}"
+# The wrappers go in /usr/lib/hybris, not /usr/lib, so they do not take the
+# place of Mesa's libEGL/libGLESv2: the session picks them with
+# LD_LIBRARY_PATH=/usr/lib/hybris only on the hybris path. Their offscreen
+# EGL platform is "null" (libhybris's default), which hands drawing to the
+# driver with no window. Both drivers' quirks are in: one build serves Mali
+# and Adreno phones.
+#
+# On armhf, trixie's gcc makes off_t and time_t 64-bit by default, but a
+# 32-bit Android's bionic has them 32-bit: libhybris's hooks stand in for
+# bionic's functions, so they are built with bionic's sizes. Otherwise a
+# driver's mmap() reaches glibc's mmap64() and its offset is read from the
+# wrong place (a Mali-400/450 then maps no GPU memory and makes no
+# context), and pthread_cond_timedwait() and localtime_r() read 32-bit
+# times as 64-bit ones.
+HYBRIS_CFLAGS="-g -O2"
+case "${ARCH}" in
+armhf) HYBRIS_CFLAGS="${HYBRIS_CFLAGS} -U_TIME_BITS -U_FILE_OFFSET_BITS" ;;
+esac
+# Where libhybris looks for Android's libraries. The first folder is the
+# container's own, for libui_compat_layer.so (contrib/hybris-ui), which
+# core/gpu puts there on Android 8 and newer: libhybris allocates the
+# buffers of a window through it.
+case "${ARCH}" in
+arm64) HYBRIS_LD_PATH=/usr/local/lib/hybris-android:/vendor/lib64:/system/lib64:/odm/lib64 ;;
+*) HYBRIS_LD_PATH=/usr/local/lib/hybris-android:/vendor/lib:/system/lib:/odm/lib ;;
+esac
+CFLAGS="${HYBRIS_CFLAGS}" CXXFLAGS="${HYBRIS_CFLAGS}" ./autogen.sh \
+	--prefix=/usr \
+	--libdir=/usr/lib/hybris \
+	--with-default-hybris-ld-library-path="${HYBRIS_LD_PATH}" \
+	--with-android-headers="${WORK}/hdr/include/android" \
+	--enable-arch="${HYBRIS_ARCH}" \
+	--enable-property-cache \
+	--enable-experimental \
+	--enable-mali-quirks \
+	--enable-adreno-quirks
+# Only what the offscreen EGL/GLES path needs, in the order they depend on
+# each other: tests/ does not build against trixie's glibc, and neither it
+# nor utils/ is needed.
+PARTS="include common properties hardware ui gralloc libsync platforms egl glesv1 glesv2"
+for d in ${PARTS}; do
+	make -C "${d}" -j"$(nproc)"
+done
+
+echo "== Installing"
+for d in ${PARTS}; do
+	make -C "${d}" install DESTDIR="${WORK}/root"
+done
+find "${WORK}/root" -name '*.la' -delete
+
+# The wrappers and their platform modules, into /usr/lib/hybris as a whole:
+# what an earlier build left there goes.
+rm -rf /usr/lib/hybris
+mkdir -p /usr/lib/hybris
+cp -a "${WORK}/root/usr/lib/hybris/." /usr/lib/hybris/
+rm -rf /usr/lib/hybris/pkgconfig
+
+# The Android driver keeps its state in bionic's TLS slots: fixed places
+# just after the thread pointer, compiled into its code, so neither the
+# linker nor a hook can move them. glibc puts the first library's static
+# TLS there. This library's TLS is only those places, and LD_PRELOAD makes
+# it that first library, so the driver and glibc's programs do not write
+# over each other's. (A program with TLS of its own still comes first.)
+cat > "${WORK}/tlspad.c" <<'EOF'
+__attribute__((tls_model("initial-exec"), used))
+__thread volatile void *trixie_tls_pad[16];
+EOF
+gcc -O2 -shared -fPIC -Wl,-soname,libtrixie-tlspad.so \
+	-o /usr/lib/hybris/libtrixie-tlspad.so "${WORK}/tlspad.c"
+
+# gl4es (MIT), which gives programs OpenGL up to 2.1 and GLX and draws them
+# with OpenGL ES 2.0 through the wrappers above: glxgears and glmark2 run on
+# a Mali-450 and a Mali-T720 with it. It goes in a folder of its own, which
+# trixie-gles puts first, so that Chromium and OpenGL ES programs never load
+# it. Programs load OpenGL under three names (libGL.so.1, or libglvnd's
+# libGLX.so.0 and libOpenGL.so.0), and it stands in for each.
+echo "== Building gl4es"
+cd "${WORK}"
+curl -fsSL "https://codeload.github.com/${GL4ES_REPO}/tar.gz/${GL4ES_SHA}" -o gl4es.tar.gz
+tar xzf gl4es.tar.gz
+G4DIR=$(find . -mindepth 1 -maxdepth 1 -type d -name 'gl4es-*' | head -n 1)
+[ -n "${G4DIR}" ] || { echo "trixie-hybris-build: no gl4es in the archive." >&2; exit 1; }
+patch -d "${G4DIR}" -p1 < "${WORK}/gl4es.patch"
+mkdir "${G4DIR}/build"
+cd "${G4DIR}/build"
+cmake .. -DCMAKE_BUILD_TYPE=Release -DDEFAULT_ES=2 >/dev/null
+make -j"$(nproc)"
+mkdir -p /usr/lib/hybris/gl4es
+install -m 644 ../lib/libGL.so.1 /usr/lib/hybris/gl4es/libGL.so.1
+strip --strip-unneeded /usr/lib/hybris/gl4es/libGL.so.1
+ln -sf libGL.so.1 /usr/lib/hybris/gl4es/libGLX.so.0
+ln -sf libGL.so.1 /usr/lib/hybris/gl4es/libOpenGL.so.0
+cd "${WORK}"
+
+# core/gpu's test: makes a context with the driver and prints what draws,
+# as eglinfo does. eglinfo needs EGL_KHR_surfaceless_context, which older
+# drivers (a Mali-400/450's) lack; this one draws into a pbuffer there.
+cat > "${WORK}/probe.c" <<'EOF'
+#include <stdio.h>
+#include <string.h>
+#include <EGL/egl.h>
+#include <GLES2/gl2.h>
+
+int main(void)
+{
+	EGLDisplay d = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+	EGLint ca[] = { EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_ES2_BIT, EGL_NONE };
+	EGLint xa[] = { EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE };
+	EGLint sa[] = { EGL_WIDTH, 16, EGL_HEIGHT, 16, EGL_NONE };
+	EGLConfig c;
+	EGLint n = 0;
+	EGLContext x;
+	EGLSurface s = EGL_NO_SURFACE;
+	const char *ext;
+
+	if (d == EGL_NO_DISPLAY || !eglInitialize(d, NULL, NULL)) {
+		fprintf(stderr, "no EGL display: 0x%x\n", eglGetError());
+		return 1;
+	}
+	if (!eglChooseConfig(d, ca, &c, 1, &n) || n < 1) {
+		fprintf(stderr, "no OpenGL ES 2 config: 0x%x\n", eglGetError());
+		return 1;
+	}
+	x = eglCreateContext(d, c, EGL_NO_CONTEXT, xa);
+	if (x == EGL_NO_CONTEXT) {
+		fprintf(stderr, "no context: 0x%x\n", eglGetError());
+		return 1;
+	}
+	ext = eglQueryString(d, EGL_EXTENSIONS);
+	if (!ext || !strstr(ext, "EGL_KHR_surfaceless_context")) {
+		s = eglCreatePbufferSurface(d, c, sa);
+		if (s == EGL_NO_SURFACE) {
+			fprintf(stderr, "no pbuffer: 0x%x\n", eglGetError());
+			return 1;
+		}
+	}
+	if (!eglMakeCurrent(d, s, s, x)) {
+		fprintf(stderr, "cannot make the context current: 0x%x\n", eglGetError());
+		return 1;
+	}
+	printf("OpenGL ES profile vendor: %s\n", (const char *)glGetString(GL_VENDOR));
+	printf("OpenGL ES profile renderer: %s\n", (const char *)glGetString(GL_RENDERER));
+	printf("OpenGL ES profile version: %s\n", (const char *)glGetString(GL_VERSION));
+	return 0;
+}
+EOF
+gcc -O2 -I"${WORK}/root/usr/include" -o /usr/lib/hybris/trixie-hybris-probe "${WORK}/probe.c" \
+	-L/usr/lib/hybris -lEGL -lGLESv2
+
+# What was built, so a later run and core/gpu can see it.
+cat > /usr/lib/hybris/trixie-hybris-build <<EOF
+libhybris ${HYBRIS_REPO} ${HYBRIS_SHA} with Trixie.apk's patch
+${HDR_REPO} ${HDR_SHA}
+${GL4ES_REPO} ${GL4ES_SHA}
+arch ${ARCH} (--enable-arch=${HYBRIS_ARCH})
+EOF
+chmod 644 /usr/lib/hybris/trixie-hybris-build
+
+if [ -z "${KEEP}" ]; then
+	echo "== Removing what only the build needed"
+	apt-mark showmanual | sort | comm -13 "${MANUAL}" - | xargs -r apt-mark auto >/dev/null
+	dpkg-query -W -f '${binary:Package} ${db:Status-Abbrev}\n' | awk '$2 == "ii" { print $1 }' | sort |
+		comm -13 "${WORK}/before" - | xargs -r ${APT} purge
+	${APT} autoremove --purge
+fi
+
+echo
+echo "libhybris is installed in /usr/lib/hybris."
+echo "Restart the container from the app (STOP, START) to use it."

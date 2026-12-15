@@ -33,10 +33,17 @@ The app brings these files at every start (its `init` component, from
     /usr/local/bin/trixie-xrdp-build  (builds and installs the newest
                                        xorgxrdp with its mouse driver
                                        scrolling in small parts)
+    /usr/local/lib/libtrixie-*.so, with LIB.source
+                                      (Trixie's libraries, prebuilt for
+                                       the container's architecture;
+                                       below)
     /usr/local/bin/trixie-lib-build, /usr/local/src/trixie
-                                      (builds and installs Trixie's
-                                       libraries from their source with
-                                       Debian's gcc)
+                                      (their source, and the script that
+                                       builds them by hand with Debian's
+                                       gcc)
+    /usr/local/bin/trixie-turnip-build, trixie-hybris-build
+                                      (build the GPU drivers by hand; the
+                                       image has them prebuilt, below)
     /etc/trixie/boot                  (the hook run before initd starts)
     /etc/trixie/local                 (the hook run once every unit is up)
     /usr/lib/systemd/system/pihole-FTL.service.d/trixie-unbound.conf
@@ -46,17 +53,29 @@ The app brings these files at every start (its `init` component, from
                                       (Chromium's page zoom, font size and
                                        theme, for every user; below)
 
-The image has what those two scripts build, as `tools/to-initd.sh` runs
-them: xorgxrdp's mouse driver with the change, with
+No device compiles anything: what the build scripts make comes prebuilt.
+The image has xorgxrdp's mouse driver with the change, with
 `/etc/apt/preferences.d/trixie-xrdp` holding xrdp and xorgxrdp at the
-versions built, and `/usr/local/lib/libtrixie-dialogs.so`,
+versions built, and the GPU drivers (below). The app brings, built for
+each of its architectures by `tools/build-libs.sh` in Debian trixie
+containers (`init/files/arm64` and `init/files/armv7`, `usr/local/lib`),
+`/usr/local/lib/libtrixie-dialogs.so`,
 `libtrixie-settings.so`, `libtrixie-statx.so`, `libtrixie-pidfd.so`,
-`libtrixie-random.so` and, in the armhf image, `libtrixie-uname.so`. The app
-lists in `/etc/ld.so.preload`, at every start, `libtrixie-uname.so` in a
-32-bit container, `libtrixie-statx.so` on a kernel older than 5.8 (the mount
-IDs forky's systemd needs), `libtrixie-pidfd.so` on one older than 5.3 (the
-pidfds and cgroup v2 lines it needs) and `libtrixie-random.so` on one older
-than 3.17 (the `arc4random()` sshd needs in its sandbox).
+`libtrixie-random.so` and, in the armhf image, `libtrixie-uname.so` and
+`libtrixie-time64.so`. Each has `LIB.source` beside it, the SHA-256 of
+its sources (`trixie-NAME.c`, `.needs`, `.gives`, in that order); at a
+start the app copies one into the container where the container's was not
+built from the sources it brings, and leaves the one alone that was
+(`trixie-lib-build` writes the same stamp). A prebuilt library whose stamp
+does not match its sources is not copied: after changing a source, run
+`tools/build-libs.sh` (podman, and qemu-user's binfmt handlers for arm and
+aarch64) before building the app. The app lists in `/etc/ld.so.preload`, at every
+start, `libtrixie-uname.so` in a 32-bit container, `libtrixie-time64.so` in
+one on a kernel older than 5.1 (waits with no end, which glibc fails there),
+`libtrixie-statx.so` on a kernel older than 5.8 (the mount IDs forky's
+systemd needs), `libtrixie-pidfd.so` on one older than 5.3 (the pidfds and
+cgroup v2 lines it needs) and `libtrixie-random.so` on one older than 3.17
+(the `arc4random()` sshd needs in its sandbox).
 
 Everything else is the image's. This folder holds what Trixie's Debian image
 adds, at the paths it has in the image.
@@ -88,11 +107,12 @@ packages, and deletes the image's own boot script, the `/etc/rc?.d` links,
 Trixie's mouse driver from the packages in `arm64/` or `armhf/`
 (`usr/local/share/trixie/xrdp`, made by `trixie-xrdp-build`, see
 `contrib/xorgxrdp`; the image keeps the two files there too), holds their
-versions, and builds Trixie's libraries with `trixie-lib-build`
-(it needs the
-network, and a container the app has started once, which brought the
-scripts). A library the image has already is kept unless its source is
-newer (the app brought a changed one), and a second run
+versions, checks that Trixie's libraries are the ones built from the
+sources the app brings (it builds one with `trixie-lib-build` only where
+the app had no prebuilt one of it), and installs the GPU drivers from the
+prebuilt ones in `arm64/` or `armhf/` (below). It needs a container the
+app has started once, which brought the scripts and libraries; it needs
+the network only where something has to be built, and a second run
 changes nothing. Run the
 image's `sysprep` afterwards, with the container stopped, to make the image
 ready for its first start.
@@ -384,32 +404,70 @@ this file, which replaces that one, must too.
 OpenGL through the GPU
 ----------------------
 
-Trixie.apk starts a virgl renderer on the Android side and tests it at every
-start. When the test passes it leaves `/run/virgl/ok`, and
-`/etc/xrdp/startwm.sh` then sets `GALLIUM_DRIVER=virpipe` and
-`VTEST_SOCKET_NAME` for the session, so programs draw with the device's GPU.
-On a device that cannot do it (Android older than 7, a GPU driver without
-OpenGL ES 3, or a renderer that does not start) the file is not there and
-the session keeps software rendering.
+Trixie.apk's core/gpu component picks the GPU path at every start and
+leaves it in `/run/gpu/mode`: `turnip` where Mesa's Vulkan driver works on
+the phone's Adreno (6xx and 7xx), where `/etc/xrdp/startwm.sh` sets
+`GALLIUM_DRIVER=zink` for the session; `hybris` where the phone's own
+driver loads through libhybris, for programs that ask for it (GPU.md says
+how). Elsewhere, and beside hybris, the session uses
+virgl where its test passes: a renderer on the Android side draws what
+Mesa's virpipe driver sends over a socket. The test leaves
+`/run/virgl/ok`, and startwm then sets `GALLIUM_DRIVER=virpipe` and
+`VTEST_SOCKET_NAME`. Where Mesa would offer only OpenGL ES 2 because the
+GPU cannot draw into the packed float format, which OpenGL ES 3 does not
+ask of it (older Malis), the test also leaves `/run/virgl/env`, a
+variable a line, which startwm exports: OpenGL ES 3 then. Without the
+GPU (Android older than 7, a GPU driver without OpenGL ES 3, a renderer
+that does not start) the session keeps software rendering.
 
-The image needs `mesa-utils` for the test (`eglinfo`) and a Mesa with the
-virgl driver, which Debian's has. `touch /etc/novirgl` turns virgl off;
-`GALLIUM_DRIVER=llvmpipe PROGRAM` does for one program.
+Vulkan goes through the same renderer (Venus) where the GPU is not one
+Turnip drives: Mesa's virtio Vulkan driver, which the image has beside
+Turnip, sends it over the socket. core/virgl lists the
+Vulkan devices with `vulkaninfo` while the container starts, before the
+desktop does, and keeps the list in `/run/virgl/vulkaninfo`; where
+Venus's device is in it (Android 8 and newer, a Vulkan 1.1 driver) it
+also leaves `/run/virgl/vulkan`, whose variables startwm exports
+(`VN_DEBUG=vtest`, and `MESA_VK_WSI_DEBUG=sw`, as the X server has no
+DRI3). The session runs no test of its own.
 
-`etc/chromium.d/trixie-gpu` does the same for Chromium, whose start script
-reads every file in that folder. With `/run/virgl/ok` it sets the virgl
-variables and the flags `--use-gl=angle --use-angle=gles --ignore-gpu-blocklist
---disable-gpu-sandbox`; without it, `--enable-unsafe-swiftshader
---disable-gpu`. With virgl, WebGL runs on the device's GPU, and pages are
-drawn and the window put together on the processor
-(`--disable-gpu-rasterization --disable-gpu-compositing`): through virgl a
-frame the GPU puts together comes back whole through the renderer's socket,
-and an animated page in full screen got 23 to 32 frames a second where the
-processor gives 50. The file says what else goes wrong on the GPU's way and
-how each fault can be avoided. It takes those flags out of what `default-flags` set, so
-that file needs no rendering flags of its own. Chromium warns about
-`--disable-gpu-sandbox` at each start; its GPU process cannot reach the
-renderer's socket without it. Video is decoded on the CPU either way.
+The drivers are in every image, prebuilt for its architecture: Turnip
+and the virtio Vulkan driver (`libvulkan_freedreno.so`,
+`libvulkan_virtio.so` and their ICD files in `/usr/local`), and libhybris
+(`/usr/lib/hybris`). Neither build holds anything of the device it ran
+on, so one serves every device of an architecture: Turnip in Mesa 26.1
+knows the Adreno 6xx, 7xx and 8xx (an Adreno 5xx or older fails its test
+and takes the next path), and libhybris carries its linker for each
+Android generation and picks the device's at run time. `to-initd.sh`
+unpacks `arm64/` or `armhf/` `usr/local/share/trixie/gpu/turnip.tar.gz`
+and `hybris.tar.gz` where each one's `.sha256` is the SHA-256 of the
+`trixie-turnip-build` or `trixie-hybris-build` the app brings, and builds
+the driver on the device with that script only where it is not (hours,
+and the network). `/usr/local/share/trixie/gpu/NAME.sha256` in the image
+says which script made what it has. To make new ones after changing a
+build script, run the script in a container of each architecture, then
+`tools/gpu-pack.sh` there, which packs what it installed into those
+files. A build removes what it installed for itself afterwards (unless
+`--keep`), so an image has no compiler: neither `gcc`, `make` nor any
+`-dev` package.
+
+The image needs `mesa-utils` for the test (`eglinfo`), `vulkan-tools` for
+Venus's (`vulkaninfo`), and a Mesa with the virgl and zink drivers, which
+Debian's has. `touch /etc/novirgl` turns all
+of it off; `GALLIUM_DRIVER=llvmpipe PROGRAM` does for one program.
+
+`etc/chromium.d/trixie-gpu` owns Chromium's rendering flags (it is read
+after `default-flags` and takes out any rendering flag an earlier file
+set). Under Turnip Chromium draws pages and puts the window together on
+the GPU, with ANGLE on Zink (`--ignore-gpu-blocklist
+--enable-gpu-rasterization`): on an Adreno 619 a 1080p video took a third
+less of the processor and dropped no frames. Under libhybris, where the
+phone's driver has OpenGL ES 3.0 (`/run/gpu/gles`), it does the same with
+ANGLE on that driver (libhybris's variables and `--use-gl=angle
+--use-angle=gles-egl --disable-gpu-sandbox`): GPU.md has the figures.
+Everywhere else it draws in software (`--enable-unsafe-swiftshader --disable-gpu`), also where virgl
+works: through virgl, Chromium took more of the processor for the same
+video and pages. The file gives the figures. Video is decoded on the CPU
+either way.
 
 `etc/chromium.d/trixie-keyboard` adds `--force-renderer-accessibility=form-controls`:
 Chromium then reports which form field in a page has the focus to the

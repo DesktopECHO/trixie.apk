@@ -25,15 +25,16 @@ QEMU: https://packages.debian.org/stretch/qemu-user-static
 
 mke2fs and e2fsck (e2fsprogs): https://e2fsprogs.sourceforge.net (built by contrib/e2fsprogs/build.sh)
 
-libtrixie-uname.so: Trixie.apk's own, in the image (built in the container by trixie-lib-build)
-libtrixie-statx.so: Trixie.apk's own, in the image (built in the container by trixie-lib-build)
-libtrixie-settings.so: Trixie.apk's own, in the image (built in the container by trixie-lib-build)
-libtrixie-dialogs.so: Trixie.apk's own, in the image (built in the container by trixie-lib-build)
-libtrixie-pidfd.so: Trixie.apk's own, in the image (built in the container by trixie-lib-build)
-libtrixie-random.so: Trixie.apk's own, in the image (built in the container by trixie-lib-build)
-libtrixie-time64.so: Trixie.apk's own, in the armhf image (built in the container by trixie-lib-build)
+libtrixie-uname.so: Trixie.apk's own, in the app (built by contrib/image/tools/build-libs.sh)
+libtrixie-statx.so: Trixie.apk's own, in the app (built by contrib/image/tools/build-libs.sh)
+libtrixie-settings.so: Trixie.apk's own, in the app (built by contrib/image/tools/build-libs.sh)
+libtrixie-dialogs.so: Trixie.apk's own, in the app (built by contrib/image/tools/build-libs.sh)
+libtrixie-pidfd.so: Trixie.apk's own, in the app (built by contrib/image/tools/build-libs.sh)
+libtrixie-random.so: Trixie.apk's own, in the app (built by contrib/image/tools/build-libs.sh)
+libtrixie-time64.so: Trixie.apk's own, in the app, for armhf (built by contrib/image/tools/build-libs.sh)
 libtrixie-shm.so: Trixie.apk's own, in the image (built by contrib/shm/build.sh)
 libtrixie-fb.so: Trixie.apk's own (built by contrib/fb/build.sh)
+libui_compat_layer.so: Trixie.apk's own, for libhybris in the container (built by contrib/hybris-ui/build.sh)
 trixie-scrcpy: Ika's scrcpy, https://github.com/DesktopECHO/ika (from https://github.com/Genymobile/scrcpy), with Trixie.apk's changes, in the image (built by contrib/scrcpy/build.sh)
 xrdpmouse_drv.so: xorgxrdp's mouse driver, https://github.com/neutrinolabs/xorgxrdp, with Trixie.apk's patch, in the image (built in the container by trixie-xrdp-build)
 

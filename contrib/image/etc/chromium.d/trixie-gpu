@@ -1,8 +1,10 @@
-# Chromium draws with the device's GPU when Trixie.apk's virgl renderer works
-# on this device, and in software (SwiftShader) when it does not.
+# Chromium draws with the device's GPU where that plays video with the least
+# processor time: with Mesa's Zink on Turnip where Trixie.apk's core/gpu
+# found them working (/run/gpu/mode says "turnip"), with the phone's own
+# OpenGL ES driver through libhybris where that works and has OpenGL ES 3.0
+# ("hybris", and /run/gpu/gles), and in software (SwiftShader) everywhere
+# else, "touch /etc/novirgl" included.
 #
-# Trixie.apk leaves /run/virgl/ok at each start once a test program has drawn
-# through the renderer; "touch /etc/novirgl" keeps everything in software.
 # This file is read after default-flags, and owns the rendering flags: it
 # takes out any that an earlier file set, then adds the set that fits.
 
@@ -21,43 +23,62 @@ CHROMIUM_FLAGS=$(echo " $CHROMIUM_FLAGS " | sed \
 	-e 's/ --use-gl=[^ ]* / /g' \
 	-e 's/ --use-angle=[^ ]* / /g')
 
-if [ -e /run/virgl/ok ] && [ -S /run/virgl/vtest.sock ] && [ ! -e /etc/novirgl ]; then
-	# Mesa's virpipe driver sends the drawing to the renderer on the
-	# Android side.
-	export LIBGL_ALWAYS_SOFTWARE=1
-	export GALLIUM_DRIVER=virpipe
-	export VTEST_SOCKET_NAME=/run/virgl/vtest.sock
-	# ANGLE over OpenGL ES, which is what a phone's GPU offers. ANGLE over
-	# desktop OpenGL needs version 3.3, and the driver offers 2.1 there:
-	# Chromium then cannot start its GPU process ("Could not create a
-	# backing OpenGL context").
-	# The GPU process cannot reach the renderer's socket from inside its
-	# sandbox, and Chromium does not know this GPU, so it would refuse it.
-	CHROMIUM_FLAGS="$CHROMIUM_FLAGS --use-gl=angle --use-angle=gles --ignore-gpu-blocklist --disable-gpu-sandbox"
-	# No multisampling. Chromium asks for a multisampled framebuffer that
-	# a Mali GPU turns down; the renderer takes that error as the end of
-	# the connection, the GPU process stops, and Chromium is back on
-	# software drawing a minute after it started.
-	CHROMIUM_FLAGS="$CHROMIUM_FLAGS --gpu-rasterization-msaa-sample-count=0 --webgl-msaa-sample-count=0 --webgl-antialiasing-mode=none"
-	# Pages are drawn, and the window put together, on the processor;
-	# WebGL runs on the GPU. Through this renderer the GPU is slower at
-	# the rest: a frame it puts together comes back whole through the
-	# renderer's socket before it goes to the X server, where the
-	# processor redraws only what changed, straight into memory the X
-	# server shares (libtrixie-shm). An animated page in full screen got
-	# 23 frames a second instead of 50 on an N200 (Adreno 619), and 32
-	# instead of 50, with a third more processor time, on a moto e20
-	# (Mali-G57).
-	# Two faults of the GPU's way are known too. Pages drawn by an Adreno
-	# GPU lose every letter. And a window put together by the GPU leaves
-	# full screen a second and a half after going in, as the driver's GPU
-	# timer queries (EXT_disjoint_timer_query, ARB_timer_query) run on
-	# another clock than its timestamps and Chromium takes every frame's
-	# time for a failure (Chromium's bug 561306850, fixed in Chromium 158);
-	# hiding them with MESA_EXTENSION_OVERRIDE avoids that in older ones.
-	CHROMIUM_FLAGS="$CHROMIUM_FLAGS --disable-gpu-rasterization --disable-gpu-compositing"
+GPU_MODE=
+[ -e /run/gpu/mode ] && GPU_MODE="$(cat /run/gpu/mode)"
+
+if [ "${GPU_MODE}" = turnip ] && [ ! -e /etc/novirgl ]; then
+	# The phone's Adreno through Turnip, Mesa's Vulkan driver, with Zink
+	# giving OpenGL on it; ANGLE draws on that. Chromium does not know
+	# this GPU, so it would refuse it.
+	# Pages are drawn, and the window put together, on the GPU: on an N200
+	# (Adreno 619) a 30 frames a second video at 1080p in full screen took
+	# 1.6 processor cores for H.264 and 1.95 for VP9, with no frame dropped,
+	# where software took 2.4 and 2.8 and dropped up to a quarter of them.
+	export GALLIUM_DRIVER=zink
+	CHROMIUM_FLAGS="$CHROMIUM_FLAGS --ignore-gpu-blocklist --enable-gpu-rasterization"
+elif [ "${GPU_MODE}" = hybris ] && [ ! -e /etc/novirgl ] &&
+	[ -e /usr/lib/hybris/libhybris/eglplatform_x11.so ] &&
+	case "$(cat /run/gpu/gles 2>/dev/null)" in [3-9].*) true ;; *) false ;; esac; then
+	# The phone's own OpenGL ES driver, a Mali's or an older Adreno's,
+	# which libhybris loads; ANGLE draws on it through EGL ("gles-egl":
+	# "gles" would take Mesa's GLX), and libhybris copies each frame into
+	# the window. ANGLE needs OpenGL ES 3.0, so a Mali-400/450 stays in
+	# software. Only Chromium's GPU process loads the driver, and that
+	# process cannot open it inside Chromium's sandbox.
+	# On a moto e20 (Mali-G57) WebGL ran at 56 frames a second where
+	# software gave 10, a page scrolled at 60 where it gave 50, and a 720p
+	# H.264 video took 1.5 processor cores where it took 1.8.
+	export LD_LIBRARY_PATH="/usr/lib/hybris${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+	export LD_PRELOAD="/usr/lib/hybris/libtrixie-tlspad.so${LD_PRELOAD:+:${LD_PRELOAD}}"
+	export HYBRIS_EGLPLATFORM=x11
+	# The ROM's shim libraries, where it has any (core/gpu). Set and
+	# empty, the variable keeps some drivers from loading.
+	if [ -s /run/gpu/shims ]; then
+		HYBRIS_LD_SHIM_LIBS="$(cat /run/gpu/shims)"
+		export HYBRIS_LD_SHIM_LIBS
+	fi
+	CHROMIUM_FLAGS="$CHROMIUM_FLAGS --use-gl=angle --use-angle=gles-egl --ignore-gpu-blocklist --enable-gpu-rasterization --disable-gpu-sandbox"
 else
+	# In software, also where Trixie.apk's virgl renderer works: through
+	# it Chromium took more of the processor for the same video and pages
+	# than in software. On a moto e20 (Mali-G57), with a 30 frames a second
+	# video in full screen, H.264 at 720p took 2.32 processor cores where
+	# software took 2.04, VP9 at 1080p 2.99 where it took 2.73, with as
+	# many frames dropped. With the window put together by the GPU as
+	# well, video kept a few more frames, but an animated page ran at 33
+	# frames a second instead of 50. On an Adreno, pages drawn through
+	# virgl also lose every letter.
 	CHROMIUM_FLAGS="$CHROMIUM_FLAGS --enable-unsafe-swiftshader --disable-gpu"
+	# Where the session gives its programs the phone's driver and it has
+	# OpenGL ES 2.0 only (a Mali-400 or Mali-450), Chromium is started
+	# without it.
+	if [ -n "${HYBRIS_EGLPLATFORM}" ]; then
+		LD_LIBRARY_PATH=$(printf '%s' "${LD_LIBRARY_PATH}" | tr ':' '\n' | grep -v '^/usr/lib/hybris' | tr '\n' ':' | sed 's/:$//')
+		LD_PRELOAD=$(printf '%s' "${LD_PRELOAD}" | tr ':' '\n' | grep -v '^/usr/lib/hybris' | tr '\n' ':' | sed 's/:$//')
+		[ -n "${LD_LIBRARY_PATH}" ] || unset LD_LIBRARY_PATH
+		[ -n "${LD_PRELOAD}" ] || unset LD_PRELOAD
+		unset HYBRIS_EGLPLATFORM
+	fi
 fi
 
 # Debian's Chromium stops with a fatal error when one of its own pages (the

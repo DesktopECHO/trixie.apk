@@ -1,0 +1,39 @@
+diff --git a/src/vrend/vrend_renderer.c b/src/vrend/vrend_renderer.c
+index a04ba63..28362fc 100644
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -11275,10 +11275,32 @@ static void vrend_renderer_blit_int(struct vrend_context *ctx,
+ 
+    vrend_renderer_prepare_blit_extra_info(ctx, src_res, dst_res, &blit_info);
+ 
+-   if (vrend_renderer_prepare_blit(ctx, src_res, dst_res, &blit_info)) {
++   bool use_fbo = vrend_renderer_prepare_blit(ctx, src_res, dst_res, &blit_info);
++   if (use_fbo && vrend_state.use_gles) {
++      /* GLES drivers refuse some glBlitFramebuffer calls that its rules allow
++       * (older Malis with depth formats among them). Where one does, the
++       * shader blit below does it instead, rather than the context being
++       * marked broken and the program losing the renderer. */
++      while (glGetError() != GL_NO_ERROR);
++      vrend_renderer_blit_fbo(ctx, src_res, dst_res, &blit_info);
++      GLenum err = glGetError();
++      if (err != GL_NO_ERROR) {
++         static bool told;
++         if (!told) {
++            virgl_warn("glBlitFramebuffer refused (0x%x) for formats %d -> %d, mask 0x%x, "
++                       "filter 0x%x, samples %d -> %d: drawing the blit instead\n",
++                       err, src_res->base.format, dst_res->base.format, info->mask,
++                       blit_info.gl_filter, src_res->base.nr_samples, dst_res->base.nr_samples);
++            told = true;
++         }
++         while (glGetError() != GL_NO_ERROR);
++         use_fbo = false;
++      }
++   } else if (use_fbo) {
+       VREND_DEBUG(dbg_blit, ctx, "BLIT_INT: use FBO blit\n");
+       vrend_renderer_blit_fbo(ctx, src_res, dst_res, &blit_info);
+-   } else {
++   }
++   if (!use_fbo) {
+       blit_info.has_srgb_write_control = has_feature(feat_texture_srgb_decode);
+       blit_info.has_texture_srgb_decode = has_feature(feat_srgb_write_control);
+ 

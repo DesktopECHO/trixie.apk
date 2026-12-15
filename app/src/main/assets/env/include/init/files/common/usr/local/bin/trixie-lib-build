@@ -23,6 +23,11 @@
 #             kernel older than 5.1 (contrib/time64); armhf only
 # and with none, every one the container's architecture takes.
 #
+# The app brings each library prebuilt (contrib/image/tools/build-libs.sh)
+# and puts it in the container when it was built from the sources it brings;
+# this script is for building one by hand, or where the app has none. Each
+# library's LIB.source holds the SHA-256 of what it was built from.
+#
 # Each links no library: it is compiled freestanding, and what it takes from
 # the program's libraries (SOURCE.needs) and what it gives (SOURCE.gives) are
 # checked to be those and no more, so nothing is installed that would fail
@@ -143,6 +148,12 @@ mkdir -p "${LIB}"
 for name in ${NAMES}; do
 	lib="libtrixie-${name}.so"
 	install -m 644 -o 0 -g 0 "${WORK}/${lib}" "${LIB}/${lib}.new"
+	# What it was built from, as the app's prebuilt libraries say it: the
+	# app leaves a library alone that was built from the sources it brings.
+	cat "${SRC}/trixie-${name}.c" "${SRC}/trixie-${name}.needs" "${SRC}/trixie-${name}.gives" |
+		sha256sum | cut -d' ' -f1 > "${LIB}/${lib}.source.new"
+	chmod 644 "${LIB}/${lib}.source.new"
 	mv -f "${LIB}/${lib}.new" "${LIB}/${lib}"
+	mv -f "${LIB}/${lib}.source.new" "${LIB}/${lib}.source"
 	echo "== ${LIB}/${lib}"
 done

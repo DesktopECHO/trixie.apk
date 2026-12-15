@@ -1,0 +1,108 @@
+#!/bin/sh
+# trixie-gles COMMAND [ARGUMENT...]
+# trixie-gles --mesa COMMAND [ARGUMENT...]
+# trixie-gles --env
+#
+# Starts a program so that it draws with the phone's own driver, which
+# libhybris loads from Android (GPU.md, "Drawing with libhybris"):
+#
+#     trixie-gles es2gears_x11
+#     trixie-gles glxgears
+#
+# A program that draws OpenGL ES through EGL uses the driver directly. One
+# that draws desktop OpenGL, with GLX, gets gl4es, which gives it OpenGL up
+# to 2.1 and draws with the driver's OpenGL ES 2.0; a program that needs
+# OpenGL 3 does not run this way. Where Trixie.apk's core/gpu did not find
+# libhybris working (/run/gpu/mode is not "hybris"), or /etc/novirgl is
+# there, the program is started unchanged, and a line on stderr says so.
+# HYBRIS_EGLPLATFORM=null in the environment draws off the screen.
+#
+# The desktop session starts its programs this way wherever the driver is in
+# use (/etc/xrdp/startwm.sh, with what --env prints: the variables as export
+# lines, or nothing where it is not). There, --mesa starts one program with
+# Mesa instead, on virgl or in software, for a program that needs OpenGL 3
+# or newer:
+#
+#     trixie-gles --mesa PROGRAM
+
+usage() {
+	echo "Usage: trixie-gles [--mesa] COMMAND [ARGUMENT...]" >&2
+	echo "       trixie-gles --env" >&2
+	echo "Starts COMMAND so that it draws OpenGL ES, or OpenGL up to 2.1, with the phone's own driver;" >&2
+	echo "with --mesa, so that it draws with Mesa where the desktop session uses the driver." >&2
+	echo "--env prints the variables that select the driver, as export lines." >&2
+}
+
+# A colon-separated list without the entries that begin with /usr/lib/hybris.
+without_hybris() {
+	printf '%s' "$1" | tr ':' '\n' | grep -v '^/usr/lib/hybris' | tr '\n' ':' | sed 's/:$//'
+}
+
+ENV_ONLY=
+case "${1:-}" in
+"")
+	usage
+	exit 2
+	;;
+-h|--help)
+	usage
+	exit 0
+	;;
+--mesa)
+	shift
+	[ $# -gt 0 ] || { usage; exit 2; }
+	LD_LIBRARY_PATH="$(without_hybris "${LD_LIBRARY_PATH:-}")"
+	LD_PRELOAD="$(without_hybris "${LD_PRELOAD:-}")"
+	if [ -n "${LD_LIBRARY_PATH}" ]; then export LD_LIBRARY_PATH; else unset LD_LIBRARY_PATH; fi
+	if [ -n "${LD_PRELOAD}" ]; then export LD_PRELOAD; else unset LD_PRELOAD; fi
+	unset HYBRIS_EGLPLATFORM
+	exec "$@"
+	;;
+--env)
+	ENV_ONLY=1
+	;;
+esac
+
+why=
+if [ -e /etc/novirgl ]; then
+	why="/etc/novirgl is there"
+elif [ "$(cat /run/gpu/mode 2>/dev/null)" != hybris ]; then
+	why="/run/gpu/mode is \"$(cat /run/gpu/mode 2>/dev/null)\", not \"hybris\""
+elif [ ! -e /usr/lib/hybris/libhybris/eglplatform_x11.so ]; then
+	why="/usr/lib/hybris has no X11 platform (run trixie-hybris-build)"
+fi
+if [ -n "${why}" ]; then
+	[ -n "${ENV_ONLY}" ] && exit 0
+	echo "trixie-gles: ${why}; starting $1 without the phone's driver" >&2
+	exec "$@"
+fi
+
+# Each folder and library once, also when the session has set them already.
+LD_LIBRARY_PATH="$(without_hybris "${LD_LIBRARY_PATH:-}")"
+LD_PRELOAD="$(without_hybris "${LD_PRELOAD:-}")"
+export LD_LIBRARY_PATH="/usr/lib/hybris${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+# gl4es first, where trixie-hybris-build made it: it stands in for Mesa's
+# OpenGL libraries, and says nothing at each start.
+if [ -e /usr/lib/hybris/gl4es/libGL.so.1 ]; then
+	LD_LIBRARY_PATH="/usr/lib/hybris/gl4es:${LD_LIBRARY_PATH}"
+	export LIBGL_NOBANNER="${LIBGL_NOBANNER:-1}"
+fi
+export LD_PRELOAD="/usr/lib/hybris/libtrixie-tlspad.so${LD_PRELOAD:+:${LD_PRELOAD}}"
+export HYBRIS_EGLPLATFORM="${HYBRIS_EGLPLATFORM:-x11}"
+# The ROM's shim libraries, where it has any (core/gpu). Set and empty, the
+# variable keeps some drivers from loading.
+if [ -s /run/gpu/shims ]; then
+	HYBRIS_LD_SHIM_LIBS="$(cat /run/gpu/shims)"
+	export HYBRIS_LD_SHIM_LIBS
+fi
+
+if [ -n "${ENV_ONLY}" ]; then
+	# Values in single quotes: none of them has one.
+	echo "export LD_LIBRARY_PATH='${LD_LIBRARY_PATH}'"
+	echo "export LD_PRELOAD='${LD_PRELOAD}'"
+	echo "export HYBRIS_EGLPLATFORM='${HYBRIS_EGLPLATFORM}'"
+	[ -n "${LIBGL_NOBANNER:-}" ] && echo "export LIBGL_NOBANNER='${LIBGL_NOBANNER}'"
+	[ -n "${HYBRIS_LD_SHIM_LIBS:-}" ] && echo "export HYBRIS_LD_SHIM_LIBS='${HYBRIS_LD_SHIM_LIBS}'"
+	exit 0
+fi
+exec "$@"

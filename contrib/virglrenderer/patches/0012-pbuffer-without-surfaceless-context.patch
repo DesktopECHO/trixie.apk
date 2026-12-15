@@ -1,0 +1,100 @@
+diff --git a/src/vrend/vrend_winsys_egl.c b/src/vrend/vrend_winsys_egl.c
+index 456d3e3..ae3a751 100644
+--- a/src/vrend/vrend_winsys_egl.c
++++ b/src/vrend/vrend_winsys_egl.c
+@@ -103,6 +103,9 @@ struct virgl_egl {
+    EGLDisplay egl_display;
+    EGLConfig egl_conf;
+    EGLContext egl_ctx;
++   /* A 1x1 pbuffer every context is made current on, where the driver has
++    * no EGL_KHR_surfaceless_context; EGL_NO_SURFACE elsewhere. */
++   EGLSurface egl_surf;
+    uint32_t extension_bits;
+    EGLSyncKHR signaled_fence;
+    bool different_gpu;
+@@ -188,10 +191,13 @@ static bool virgl_egl_add_extensions(struct virgl_egl *egl, const char *extensio
+ 
+ static bool virgl_egl_check_extensions(struct virgl_egl *egl)
+ {
+-   if (!has_bits(egl->extension_bits, EGL_KHR_SURFACELESS_CONTEXT | EGL_KHR_CREATE_CONTEXT)) {
+-      virgl_error("Missing EGL_KHR_surfaceless_context or EGL_KHR_create_context\n");
+-      return false;
+-   }
++   /* Without them, a pbuffer stands in for no surface and the contexts are
++    * made without a minor version: many OpenGL ES 3 drivers (older Mali and
++    * PowerVR among them) have neither, and draw as well off a pbuffer. */
++   if (!has_bit(egl->extension_bits, EGL_KHR_SURFACELESS_CONTEXT))
++      virgl_info("No EGL_KHR_surfaceless_context: using a 1x1 pbuffer\n");
++   if (!has_bit(egl->extension_bits, EGL_KHR_CREATE_CONTEXT))
++      virgl_info("No EGL_KHR_create_context: contexts without a minor version\n");
+ 
+    return true;
+ }
+@@ -421,8 +427,19 @@ struct virgl_egl *virgl_egl_init(EGLNativeDisplayType display_id, bool surfacele
+    if (!egl->egl_ctx)
+       goto fail;
+ 
+-   eglMakeCurrent(egl->egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE,
+-                  egl->egl_ctx);
++   egl->egl_surf = EGL_NO_SURFACE;
++   if (!has_bit(egl->extension_bits, EGL_KHR_SURFACELESS_CONTEXT)) {
++      static const EGLint pbuf_att[] = { EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE };
++      egl->egl_surf = eglCreatePbufferSurface(egl->egl_display, egl->egl_conf, pbuf_att);
++      if (egl->egl_surf == EGL_NO_SURFACE) {
++         virgl_error("Failed to create the pbuffer that stands in for surfaceless\n");
++         goto fail;
++      }
++   }
++
++   if (!eglMakeCurrent(egl->egl_display, egl->egl_surf, egl->egl_surf,
++                       egl->egl_ctx))
++      goto fail;
+ 
+    if (virgl_egl_supports_fences(egl)) {
+       egl->signaled_fence = eglCreateSyncKHR(egl->egl_display,
+@@ -450,6 +467,8 @@ void virgl_egl_destroy(struct virgl_egl *egl)
+    }
+    eglMakeCurrent(egl->egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE,
+                   EGL_NO_CONTEXT);
++   if (egl->egl_surf != EGL_NO_SURFACE)
++      eglDestroySurface(egl->egl_display, egl->egl_surf);
+    eglDestroyContext(egl->egl_display, egl->egl_ctx);
+    eglTerminate(egl->egl_display);
+    free(egl);
+@@ -626,6 +645,13 @@ virgl_renderer_gl_context virgl_egl_create_context(struct virgl_egl *egl, struct
+       ctx_att[4] = EGL_CONTEXT_OPENGL_PROFILE_MASK;
+       ctx_att[5] = EGL_CONTEXT_OPENGL_COMPATIBILITY_PROFILE_BIT;
+    }
++   /* EGL_CONTEXT_MINOR_VERSION_KHR is EGL_KHR_create_context's: without it
++    * the major version alone, which gives an OpenGL ES driver's highest. */
++   if (!has_bit(egl->extension_bits, EGL_KHR_CREATE_CONTEXT)) {
++      ctx_att[2] = ctx_att[4];
++      ctx_att[3] = ctx_att[5];
++      ctx_att[4] = ctx_att[5] = EGL_NONE;
++   }
+ 
+    egl_ctx = eglCreateContext(egl->egl_display,
+                              egl->egl_conf,
+@@ -644,7 +670,21 @@ int virgl_egl_make_context_current(struct virgl_egl *egl, virgl_renderer_gl_cont
+ {
+    EGLContext egl_ctx = (EGLContext)virglctx;
+ 
+-   return eglMakeCurrent(egl->egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE,
++   EGLSurface surf = EGL_NO_SURFACE;
++
++   /* A surface is current in one thread at a time, and the renderer makes
++    * contexts current in more than one: each thread has a pbuffer of its
++    * own, made the first time it needs one. */
++   if (egl_ctx && egl->egl_surf != EGL_NO_SURFACE) {
++      static __thread EGLSurface thread_surf = EGL_NO_SURFACE;
++      static const EGLint pbuf_att[] = { EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE };
++
++      if (thread_surf == EGL_NO_SURFACE)
++         thread_surf = eglCreatePbufferSurface(egl->egl_display, egl->egl_conf, pbuf_att);
++      surf = thread_surf;
++   }
++
++   return eglMakeCurrent(egl->egl_display, surf, surf,
+                          egl_ctx) ? 0 : -1;
+ }
+ 

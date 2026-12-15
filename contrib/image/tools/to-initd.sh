@@ -14,6 +14,14 @@
 # Everything here is the same on an arm64 and an armhf image, but for the
 # libraries built for each (arm64/ and armhf/ in FOLDER).
 
+# In Debian's shell: started as "sh to-initd.sh" from a root shell of
+# Android's, whose PATH has Android's sh (mksh) first, it ran in that one,
+# which keeps here-documents in files in a TMPDIR the container does not
+# have, and so wrote empty files.
+if [ -n "${KSH_VERSION:-}" ] && [ -x /bin/sh ] && [ -z "${TO_INITD_SH:-}" ]; then
+    TO_INITD_SH=1 exec /bin/sh "$0" "$@"
+fi
+
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # Folders this script makes are for every user to read, whatever the shell
 # it is run from has set (a root shell on Android can have 077).
@@ -335,6 +343,12 @@ fi
 if ! dpkg-query -W xfce4-notifyd >/dev/null 2>&1; then
     apt-get update
     apt-get install -y --no-install-recommends xfce4-notifyd
+fi
+# vulkaninfo, with which core/virgl tests Vulkan through the renderer
+# (Venus) at each start; vkcube beside it shows it works.
+if ! dpkg-query -W vulkan-tools >/dev/null 2>&1; then
+    apt-get update
+    apt-get install -y --no-install-recommends vulkan-tools
 fi
 SELAWIK=/usr/local/share/fonts/selawik
 if [ ! -f "${SELAWIK}/selawk.ttf" ]; then
@@ -734,26 +748,23 @@ else
     names=
     case "$(dpkg --print-architecture)" in
     arm64) all="dialogs settings statx pidfd random" ;;
-    *) all="dialogs settings statx pidfd uname random" ;;
+    *) all="dialogs settings statx pidfd uname random time64" ;;
     esac
-    # A library is built when the image lacks it, or when its source (which
-    # the app copies only when it changed) is newer than it: a library the
-    # image has from an older release stays otherwise as it was.
+    # The app puts its prebuilt libraries in at each start (init_libs in its
+    # init component), each with LIB.source, the SHA-256 of the sources it
+    # was built from. A library is built here only when the image lacks it
+    # or it was not built from the sources the app brings now: where the
+    # app had no prebuilt one of them.
     for name in ${all}; do
         lib="/usr/local/lib/libtrixie-${name}.so"
-        if [ ! -f "${lib}" ]; then
+        src="/usr/local/src/trixie/trixie-${name}"
+        want=$(cat "${src}.c" "${src}.needs" "${src}.gives" 2>/dev/null | sha256sum | cut -d' ' -f1)
+        if [ ! -f "${lib}" ] || [ "$(cat "${lib}.source" 2>/dev/null)" != "${want}" ]; then
             names="${names} ${name}"
-            continue
         fi
-        for src in /usr/local/src/trixie/trixie-"${name}".*; do
-            if [ "${src}" -nt "${lib}" ]; then
-                names="${names} ${name}"
-                break
-            fi
-        done
     done
     if [ -z "${names}" ]; then
-        echo "   the image has the libraries already, built from their sources"
+        echo "   the image has the libraries, built from the sources the app brings"
     elif /usr/local/bin/trixie-lib-build ${names} >/var/tmp/trixie-lib-build.log 2>&1; then
         echo "   built and installed${names}"
         rm -f /var/tmp/trixie-lib-build.log
@@ -762,6 +773,68 @@ else
         status=1
     fi
 fi
+
+# GPU drivers, so a device draws with its own GPU from the first start
+# (core/gpu and core/virgl pick the path at each start): Turnip, Mesa's
+# Vulkan driver for Adreno 6xx/7xx with the stock kernel's KGSL, and Mesa's
+# virtio Vulkan driver for Venus (trixie-turnip-build), and libhybris, which
+# loads a phone's own OpenGL ES driver (trixie-hybris-build). Neither holds
+# anything of a device's: one build serves every device of an architecture,
+# so every image has both.
+#
+# Each comes prebuilt for the image's architecture (arm64/ or armhf/ in
+# FOLDER, usr/local/share/trixie/gpu/NAME.tar.gz), with NAME.sha256, the
+# SHA-256 of the build script that made it (see contrib/image/README.md). A
+# prebuilt one is unpacked when it was made by the script the app brings now;
+# where it was made by another, or is missing, the script builds the driver
+# here, which takes long and needs the network. /usr/local/share/trixie/gpu
+# keeps the SHA-256 of what is installed, so a second run changes nothing.
+say "GPU drivers"
+gpubuild() { # NAME STAMP DIR... (what the prebuilt archive replaces)
+    name=$1
+    script="/usr/local/bin/trixie-${name}-build"
+    stamp=$2
+    shift 2
+    if [ ! -x "${script}" ]; then
+        echo "   ${script##*/} is missing: start the container once with the app, then run this again"
+        status=1
+        return
+    fi
+    sum=$(sha256sum "${script}" | cut -d' ' -f1)
+    pre="${SRC}/$(dpkg --print-architecture)/usr/local/share/trixie/gpu/${name}"
+    have=/usr/local/share/trixie/gpu/${name}.sha256
+    if [ -f "${stamp}" ] && [ "$(cat "${have}" 2>/dev/null)" = "${sum}" ]; then
+        echo "   ${name}: the image has the build of this script"
+    elif [ -f "${pre}.tar.gz" ] && [ "$(cat "${pre}.sha256" 2>/dev/null)" = "${sum}" ]; then
+        for dir in "$@"; do
+            rm -rf "/${dir}"
+        done
+        if tar -xzf "${pre}.tar.gz" -C / --no-same-owner; then
+            mkdir -p /usr/local/share/trixie/gpu
+            echo "${sum}" > "${have}"
+            chmod 644 "${have}"
+            echo "   ${name}: installed the prebuilt one"
+        else
+            echo "   ${name}: the prebuilt one did not unpack"
+            status=1
+        fi
+    elif "${script}" >"/var/tmp/${script##*/}.log" 2>&1; then
+        mkdir -p /usr/local/share/trixie/gpu
+        echo "${sum}" > "${have}"
+        chmod 644 "${have}"
+        echo "   ${name}: built and installed (no prebuilt one of this script)"
+        rm -f "/var/tmp/${script##*/}.log"
+    else
+        echo "   ${script##*/} failed: see /var/tmp/${script##*/}.log"
+        status=1
+    fi
+}
+case "$(dpkg --print-architecture)" in
+arm64) triplet=aarch64-linux-gnu ;;
+*) triplet=arm-linux-gnueabihf ;;
+esac
+gpubuild turnip "/usr/local/lib/${triplet}/trixie-turnip-build"
+gpubuild hybris /usr/lib/hybris/trixie-hybris-build usr/lib/hybris
 
 # 8. Files of packages that the image replaces. An upgrade of the package
 # would put its own file back, so each is the image's in a way dpkg knows.

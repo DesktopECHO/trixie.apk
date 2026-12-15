@@ -175,13 +175,16 @@ GPU_NAME = gpu_name()
 
 def gpu_path():
     """The way the desktop's programs draw, as etc/xrdp/startwm.sh picks it,
-    with hybris where programs that ask for it have the vendor's driver,
-    off-screen."""
+    with hybris where the session's programs have the vendor's driver."""
     mode = read("/run/gpu/mode")
     if mode == "turnip":
         return "Turnip"
-    desktop = "VirGL" if os.path.exists("/run/virgl/ok") and not os.path.exists("/etc/novirgl") \
-        else "LLVMpipe"
+    off = os.path.exists("/etc/novirgl")
+    virgl = os.path.exists("/run/virgl/ok") and not off
+    if mode == "hybris" and not off and \
+            os.path.exists("/usr/lib/hybris/libhybris/eglplatform_x11.so"):
+        return "Hybris"
+    desktop = "VirGL" if virgl else "LLVMpipe"
     return "Hybris + " + desktop if mode == "hybris" else desktop
 
 

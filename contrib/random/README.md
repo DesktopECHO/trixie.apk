@@ -38,6 +38,12 @@ latter.
 Its source is `app/src/main/assets/env/include/init/files/common/usr/local/src/trixie/trixie-random.c`,
 with the lists of what the library takes (`trixie-random.needs`, nothing)
 and gives (`trixie-random.gives`). The app brings them to
-`/usr/local/src/trixie` in the container at every start. The image has the
-library: `to-initd.sh` (`contrib/image`) builds it there as the image is
-cut, and `sudo trixie-lib-build random` builds it again in a container.
+`/usr/local/src/trixie` in the container at every start. The app brings the library
+itself too, built for both of its architectures by
+`contrib/image/tools/build-libs.sh` in Debian trixie containers, and puts
+it in `/usr/local/lib` at a start when the container's was not built from
+the sources it brings (`libtrixie-random.so.source` holds the SHA-256 of
+them), so no device compiles it. `sudo trixie-lib-build random` builds it
+by hand in a container, with Debian's gcc: it checks that it links no
+library and takes and gives what the lists say, installs it in
+`/usr/local/lib` with its stamp, and removes gcc again, unless `--keep`.

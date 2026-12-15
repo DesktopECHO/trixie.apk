@@ -8,7 +8,8 @@
 #
 # NDK is an Android NDK, r28 or newer; WORK (default ./build-virglrenderer)
 # holds the downloads and the builds. The sources are checked against the
-# SHA-256 sums below. Puts virgl_test_server_android, libvirglrenderer.so
+# SHA-256 sums below. Puts virgl_test_server_android,
+# virgl_render_server_android (Venus, the Vulkan side), libvirglrenderer.so
 # and libepoxy.so in app/src/main/assets/bin, and the licences in
 # app/src/main/assets/env/licenses/virglrenderer.
 # Needs curl, meson, ninja, pkg-config and Python 3; Python's yaml module is
@@ -114,18 +115,22 @@ for abi in arm64 arm; do
 		-Dtests=false -Ddocs=false >/dev/null
 	ninja -C "${dir}/epoxy-build" install >/dev/null
 
-	# Venus, virglrenderer's Vulkan, is left out: it needs Android 7's
-	# Vulkan, and the container draws with OpenGL.
+	# Venus, virglrenderer's Vulkan, runs in its own program, the render
+	# server, which loads the phone's Vulkan when a client asks for it (none
+	# below Android 7, and the rest still works there); its contexts are
+	# threads of it (render-server-worker=thread).
 	PKG_CONFIG_LIBDIR="${prefix}/lib/pkgconfig" meson setup \
 		"${dir}/virgl-build" "${src}" \
 		--cross-file "${dir}/cross.ini" --prefix "${prefix}" --libdir lib \
-		--buildtype release -Dplatforms=egl -Dvenus=false \
-		-Dtests=false >/dev/null
+		--buildtype release -Dplatforms=egl -Dvenus=true \
+		-Drender-server-worker=thread -Dtests=false >/dev/null
 	ninja -C "${dir}/virgl-build" install >/dev/null
 
 	mkdir -p "${ASSETS}/bin/${bin}"
 	"${TOOLCHAIN}/llvm-strip" -o "${ASSETS}/bin/${bin}/virgl_test_server_android" \
 		"${prefix}/bin/virgl_test_server"
+	"${TOOLCHAIN}/llvm-strip" -o "${ASSETS}/bin/${bin}/virgl_render_server_android" \
+		"${prefix}/libexec/virgl_render_server"
 	"${TOOLCHAIN}/llvm-strip" -o "${ASSETS}/bin/${bin}/libvirglrenderer.so" \
 		"${prefix}/lib/libvirglrenderer.so"
 	"${TOOLCHAIN}/llvm-strip" -o "${ASSETS}/bin/${bin}/libepoxy.so" \
@@ -139,4 +144,4 @@ cp "${src}/libepoxy/COPYING" "${licenses}/COPYING-libepoxy"
 cp "${HERE}/COPYING-gl4es" "${licenses}/COPYING-gl4es"
 printf 'virglrenderer %s and libepoxy %s, built by contrib/virglrenderer/build.sh\n' \
 	"${VIRGL_VERSION}" "${EPOXY_VERSION}" > "${licenses}/VERSION"
-ls -l "${ASSETS}"/bin/*/virgl_test_server_android "${ASSETS}"/bin/*/lib*.so
+ls -l "${ASSETS}"/bin/*/virgl_*_server_android "${ASSETS}"/bin/*/lib*.so

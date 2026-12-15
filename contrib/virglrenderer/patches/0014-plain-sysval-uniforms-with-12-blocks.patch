@@ -1,0 +1,250 @@
+diff --git a/src/vrend/vrend_renderer.c b/src/vrend/vrend_renderer.c
+--- a/src/vrend/vrend_renderer.c
++++ b/src/vrend/vrend_renderer.c
+@@ -370,6 +370,10 @@
+ 
+    mtx_t fence_mutex;
+    thrd_t sync_thread;
++
++   /* The system values (VirglBlock) are plain uniforms rather than a
++    * uniform block, see vrend_check_plain_sysvals. */
++   bool plain_sysvals;
+    virgl_gl_context sync_context;
+ 
+    cnd_t fence_cond;
+@@ -416,6 +420,11 @@
+    bool gbm_layout_feat : 1;
+ };
+ 
++/* The ordinary uniform components the system values take where they are
++ * plain uniforms (vrend_state.plain_sysvals): the clip planes, the stipple
++ * pattern and four scalars, a vector each. */
++#define SYSVAL_PLAIN_COMPONENTS (4 * (VIRGL_NUM_CLIP_PLANES + VREND_POLYGON_STIPPLE_SIZE + 4))
++
+ struct sysval_uniform_block {
+    GLfloat clipp[VIRGL_NUM_CLIP_PLANES][4];
+    GLuint stipple_pattern[VREND_POLYGON_STIPPLE_SIZE][4];
+@@ -491,6 +500,9 @@
+    GLuint *attrib_locs;
+ 
+    GLuint separate_virgl_block_id[PIPE_SHADER_TYPES];
++   /* Where the system values are plain uniforms: their locations, for each
++    * stage of a pipeline, or in [0] for a program. */
++   GLint sysval_locs[PIPE_SHADER_TYPES][6];
+    GLuint virgl_block_bind;
+    uint32_t sysvalue_data_cookie;
+    GLuint ubo_sysval_buffer_id;
+@@ -1823,6 +1835,22 @@
+          sprog->ss[shader_type]->last_pipeline_id = sprog->id.pipeline;
+    }
+ 
++   if (vrend_state.plain_sysvals) {
++      static const char *names[6] = { "clipp", "stipple_pattern", "winsys_adjust_y",
++                                      "alpha_ref_val", "clip_plane_enabled", "drawid_base" };
++      for (enum pipe_shader_type shader_type = PIPE_SHADER_VERTEX;
++           shader_type <= last_shader;
++           shader_type++) {
++         for (int i = 0; i < 6; i++)
++            sprog->sysval_locs[shader_type][i] = !sprog->ss[shader_type] ? -1 :
++               vrend_get_uniform_location(sprog, (char *)names[i], shader_type);
++         if (!sprog->is_pipeline)
++            break;
++      }
++      sprog->virgl_block_bind = GL_INVALID_INDEX;
++      return;
++   }
++
+    /* Now `next_ubo_id` is the last ubo id, which is used for the VirglBlock. */
+    sprog->virgl_block_bind = GL_INVALID_INDEX;
+    for (enum pipe_shader_type shader_type = PIPE_SHADER_VERTEX;
+@@ -5570,8 +5598,52 @@
+ }
+ 
+ static void
++vrend_fill_sysval_uniforms(struct vrend_sub_context *sub_ctx)
++{
++   struct vrend_linked_shader_program *prog = sub_ctx->prog;
++   const struct sysval_uniform_block *v = &sub_ctx->sysvalue_data;
++   GLuint stipple[VREND_POLYGON_STIPPLE_SIZE];
++
++   if (sub_ctx->sysvalue_data_cookie == prog->sysvalue_data_cookie)
++      return;
++
++   for (int i = 0; i < VREND_POLYGON_STIPPLE_SIZE; i++)
++      stipple[i] = v->stipple_pattern[i][0];
++
++   for (int shader_type = PIPE_SHADER_VERTEX; shader_type <= sub_ctx->last_shader_idx; shader_type++) {
++      const GLint *loc = prog->sysval_locs[shader_type];
++
++      if (prog->is_pipeline) {
++         if (!prog->ss[shader_type])
++            continue;
++         vrend_set_active_pipeline_stage(prog, shader_type);
++      }
++      if (loc[0] != -1)
++         glUniform4fv(loc[0], VIRGL_NUM_CLIP_PLANES, &v->clipp[0][0]);
++      if (loc[1] != -1)
++         glUniform1uiv(loc[1], VREND_POLYGON_STIPPLE_SIZE, stipple);
++      if (loc[2] != -1)
++         glUniform1f(loc[2], v->winsys_adjust_y);
++      if (loc[3] != -1)
++         glUniform1f(loc[3], v->alpha_ref_val);
++      if (loc[4] != -1)
++         glUniform1i(loc[4], v->clip_plane_enabled != 0.f);
++      if (loc[5] != -1)
++         glUniform1i(loc[5], v->drawid_base);
++      if (!prog->is_pipeline)
++         break;
++   }
++   prog->sysvalue_data_cookie = sub_ctx->sysvalue_data_cookie;
++}
++
++static void
+ vrend_fill_sysval_uniform_block (struct vrend_sub_context *sub_ctx)
+ {
++   if (vrend_state.plain_sysvals) {
++      vrend_fill_sysval_uniforms(sub_ctx);
++      return;
++   }
++
+    if (sub_ctx->prog->virgl_block_bind == GL_INVALID_INDEX)
+       return;
+ 
+@@ -7387,6 +7459,37 @@
+       mtx_unlock(&vrend_state.poll_mutex);
+ }
+ 
++/* The system values (clip planes, the y flip and others) are a uniform
++ * block, VirglBlock, which takes one of the blocks each stage has. Where a
++ * GLES driver gives a stage only the 12 that OpenGL ES 3.0 and OpenGL 3.1
++ * ask for at least (older Malis do), that leaves Mesa's virgl driver 11
++ * beside its ordinary constants, and Mesa turns uniform buffers off, and
++ * OpenGL ES 3 with them. There, when the ordinary uniforms have room for
++ * them beside what OpenGL ES 3.0 asks for, the system values are plain
++ * uniforms instead, and the guest has all 12 blocks. */
++static void vrend_check_plain_sysvals(void)
++{
++   GLint vs_blocks = 0, fs_blocks = 0, combined = 0, bindings = 0;
++   GLint vs_components = 0, fs_components = 0;
++
++   if (!vrend_state.use_gles || !has_feature(feat_ubo))
++      return;
++
++   glGetIntegerv(GL_MAX_VERTEX_UNIFORM_BLOCKS, &vs_blocks);
++   glGetIntegerv(GL_MAX_FRAGMENT_UNIFORM_BLOCKS, &fs_blocks);
++   glGetIntegerv(GL_MAX_COMBINED_UNIFORM_BLOCKS, &combined);
++   glGetIntegerv(GL_MAX_UNIFORM_BUFFER_BINDINGS, &bindings);
++   glGetIntegerv(GL_MAX_VERTEX_UNIFORM_COMPONENTS, &vs_components);
++   glGetIntegerv(GL_MAX_FRAGMENT_UNIFORM_COMPONENTS, &fs_components);
++
++   vrend_state.plain_sysvals = MIN2(vs_blocks, fs_blocks) == 12 &&
++                               combined >= 24 && bindings >= 24 &&
++                               vs_components >= 1024 + SYSVAL_PLAIN_COMPONENTS &&
++                               fs_components >= 896 + SYSVAL_PLAIN_COMPONENTS;
++   if (vrend_state.plain_sysvals)
++      virgl_info("12 uniform blocks a stage: system values are plain uniforms\n");
++}
++
+ static int thread_sync(UNUSED void *arg)
+ {
+    virgl_gl_context gl_context = vrend_state.sync_context;
+@@ -7697,6 +7800,8 @@
+    if (vrend_state.max_draw_buffers > 8)
+       vrend_state.max_draw_buffers = 8;
+ 
++   vrend_check_plain_sysvals();
++
+    if (!has_feature(feat_arb_robustness) &&
+        !has_feature(feat_gles_khr_robustness)) {
+       virgl_warn("Running without ARB/KHR robustness in place may crash\n");
+@@ -8032,6 +8137,7 @@
+ 
+    grctx->shader_cfg.max_shader_patch_varyings = vrend_state.max_shader_patch_varyings;
+    grctx->shader_cfg.use_gles = vrend_state.use_gles;
++   grctx->shader_cfg.plain_sysvals = vrend_state.plain_sysvals;
+    grctx->shader_cfg.use_core_profile = vrend_state.use_core_profile;
+    grctx->shader_cfg.use_explicit_locations = vrend_state.use_explicit_locations;
+    grctx->shader_cfg.max_draw_buffers = vrend_state.max_draw_buffers;
+@@ -12337,7 +12443,7 @@
+       glGetIntegerv(GL_MAX_VERTEX_UNIFORM_BLOCKS, &max);
+       /* GL_MAX_VERTEX_UNIFORM_BLOCKS is omitting the ordinary uniform block, add it
+        * also reduce by 1 as we might generate a VirglBlock helper uniform block */
+-      caps->v1.max_uniform_blocks = max + 1 - 1;
++      caps->v1.max_uniform_blocks = vrend_state.plain_sysvals ? max + 1 : max + 1 - 1;
+    }
+ 
+    if (has_feature(feat_depth_clamp))
+@@ -12930,9 +13036,13 @@
+ 
+    /* Propagate the max of Uniform Components */
+    glGetIntegerv(GL_MAX_VERTEX_UNIFORM_COMPONENTS, &max);
++   if (vrend_state.plain_sysvals)
++      max -= SYSVAL_PLAIN_COMPONENTS;
+    caps->v2.max_const_buffer_size[PIPE_SHADER_VERTEX] = max * 4;
+ 
+    glGetIntegerv(GL_MAX_FRAGMENT_UNIFORM_COMPONENTS, &max);
++   if (vrend_state.plain_sysvals)
++      max -= SYSVAL_PLAIN_COMPONENTS;
+    caps->v2.max_const_buffer_size[PIPE_SHADER_FRAGMENT] = max * 4;
+ 
+    if (has_feature(feat_geometry_shader)) {
+diff --git a/src/vrend/vrend_shader.c b/src/vrend/vrend_shader.c
+--- a/src/vrend/vrend_shader.c
++++ b/src/vrend/vrend_shader.c
+@@ -7957,11 +7957,24 @@
+    strarray_addstrbuf(shader, &glsl_strbufs->glsl_main);
+ }
+ 
+-static void emit_required_sysval_uniforms(struct vrend_strbuf *block, uint32_t mask)
++static void emit_required_sysval_uniforms(struct vrend_strbuf *block, uint32_t mask,
++                                          bool plain)
+ {
+    if (!mask)
+       return;
+ 
++   /* The same names as plain uniforms; highp, as a uniform two stages
++    * share must have the same precision in both. */
++   if (plain) {
++      strbuf_append(block, "uniform highp vec4 clipp[8];\n");
++      strbuf_appendf(block, "uniform highp uint stipple_pattern[%d];\n", VREND_POLYGON_STIPPLE_SIZE);
++      strbuf_append(block, "uniform highp float winsys_adjust_y;\n");
++      strbuf_append(block, "uniform highp float alpha_ref_val;\n");
++      strbuf_append(block, "uniform bool clip_plane_enabled;\n");
++      strbuf_append(block, "uniform highp int drawid_base;\n");
++      return;
++   }
++
+    strbuf_append(block, "layout (std140) uniform VirglBlock {\n");
+    strbuf_append(block, "\tvec4 clipp[8];\n");
+    strbuf_appendf(block, "\tuint stipple_pattern[%d];\n", VREND_POLYGON_STIPPLE_SIZE);
+@@ -8237,7 +8250,8 @@
+    fill_var_sinfo(&ctx, var_sinfo);
+ 
+    emit_required_sysval_uniforms (&ctx.glsl_strbufs.glsl_hdr,
+-                                  ctx.glsl_strbufs.required_sysval_uniform_decls);
++                                  ctx.glsl_strbufs.required_sysval_uniform_decls,
++                                  ctx.cfg->plain_sysvals);
+    set_strbuffers(&ctx.glsl_strbufs, shader);
+ 
+    VREND_DEBUG(dbg_shader_glsl, rctx, "GLSL:");
+@@ -8440,7 +8454,8 @@
+ 
+    fill_sinfo(&ctx, sinfo);
+    emit_required_sysval_uniforms (&ctx.glsl_strbufs.glsl_hdr,
+-                                  ctx.glsl_strbufs.required_sysval_uniform_decls);
++                                  ctx.glsl_strbufs.required_sysval_uniform_decls,
++                                  ctx.cfg->plain_sysvals);
+    set_strbuffers(&ctx.glsl_strbufs, shader);
+ 
+    VREND_DEBUG(dbg_shader_glsl, rctx, "GLSL:");
+diff --git a/src/vrend/vrend_shader.h b/src/vrend/vrend_shader.h
+--- a/src/vrend/vrend_shader.h
++++ b/src/vrend/vrend_shader.h
+@@ -245,6 +245,7 @@
+    uint32_t max_draw_buffers : 4;
+    uint32_t max_shader_patch_varyings : 6;
+    uint32_t use_gles : 1;
++   uint32_t plain_sysvals : 1;
+    uint32_t use_core_profile : 1;
+    uint32_t use_explicit_locations : 1;
+    uint32_t has_arrays_of_arrays : 1;

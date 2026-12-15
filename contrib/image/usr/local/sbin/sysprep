@@ -1,4 +1,7 @@
 #!/bin/bash
+# Debian's own tools, not those of the app's busybox, which "trixie shell"
+# puts first in PATH: busybox's id and find made the user stay in the image.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 clear
 echo ; echo "CAUTION: The image configuration will be RESET!"
 read -p "Hit [Enter] to continue, [CTRL-C] to quit. "

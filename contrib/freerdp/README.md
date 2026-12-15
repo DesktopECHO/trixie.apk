@@ -187,9 +187,9 @@ the desktop opens with no prompt at all.
 The tricerasplash
 -----------------
 
-The tricerasplash shows only while Trixie.apk Launcher is ticked
-(`Tricerasplash.setWanted`, which the app sets from the setting at its
-start and when the box changes): without it, `MainActivity` shows no
+The tricerasplash shows only while automatic start is on with Trixie.apk
+Launcher (`Tricerasplash.setWanted`, which the app sets from the setting at
+its start and when it changes): without it, `MainActivity` shows no
 splash, `SessionActivity` hides its own at once, and a power-off or restart
 opens no `PowerActivity`.
 
@@ -216,7 +216,9 @@ show it, one after the other:
   for a moment: the app's screen is not shown in between. It shows 1.5
   seconds after the home screen is back with no client open, and not while
   the container starts or the client is on its way (`DesktopClient.isOpening`:
-  the client's activity starts some seconds after it is asked for).
+  the client's activity starts some seconds after it is asked for). Volume
+  down held while it shows turns automatic start off and asks for another
+  home screen (`HomeChooser`).
 - `SessionActivity` (`tricerasplash` in `session.xml`, `splashWatch`), with
   the client's own button under it. It fades out once xrdp's picture has
   come, the desktop has said that its panel is on the screen (`panelshown`)

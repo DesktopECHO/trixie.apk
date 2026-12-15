@@ -232,7 +232,8 @@ done
 # xprop prints the work area now and again at each change. The work area
 # changes with the screen, and also while Android's keyboard is open, as
 # trixie-text-focus keeps room for it at the foot of the desktop: only the
-# menu is fitted to that. Chromium's windows and dialogs are fitted to the
+# menu is fitted to that, and as the keyboard goes a window that was too high
+# to be maximized above it. Chromium's windows and dialogs are fitted to the
 # screen, and only when the screen changes, or a maximized Chromium in front
 # was taken out of being maximized and sized to the whole screen again,
 # behind the keyboard, as the keyboard opened.
@@ -240,9 +241,24 @@ xprop -root -spy _NET_WORKAREA 2>/dev/null |
 while read -r line
 do
 	size=$(xprop -root _NET_DESKTOP_GEOMETRY 2>/dev/null)
+	# the work area's height, the fourth number
+	room=${line##*= }
+	room=${room#*, } room=${room#*, } room=${room#*, }
+	room=${room%%,*}
+	case "${room}" in ''|*[!0-9]*) room=0 ;; esac
+	more=
+	[ "${room}" -le "${last_room:-${room}}" ] || more=1
+	last_room=${room}
 	if [ "${size}" = "${last_size:-}" ]
 	then
 		fit_menu
+		# The work area can follow the screen a moment later: an open
+		# menu is sized to it too. With a room for the keyboard,
+		# trixie-text-focus does that.
+		[ -s "${KEYBOARD_ROOM}" ] || resize_menu
+		# the keyboard went: a window that opened above it, too high to
+		# be maximized there, may fit now
+		[ -z "${more}" ] || /usr/local/bin/trixie-fit-window --all
 		continue
 	fi
 	# not at the start, when there is no size before it
@@ -264,6 +280,10 @@ do
 	[ -z "${keyboard}" ] || resize_menu
 	[ -n "${keyboard}" ] || rescale
 	fit_menu
+	# A menu that opened meanwhile took the size from before, and was not
+	# there yet to be sized above: it is now. One that opens from here on
+	# takes the size just set.
+	[ -z "${changed}" ] || resize_menu
 	[ -z "${turned}" ] || reopen_menu
 	/usr/local/bin/chromium-fs --fit
 	/usr/local/bin/trixie-fit-dialog --all
@@ -272,15 +292,18 @@ do
 done &
 
 # Each new window: one too large to maximize is fitted (trixie-fit-window).
+# The first list is of the windows open already, which are not new.
 xprop -root -spy _NET_CLIENT_LIST 2>/dev/null |
 while read -r line
 do
+	[ -n "${listed:-}" ] && new=--new || new=
+	listed=1
 	ids=$(echo "${line#*#}" | tr ',' ' ')
 	for id in ${ids}
 	do
 		case " ${known:-} " in
 		*" ${id} "*) ;;
-		*) /usr/local/bin/trixie-fit-window "${id}" & ;;
+		*) /usr/local/bin/trixie-fit-window ${new} "${id}" & ;;
 		esac
 	done
 	known=$(echo ${ids})

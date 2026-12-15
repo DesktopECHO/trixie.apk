@@ -82,6 +82,7 @@
 #define FADE_START "trixie-dialogs-fade-start" /* the frame a fade started on (microseconds, low bits; 0: not yet) */
 #define FADE_LAST "trixie-dialogs-fade-last" /* the frame its opacity last changed on */
 #define TICKING "trixie-dialogs-ticking" /* pane_tick called each frame */
+#define MEETING "trixie-dialogs-meeting" /* the Whisker menu's icon view, whose icons meet for a finger */
 #define HELD "trixie-dialogs-held" /* a button at the Whisker menu's foot, once it takes the right button only */
 #define FAVORED "trixie-dialogs-favored" /* the Whisker menu, its keys watched */
 #define FADING_OUT "trixie-dialogs-fading-out" /* the Whisker menu fading as it closes (1), or faded (2) */
@@ -169,6 +170,20 @@
 #define STILL_MS 300 /* a move has ended when the window has been still this long */
 #define HINT_MIN_SIZE (1 << 1) /* GDK_HINT_MIN_SIZE */
 #define HINT_MAX_SIZE (1 << 2) /* GDK_HINT_MAX_SIZE */
+
+struct button_event {   /* GdkEventButton; a GdkEventMotion up to its y */
+    int type;
+    void *window;
+    signed char send_event;
+    unsigned int time;
+    double x, y;
+    double *axes;
+    unsigned int state, button;
+};
+
+struct rectangle {
+    int x, y, width, height;
+};
 
 struct iter {   /* GtkTreeIter */
     int stamp;
@@ -294,6 +309,11 @@ extern unsigned int g_signal_handlers_unblock_matched(void *instance, int mask,
                                                       void *closure, void *func, void *data);
 extern void g_signal_emit_by_name(void *instance, const char *signal, ...);
 extern void *gtk_widget_get_toplevel(void *widget);
+extern int gtk_icon_view_get_cell_rect(void *icon_view, void *path, void *cell, void *rectangle);
+extern void gtk_tree_path_free(void *path);
+extern void *gtk_icon_view_get_path_at_pos(void *icon_view, int x, int y);
+extern void gtk_icon_view_convert_widget_to_bin_window_coords(void *icon_view, int x, int y,
+                                                              int *bin_x, int *bin_y);
 extern int gtk_widget_get_scale_factor(void *widget);
 extern unsigned long gtk_button_box_get_type(void);
 extern void *gtk_bin_get_child(void *bin);
@@ -330,6 +350,26 @@ extern void cairo_destroy(void *cr);
 extern void cairo_set_source_surface(void *cr, void *surface, double x, double y);
 extern void cairo_paint_with_alpha(void *cr, double alpha);
 extern void cairo_surface_destroy(void *surface);
+extern void cairo_save(void *cr);
+extern void cairo_restore(void *cr);
+extern void cairo_new_sub_path(void *cr);
+extern void cairo_close_path(void *cr);
+extern void cairo_arc(void *cr, double x, double y, double radius, double from, double to);
+extern void cairo_fill(void *cr);
+extern void cairo_stroke(void *cr);
+extern void cairo_set_line_width(void *cr, double width);
+extern void cairo_set_line_cap(void *cr, int cap);
+extern void cairo_set_source_rgba(void *cr, double red, double green, double blue, double alpha);
+extern void gdk_cairo_set_source_pixbuf(void *cr, void *pixbuf, double x, double y);
+extern int gdk_pixbuf_get_width(void *pixbuf);
+extern int gdk_pixbuf_get_height(void *pixbuf);
+extern void *gdk_pixbuf_new_from_file_at_size(const char *name, int width, int height,
+                                              void **error);
+extern void *gtk_icon_theme_get_default(void);
+extern void *gtk_icon_theme_load_icon(void *theme, const char *name, int size, int flags,
+                                      void **error);
+extern void gtk_widget_get_allocation(void *widget, void *rectangle);
+extern void gtk_widget_queue_draw_area(void *widget, int x, int y, int width, int height);
 extern void gtk_widget_draw(void *widget, void *cr);
 extern int gtk_widget_get_allocated_height(void *widget);
 extern void gtk_widget_queue_draw(void *widget);
@@ -345,6 +385,8 @@ extern int gdk_x11_display_error_trap_pop(void *display);
 extern void *gdk_x11_visual_get_xvisual(void *visual);
 extern void *gdk_screen_get_rgba_visual(void *screen);
 extern void g_free(void *memory);
+extern char *g_strdup(const char *text);
+extern int g_strcmp0(const char *one, const char *other);
 extern void gdk_display_flush(void *display);
 extern char *gtk_widget_get_tooltip_text(void *widget);
 extern void *g_module_open(const char *name, int flags);
@@ -1425,6 +1467,92 @@ static int narrow(void *view)
 /* A dialog's window has been made and is not shown yet: transparent. */
 static int whisker_menu(void *widget);
 
+/* The program in the Whisker menu at a point of its icon view's contents,
+ * or with none there the one at most w to the side and h above or below: a
+ * path, to be freed. */
+static void *icon_near(void *view, int x, int y, int w, int h)
+{
+    static const signed char sides[9][2] = {{0, 0}, {-1, 0}, {1, 0}, {0, -1}, {0, 1},
+                                            {-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
+    void *path = (void *)0;
+    int i;
+
+    for (i = 0; i < 9 && path == (void *)0; i++)
+        path = gtk_icon_view_get_path_at_pos(view, x + sides[i][0] * w, y + sides[i][1] * h);
+    return path;
+}
+
+/* The Whisker menu's programs meet for a finger: GTK takes a press for an
+ * item's on its icon and its name only, not on the room between the two,
+ * the padding around them nor the room between the rows and the columns, so
+ * a tap there did nothing.
+ * The pointer's events are the view's "event" first, before GTK's own and
+ * Whisker's handlers: one between the items is moved to the nearest edge of
+ * the nearest item's cell. Each item so has a tile that ends halfway to its
+ * neighbours, and as near on a side without one: none has a part of
+ * another's, the empty room of the view opens nothing, and nothing is drawn
+ * elsewhere than before. While the button is
+ * down, a motion is moved by as much as its press was, or the step from one
+ * item's edge to the next would look like the start of a drag. */
+static int icon_event(void *view, struct button_event *event, void *data)
+{
+    static double by_x, by_y;
+    int padding = 0, columns = 0, rows = 0, step, w, h, x, y, left, top, right, bottom;
+    struct rectangle area;
+    void *path;
+
+    (void)data;
+    if (event->type < 3 /* GDK_MOTION_NOTIFY */ || event->type > 7 /* GDK_BUTTON_RELEASE */ ||
+        event->window == gtk_widget_get_window(view)) /* not the contents' window */
+        return 0;
+    if (event->type == 3 && (event->state & 1 << 8 /* GDK_BUTTON1_MASK */) != 0) {
+        event->x += by_x;
+        event->y += by_y;
+        return 0;
+    }
+    if (event->type == 4 /* GDK_BUTTON_PRESS */)
+        by_x = by_y = 0;
+    g_object_get(view, "item-padding", &padding, "column-spacing", &columns, "row-spacing", &rows,
+                 (void *)0);
+    w = padding + (columns + 1) / 2;
+    h = padding + (rows + 1) / 2;
+    x = (int)event->x;
+    y = (int)event->y;
+    path = icon_near(view, x, y, w, h);
+    if (path == (void *)0)
+        return 0;
+    if (gtk_icon_view_get_cell_rect(view, path, (void *)0, &area)) {
+        gtk_icon_view_convert_widget_to_bin_window_coords(view, area.x, area.y, &left, &top);
+        right = left + area.width - padding - 1;
+        bottom = top + area.height - padding - 1;
+        left += padding;
+        top += padding;
+        w = x < left ? left - x : x > right ? right - x : 0;
+        h = y < top ? top - y : y > bottom ? bottom - y : 0;
+        /* between the icon and its name: up to the icon, or down to the name */
+        for (step = 0; step <= MENU_NAME_GAP; step++) {
+            void *on = gtk_icon_view_get_path_at_pos(view, x + w, y + h - step);
+
+            if (on == (void *)0 && (on = gtk_icon_view_get_path_at_pos(view, x + w, y + h + step)) != (void *)0)
+                h += step;
+            else if (on != (void *)0)
+                h -= step;
+            if (on != (void *)0) {
+                gtk_tree_path_free(on);
+                break;
+            }
+        }
+        event->x += w;
+        event->y += h;
+        if (event->type == 4) {
+            by_x = w;
+            by_y = h;
+        }
+    }
+    gtk_tree_path_free(path);
+    return 0;
+}
+
 /* In the Whisker menu a program's name is a little below its icon: the
  * icon view puts an item's cells, the icon and the name, one against the
  * other. The room between them is that of the view's cell area, which no
@@ -1448,6 +1576,10 @@ static void whisker_icons(void *widget)
     g_object_set(area, "spacing", MENU_NAME_GAP, (void *)0);
     g_object_unref(area);
     g_object_set(widget, "row-spacing", MENU_ROW_GAP, (void *)0);
+    if (g_object_get_data(widget, MEETING) == (void *)0) {
+        g_object_set_data(widget, MEETING, (void *)1L);
+        g_signal_connect_data(widget, "event", (void *)icon_event, (void *)0, (void *)0, 0);
+    }
 }
 
 static int realized(void *hint, unsigned int count, const void *values, void *data)
@@ -1546,9 +1678,6 @@ static int volume_control(void *widget)
 }
 
 /* GdkRectangle */
-struct rectangle {
-    int x, y, width, height;
-};
 
 /* The desktop (the screen less the panels) Volume Control is on. */
 static void desktop(void *window, struct rectangle *area)
@@ -1813,16 +1942,6 @@ static void right_clicked(void *button)
 }
 
 #define HOLD_MS 500u /* a left button held this long on a button at the menu's foot is a right click */
-
-struct button_event {   /* GdkEventButton */
-    int type;
-    void *window;
-    signed char send_event;
-    unsigned int time;
-    double x, y;
-    double *axes;
-    unsigned int state, button;
-};
 
 static int right_event(void *button, const int *event, void *data)
 {
@@ -3628,6 +3747,298 @@ static int was_made(unsigned long window)
     return 0;
 }
 
+/* A program that is starting has a button of its own in the taskbar before
+ * it has a window: its icon, dimmed, under a ring that turns, right of the
+ * taskbar's buttons, where the program's button then comes. So a tap on a
+ * slow device is seen to have been taken at once.
+ *
+ * trixie-text-focus, which hears of each start (Starting), has the icons
+ * of the programs now starting on the root window (_TRIXIE_STARTING: names
+ * or files, a line each), and takes each away as its window comes. The
+ * button here goes as the taskbar has one more button of its own, in the
+ * same drawing of the panel: the window may come well before that one, and
+ * the place would be empty meanwhile. The taskbar itself knows windows only, so this draws over the panel's window
+ * after the panel has drawn itself. The panel is as wide as what is in it:
+ * the taskbar asks for the buttons' room while there are any. */
+#define STARTING 4 /* programs starting at once, shown */
+#define STARTING_NAME 256
+#define TURN_MS 100 /* the ring turns a TURN_STEPS-th of a circle this often */
+#define TURN_STEPS 12
+#define STARTING_MOST_US 30000000 /* no button stays longer than this */
+#define STARTING_LEFT_US 2000000 /* nor this, with no button of the taskbar's after the start is over */
+#define PI 3.14159265358979323846
+#define FORCE_SIZE 16 /* GTK_ICON_LOOKUP_FORCE_SIZE */
+#define CONNECT_AFTER 1 /* G_CONNECT_AFTER */
+#define ROUND 1 /* CAIRO_LINE_CAP_ROUND */
+
+static struct {
+    unsigned long atom;
+    void *taskbar, *panel; /* XfceTasklist, and the window it is in */
+    struct {
+        char *name;
+        void *icon; /* GdkPixbuf, or none */
+        long long until; /* on the monotonic clock: it goes then at the latest */
+        int over;   /* no longer in _TRIXIE_STARTING: waits for its button */
+    } list[STARTING];
+    int count, turn;
+    int buttons; /* the taskbar's own, as last looked */
+    int came;    /* of those, new ones whose start is still in _TRIXIE_STARTING */
+    int right;   /* where the last of them ends, in the taskbar */
+    int changed; /* the taskbar's room is to be set again */
+    unsigned int timer;
+    struct rectangle drawn; /* in the panel's window */
+} starting;
+
+static void starting_drop(int n)
+{
+    if (starting.list[n].icon != (void *)0)
+        g_object_unref(starting.list[n].icon);
+    g_free(starting.list[n].name);
+    for (starting.count--; n < starting.count; n++)
+        starting.list[n] = starting.list[n + 1];
+    if (starting.came > starting.count)
+        starting.came = starting.count;
+    starting.changed = 1;
+}
+
+/* The taskbar has COUNT buttons. Each new one takes the place of a start:
+ * one that is over, or else the first, until _TRIXIE_STARTING says which. */
+static void starting_buttons(int count)
+{
+    int n;
+
+    for (; starting.buttons < count; starting.buttons++) {
+        for (n = 0; n < starting.count && !starting.list[n].over; n++)
+            ;
+        if (n < starting.count)
+            starting_drop(n);
+        else if (starting.came < starting.count) {
+            starting.came++;
+            starting.changed = 1;
+        }
+    }
+    starting.buttons = count;
+}
+
+/* The room for the buttons, in the panel's window: right of the taskbar's
+ * last button, each as wide as the panel is high. */
+static int starting_room(struct rectangle *room)
+{
+    struct list *buttons, *button;
+    struct rectangle at;
+    int right = 0, count = 0, x, y;
+
+    if (starting.taskbar == (void *)0 || starting.panel == (void *)0 ||
+        !gtk_widget_get_mapped(starting.taskbar) ||
+        !gtk_widget_translate_coordinates(starting.taskbar, starting.panel, 0, 0, &x, &y))
+        return 0;
+    room->height = gtk_widget_get_allocated_height(starting.taskbar);
+    if (room->height <= 1) /* none yet, with no window open */
+        room->height = gtk_widget_get_allocated_height(starting.panel);
+    buttons = gtk_container_get_children(starting.taskbar);
+    for (button = buttons; button != (void *)0; button = button->next) {
+        int left, top;
+
+        if (!gtk_widget_get_mapped(button->data) ||
+            !gtk_widget_translate_coordinates(button->data, starting.taskbar, 0, 0, &left, &top))
+            continue;
+        count++;
+        gtk_widget_get_allocation(button->data, &at);
+        if (left + at.width > right)
+            right = left + at.width;
+    }
+    g_list_free(buttons);
+    starting_buttons(count);
+    if (right != starting.right) {
+        starting.right = right;
+        starting.changed = 1;
+    }
+    room->x = x + right;
+    room->y = y;
+    room->width = room->height * (starting.count - starting.came);
+    return room->height > 8;
+}
+
+/* What was drawn, and what is to be, drawn again. */
+static void starting_redraw(void)
+{
+    struct rectangle room;
+
+    if (starting.panel == (void *)0)
+        return;
+    if (starting.drawn.width > 0)
+        gtk_widget_queue_draw_area(starting.panel, starting.drawn.x, starting.drawn.y,
+                                   starting.drawn.width, starting.drawn.height);
+    if (starting.count > 0 && starting_room(&room))
+        gtk_widget_queue_draw_area(starting.panel, room.x, room.y, room.width, room.height);
+}
+
+/* The buttons have changed, the taskbar's own or these: the taskbar's room
+ * for both. What it asks for by itself does not depend on the room it has,
+ * as its buttons may, which can fill it. */
+static void starting_changed(void)
+{
+    struct rectangle room;
+    int least, width;
+
+    if (starting.taskbar == (void *)0)
+        return;
+    gtk_widget_set_size_request(starting.taskbar, -1, -1);
+    if (starting_room(&room) && room.width > 0) {
+        gtk_widget_get_preferred_width(starting.taskbar, &least, &width);
+        gtk_widget_set_size_request(starting.taskbar, width + room.width, -1);
+    }
+    starting.changed = 0;
+    starting_redraw();
+}
+
+static int starting_draw(void *panel, void *cr, void *data)
+{
+    struct rectangle room;
+    int n;
+
+    (void)panel; (void)data;
+    starting.drawn.width = 0;
+    if (starting.count == 0 || !starting_room(&room))
+        return 0;
+    starting.drawn = room;
+    for (n = starting.came; n < starting.count; n++) {
+        double size = room.height, left = room.x + (n - starting.came) * size, top = room.y;
+        void *icon = starting.list[n].icon;
+        double x = left + size / 2, y = top + size / 2;
+        double edge = size * 0.06, round = size * 0.1;
+        double from = 2 * PI * starting.turn / TURN_STEPS - PI / 2;
+
+        cairo_save(cr);
+        /* the button */
+        cairo_new_sub_path(cr);
+        cairo_arc(cr, left + size - edge - round, top + edge + round, round, -PI / 2, 0);
+        cairo_arc(cr, left + size - edge - round, top + size - edge - round, round, 0, PI / 2);
+        cairo_arc(cr, left + edge + round, top + size - edge - round, round, PI / 2, PI);
+        cairo_arc(cr, left + edge + round, top + edge + round, round, PI, PI * 3 / 2);
+        cairo_close_path(cr);
+        cairo_set_source_rgba(cr, 1, 1, 1, 0.1);
+        cairo_fill(cr);
+        if (icon != (void *)0) {
+            gdk_cairo_set_source_pixbuf(cr, icon, (int)(x - gdk_pixbuf_get_width(icon) / 2.0),
+                                        (int)(y - gdk_pixbuf_get_height(icon) / 2.0));
+            cairo_paint_with_alpha(cr, 0.4);
+        }
+        /* the ring: all of it faint, and the third that turns */
+        cairo_set_line_width(cr, size * 0.07);
+        cairo_set_line_cap(cr, ROUND);
+        cairo_new_sub_path(cr);
+        cairo_arc(cr, x, y, size * 0.36, 0, 2 * PI);
+        cairo_set_source_rgba(cr, 1, 1, 1, 0.15);
+        cairo_stroke(cr);
+        cairo_new_sub_path(cr);
+        cairo_arc(cr, x, y, size * 0.36, from, from + PI * 2 / 3);
+        cairo_set_source_rgba(cr, 1, 1, 1, 0.95);
+        cairo_stroke(cr);
+        cairo_restore(cr);
+    }
+    return 0;
+}
+
+static int starting_turn(void *data)
+{
+    long long now = g_get_monotonic_time();
+    int n;
+
+    (void)data;
+    starting.turn++;
+    for (n = starting.count - 1; n >= 0; n--)
+        if (now >= starting.list[n].until)
+            starting_drop(n);
+    if (starting.changed)
+        starting_changed();
+    starting_redraw();
+    if (starting.count > 0)
+        return 1;
+    starting.timer = 0;
+    return 0;
+}
+
+/* _TRIXIE_STARTING has changed: the programs now in it. */
+static void starting_read(void *display, unsigned long root)
+{
+    unsigned long type, items, left, at;
+    unsigned char *data = (void *)0;
+    long long now = g_get_monotonic_time();
+    char name[STARTING_NAME];
+    int kept[STARTING] = { 0 };
+    int format = 0, length = 0, size = 0, n;
+
+    if (starting.panel == (void *)0)
+        return;
+    size = gtk_widget_get_allocated_height(starting.panel) * 7 / 10;
+    if (size <= 0 ||
+        XGetWindowProperty(display, root, starting.atom, 0, 1024, 0, 0, &type, &format, &items,
+                           &left, &data) != 0)
+        return;
+    for (at = 0; data != (void *)0 && format == 8 && at < items; at++) {
+        if (data[at] != '\n') {
+            if (length < STARTING_NAME - 1)
+                name[length++] = (char)data[at];
+            continue;
+        }
+        name[length] = 0;
+        length = 0;
+        for (n = 0; n < starting.count; n++)
+            if (!kept[n] && !starting.list[n].over && g_strcmp0(starting.list[n].name, name) == 0)
+                break;
+        if (n == STARTING)
+            continue;
+        kept[n] = 1;
+        if (n < starting.count)
+            continue;
+        starting.list[n].name = g_strdup(name);
+        starting.list[n].until = now + STARTING_MOST_US;
+        starting.list[n].over = 0;
+        starting.list[n].icon = name[0] == '/' ?
+            gdk_pixbuf_new_from_file_at_size(name, size, size, (void **)0) :
+            gtk_icon_theme_load_icon(gtk_icon_theme_get_default(), name, size, FORCE_SIZE,
+                                     (void **)0);
+        starting.count++;
+    }
+    if (data != (void *)0)
+        XFree(data);
+    for (n = starting.count - 1; n >= 0; n--) {
+        if (kept[n] || starting.list[n].over)
+            continue;
+        if (starting.came > 0) { /* its button is there */
+            starting.came--;
+            starting_drop(n);
+        } else {
+            starting.list[n].over = 1;
+            if (starting.list[n].until > now + STARTING_LEFT_US)
+                starting.list[n].until = now + STARTING_LEFT_US;
+        }
+    }
+    if (starting.count > 0 && starting.timer == 0)
+        starting.timer = g_timeout_add(TURN_MS, starting_turn, (void *)0);
+    starting_changed();
+}
+
+/* The panel's taskbar, as it is shown. */
+static void starting_taskbar(void *widget)
+{
+    static unsigned long taskbar;
+
+    if (widget == (void *)0 || widget == starting.taskbar)
+        return;
+    if (taskbar == 0)
+        taskbar = g_type_from_name("XfceTasklist");
+    if (taskbar == 0 || !g_type_check_instance_is_a(widget, taskbar))
+        return;
+    starting.taskbar = widget;
+    if (gtk_widget_get_toplevel(widget) == starting.panel)
+        return;
+    starting.panel = gtk_widget_get_toplevel(widget);
+    g_signal_connect_data(starting.panel, "draw", (void *)starting_draw, (void *)0, (void *)0,
+                          CONNECT_AFTER);
+}
+
 static void window_opened(void *screen, void *window, void *data)
 {
     unsigned long xid = wnck.xid(window);
@@ -3770,6 +4181,9 @@ static int x_event(void *xevent, void *event, void *data)
 
     (void)event; (void)data;
     if (property->type == PROPERTY_NOTIFY && property->atom != 0 &&
+        property->atom == starting.atom) {
+        starting_read(property->display, property->window);
+    } else if (property->type == PROPERTY_NOTIFY && property->atom != 0 &&
         property->atom == wnck.shown_atom) {
         if (property->state == 0 /* PropertyNewValue */)
             frame_shown(property->display, property->window);
@@ -3937,6 +4351,7 @@ static void watch_switches(void)
     wnck.shown_atom = XInternAtom(display, "_TRIXIE_FB_SHOWN", 0);
     wnck.cycle_atom = XInternAtom(display, "_TRIXIE_FB_CYCLE", 0);
     wnck.up_atom = XInternAtom(display, "_TRIXIE_COVER_UP", 0);
+    starting.atom = XInternAtom(display, "_TRIXIE_STARTING", 0);
     wnck.since = g_get_monotonic_time();
     /* opaque, should a panel stopped as one opened have left it not */
     gdk_x11_display_error_trap_push(gdk_display_get_default());
@@ -4034,6 +4449,7 @@ static int mapped(void *hint, unsigned int count, const void *values, void *data
     if (widget != (void *)0 && g_type_check_instance_is_a(widget, gtk_menu_get_type()))
         tappable(widget);
     watch_switches();
+    starting_taskbar(widget);
     if (whisker_menu(widget)) {
         whisker_framed(widget);
         whisker_opens(widget);

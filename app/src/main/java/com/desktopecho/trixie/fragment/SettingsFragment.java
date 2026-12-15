@@ -59,6 +59,11 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
         getPreferenceManager().setSharedPreferencesName(PrefStore.getSettingsSharedName());
         setPreferencesFromResource(R.xml.settings, rootKey);
         initSummaries(getPreferenceScreen());
+        AutostartPreference autostart = findPreference("autostart_on");
+        if (autostart != null) {
+            autostart.setOnLimits(this::autostartDialog);
+            autostartSummary();
+        }
         BatteryPreference battery = findPreference("battery_on");
         if (battery != null) {
             // A device without a battery (a TV box, a board) has no charge limit.
@@ -75,6 +80,88 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
                 battery.setSummary(R.string.summary_battery_none);
             }
         }
+    }
+
+    // What automatic start can start, as its window lists it
+    private static final String[] AUTOSTART_MODES = {PrefStore.AUTOSTART_SERVER,
+            PrefStore.AUTOSTART_DESKTOP, PrefStore.AUTOSTART_LAUNCHER};
+    private static final int[] AUTOSTART_TITLES = {R.string.title_autostart_server_preference,
+            R.string.title_autostart_desktop_preference, R.string.launcher_title};
+    private static final int[] AUTOSTART_SUMMARIES = {R.string.summary_autostart_server_preference,
+            R.string.summary_autostart_desktop_preference, R.string.summary_launcher_preference};
+
+    private int autostartMode() {
+        return java.util.Arrays.asList(AUTOSTART_MODES).indexOf(PrefStore.getAutostartMode(getContext()));
+    }
+
+    /**
+     * Automatic start's line: what starts, and after how long, while it is
+     * on, or off.
+     */
+    private void autostartSummary() {
+        AutostartPreference autostart = findPreference("autostart_on");
+        if (autostart == null) return;
+        String what = getString(AUTOSTART_TITLES[autostartMode()]);
+        int delay = PrefStore.getAutostartDelay(getContext());
+        autostart.setSummaryOff(R.string.summary_autostart_off);
+        autostart.setSummaryOn(delay > 0 ? getString(R.string.summary_autostart_delay, what, delay) : what);
+    }
+
+    /**
+     * Automatic start's window: what starts with Android, and the delay.
+     * Its checkbox in the list turns it on, not this.
+     */
+    private void autostartDialog() {
+        final Context c = getContext();
+        if (c == null) return;
+        float dp = getResources().getDisplayMetrics().density;
+        android.widget.LinearLayout layout = new android.widget.LinearLayout(c);
+        layout.setOrientation(android.widget.LinearLayout.VERTICAL);
+        int pad = (int) (24 * dp);
+        layout.setPadding(pad, (int) (16 * dp), pad, 0);
+
+        String[] titles = new String[AUTOSTART_TITLES.length];
+        for (int i = 0; i < titles.length; i++) titles[i] = getString(AUTOSTART_TITLES[i]);
+        final androidx.appcompat.widget.AppCompatSpinner what = new androidx.appcompat.widget.AppCompatSpinner(c);
+        android.widget.ArrayAdapter<String> list =
+                new android.widget.ArrayAdapter<>(c, android.R.layout.simple_spinner_item, titles);
+        list.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        what.setAdapter(list);
+        what.setSelection(autostartMode());
+        what.setMinimumHeight((int) (48 * dp));
+        layout.addView(what);
+        // what the choice does, below it; two lines high whatever it says
+        final android.widget.TextView says = new android.widget.TextView(c);
+        says.setPadding((int) (8 * dp), 0, 0, (int) (16 * dp));
+        says.setMinLines(2);
+        layout.addView(says);
+        what.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(android.widget.AdapterView<?> parent, android.view.View view,
+                                       int position, long id) {
+                says.setText(AUTOSTART_SUMMARIES[position]);
+            }
+
+            @Override
+            public void onNothingSelected(android.widget.AdapterView<?> parent) {
+            }
+        });
+        final android.widget.EditText delay = batteryField(c, layout,
+                R.string.dialog_title_autostart_delay_preference,
+                String.valueOf(PrefStore.getAutostartDelay(c)));
+        android.widget.ScrollView scroll = new android.widget.ScrollView(c);
+        scroll.addView(layout);
+        new AlertDialog.Builder(c)
+                .setTitle(R.string.title_autostart_preference)
+                .setView(scroll)
+                .setPositiveButton(android.R.string.ok, (dialog, id) -> {
+                    com.desktopecho.trixie.TrixieLauncher.setAutostart(c, PrefStore.isAutostart(c),
+                            AUTOSTART_MODES[what.getSelectedItemPosition()],
+                            Math.max(0, number(delay.getText().toString(), 0)));
+                    autostartSummary();
+                })
+                .setNegativeButton(android.R.string.cancel, (dialog, id) -> dialog.cancel())
+                .show();
     }
 
     /**
@@ -164,6 +251,10 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
     public void onResume() {
         super.onResume();
 
+        // turned off elsewhere meanwhile (volume down held, HomeChooser)
+        AutostartPreference autostart = findPreference("autostart_on");
+        if (autostart != null) autostart.setChecked(PrefStore.isAutostart(getContext()));
+
         getPreferenceScreen().getSharedPreferences()
                 .registerOnSharedPreferenceChangeListener(this);
     }
@@ -216,14 +307,11 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
                 // restart telnetd
                 EnvUtils.execService(getContext(), "telnetd", "restart");
                 break;
-            case "autostart":
-            case "autostart_server":
-                // the boot receiver, on when any of Autostart's boxes is ticked
-                PrefStore.applyAutostart(getContext());
-                break;
-            case "trixie_launcher":
-                com.desktopecho.trixie.TrixieLauncher.set(getContext(),
-                        PrefStore.isTrixieLauncher(getContext()));
+            case "autostart_on":
+                // ticked or cleared: the launcher, if that is what starts, too
+                com.desktopecho.trixie.TrixieLauncher.autostartChanged(getContext(),
+                        !PrefStore.isAutostart(getContext()) && PrefStore.AUTOSTART_LAUNCHER.equals(
+                                PrefStore.getAutostartMode(getContext())));
                 break;
         }
     }

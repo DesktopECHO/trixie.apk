@@ -372,13 +372,14 @@ public final class Device {
 
     // Ika: fullscreen starts the app filling a Cuttlefish app-window display, instead of in a desk as a freeform window that is
     // then moved out of it (two animations, and the app laid out twice)
-    public static void startApp(String packageName, int displayId, boolean forceStop, boolean fullscreen) {
+    // Trixie.apk: returns whether Android started it
+    public static boolean startApp(String packageName, int displayId, boolean forceStop, boolean fullscreen) {
         PackageManager pm = FakeContext.get().getPackageManager();
 
         Intent launchIntent = getLaunchIntent(pm, packageName);
         if (launchIntent == null) {
             Ln.w("Cannot create launch intent for app " + packageName);
-            return;
+            return false;
         }
 
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
@@ -387,12 +388,12 @@ public final class Device {
         if (forceStop) {
             am.forceStopPackage(packageName);
         }
-        am.startActivity(launchIntent, launchOptions(displayId, fullscreen));
+        return started(am.startActivity(launchIntent, launchOptions(displayId, fullscreen)));
     }
 
     // Ika: opens the App info page of an app on the display, alone: it is the first page of its task (FLAG_ACTIVITY_CLEAR_TASK), and a
     // Settings subpage, which Settings does not reopen as a two-pane deep link, with its list of settings beside it, on a large screen
-    public static void startAppInfo(String packageName, int displayId, boolean forceStop, boolean fullscreen) {
+    public static boolean startAppInfo(String packageName, int displayId, boolean forceStop, boolean fullscreen) {
         Intent intent = new Intent("android.settings.APPLICATION_DETAILS_SETTINGS", Uri.fromParts("package", packageName, null));
         intent.putExtra(":settings:show_fragment_as_subsetting", true);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
@@ -405,7 +406,15 @@ public final class Device {
                 am.forceStopPackage(component.getPackageName());
             }
         }
-        am.startActivity(intent, launchOptions(displayId, fullscreen));
+        return started(am.startActivity(intent, launchOptions(displayId, fullscreen)));
+    }
+
+    private static boolean started(int result) {
+        if (result < 0) {
+            // ActivityManager.START_... errors
+            Ln.w("Android did not start the app (" + result + ")");
+        }
+        return result >= 0;
     }
 
     private static Bundle launchOptions(int displayId, boolean fullscreen) {

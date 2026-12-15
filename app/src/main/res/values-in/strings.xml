@@ -101,10 +101,8 @@
     <string name="title_timestamp_preference">"Stempel waktu"</string>
     <string name="summary_timestamp_preference">"Tampilkan stempel waktu"</string>
     <!-- Show icon -->
-    <!-- Autostart -->
+    <!-- Automatic start -->
     <string name="title_autostart_preference">"Otomatis Mulai"</string>
-    <!-- Autostart delay -->
-    <string name="title_autostart_delay_preference">"Penundaan autostart"</string>
     <string name="dialog_title_autostart_delay_preference">"Tunda (detik)"</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">"Lacak perubahan jaringan"</string>

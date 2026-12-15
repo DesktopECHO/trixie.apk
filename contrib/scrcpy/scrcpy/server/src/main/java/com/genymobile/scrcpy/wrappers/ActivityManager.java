@@ -123,6 +123,9 @@ public final class ActivityManager {
         return startActivityAsUserMethod;
     }
 
+    // Trixie.apk: startActivity()'s result when it could not be called (Android's own errors are -1 to -100)
+    private static final int START_NOT_CALLED = -1000;
+
     public int startActivity(Intent intent) {
         return startActivity(intent, null);
     }
@@ -146,7 +149,7 @@ public final class ActivityManager {
                     /* userId */ /* UserHandle.USER_CURRENT */ -2);
         } catch (Throwable e) {
             Ln.e("Could not invoke method", e);
-            return 0;
+            return START_NOT_CALLED;
         }
     }
 

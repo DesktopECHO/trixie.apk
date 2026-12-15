@@ -179,9 +179,9 @@ trusted_digest()
 {
     case "$1" in
     "$(release_image)")
-        echo c6934267e69996fb614e7fc05d252f2873c7d21f0f84fea9945b5494573ccfd3 ;;
+        echo a4b5e3cfa5b5aa7a4a2013b77b634d6e4767359abfa97e7bd17f50d1ce7cde4e ;;
     "$(release_image 32)")
-        echo 0859b3a142bf7af71ba1a1feef67b7644766da0d27d2c95af13549d52d9201d9 ;;
+        echo 075759487fe18c0b40512743a89eb3ba541ec35f8851df602a7e2ae68cb088b1 ;;
     esac
 }
 
@@ -1727,7 +1727,7 @@ start)
     # parse options: -m mounts the container first; -d says what the start
     # does with the desktop: "open" (the default) opens it, "warm" starts its
     # session with no client, "none" leaves it (the boot's start, as App
-    # settings' Autostart says); -k leaves a container that already runs as
+    # settings' Automatic start says); -k leaves a container that already runs as
     # it is (the boot's start, which may come after Home has started it)
     OPTIND=1
     DESKTOP="open"

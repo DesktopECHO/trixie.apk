@@ -101,10 +101,8 @@
     <string name="title_timestamp_preference">Znacznik czasu</string>
     <string name="summary_timestamp_preference">Pokaż znacznik czasu</string>
     <!-- Show icon -->
-    <!-- Autostart -->
-    <string name="title_autostart_preference">Autostart</string>
-    <!-- Autostart delay -->
-    <string name="title_autostart_delay_preference">Opóźnienie autostartu</string>
+    <!-- Automatic start -->
+    <string name="title_autostart_preference">Automatyczny start</string>
     <string name="dialog_title_autostart_delay_preference">Opóźnienie (sekundy)</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">Śledź zmiany sieci</string>

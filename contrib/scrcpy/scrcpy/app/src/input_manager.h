@@ -50,6 +50,12 @@ struct sc_input_manager {
     // device's pixels
     bool pinch_down;
     bool touch_click; // Trixie.apk: the left button is a finger's
+    // Trixie.apk: the fingers on the window, and where the last one was, in the
+    // window (sc_input_manager_is_touch_motion)
+    unsigned fingers_down;
+    SDL_TouchID finger_device;
+    bool finger_at_set;
+    SDL_FPoint finger_at;
     struct sc_point pinch_center;
     float pinch_span;
     bool pinch_vertical;

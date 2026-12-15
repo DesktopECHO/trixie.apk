@@ -6,13 +6,20 @@
 # high, its top is at the desktop's top. It is fitted so as it opens, and
 # again when it is let go at the desktop's top (trixie-turn-windows), as
 # another window dragged there is maximized. A window fitted like this that fits again after the
-# screen changes (the device turns) is maximized again. A window taken out
-# of being maximized, by its program or by the user, stays so.
+# screen changes (the device turns) or the keyboard goes is maximized again.
+# A window taken out of being maximized, by its program or by the user,
+# stays so.
+#
+# The window manager ignores the request to maximize a window that is higher
+# at its smallest than the desktop is at that moment, as above the keyboard:
+# an Android app's window, started from the menu with the keyboard open, kept
+# its small size after the keyboard went. So a new window that has not been
+# maximized yet is, as soon as it fits.
 #
 # Run by trixie-screen-fit for each new window, and with --all when the
-# screen changes.
+# screen changes or the keyboard goes.
 #
-#   trixie-fit-window WINDOW-ID
+#   trixie-fit-window [--new] WINDOW-ID
 #   trixie-fit-window --all
 
 fit() {
@@ -100,6 +107,18 @@ fit() {
 	return 0
 }
 
+# Maximizes a new window that fits and was not maximized as it opened, the
+# same ones as devilspie2's maximize_all.lua. Not one seen maximized before.
+maximize_new() {
+	[ -z "${was_maximized}" ] || return 0
+	case "$(xprop -id "$1" _NET_WM_STATE _TRIXIE_OVERSIZED _TRIXIE_KEYBOARD_FITTED WM_CLASS 2>/dev/null)" in
+	*_MAXIMIZED_HORZ*) was_maximized=1 ;;
+	''|*_FULLSCREEN*|*_HIDDEN*|*"= 1"*) ;;
+	*[Pp]avucontrol*|*[Xx]fce4-settings-manager*) ;;
+	*) wmctrl -i -r "$1" -b add,maximized_vert,maximized_horz ;;
+	esac
+}
+
 if [ "$1" = --all ]
 then
 	wmctrl -l 2>/dev/null | while read -r win rest
@@ -119,11 +138,15 @@ then
 	exit 0
 fi
 
+new=
+[ "$1" != --new ] || { new=1; shift; }
 [ -n "$1" ] || exit 1
 # Programs size their window again just after it is shown.
+was_maximized=
 for wait in 0 0.4 0.8 1.5
 do
 	sleep "${wait}"
 	fit "$1" || exit 0
+	[ -z "${new}" ] || maximize_new "$1"
 done
 exit 0

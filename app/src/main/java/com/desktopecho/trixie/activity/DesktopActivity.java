@@ -15,7 +15,8 @@ public class DesktopActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        DesktopClient.start(this);
+        // not over the question for a home screen
+        if (!com.desktopecho.trixie.HomeChooser.isAsking()) DesktopClient.start(this);
         finish();
     }
 }

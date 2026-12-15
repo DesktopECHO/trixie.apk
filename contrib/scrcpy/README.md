@@ -80,6 +80,13 @@ How it works
   splash screen still shows until the app has drawn.
 - A minimized window takes the display's surface away, so its app stops
   drawing.
+- A window closes when its app is gone: the server asks Android 10 times a
+  second what the window's display holds (Android 10 only lists every
+  display's apps together, and the server picks out the display's). With no
+  app there, the window is hidden at the second look and closes after a
+  second, the time an app may take from one of its pages to the next. An
+  app that is killed with more than one page open is started again by
+  Android, and its window stays.
 - A window minimized with the keyboard open comes back at the size it had
   above the keyboard: trixie-text-focus keeps it there while it is
   minimized, and the client keeps SDL from maximizing it to the whole

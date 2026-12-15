@@ -101,10 +101,8 @@
     <string name="title_timestamp_preference">Časová značka</string>
     <string name="summary_timestamp_preference">Zobrazí časovú značku</string>
     <!-- Show icon -->
-    <!-- Autostart -->
+    <!-- Automatic start -->
     <string name="title_autostart_preference">Automatické spustenie</string>
-    <!-- Autostart delay -->
-    <string name="title_autostart_delay_preference">Oneskorenie automatického spustenia</string>
     <string name="dialog_title_autostart_delay_preference">Oneskorenie (v sekundách)</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">Sledovať zmeny siete</string>

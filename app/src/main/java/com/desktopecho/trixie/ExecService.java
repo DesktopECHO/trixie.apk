@@ -63,6 +63,13 @@ public class ExecService extends JobIntentService {
 
         Thread thread = new Thread(() -> {
           try {
+            // the start at Android's boot (BootReceiver): volume down held
+            // turns automatic start off. With the launcher its own screen
+            // looks (HomeActivity).
+            final boolean boot = "start".equals(cmd) && args != null && args.contains("-k");
+            if (boot && !PrefStore.isTrixieLauncher(getApplicationContext()) && HomeChooser.held())
+                HomeChooser.turnOffAndAsk(getApplicationContext());
+
             try {
                 if (delay > 0) {
                     Thread.sleep(delay * 1000L);
@@ -71,6 +78,9 @@ public class ExecService extends JobIntentService {
                 Thread.currentThread().interrupt();
                 return;
             }
+
+            // turned off since Android's boot
+            if (boot && !PrefStore.isAutostart(getApplicationContext())) return;
 
             // this version's scripts, if the app was updated and its screen
             // has not been opened since; not for the update's own stop of

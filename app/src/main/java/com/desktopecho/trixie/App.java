@@ -18,6 +18,9 @@ public class App extends Application {
         // Create notification channels for Oreo and newer
         createNotificationChannels();
 
+        // automatic start as earlier versions kept it
+        PrefStore.migrateAutostart(this);
+
         // the tricerasplash is shown only with Trixie.apk Launcher
         com.freerdp.freerdpcore.presentation.Tricerasplash.setWanted(PrefStore.isTrixieLauncher(this));
 

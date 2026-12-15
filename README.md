@@ -15,7 +15,8 @@
  - Preconfigured Pi-hole DNS ad-blocker with Unbound DoT forwarder
  - Performant Xfce mobile desktop interface optimized for touch: Single click to open, one-finger scrolling in apps
  - Desktop environment can be accessed on-device or remotely, and on-device sessions can be resumed over RDP
- - Autostart at Android's boot, in App settings: Server (no GUI) starts the container alone; Desktop also starts the desktop's session, so it opens at once; Trixie.apk Launcher makes the desktop Android's home screen and opens it
+ - Automatic start with Android, the first of App settings: tick it to turn it on, and tap its name to choose what starts and after how long. Server (no GUI) starts the container alone; Desktop also starts the desktop's session, so it opens at once; Trixie.apk Launcher makes the desktop Android's home screen and opens it
+ - Hold volume down while the app starts (with Trixie.apk Launcher: while the triceratops shows) to turn automatic start off and choose another home screen
  - Microphone and speakers (audio in/out) both work
  - AirPlay 2 (Shairplay-sync) makes any attached speaker visible to Apple devices on your network
  - Run Android studio on-device (requires at least 6GB RAM)

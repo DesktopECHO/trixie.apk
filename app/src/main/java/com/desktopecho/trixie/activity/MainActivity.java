@@ -386,6 +386,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         desktopGone = true;
+        com.desktopecho.trixie.HomeChooser.leave(this);
         stateHandler.removeCallbacks(stateLook);
         watchAddress(false);
         super.onDestroy();
@@ -544,6 +545,52 @@ public class MainActivity extends AppCompatActivity {
         }
 
         waitForRoot();
+        askForHome(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        askForHome(intent);
+    }
+
+    // Volume down was held as the app started, seen by its home screen or at
+    // Android's boot (HomeChooser)
+    private void askForHome(Intent intent) {
+        if (intent == null || !intent.getBooleanExtra(com.desktopecho.trixie.HomeChooser.EXTRA, false)) return;
+        // once, not again when the device turns
+        intent.removeExtra(com.desktopecho.trixie.HomeChooser.EXTRA);
+        hideStartSplash();
+        com.desktopecho.trixie.HomeChooser.ask(this);
+    }
+
+    /**
+     * Volume down held as this screen comes up: automatic start is turned
+     * off, and the home screen asked for.
+     */
+    private void volumeHeld() {
+        if (desktopGone || isFinishing() || com.desktopecho.trixie.HomeChooser.isAsking()) return;
+        com.desktopecho.trixie.HomeChooser.turnOff(this);
+        hideStartSplash();
+        com.desktopecho.trixie.HomeChooser.ask(this);
+    }
+
+    // Whether the screen has had a press of volume down since it came up:
+    // the repeats of one it has not had are of a button that was held before
+    private boolean volumePressed;
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        volumePressed = false;
+        // automatic start was turned off and the question has not been shown
+        if (com.desktopecho.trixie.HomeChooser.isAsking()) com.desktopecho.trixie.HomeChooser.ask(this);
+        // without root yet, waitForRoot looks once it is there, and the
+        // repeats, where Android sends them to a new screen, say it before
+        if (!rootConfirmed) return;
+        new Thread(() -> {
+            if (com.desktopecho.trixie.HomeChooser.held()) runOnUiThread(this::volumeHeld);
+        }).start();
     }
 
     /**
@@ -601,9 +648,12 @@ public class MainActivity extends AppCompatActivity {
                     String answer = RootShell.run("id", 5000);
                     if (answer != null && answer.trim().startsWith("uid=0(")) {
                         rootConfirmed = true;
+                        // onStart could not look yet
+                        final boolean held = com.desktopecho.trixie.HomeChooser.held();
                         runOnUiThread(() -> {
                             rootWait = null;
                             if (isFinishing() || desktopGone) return;
+                            if (held) volumeHeld();
                             if (Logger.size() == 0) output.setText(R.string.help_text);
                             else Logger.show();
                             startWithRoot();
@@ -637,6 +687,14 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        if (event.getKeyCode() == android.view.KeyEvent.KEYCODE_VOLUME_DOWN
+                && event.getAction() == android.view.KeyEvent.ACTION_DOWN && !volumePressed) {
+            if (event.getRepeatCount() > 0) {
+                volumeHeld();
+                return true;
+            }
+            volumePressed = true;
+        }
         if (!rootConfirmed && event.getKeyCode() != android.view.KeyEvent.KEYCODE_BACK) return true;
         return super.dispatchKeyEvent(event);
     }
@@ -928,8 +986,8 @@ public class MainActivity extends AppCompatActivity {
     private void containerDeploy() {
         float density = getResources().getDisplayMetrics().density;
         // Trixie Launcher: the app becomes Android's home screen and the
-        // desktop opens at every boot (TrixieLauncher.set; one of App
-        // settings' Autostart boxes).
+        // desktop opens at every boot (App settings' Automatic
+        // start, with Trixie.apk Launcher).
         final CheckBox launcher = new CheckBox(this);
         launcher.setText(R.string.launcher_title);
         launcher.setChecked(PrefStore.isTrixieLauncher(this));
@@ -950,7 +1008,9 @@ public class MainActivity extends AppCompatActivity {
                 .setPositiveButton(android.R.string.yes,
                         (dialog, id) -> {
                             if (PrefStore.isTrixieLauncher(this) != launcher.isChecked())
-                                com.desktopecho.trixie.TrixieLauncher.set(this, launcher.isChecked());
+                                com.desktopecho.trixie.TrixieLauncher.setAutostart(this, launcher.isChecked(),
+                                        launcher.isChecked() ? PrefStore.AUTOSTART_LAUNCHER : PrefStore.AUTOSTART_SERVER,
+                                        PrefStore.getAutostartDelay(this));
                             clearForDeploy();
                             EnvUtils.execService(getApplicationContext(), "deploy", null);
                             showButtons();

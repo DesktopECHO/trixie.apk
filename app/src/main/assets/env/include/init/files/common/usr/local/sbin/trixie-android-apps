@@ -98,7 +98,7 @@ while IFS=$'\t' read -r pkg label; do
 		echo "Icon=${icon:-trixie-android}"
 		echo "Terminal=false"
 		echo "Categories=X-Android;"
-		echo "StartupNotify=false"
+		echo "StartupNotify=true"
 		echo "StartupWMClass=android-${pkg}"
 	} >"${APPS}/${PREFIX}${pkg}.desktop.new"
 	replace "${APPS}/${PREFIX}${pkg}.desktop"

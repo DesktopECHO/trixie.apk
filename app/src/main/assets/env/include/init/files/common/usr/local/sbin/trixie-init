@@ -75,7 +75,7 @@ initd_end()
 
 # xrdp's two services start first at every start, so the desktop can be
 # opened as soon as possible. A start that opens the desktop, or only warms
-# it (DESKTOP "open" or "warm": App settings' Autostart, Desktop), also
+# it (DESKTOP "open" or "warm": App settings' Automatic start, Desktop), also
 # warms its session up: what the session uses
 # (logins, sound) starts next, and the desktop user's session, its X server
 # and Xfce, starts then with no client, while the other services (the

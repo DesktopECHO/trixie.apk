@@ -896,12 +896,14 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener, RawDi
             List<DeviceApp> apps = Device.findByName(name);
             if (apps.isEmpty()) {
                 Ln.w("No app found for name \"" + name + "\"");
+                appStarted(false);
                 return;
             }
 
             if (apps.size() > 1) {
                 String title = "No unique app found for name \"" + name + "\":";
                 Ln.w(LogUtils.buildAppListMessage(title, apps));
+                appStarted(false);
                 return;
             }
 
@@ -910,6 +912,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener, RawDi
             app = Device.findByPackageName(name);
             if (app == null) {
                 Ln.w("No app found for package \"" + name + "\"");
+                appStarted(false);
                 return;
             }
         }
@@ -925,7 +928,7 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener, RawDi
         }
 
         Ln.i("Starting app \"" + app.getName() + "\" [" + app.getPackageName() + "] on display " + startAppDisplayId + "...");
-        Device.startApp(app.getPackageName(), startAppDisplayId, forceStopBeforeStart, deskTaskMover != null);
+        appStarted(Device.startApp(app.getPackageName(), startAppDisplayId, forceStopBeforeStart, deskTaskMover != null));
         sendHeldDisplayReady();
     }
 
@@ -941,8 +944,20 @@ public class Controller implements AsyncProcessor, VirtualDisplayListener, RawDi
         }
 
         Ln.i("Starting app info [" + packageName + "] on display " + startAppDisplayId + "...");
-        Device.startAppInfo(packageName, startAppDisplayId, forceStopBeforeStart, deskTaskMover != null);
+        appStarted(Device.startAppInfo(packageName, startAppDisplayId, forceStopBeforeStart, deskTaskMover != null));
         sendHeldDisplayReady();
+    }
+
+    // Trixie.apk: a window without its app closes, also when there never was one
+    private void appStarted(boolean started) {
+        if (appEndWatcher == null) {
+            return;
+        }
+        if (started) {
+            appEndWatcher.onAppStarted();
+        } else {
+            appEndWatcher.onAppNotStarted();
+        }
     }
 
     private void sendHeldDisplayReady() {

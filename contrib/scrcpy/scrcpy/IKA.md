@@ -105,7 +105,9 @@ resizes it as it resizes the console's.
   first resize to the window, so that it does not first draw at the display's
   full size, and `DISPLAY_READY` is held until the app has started.
 - `AppEndWatcher` sends `APP_ENDED` when the display has had no app for 1 s,
-  and the window closes. Removing the display destroys its content, so closing
+  and the window closes. That counts from when Android has started the app, so
+  it also closes for an app that never held the display, and at once for one
+  Android did not start. Removing the display destroys its content, so closing
   an app window closes its app.
 - `--start-app=info:PACKAGE` starts `APPLICATION_DETAILS_SETTINGS` for
   PACKAGE as the first page of a new task, as a Settings subpage, so that it
@@ -317,6 +319,10 @@ Android device whose apps it shows (`contrib/scrcpy/README.md` there):
   drag did not scroll. Where the X server has a touch screen, a press of
   the left button waits up to 10 ms for a finger; with one, the press, its
   release and the pointer's moves between them are left out.
+  So is the pointer's move to the finger, which the X server makes wherever
+  the pointer was elsewhere before, and which can come as the finger lifts:
+  Android cancels a finger's touch when a mouse moves during it, so the first
+  tap at each new place was lost.
 - Trixie.apk's pinches come as the X server's touches (its touch screen,
   `contrib/xorgxrdp`), which SDL gives as fingers and the console passes to
   the app as its own. Ctrl and the smooth wheel over the window (a mouse's,

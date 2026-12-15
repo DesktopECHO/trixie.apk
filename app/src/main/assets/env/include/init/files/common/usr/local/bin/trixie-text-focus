@@ -4,7 +4,7 @@
 # start of a desktop session (/etc/xdg/autostart/trixie-text-focus.desktop).
 #
 # It also passes the desktop's notifications to the client, on port 4719
-# (NotifyBridge).
+# (NotifyBridge), and has the panel show that a program is starting (Starting).
 #
 # It follows the keyboard focus through the desktop's accessibility bus
 # (AT-SPI), which GTK programs, and Qt ones with QT_ACCESSIBILITY=1, report
@@ -1448,6 +1448,11 @@ class XSetWindowAttributes(ctypes.Structure):
                 ("cursor", ctypes.c_ulong)]
 
 
+class XRectangle(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_short), ("y", ctypes.c_short),
+                ("width", ctypes.c_ushort), ("height", ctypes.c_ushort)]
+
+
 class MenuWindow:
     """Keeps the Whisker menu right under the panel, whose row is the title
     bar of the window in front, with Xlib itself: the menu is as high as the
@@ -1534,6 +1539,7 @@ class MenuWindow:
         x.XRestackWindows.argtypes = [vp, vp, ctypes.c_int]
         self.bar_window = 0
         self.bar_shown = False
+        self.bar_height = 0
         self.bar_timer = 0
         self.bar_looks = 0
         self.mapped = False
@@ -1586,6 +1592,24 @@ class MenuWindow:
             GLib.timeout_add_seconds(5, self.find)
         return False
 
+    def no_shadow(self, window, height=32767):
+        """The window manager draws a shadow around a plain window, which
+        fell on the panel's row and below it. It draws none around one with a
+        shape, so WINDOW gets one that holds all of it. HEIGHT is the
+        window's, where something is seen below it: the window manager takes
+        all of the shape as covered, also past the window, and leaves what is
+        there as it was. The menu and the bar go on to the screen's right
+        edge, and the menu to its foot."""
+        try:
+            shape = ctypes.CDLL("libXext.so.6").XShapeCombineRectangles
+        except (OSError, AttributeError):
+            return
+        shape.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_int,
+                          ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int]
+        everything = XRectangle(0, 0, 32767, height)
+        # ShapeBounding, one rectangle, ShapeSet, Unsorted
+        shape(self.dpy, window, 0, 0, 0, ctypes.byref(everything), 1, 0, 0)
+
     def look_up(self):
         """Looks for the menu's window by its name; true when found. A menu
         found open is taken as one that has just opened: it is moved, and
@@ -1603,6 +1627,7 @@ class MenuWindow:
             return False
         self.watch(False)
         log("menu window 0x%x" % self.window)
+        self.no_shadow(self.window)
         self.x.XSelectInput(self.dpy, self.window, self.STRUCTURE_NOTIFY_MASK)
         self.x.XFlush(self.dpy)
         if "IsViewable" in out:
@@ -1674,6 +1699,7 @@ class MenuWindow:
                 self.window = window
                 self.watch(False)
                 log("menu window 0x%x, as it opens" % window)
+                self.no_shadow(window)
                 # not seen until it has been moved and laid out, as below
                 self.set(0.0)
             if not self.window and kind == self.MAP_NOTIFY and told == self.root:
@@ -2011,6 +2037,9 @@ class MenuWindow:
             if not self.bar_window:
                 self.bar_window = self.override_window(1, 1, self.ROW_GREY)
                 self.x.XStoreName(self.dpy, self.bar_window, b"trixie-menu-row")
+            if self.bar_height != at[3]:
+                self.bar_height = at[3]
+                self.no_shadow(self.bar_window, at[3])
             self.x.XMoveResizeWindow(self.dpy, self.bar_window, left, at[1], size[0] - left, at[3])
             if not self.bar_shown:
                 self.x.XMapRaised(self.dpy, self.bar_window)
@@ -2155,6 +2184,11 @@ class PanelFollow:
         x.XDeleteProperty.argtypes = [vp, ul, ul]
         x.XFlush.argtypes = [vp]
         self.atom = x.XInternAtom(self.dpy, b"_NET_WM_WINDOW_OPACITY", 0)
+        x.XGetWindowProperty.argtypes = [vp, ul, ul, ctypes.c_long, ctypes.c_long, ctypes.c_int,
+                                         ul, vp, vp, vp, vp, vp]
+        x.XFree.argtypes = [vp]
+        self.type = x.XInternAtom(self.dpy, b"_NET_WM_WINDOW_TYPE", 0)
+        self.dock = x.XInternAtom(self.dpy, b"_NET_WM_WINDOW_TYPE_DOCK", 0)
         # how much of the panel shows, where that is going, and the timers
         self.level = 1.0
         self.goal = 1.0
@@ -2182,7 +2216,7 @@ class PanelFollow:
         return False
 
     def fade_step(self):
-        if not self.window:
+        if not self.current():
             self.find()
         if self.level < self.goal:
             self.level = min(self.level + self.FADE_STEP, self.goal)
@@ -2215,6 +2249,27 @@ class PanelFollow:
         if not self.timer:
             self.timer = GLib.timeout_add_seconds(1, self.follow)
 
+    def is_panel(self, window):
+        """Whether WINDOW is a panel, and not another window of its program."""
+        kind, fmt = ctypes.c_ulong(), ctypes.c_int()
+        count, after, data = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_void_p()
+        r = ctypes.byref
+        if self.x.XGetWindowProperty(self.dpy, window, self.type, 0, 8, 0, 4, r(kind), r(fmt),
+                                     r(count), r(after), r(data)) != 0 or not data.value:
+            return False
+        types = ctypes.cast(data, ctypes.POINTER(ctypes.c_ulong))[:count.value] \
+            if fmt.value == 32 else []
+        self.x.XFree(data)
+        return self.dock in types
+
+    def current(self):
+        """The panel's window as found, 0 once it is gone. A panel started
+        again gets the same numbers for its windows, in another order: the
+        old panel's can be that of a small window inside the new one."""
+        if self.window and not self.is_panel(self.window):
+            self.window = 0
+        return self.window
+
     def find(self):
         try:
             out = subprocess.run(["xwininfo", "-root", "-tree"], capture_output=True, text=True,
@@ -2232,14 +2287,14 @@ class PanelFollow:
             except (ValueError, IndexError):
                 continue
             # the panel's other windows are small and not shown
-            if area > max(best, 400):
+            if area > max(best, 400) and self.is_panel(int(word[0], 16)):
                 best = area
                 self.window = int(word[0], 16)
 
     def place(self, window=0):
         """The left, top, width and height on the screen of the panel, or of
         WINDOW; None when there is none."""
-        window = window or self.window
+        window = window or self.current()
         if not window:
             return None
         root, child = ctypes.c_ulong(), ctypes.c_ulong()
@@ -2253,6 +2308,10 @@ class PanelFollow:
                                             r(child)):
             return None
         return sx.value, sy.value, w.value, h.value
+
+    def resized(self):
+        if self.target is not None and sock is not None:
+            self.follow()
 
     def follow(self):
         if self.target is None or sock is None:
@@ -3964,6 +4023,227 @@ first_menu = FirstMenu()
 front_window = FrontWindow()
 
 
+class Starting:
+    """Shows that a program is starting, from the moment it is started in the
+    menu or on the panel until its window is there, so that a tap on a slow
+    device is seen to have been taken: a button with its icon and a turning
+    ring in the panel's taskbar, where its own button then comes.
+    libtrixie-dialogs.so draws it, in the panel, from the icons in
+    _TRIXIE_STARTING on the root window, a line each, which this writes.
+
+    Xfce announces each such start to every program on the X server, with
+    the messages of the freedesktop startup notification specification
+    ("new: ID=... BIN=... ICON=..." and "remove: ID=..."), where the
+    program's menu entry has StartupNotify=true.
+
+    The button goes as the program's window comes. The start being said to
+    be over does not end it at once: a Qt program says so before it has a
+    window, and one that only starts another (exo-open) ends long before
+    that one's window. From OVER_MS after that the button stays for as long
+    as the program runs, which on a slow device can be half a minute before
+    its window: its processes have the start's ID in their environment. With
+    none left, no window is coming: the program ended, or showed a window it
+    already had. Nothing stays longer than LONGEST_MS; the panel's button
+    waits up to 2 seconds more for the taskbar's, so 30 in all."""
+
+    LONGEST_MS = 28000
+    OVER_MS = 5000
+    LOOK_MS = 1000
+    PROPERTY_CHANGE_MASK = 1 << 22
+    STRUCTURE_NOTIFY_MASK = 1 << 17
+    CONFIGURE_NOTIFY = 22
+    PROPERTY_NOTIFY = 28
+    CLIENT_MESSAGE = 33
+    LONGEST_MESSAGE = 4096
+
+    def __init__(self):
+        self.partial = {}   # sending window: the bytes of its message so far
+        self.launches = {}  # startup ID: what is known of the launch
+        self.windows = set()
+        self.x = front_window.x
+        self.dpy = self.x.XOpenDisplay(None)
+        if not self.dpy:
+            return
+        vp, ul = ctypes.c_void_p, ctypes.c_ulong
+        self.x.XChangeProperty.argtypes = [vp, ul, ul, ul, ctypes.c_int, ctypes.c_int, vp,
+                                           ctypes.c_int]
+        self.x.XDeleteProperty.argtypes = [vp, ul, ul]
+        atom = lambda name: self.x.XInternAtom(self.dpy, name, 0)
+        self.BEGIN = atom(b"_NET_STARTUP_INFO_BEGIN")
+        self.MORE = atom(b"_NET_STARTUP_INFO")
+        self.CLIENT_LIST = atom(b"_NET_CLIENT_LIST")
+        self.STARTING = atom(b"_TRIXIE_STARTING")
+        self.UTF8_STRING = atom(b"UTF8_STRING")
+        self.tell_panel()
+        self.windows = set(window_fit.longs(window_fit.root, self.CLIENT_LIST))
+        self.x.XSelectInput(self.dpy, self.x.XDefaultRootWindow(self.dpy),
+                            self.PROPERTY_CHANGE_MASK)
+        self.x.XFlush(self.dpy)
+        GLib.io_add_watch(self.x.XConnectionNumber(self.dpy), GLib.PRIORITY_DEFAULT,
+                          GLib.IO_IN, self.on_x)
+
+    def on_x(self, fd, condition):
+        try:
+            self.read_events()
+        except Exception as e:  # noqa: BLE001 - a bad message must not end this
+            log("launch: %s" % e)
+        return True
+
+    def read_events(self):
+        event = WindowFit.Message()
+        resized = False
+        while self.x.XPending(self.dpy):
+            self.x.XNextEvent(self.dpy, ctypes.byref(event))
+            if event.type == self.CONFIGURE_NOTIFY:
+                resized = True
+            elif event.type == self.CLIENT_MESSAGE and \
+                    event.message_type in (self.BEGIN, self.MORE):
+                self.message_part(event.window, event.message_type == self.BEGIN,
+                                  ctypes.string_at(ctypes.addressof(event.l), 20))
+            elif event.type == self.PROPERTY_NOTIFY:
+                changed = ctypes.cast(ctypes.byref(event),
+                                      ctypes.POINTER(FrontWindow.Event)).contents
+                if changed.atom == self.CLIENT_LIST:
+                    self.windows_changed()
+        if resized:
+            # at once, not at their next look: the panel goes back to its
+            # place, from which it grew to both sides, and the grey bar
+            # beside it makes room for the button
+            panel_follow.resized()
+            if menu_window.mapped:
+                menu_window.row_bar(True)
+
+    def watch_panel(self):
+        """Hears of the panel's size from now on: it grows for the button."""
+        if panel_follow.place() is None:
+            panel_follow.find()
+        if panel_follow.window:
+            # each time: a new panel's window can have the old one's number
+            self.x.XSelectInput(self.dpy, panel_follow.window, self.STRUCTURE_NOTIFY_MASK)
+
+    def message_part(self, sender, first, data):
+        """A message comes in parts of 20 bytes, ended by a zero byte."""
+        if first:
+            self.partial[sender] = b""
+        elif sender not in self.partial:
+            return
+        text, end, _rest = data.partition(b"\0")
+        self.partial[sender] += text
+        if end:
+            self.message(self.partial.pop(sender).decode("utf-8", "replace"))
+        elif len(self.partial[sender]) > self.LONGEST_MESSAGE:
+            del self.partial[sender]
+
+    @staticmethod
+    def values(text):
+        """KEY=VALUE pairs: a value's spaces are in double quotes, or after
+        a backslash."""
+        found = {}
+        for key, value in re.findall(r'([A-Z_]+)=((?:\\.|"(?:\\.|[^"\\])*"|[^\s"\\])*)',
+                                     text, re.S):
+            value = re.sub(r'\\(.)|"', lambda m: m.group(1) or "", value, flags=re.S)
+            found.setdefault(key, value)
+        return found
+
+    def message(self, text):
+        kind, _colon, rest = text.partition(":")
+        values = self.values(rest)
+        launch_id = values.get("ID")
+        if not launch_id:
+            return
+        if kind == "new" and launch_id not in self.launches:
+            self.started(launch_id, values)
+        elif kind == "remove" and launch_id in self.launches and \
+                not self.launches[launch_id]["said"]:
+            launch = self.launches[launch_id]
+            launch["said"] = True
+            GLib.source_remove(launch["timer"])
+            self.wait(launch_id, self.OVER_MS)
+
+    def tell_panel(self):
+        """The icons of the programs starting, for the panel."""
+        icons = "".join(launch["icon"].replace("\n", "") + "\n"
+                        for launch in self.launches.values()).encode()
+        root = self.x.XDefaultRootWindow(self.dpy)
+        if icons:
+            self.x.XChangeProperty(self.dpy, root, self.STARTING, self.UTF8_STRING, 8, 0,
+                                   icons, len(icons))
+        else:
+            self.x.XDeleteProperty(self.dpy, root, self.STARTING)
+        self.x.XFlush(self.dpy)
+
+    def started(self, launch_id, values):
+        command, icon = os.path.basename(values.get("BIN", "")), values.get("ICON", "")
+        if not icon:
+            # not from the menu: a helper a program starts in its turn, as
+            # pkexec, which announces itself too
+            return
+        self.launches[launch_id] = {
+            "bin": command, "class": values.get("WMCLASS", ""), "icon": icon, "said": False,
+            "pid": 0, "until": time.monotonic() + self.LONGEST_MS / 1000}
+        self.wait(launch_id, self.LONGEST_MS)
+        self.watch_panel()
+        self.tell_panel()
+        log("starting: %s" % command)
+
+    def over(self, launch_id, timed_out=False):
+        launch = self.launches.pop(launch_id)
+        if not timed_out:
+            GLib.source_remove(launch["timer"])
+        self.tell_panel()
+
+    def wait(self, launch_id, ms):
+        """Looks at the start again after this long, at its end at most."""
+        launch = self.launches[launch_id]
+        left = int((launch["until"] - time.monotonic()) * 1000)
+        launch["timer"] = GLib.timeout_add(max(min(ms, left), 0), self.too_long, launch_id)
+
+    def too_long(self, launch_id):
+        if launch_id in self.launches:
+            launch = self.launches[launch_id]
+            if time.monotonic() < launch["until"] and self.runs(launch_id, launch):
+                self.wait(launch_id, self.LOOK_MS)
+            else:
+                self.over(launch_id, True)
+        return False
+
+    @staticmethod
+    def has_id(pid, launch_id):
+        try:
+            with open("/proc/%s/environ" % pid, "rb") as f:
+                return b"DESKTOP_STARTUP_ID=" + launch_id.encode() in f.read().split(b"\0")
+        except OSError:
+            return False
+
+    def runs(self, launch_id, launch):
+        """Whether a process of this start is there: the one found before, or
+        else any."""
+        if launch["pid"] and self.has_id(launch["pid"], launch_id):
+            return True
+        launch["pid"] = next((pid for pid in os.listdir("/proc")
+                              if pid.isdigit() and self.has_id(pid, launch_id)), 0)
+        return bool(launch["pid"])
+
+    def windows_changed(self):
+        fit = window_fit
+        windows = set(fit.longs(fit.root, self.CLIENT_LIST))
+        new, self.windows = windows - self.windows, windows
+        for window in new if self.launches else ():
+            types = set(fit.longs(window, fit.TYPE))
+            if types and not types & fit.FITTED_TYPES or \
+                    menu_window.name_of(window) == "Whisker Menu":
+                continue
+            # the program this window is of, or else the first one started
+            program = (fit.program(window) or "").lower()
+            launch_id = next((i for i, launch in self.launches.items()
+                              if program and (program == launch["class"].lower() or
+                                              launch["bin"].lower().startswith(program))),
+                             next(iter(self.launches)))
+            self.over(launch_id)
+            if not self.launches:
+                return
+
+
 class MenuHome:
     """Keeps the Whisker menu open while no program's window is on the
     desktop: the menu is the desktop's home, front and centre until a program
@@ -4100,6 +4380,7 @@ def whisker_in_menu_order():
 
 GLib.idle_add(whisker_in_menu_order)
 notify_bridge = NotifyBridge()
+starting = Starting()
 GLib.idle_add(lambda: send_menu(panel_line() or "panel 0") and False)
 # the client is looked for at once and then every half second: the
 # session's first menu waits for it

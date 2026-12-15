@@ -30,9 +30,14 @@ public class BatteryPreference extends CheckBoxPreference {
         if (callChangeListener(on)) setChecked(on);
     }
 
+    // Whether the row opens its window while it is off; it is not grey then
+    protected boolean opensWhileOff() {
+        return false;
+    }
+
     @Override
     protected void onClick() {
-        if (isChecked() && onLimits != null) onLimits.run();
+        if ((isChecked() || opensWhileOff()) && onLimits != null) onLimits.run();
         else toggle();
     }
 
@@ -49,7 +54,7 @@ public class BatteryPreference extends CheckBoxPreference {
                 box.setClickable(false);
             }
         }
-        float alpha = isEnabled() && !isChecked() ? 0.38f : 1f;
+        float alpha = isEnabled() && !isChecked() && !opensWhileOff() ? 0.38f : 1f;
         View title = holder.findViewById(android.R.id.title);
         View summary = holder.findViewById(android.R.id.summary);
         if (title != null) title.setAlpha(alpha);

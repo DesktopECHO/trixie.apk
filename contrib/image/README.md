@@ -168,7 +168,9 @@ The host name is not set in the image: the app sets it at every start, before
 `/etc/trixie/boot` runs (its `core/hostname` component, from **Host name** in
 Container setup, or without one the device's name). It gives the name to the
 device, and writes `/etc/hostname` and the line in `/etc/hosts` that gives the
-name the device's address, as the address can change.
+name the device's address, as the address can change. It also makes the name,
+with a capital first letter, the full name of the app's user, which the menu shows under its search box; a
+full name set with `chfn` stays, until Configure.
 
 `usr/local/sbin/sysprep` is the image's script that makes it ready to be
 archived: it stops the services when the container runs, removes the user
@@ -591,6 +593,33 @@ session bus for them and passes each to Trixie.apk, which shows it in
 Android's notifications while the desktop is not in front; a tap brings
 the desktop back.
 
+A notice opens at the top of the screen, where the panel covers the first
+part of it: `trixie-scale` has what it says start below the panel, in the
+GTK style sheet it writes for the panel's height.
+
+Programs that are starting
+--------------------------
+
+A program started from the menu or the panel shows at once as a button in the
+panel's taskbar, its icon under a turning ring, until its own button takes
+that place. Xfce's own taskbar has no such thing: it knows a program from its
+first window on, and only turns the mouse pointer into a busy one, which a
+touch screen does not show.
+
+`trixie-text-focus` (`Starting`) hears of each start through the
+freedesktop startup notification, which Xfce sends for every menu entry with
+`StartupNotify=true`, and writes the icons of the programs starting on the
+root window (`_TRIXIE_STARTING`); `libtrixie-dialogs.so`, in the panel,
+draws the buttons, and takes one away as the taskbar draws a new button of
+its own. With no window, a button stays until the program says its start
+is over, and after that for as long as it runs (its processes have the start's
+ID in `DESKTOP_STARTUP_ID`), as it may say so long before its window is there;
+30 seconds at most in all.
+`to-initd.sh` writes
+QTerminal's and Htop's entries again in `/usr/local/share/applications` with
+that line, which Debian's lack, and Android apps' entries have it. A program
+whose entry lacks it starts as before, with nothing shown.
+
 Fonts
 -----
 
@@ -798,7 +827,8 @@ client), and a hidden scrollbar takes no room (1 pixel in GTK 3, none in GTK
 Whisker menu's button for Xfce's settings, at its bottom right, is 5 times
 the text size wide (`min-width: 5em`), easy to tap: it was as narrow as its
 icon; it is 10% of the way from the window's colour to white, so that where
-to tap shows.
+to tap shows. The 10 pixels of room above the first row of programs have the
+list's own colour, so that nothing shows between the panel and the list.
 
 Super+Space opens the Whisker menu and closes an open one (the client's
 toolbar button sends it; `trixie-screen-fit` binds it). Super+Shift+Space is
@@ -836,6 +866,13 @@ In the menu a program's name is 6 pixels below its icon (`whisker_icons` in
 `trixie-dialogs.c`): the room between the cells of the icon view's items,
 which Whisker leaves at none and no style sheet sets. The rows of programs
 are 16 pixels apart, 10 more than GTK's own (the icon view's `row-spacing`).
+GTK takes a tap for a program's only on its icon or its name, which left the
+room between those two and all the room between programs dead. A tap there is
+moved to the nearest point of the nearest program (`icon_event` in
+`trixie-dialogs.c`), so the programs' areas meet halfway, without a gap and
+without one over another, and nothing is drawn elsewhere; a finger held there,
+the right click, counts the same way. Each area ends as near on a side without
+a neighbour, so the menu's empty room opens nothing.
 
 When the screen changes height and keeps its width, as when the app has the
 desktop end at Android's keyboard, the open menu changes height by as much
@@ -972,6 +1009,13 @@ seen in the middle of the screen first: `libtrixie-dialogs.so`, a GTK module
 the session names in `GTK_MODULES` (`contrib/dialogs`), has it transparent
 before it is shown, and the rule has it drawn again once it has moved it
 (`trixie-fit-dialog`, once it has maximized it).
+
+Xfce's window manager ignores a request to maximize a window that is higher at
+its smallest than the desktop is at that moment, and Android's keyboard makes
+the desktop lower. An Android app's window (at least 540 pixels high), started
+from the menu with the keyboard open, so opened small.
+`/usr/local/bin/trixie-fit-window`, which `trixie-screen-fit` runs for each new
+window and again as the keyboard goes, maximizes such a window once it fits.
 
 A window taken out of being maximized stays so when the device is turned,
 and turns on its own centre: `/usr/local/bin/trixie-turn-windows`, which
@@ -1143,7 +1187,7 @@ sees and sends to FILE.
 
 `/etc/trixie/local` opens the desktop at every start of the container, once
 every service has started, unless the start says otherwise: a start at
-Android's boot (App settings' Autostart) runs `cli.sh start -d`, which
+Android's boot (App settings' Automatic start) runs `cli.sh start -d`, which
 `trixie-init` gets as `DESKTOP`. `open` (the default, and the boot's with
 Trixie.apk Launcher) opens it; `warm` (Desktop) starts the desktop's session
 with no client and opens nothing; `none` (Server) does neither. To open it, it waits until xrdp

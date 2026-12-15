@@ -101,10 +101,8 @@
     <string name="title_timestamp_preference">Marca de tiempo</string>
     <string name="summary_timestamp_preference">Mostrar la marca de tiempo</string>
     <!-- Show icon -->
-    <!-- Autostart -->
+    <!-- Automatic start -->
     <string name="title_autostart_preference">Inicio automático</string>
-    <!-- Autostart delay -->
-    <string name="title_autostart_delay_preference">Retardo del inicio automático</string>
     <string name="dialog_title_autostart_delay_preference">Retardo (segundos)</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">Seguir los cambios de red</string>

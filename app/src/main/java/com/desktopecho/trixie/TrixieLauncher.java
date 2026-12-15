@@ -17,10 +17,10 @@ import android.content.pm.PackageManager;
  * none is the default. A new home app makes Android forget its default
  * and ask; as root, register makes the home app that was the default the
  * default again, so nothing changes for a user who does not want the
- * launcher. The launcher's checkbox also makes it
+ * launcher. Trixie.apk Launcher in automatic start also makes it
  * the default one, as root (HomeSetter, from Android 5 on), so Android does
  * not ask, and notes the home app it replaces, which becomes the default
- * again when the checkbox is cleared. With none noted, Android is left
+ * again when it is turned off. With none noted, Android is left
  * without a default, and asks.
  *
  * As home it changes nothing in the desktop's client: the navigation bar is
@@ -67,7 +67,7 @@ public class TrixieLauncher {
                 + "\" app_process /system/bin " + HomeSetter.class.getName() + " ";
     }
 
-    /** Whether the app is Android's home screen: its checkbox, or picked in Android. */
+    /** Whether the app is Android's home screen: as automatic start says, or picked in Android. */
     public static boolean isHome(Context c) {
         if (PrefStore.isTrixieLauncher(c)) return true;
         try {
@@ -82,19 +82,62 @@ public class TrixieLauncher {
         }
     }
 
+    // What changes the default home app, one after the other: an app chosen
+    // just after the launcher was turned off is set after the one it replaced
+    private static final java.util.concurrent.ExecutorService changes =
+            java.util.concurrent.Executors.newSingleThreadExecutor();
+
     /**
-     * Turns the launcher on or off, as its checkbox says: the setting and
-     * the default home. The container starts at Android's boot
-     * (BootReceiver), and its start hook opens the desktop.
+     * Sets automatic start, and does what it says.
+     *
+     * @param mode  what it starts (PrefStore.AUTOSTART_...)
+     * @param delay seconds from Android's boot
      */
-    public static void set(final Context c, final boolean on) {
-        if (PrefStore.isTrixieLauncher(c) != on)
-            PrefStore.setTrixieLauncher(c, on);
-        // the container starts with Android, and opens the desktop
+    public static void setAutostart(Context c, boolean on, String mode, int delay) {
+        boolean was = PrefStore.isTrixieLauncher(c);
+        PrefStore.setAutostart(c, on, mode, delay);
+        autostartChanged(c, was);
+    }
+
+    /**
+     * Automatic start was changed: the container starts with Android
+     * (BootReceiver) or not, and the app is the default home or not.
+     *
+     * @param was whether the launcher was on before
+     */
+    public static void autostartChanged(Context c, boolean was) {
+        PrefStore.dumpSettings(c);
         PrefStore.applyAutostart(c);
-        // and the tricerasplash is shown with it alone
+        boolean on = PrefStore.isTrixieLauncher(c);
+        // the tricerasplash is shown with it alone
         com.freerdp.freerdpcore.presentation.Tricerasplash.setWanted(on);
-        apply(c, on);
+        if (on != was) apply(c, on);
+    }
+
+    /**
+     * Makes another app Android's home screen and shows it. Where that
+     * cannot be done as root, Android's own question is opened.
+     */
+    static void choose(final Context context, final ComponentName home) {
+        final Context c = context.getApplicationContext();
+        changes.execute(() -> {
+            String done = RootShell.run(setter(c) + "set " + home.flattenToString()
+                    + " >/dev/null 2>&1 && echo set; true", 10000);
+            android.content.Intent show = new android.content.Intent(android.content.Intent.ACTION_MAIN)
+                    .addCategory(android.content.Intent.CATEGORY_HOME)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (done != null && done.contains("set")) show.setComponent(home);
+            else show = new android.content.Intent(android.provider.Settings.ACTION_HOME_SETTINGS)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            try {
+                c.startActivity(show);
+            } catch (RuntimeException e) {
+                // Android without that screen, or an app that does not let itself be opened
+                c.startActivity(new android.content.Intent(android.content.Intent.ACTION_MAIN)
+                        .addCategory(android.content.Intent.CATEGORY_HOME)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+            }
+        });
     }
 
     private static void apply(final Context c, final boolean on) {
@@ -103,7 +146,7 @@ public class TrixieLauncher {
         final String saved = PrefStore.getEnvDir(c) + "/home.previous";
         final android.content.pm.PackageManager pm = c.getPackageManager();
         final String setter = setter(c);
-        new Thread(() -> {
+        changes.execute(() -> {
             if (on) {
                 // The home app Android uses now. Neither this app nor
                 // Android's chooser is kept.
@@ -123,6 +166,6 @@ public class TrixieLauncher {
                 if (back == null || !back.contains("set"))
                     pm.clearPackagePreferredActivities(pkg);
             }
-        }).start();
+        });
     }
 }

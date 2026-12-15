@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The elevation keeps it above the desktop. No outline: Android draws a shadow
+     around one, and the button is over the desktop's panel as a part of it. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/floating_toolbar_container"
     android:layout_width="wrap_content"
@@ -6,6 +8,7 @@
     android:layout_centerInParent="true"
     android:background="#FF2D2D31"
     android:elevation="8dp"
+    android:outlineProvider="none"
     android:orientation="horizontal">
 
     <LinearLayout

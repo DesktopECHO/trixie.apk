@@ -13,7 +13,7 @@ import com.desktopecho.trixie.RootShell;
 
 /**
  * Android's home screen (TrixieLauncher, the alias ".HomeLauncher"), when
- * Trixie Launcher's checkbox made the app the default home app or the user
+ * automatic start's Trixie.apk Launcher made the app the default home app or the user
  * picked it in Android. The home screen is the desktop: this shows
  * nothing of its own but the tricerasplash (the blue triceratops on black)
  * until the desktop is in front, and Home
@@ -27,6 +27,9 @@ import com.desktopecho.trixie.RootShell;
  * The desktop left (Back, or "Back to Trixie.apk" in its menu): Trixie.apk's
  * own screen shows, where the desktop opens again and the launcher can be
  * turned off in App settings. Without root that screen shows too.
+ *
+ * Volume down held while the tricerasplash shows turns automatic start off
+ * and asks for another home screen (HomeChooser).
  */
 public class HomeActivity extends Activity {
 
@@ -46,7 +49,7 @@ public class HomeActivity extends Activity {
         splash = new com.freerdp.freerdpcore.presentation.Tricerasplash(this);
         setContentView(splash);
         // A new home screen: at boot, or Android made it again
-        if (savedInstanceState == null)
+        if (savedInstanceState == null && !com.desktopecho.trixie.HomeChooser.isAsking())
             openDesktop();
     }
 
@@ -140,6 +143,24 @@ public class HomeActivity extends Activity {
         startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
     }
 
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        // a key held repeats
+        if (event.getKeyCode() == android.view.KeyEvent.KEYCODE_VOLUME_DOWN
+                && event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() > 0) {
+            volumeHeld();
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    private void volumeHeld() {
+        if (gone) return;
+        gone = true;
+        com.desktopecho.trixie.HomeChooser.turnOffAndAsk(this);
+        finish();
+    }
+
     private static final long ROOT_WAIT_MS = 60000;
     private static final long ROOT_AGAIN_MS = 2000;
 
@@ -172,6 +193,12 @@ public class HomeActivity extends Activity {
                 runOnUiThread(this::showApp);
                 return;
             }
+            if (com.desktopecho.trixie.HomeChooser.held()) {
+                runOnUiThread(this::volumeHeld);
+                return;
+            }
+            // the key's repeats may have said so meanwhile
+            if (gone) return;
             answer = answer.trim();
             if (answer.startsWith("up")) {
                 runOnUiThread(() -> DesktopClient.start(HomeActivity.this));

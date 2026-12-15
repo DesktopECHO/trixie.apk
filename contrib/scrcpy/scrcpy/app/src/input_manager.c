@@ -3,6 +3,7 @@
 #include "ika/keyboard_gamepad.h"
 
 #include <assert.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <SDL3/SDL.h>
@@ -49,6 +50,8 @@ sc_input_manager_init(struct sc_input_manager *im,
 
     im->pinch_down = false;
     im->touch_click = false;
+    im->fingers_down = 0;
+    im->finger_at_set = false;
     im->display_dpi = params->display_dpi;
 
     im->mouse_buttons_state = 0;
@@ -861,6 +864,53 @@ sc_input_manager_get_position(struct sc_input_manager *im, int32_t x,
     };
 }
 
+// Trixie.apk: counts the fingers on the window, and keeps where the last was.
+static void
+sc_input_manager_track_finger(struct sc_input_manager *im,
+                              const SDL_TouchFingerEvent *event) {
+    if (event->type == SDL_EVENT_FINGER_DOWN) {
+        ++im->fingers_down;
+        im->finger_device = event->touchID;
+    } else if (event->type == SDL_EVENT_FINGER_UP && im->fingers_down) {
+        --im->fingers_down;
+    }
+
+    struct sc_size window_size = sc_sdl_get_window_size(im->screen->window);
+    im->finger_at.x = event->x * window_size.width;
+    im->finger_at.y = event->y * window_size.height;
+    im->finger_at_set = true;
+}
+
+// Trixie.apk: whether the pointer moved because the X server takes it to a
+// finger on its touch screen. The move comes while the finger is down or just
+// after, wherever the pointer was elsewhere before. The app must not get it:
+// for Android, a mouse that moves during a finger's touch cancels the touch,
+// so the first tap at each new place did nothing.
+static bool
+sc_input_manager_is_touch_motion(struct sc_input_manager *im,
+                                 const SDL_MouseMotionEvent *event) {
+    if (im->fingers_down) {
+        int count = 0;
+        SDL_Finger **fingers = SDL_GetTouchFingers(im->finger_device, &count);
+        SDL_free(fingers);
+        if (count > 0 || SDL_PeepEvents(NULL, 0, SDL_PEEKEVENT,
+                                        SDL_EVENT_FINGER_UP,
+                                        SDL_EVENT_FINGER_UP) > 0) {
+            return true;
+        }
+        // lifted without the window being told
+        im->fingers_down = 0;
+    }
+
+    if (im->finger_at_set && fabsf(event->x - im->finger_at.x) <= 1.5f
+            && fabsf(event->y - im->finger_at.y) <= 1.5f) {
+        return true;
+    }
+    // a mouse has the pointer
+    im->finger_at_set = false;
+    return false;
+}
+
 static void
 sc_input_manager_process_mouse_motion(struct sc_input_manager *im,
                                       const SDL_MouseMotionEvent *event) {
@@ -873,7 +923,7 @@ sc_input_manager_process_mouse_motion(struct sc_input_manager *im,
         return;
     }
 
-    if (im->touch_click) {
+    if (im->touch_click || sc_input_manager_is_touch_motion(im, event)) {
         // Trixie.apk: the pointer the X server moves for a finger
         return;
     }
@@ -1401,6 +1451,7 @@ sc_input_manager_handle_event(struct sc_input_manager *im,
         case SDL_EVENT_FINGER_MOTION:
         case SDL_EVENT_FINGER_DOWN:
         case SDL_EVENT_FINGER_UP:
+            sc_input_manager_track_finger(im, &event->tfinger);
             sc_input_manager_process_touch(im, &event->tfinger);
             break;
         case SDL_EVENT_GAMEPAD_ADDED:

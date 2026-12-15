@@ -15,7 +15,8 @@ import android.os.SystemClock;
  * client hides its window rather than show an empty display; if an activity comes meanwhile, it is reported back.
  * <p>
  * Trixie.apk: the app is also gone when it moves its task to the back (TaskBackWatcher), as at its first screen on Back: on a phone the
- * home screen would show, so the window closes.
+ * home screen would show, so the window closes. It is gone as well when it could not be started (onAppNotStarted), and when it was started
+ * but the display never holds an activity (onAppStarted): an app may move to another display before a poll sees it on this one.
  */
 final class AppEndWatcher {
 
@@ -35,6 +36,8 @@ final class AppEndWatcher {
     private Thread thread;
     private final TaskBackWatcher taskBackWatcher;
     private volatile boolean movedToBack;
+    private volatile boolean started;
+    private volatile boolean notStarted;
 
     AppEndWatcher(Listener listener) {
         this.listener = listener;
@@ -55,6 +58,16 @@ final class AppEndWatcher {
             Ln.i("The app moved its task to the back on display " + id);
             movedToBack = true;
         }
+    }
+
+    // Android has started the app's activity on the display: from now on, a display without one has lost it
+    void onAppStarted() {
+        started = true;
+    }
+
+    // There is no app to wait for
+    void onAppNotStarted() {
+        notStarted = true;
     }
 
     // Also called when the display is recreated, to follow the new id
@@ -78,12 +91,13 @@ final class AppEndWatcher {
     private void run() {
         boolean seenActivity = false;
         boolean away = false;
+        boolean failed = false;
         long emptySince = 0;
         try {
             while (!Thread.currentThread().isInterrupted()) {
                 Thread.sleep(POLL_INTERVAL_MS);
                 int id = displayId;
-                if (movedToBack) {
+                if (movedToBack || notStarted) {
                     listener.onAppEnded();
                     return;
                 }
@@ -91,8 +105,12 @@ final class AppEndWatcher {
                 try {
                     count = ServiceManager.getActivityTaskManager().getActivityTaskCount(id);
                 } catch (Exception | AssertionError e) {
-                    Ln.w("Could not list the tasks of display " + id + "; app end detection disabled", e);
-                    return;
+                    if (!failed) {
+                        failed = true;
+                        Ln.w("Could not list the tasks of display " + id, e);
+                    }
+                    // not known now: ask again
+                    continue;
                 }
 
                 if (count > 0) {
@@ -102,7 +120,7 @@ final class AppEndWatcher {
                         away = false;
                         listener.onAppAway(false);
                     }
-                } else if (seenActivity) {
+                } else if (seenActivity || started) {
                     long now = SystemClock.uptimeMillis();
                     if (emptySince == 0) {
                         emptySince = now;

@@ -331,7 +331,12 @@ SELAWIK_URL=https://github.com/microsoft/Selawik/releases/download/1.01/Selawik_
 SELAWIK_SHA256=3f62c51e05e3b5a1e6241cf92a371f0be2ea1183aa87b30718bbd40832a8d423
 SELAWIK_LICENSE_URL=https://raw.githubusercontent.com/microsoft/Selawik/89362e84731d1f5777fa078fd4d5ebbd339e4378/LICENSE.txt
 SELAWIK_LICENSE_SHA256=77b7c2506d4efb22e09c8ccf10159f4956eab3ef7c007fef95de136bcf45300c
-if ! dpkg-query -W fonts-cascadia-code >/dev/null 2>&1; then
+# dpkg-query -W alone also finds a package dpkg only knows the name of, as
+# another package suggests it.
+installed() {
+    [ "$(dpkg-query -W -f '${db:Status-Status}' "$1" 2>/dev/null)" = installed ]
+}
+if ! installed fonts-cascadia-code; then
     # sysprep empties the package lists
     apt-get update
     apt-get install -y --no-install-recommends fonts-cascadia-code
@@ -340,13 +345,25 @@ fi
 # the image has) show on the desktop, and trixie-text-focus passes each one
 # to Android's shade while the desktop is behind (NotifyBridge). Without a
 # server, they went nowhere. D-Bus starts it at the first notification.
-if ! dpkg-query -W xfce4-notifyd >/dev/null 2>&1; then
+if ! installed xfce4-notifyd; then
     apt-get update
     apt-get install -y --no-install-recommends xfce4-notifyd
 fi
+# The two programs of the menu whose entries do not ask for the startup
+# notification, by which the panel shows that a program is starting
+# (trixie-text-focus's Starting): their entries again, with it, which
+# /usr/local has before /usr.
+mkdir -p /usr/local/share/applications
+for entry in qterminal htop; do
+    [ -f "/usr/share/applications/${entry}.desktop" ] || continue
+    sed -e '/^StartupNotify=/d' -e '/^\[Desktop Entry\]/a StartupNotify=true' \
+        "/usr/share/applications/${entry}.desktop" \
+        > "/usr/local/share/applications/${entry}.desktop"
+    chmod 644 "/usr/local/share/applications/${entry}.desktop"
+done
 # vulkaninfo, with which core/virgl tests Vulkan through the renderer
 # (Venus) at each start; vkcube beside it shows it works.
-if ! dpkg-query -W vulkan-tools >/dev/null 2>&1; then
+if ! installed vulkan-tools; then
     apt-get update
     apt-get install -y --no-install-recommends vulkan-tools
 fi

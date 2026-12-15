@@ -735,9 +735,26 @@ def whisker_categories():
                     ".whiskermenu .categories .category-button:first-child {"
                     " margin-top: %dpx; }\n"
                     ".whiskermenu stack.contents scrolledwindow.frame {"
-                    " padding-top: %dpx; }\n"
+                    " padding-top: %dpx;"
+                    # in the list's own colour: the window's showed there as
+                    # a strip, like a shadow of the panel
+                    " background-color: @view_bg_color; }\n"
                     % (left, right, icon + room + 2, WHISKER_TOP, WHISKER_TOP))
     return ""
+
+
+# GTK pixels xfce4-notifyd keeps between its notices and the screen's edge,
+# and those its theme has within a notice, around what it says
+NOTICE_EDGE = 16
+NOTICE_PADDING = 10
+
+
+def notices(height):
+    """The notices of xfce4-notifyd open at the top of the screen, which the
+    panel covers without keeping the room (its row is the title bar of the
+    window in front): what a notice says starts below the panel."""
+    return ("#XfceNotifyWindow > * { padding-top: %dpx; }\n"
+            % max(NOTICE_PADDING, height - NOTICE_EDGE + NOTICE_PADDING))
 
 
 def write_headerbar(factor, gtk_scale):
@@ -752,7 +769,7 @@ def write_headerbar(factor, gtk_scale):
                 " square corners, no scrollbars. */\n"
                 "headerbar { min-height: %dpx; }\n" % max(minimum, height - border)
                 + "\n" + title_buttons(gtk, height) + "\n" + touch_rules(gtk)
-                + (whisker_categories() if gtk == 3 else ""))
+                + (whisker_categories() + notices(height) if gtk == 3 else ""))
         try:
             with open(path) as f:
                 if f.read() == text:

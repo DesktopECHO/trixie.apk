@@ -159,7 +159,7 @@ public class SessionActivity extends AppCompatActivity
 	}
 
 	/**
-	 * Brings the open session's task back to the front, as it is, and opens
+	 * Brings the open session back to the front, as it is, and opens
 	 * the desktop's menu there (menuWhenShown). False when no session is open.
 	 */
 	public static boolean menuInFront(android.content.Context context)
@@ -169,25 +169,16 @@ public class SessionActivity extends AppCompatActivity
 			return false;
 		menuWhenThere = false;
 		menuWhenShown();
-		if (android.os.Build.VERSION.SDK_INT >= 31)
-		{
-			android.app.ActivityManager am =
-			    (android.app.ActivityManager)context.getSystemService(ACTIVITY_SERVICE);
-			am.moveTaskToFront(a.getTaskId(),
-			                   android.app.ActivityManager.MOVE_TASK_NO_USER_ACTION);
-		}
-		else
-		{
-			// Before Android 12, Home stops every task from being moved to the
-			// front for five seconds ("Task to front request stopped"), and the
-			// home screen stayed in front, black. An activity the app in front
-			// starts is let through: the session's own, which is its task's
-			// only one (singleTask), so the task comes to the front as it is.
-			context.startActivity(new Intent(context, SessionActivity.class)
-			                          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK |
-			                                    Intent.FLAG_ACTIVITY_NO_ANIMATION |
-			                                    Intent.FLAG_ACTIVITY_NO_USER_ACTION));
-		}
+		// Its own activity is started, not its task moved to the front: the
+		// app's screen can be over the desktop in the same task, and stayed
+		// there. The session's activity is there once (singleTask), so a
+		// start takes off what is over it and shows it as it is. Before
+		// Android 12, Home also stops every task from being moved to the front
+		// for five seconds, but lets the app in front start an activity.
+		context.startActivity(new Intent(context, SessionActivity.class)
+		                          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK |
+		                                    Intent.FLAG_ACTIVITY_NO_ANIMATION |
+		                                    Intent.FLAG_ACTIVITY_NO_USER_ACTION));
 		return true;
 	}
 
@@ -904,6 +895,24 @@ public class SessionActivity extends AppCompatActivity
 		});
 
 		hideSystemBars();
+	}
+
+	// Android 11 puts the bars' behaviour back to "any touch shows them" with
+	// every change of the window's attributes, its flags among them
+	// (applyWindowFocusable). The first touch after it then went to Android,
+	// which showed the navigation bar with it, and not to the desktop. So it
+	// is set again after each.
+	@Override public void onWindowAttributesChanged(WindowManager.LayoutParams params)
+	{
+		super.onWindowAttributesChanged(params);
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || getWindow() == null ||
+		    getWindow().peekDecorView() == null)
+			return;
+		if (ApplicationSettingsActivity.getHideStatusBar(this) ||
+		    ApplicationSettingsActivity.getHideNavigationBar(this))
+			WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView())
+			    .setSystemBarsBehavior(
+			        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
 	}
 
 	@Override public void onWindowFocusChanged(boolean hasFocus)

@@ -101,10 +101,8 @@
     <string name="title_timestamp_preference">Dấu thời gian</string>
     <string name="summary_timestamp_preference">Hiện dấu thời gian</string>
     <!-- Show icon -->
-    <!-- Autostart -->
+    <!-- Automatic start -->
     <string name="title_autostart_preference">Tự khởi động</string>
-    <!-- Autostart delay -->
-    <string name="title_autostart_delay_preference">Độ trễ tự khởi động</string>
     <string name="dialog_title_autostart_delay_preference">Độ trễ (giây)</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">Theo dõi thay đổi mạng</string>

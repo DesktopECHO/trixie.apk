@@ -127,15 +127,19 @@
     <string name="title_timestamp_preference">Timestamp</string>
     <string name="summary_timestamp_preference">Show timestamp</string>
     <!-- Show icon -->
-    <!-- Autostart -->
-    <string name="title_autostart_preference">Autostart</string>
+    <!-- Automatic start -->
+    <string name="title_autostart_preference">Automatic start</string>
     <string name="title_autostart_server_preference">Server (no GUI)</string>
     <string name="summary_autostart_server_preference">Start the container with Android, without the desktop</string>
     <string name="title_autostart_desktop_preference">Desktop</string>
     <string name="summary_autostart_desktop_preference">Start the container with Android, with the desktop ready to open at once</string>
-    <!-- Autostart delay -->
-    <string name="title_autostart_delay_preference">Autostart delay</string>
-    <string name="dialog_title_autostart_delay_preference">Delay (seconds)</string>
+    <string name="summary_autostart_off">Off</string>
+    <string name="summary_autostart_delay">%1$s, after %2$d s</string>
+    <string name="dialog_title_autostart_delay_preference">Startup delay (seconds)</string>
+    <!-- Volume down held as the app starts -->
+    <string name="title_choose_home">Choose a home screen</string>
+    <string name="message_choose_home">Volume down was held, so automatic start is now off. Choose the app Android shows as its home screen:</string>
+    <string name="message_choose_home_none">Volume down was held, so automatic start is now off. No other home screen is installed.</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">Track network changes</string>
     <string name="summary_nettrack_preference">Track network changes and update the container</string>

@@ -328,6 +328,14 @@ public class FloatingToolbar
 		for (int i = 0; i < buttons.getChildCount(); i++)
 			buttons.getChildAt(i).setOnTouchListener(dragListener);
 
+		// Android 6 and newer say a mouse button's press and release twice: as
+		// a touch, which the listener above takes, and as these, which went on
+		// to the desktop below. The menu button of its panel is right there:
+		// one click opened the menu and closed it again.
+		container.setOnGenericMotionListener((v, e) ->
+		    e.getActionMasked() == MotionEvent.ACTION_BUTTON_PRESS ||
+		    e.getActionMasked() == MotionEvent.ACTION_BUTTON_RELEASE);
+
 		android.widget.ImageView keyboard =
 		    activity.findViewById(R.id.floating_toolbar_sys_keyboard);
 		keyboardButton = keyboard;

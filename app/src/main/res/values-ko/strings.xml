@@ -101,10 +101,8 @@
     <string name="title_timestamp_preference">타임스탬프</string>
     <string name="summary_timestamp_preference">타임스탬프 보이기</string>
     <!-- Show icon -->
-    <!-- Autostart -->
+    <!-- Automatic start -->
     <string name="title_autostart_preference">자동 시작</string>
-    <!-- Autostart delay -->
-    <string name="title_autostart_delay_preference">자동 시작 지연</string>
     <string name="dialog_title_autostart_delay_preference">지연 시간(초)</string>
     <!-- Network trigger -->
     <string name="title_nettrack_preference">네트워크 변경 감지</string>

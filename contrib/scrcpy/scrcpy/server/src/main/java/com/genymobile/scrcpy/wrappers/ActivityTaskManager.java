@@ -12,6 +12,7 @@ public final class ActivityTaskManager {
     private final IInterface manager;
     private Method getAllRootTaskInfosOnDisplayMethod;
     private Method getAllStackInfosOnDisplayMethod;
+    private Method getAllStackInfosMethod;
     private Field stackTopActivityField;
     private Field topActivityField;
     private Field taskIdField;
@@ -46,7 +47,7 @@ public final class ActivityTaskManager {
             infos = (List<?>) getGetAllRootTaskInfosOnDisplayMethod().invoke(manager, displayId);
             childField = "childTaskIds";
         } catch (NoSuchMethodException e) {
-            infos = (List<?>) getGetAllStackInfosOnDisplayMethod().invoke(manager, displayId);
+            infos = getStackInfos(displayId);
             childField = "taskIds";
         }
         if (infos == null) {
@@ -81,12 +82,31 @@ public final class ActivityTaskManager {
         return getAllRootTaskInfosOnDisplayMethod;
     }
 
-    private Method getGetAllStackInfosOnDisplayMethod() throws NoSuchMethodException {
-        if (getAllStackInfosOnDisplayMethod == null) {
-            // Android 10 and 11: the root tasks are stacks (ActivityManager.StackInfo)
-            getAllStackInfosOnDisplayMethod = manager.getClass().getMethod("getAllStackInfosOnDisplay", int.class);
+    /**
+     * Android 10 and 11: the root tasks of the display are stacks (ActivityManager.StackInfo). Android 11 lists a display's; Android 10
+     * lists every display's (Trixie.apk).
+     */
+    private List<?> getStackInfos(int displayId) throws ReflectiveOperationException {
+        if (getAllStackInfosOnDisplayMethod == null && getAllStackInfosMethod == null) {
+            try {
+                getAllStackInfosOnDisplayMethod = manager.getClass().getMethod("getAllStackInfosOnDisplay", int.class);
+            } catch (NoSuchMethodException e) {
+                getAllStackInfosMethod = manager.getClass().getMethod("getAllStackInfos");
+            }
         }
-        return getAllStackInfosOnDisplayMethod;
+        if (getAllStackInfosOnDisplayMethod != null) {
+            return (List<?>) getAllStackInfosOnDisplayMethod.invoke(manager, displayId);
+        }
+        List<?> infos = (List<?>) getAllStackInfosMethod.invoke(manager);
+        List<Object> onDisplay = new ArrayList<>();
+        if (infos != null) {
+            for (Object info : infos) {
+                if (info.getClass().getField("displayId").getInt(info) == displayId) {
+                    onDisplay.add(info);
+                }
+            }
+        }
+        return onDisplay;
     }
 
     /**
@@ -116,7 +136,7 @@ public final class ActivityTaskManager {
     }
 
     private int getActivityStackCount(int displayId) throws ReflectiveOperationException {
-        List<?> infos = (List<?>) getGetAllStackInfosOnDisplayMethod().invoke(manager, displayId);
+        List<?> infos = getStackInfos(displayId);
         int count = 0;
         if (infos != null) {
             for (Object info : infos) {

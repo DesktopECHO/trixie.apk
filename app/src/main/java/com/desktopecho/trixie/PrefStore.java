@@ -359,19 +359,15 @@ public class PrefStore {
     }
 
     /**
-     * Whether Trixie Launcher is on: the app is Android's home screen and
-     * opens the desktop at boot and at Home (TrixieLauncher). Off by default.
+     * Whether Trixie Launcher is on: automatic start is, and it is what it
+     * starts. The app is Android's home screen then and opens the desktop at
+     * boot and at Home (TrixieLauncher). Off by default.
      *
      * @param c context
      * @return true if on
      */
     public static boolean isTrixieLauncher(Context c) {
-        return SETTINGS.get(c, "trixie_launcher").equals("true");
-    }
-
-    public static void setTrixieLauncher(Context c, boolean on) {
-        SETTINGS.set(c, "trixie_launcher", on ? "true" : "false");
-        dumpSettings(c);
+        return isAutostart(c) && AUTOSTART_LAUNCHER.equals(getAutostartMode(c));
     }
 
     /**
@@ -404,54 +400,103 @@ public class PrefStore {
         return SETTINGS.get(c, "battery_min");
     }
 
+    /** What automatic start starts with Android (autostart_mode). */
+    // the container, without the desktop
+    public static final String AUTOSTART_SERVER = "server";
+    // the container and the desktop's session, with no client
+    public static final String AUTOSTART_DESKTOP = "desktop";
+    // the desktop, as Android's home screen (TrixieLauncher)
+    public static final String AUTOSTART_LAUNCHER = "launcher";
+
     /**
-     * Autostart, Desktop: the container starts with Android, and the
-     * desktop's session with it, with no client ("autostart", the key the
-     * single Autostart checkbox had)
+     * Automatic start (its checkbox): the container starts with Android. Off
+     * until the user ticks it.
      *
      * @param c context
      * @return true if enabled
      */
-    public static Boolean isAutostart(Context c) {
-        return SETTINGS.get(c, "autostart").equals("true");
+    public static boolean isAutostart(Context c) {
+        return SETTINGS.get(c, "autostart_on").equals("true");
     }
 
     /**
-     * Autostart, Server (no GUI): the container starts with Android, without
-     * the desktop
+     * What automatic start starts, also while it is off
      *
      * @param c context
-     * @return true if enabled
+     * @return AUTOSTART_SERVER, AUTOSTART_DESKTOP or AUTOSTART_LAUNCHER
      */
-    public static Boolean isAutostartServer(Context c) {
-        return SETTINGS.get(c, "autostart_server").equals("true");
+    public static String getAutostartMode(Context c) {
+        String mode = SETTINGS.get(c, "autostart_mode");
+        return AUTOSTART_DESKTOP.equals(mode) || AUTOSTART_LAUNCHER.equals(mode) ? mode : AUTOSTART_SERVER;
+    }
+
+    /**
+     * Keeps automatic start's settings. TrixieLauncher.setAutostart also
+     * does what they say.
+     */
+    static void setAutostart(Context c, boolean on, String mode, int delay) {
+        SETTINGS.set(c, "autostart_mode", mode);
+        SETTINGS.set(c, "autostart_delay", String.valueOf(delay));
+        SETTINGS.set(c, "autostart_on", on ? "true" : "false");
+    }
+
+    /**
+     * Automatic start was three checkboxes (autostart_server, autostart for
+     * the desktop, trixie_launcher): what they said, in the one it is now.
+     * Of several, the one that did most.
+     *
+     * @param c context
+     */
+    static void migrateAutostart(Context c) {
+        android.content.SharedPreferences pref =
+                c.getSharedPreferences(getSettingsSharedName(), Context.MODE_PRIVATE);
+        java.util.Map<String, ?> all = pref.getAll();
+        String[] old = {"trixie_launcher", "autostart", "autostart_server"};
+        String[] modes = {AUTOSTART_LAUNCHER, AUTOSTART_DESKTOP, AUTOSTART_SERVER};
+        android.content.SharedPreferences.Editor edit = null;
+        String mode = null;
+        for (int i = 0; i < old.length; i++) {
+            Object value = all.get(old[i]);
+            if (value == null) continue;
+            if (edit == null) edit = pref.edit();
+            edit.remove(old[i]);
+            if (mode == null && "true".equals(value.toString())) mode = modes[i];
+        }
+        if (edit == null) return;
+        if (mode != null && !all.containsKey("autostart_on"))
+            edit.putBoolean("autostart_on", true).putString("autostart_mode", mode);
+        edit.apply();
+        dumpSettings(c);
     }
 
     /**
      * What the start at Android's boot does with the desktop (cli.sh start
      * -d): with Trixie.apk Launcher it opens it, as the launcher shows it;
-     * with Desktop it warms its session up; with Server only, nothing.
+     * with Desktop it warms its session up; with Server, nothing.
      *
      * @param c context
      * @return open, warm or none
      */
     public static String getBootDesktop(Context c) {
-        if (isTrixieLauncher(c)) return "open";
-        if (isAutostart(c)) return "warm";
-        return "none";
+        switch (getAutostartMode(c)) {
+            case AUTOSTART_LAUNCHER:
+                return "open";
+            case AUTOSTART_DESKTOP:
+                return "warm";
+            default:
+                return "none";
+        }
     }
 
     /**
-     * The boot receiver on or off: on when any Autostart checkbox is ticked
-     * (Server, Desktop, Trixie.apk Launcher)
+     * The boot receiver on or off, as automatic start is
      *
      * @param c context
      */
     public static void applyAutostart(Context c) {
-        boolean any = isAutostartServer(c) || isAutostart(c) || isTrixieLauncher(c);
         c.getPackageManager().setComponentEnabledSetting(
                 new android.content.ComponentName(c, com.desktopecho.trixie.receiver.BootReceiver.class),
-                any ? android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                isAutostart(c) ? android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
                         : android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
                 android.content.pm.PackageManager.DONT_KILL_APP);
     }

@@ -144,8 +144,8 @@ public class DesktopClient {
                 // keeps out of sight then until the desktop's panel is on the
                 // screen.
                 String answer = RootShell.run("p=\"" + target.replace("\"", "\\\"") + "\"; case \"$p\" in \"\"|/*) ;; *) p=\"" + envDir + "/$p\" ;; esac; "
-                        + "s=; for d in /proc/[0-9]*; do read n < $d/comm || continue; [ \"$n\" = xfce4-session ] || continue; "
-                        + "u=; while read k v r; do [ \"$k\" = Uid: ] && { u=$v; break; }; done < $d/status; [ \"$u\" = " + PRIMARY_UID + " ] || continue; "
+                        + "s=; for d in " + RootShell.pids(envDir + "/bin", "xfce4-session") + "; do d=/proc/$d; "
+                        + "\"" + envDir + "/bin/busybox\" grep -q '^Uid:[^0-9]*" + PRIMARY_UID + "[^0-9]' $d/status || continue; "
                         + "t=$(cat $d/stat); t=${t##*\")\"}; set -- $t; s=\"${d#/proc/} ${20}\"; break; done 2>/dev/null; "
                         // a root without the rights to read the user's home (as on some
                         // devices) does not tell: the button is not hidden then
@@ -170,7 +170,7 @@ public class DesktopClient {
      * itself: Android's shell opens a descriptor with exec close-on-exec.
      */
     private static String awaitStarting(String envDir) {
-        return "i=; for d in /proc/[0-9]*; do read n < $d/comm || continue; [ \"$n\" = initd ] && { i=${d#/proc/}; break; }; done 2>/dev/null; "
+        return "i=" + RootShell.firstPid(envDir + "/bin", "initd") + "; "
                 + "if [ -n \"$i\" ] && [ -d \"/proc/$i/root/run/user/" + PRIMARY_UID + "\" ]; then "
                 + "n=0; while [ $n -lt 80 ] && ! \"" + envDir + "/bin/busybox\" flock -n \"/proc/$i/root/run/user/" + PRIMARY_UID + "\" true; do sleep 0.1; n=$((n+1)); done 2>/dev/null; fi; ";
     }
@@ -205,7 +205,7 @@ public class DesktopClient {
         new Thread(() -> RootShell.run("p=\"" + target.replace("\"", "\\\"") + "\"; case \"$p\" in \"\"|/*) ;; *) p=\"" + envDir + "/$p\" ;; esac; "
                 + tellScale(scale)
                 + "w=\"/usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root /usr/local/sbin/trixie-desktop-warm --spare\"; "
-                + "i=; for d in /proc/[0-9]*; do read n < $d/comm || continue; [ \"$n\" = initd ] && { i=${d#/proc/}; break; }; done 2>/dev/null; "
+                + "i=" + RootShell.firstPid(envDir + "/bin", "initd") + "; "
                 + "[ -n \"$i\" ] && [ -x \"$p/usr/local/sbin/trixie-desktop-warm\" ] && "
                 + "{ if command -v nsenter >/dev/null 2>&1; then nsenter -t \"$i\" -m -- chroot \"/proc/$i/root\" $w; "
                 + "else chroot \"$p\" $w; fi; } >/dev/null 2>&1 </dev/null &", 5000)).start();

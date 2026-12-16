@@ -91,6 +91,8 @@ rm -rf /var/lib/trixie/airplay
 # The device's model, and the library a driver of Android's needs, which the
 # app puts in as it starts the container.
 rm -f /var/lib/trixie/soc
+# What /etc/trixie/boot keeps of one start for the next.
+rm -rf /var/lib/trixie/start
 rm -rf /usr/local/lib/hybris-android
 rm -rf /var/lib/pulse/*
 rm -rf /etc/xrdp/*.pem

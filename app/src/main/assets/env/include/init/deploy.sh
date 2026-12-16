@@ -304,29 +304,69 @@ init_ctl()
 # container has to ask Android.
 init_soc()
 {
-    local p
     mkdir -p "${CHROOT_DIR}/var/lib/trixie" || return 0
+    local all
+    all=$(getprop 2>/dev/null)
     {
-        for p in ro.product.manufacturer ro.product.model \
-            ro.soc.manufacturer ro.soc.model ro.mediatek.platform ro.chipname \
-            ro.board.platform ro.hardware
-        do
-            echo "${p}=$(getprop "${p}" 2>/dev/null)"
-        done
+        printf '%s\n' "${all}" | awk 'BEGIN {
+            n = split("ro.product.manufacturer ro.product.model ro.soc.manufacturer ro.soc.model " \
+                "ro.mediatek.platform ro.chipname ro.board.platform ro.hardware", name, " ")
+        } {
+            at = index($0, "]: [")
+            if (at) value[substr($0, 2, at - 2)] = substr($0, at + 4, length($0) - at - 4)
+        } END { for (i = 1; i <= n; i++) print name[i] "=" value[name[i]] }'
         # and what it says of its memory ("ro.boot.hardware.ddr: 4GB,Micron,
         # LPDDR4X" on some): its type, where one of these names it
         # ("ddr" starting a part of the name, not a Bluetooth "bdaddr")
-        getprop 2>/dev/null | grep -iE '^\[([^]]*[._])?(ddr|dram)[^]]*\]' |
+        printf '%s\n' "${all}" | grep -iE '^\[([^]]*[._])?(ddr|dram)[^]]*\]' |
             sed 's/^\[\([^]]*\)\]: \[\(.*\)\]$/\1=\2/'
     } > "${CHROOT_DIR}/var/lib/trixie/soc"
     chmod 644 "${CHROOT_DIR}/var/lib/trixie/soc"
     return 0
 }
 
+# Root in Android's network groups, before the first service starts, as every
+# service and root's shells take their groups from here (chroot_exec in cli.sh).
+init_root_groups()
+{
+    local group missing=""
+    for group in aid_net_bt aid_net_bt_admin aid_inet aid_net_raw aid_net_admin; do
+        grep -q "^${group}:" "${CHROOT_DIR}/etc/group" || continue
+        grep -qE "^${group}:[^:]*:[^:]*:(.*,)?root(,|\$)" "${CHROOT_DIR}/etc/group" ||
+            missing="${missing}${missing:+,}${group}"
+    done
+    [ -z "${missing}" ] || chroot_exec /usr/sbin/usermod -a -G "${missing}" root
+}
+
+# init_state: what init_install puts in the container and the app's own it
+# comes from, each with its size and the times it was written and changed,
+# and what else init_install goes by. The same list at a start as after the
+# last one means there is nothing to put in, and takes three programs, where
+# comparing file by file took some two hundred.
+init_state()
+{
+    echo "$(cat "${ENV_DIR}/version" "${ENV_DIR}/userspace" 2>/dev/null) $(uname -r) ${ARCH} ${CHROOT_DIR} $(stat -c %u "${ENV_DIR}" 2>/dev/null)"
+    {
+        find "${INIT_FILES}" -type f
+        echo "${INCLUDE_DIR}/init/deploy.sh"
+    } | sed -e p -e "s|^${INIT_FILES}/[^/]*/|${CHROOT_DIR}/|" | {
+        cat
+        printf "${CHROOT_DIR}%s\n" /etc/ld.so.preload /etc/trixie/app-uid /etc/chromium.d \
+            /usr/bin/systemctl /usr/sbin/systemctl /usr/local/bin/qterminal \
+            /usr/local/bin/qt6ct /usr/local/bin/x-terminal-emulator
+    } | tr '\n' '\0' | xargs -0 stat -c '%n %s %Y %Z' 2>/dev/null
+}
+
 do_start()
 {
-    init_install || return 1
+    local state="${ENV_DIR}/init-state"
+    if [ ! -s "${state}" ] || [ "$(cat "${state}" 2>/dev/null)" != "$(init_state)" ]; then
+        rm -f "${state}"
+        init_install || return 1
+        init_state > "${state}"
+    fi
     init_soc
+    init_root_groups
     init_ctl start
 }
 

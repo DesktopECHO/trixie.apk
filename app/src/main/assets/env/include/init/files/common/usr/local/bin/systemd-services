@@ -201,6 +201,37 @@ wait_until()
     return 1
 }
 
+# What has to end before a service can, and would not by itself: initd waits
+# five seconds for a service that does not end, and then kills it.
+#   xrdp's session manager waits for the desktop's session. Its programs are
+#   asked to end, so Chromium and the others can save what they have; what is
+#   left is killed as the container is unmounted. At most three seconds.
+#   cron waits for the jobs it runs, one of which may only be sleeping.
+end_first()
+{
+    case "$1" in
+    xrdp-sesman.service)
+        pkill -TERM -u "${DESKTOP_UID}" 2>/dev/null || return 0
+        n=0
+        # (dbus-launch does not end when asked, and has nothing to save)
+        while /usr/bin/ps -u "${DESKTOP_UID}" -o stat=,comm= 2>/dev/null | grep -qv -e dbus-launch -e '^Z' && [ "${n}" -lt 30 ]; do
+            sleep 0.1
+            n=$((n + 1))
+        done
+        ;;
+    cron.service)
+        for pid in $(pgrep -x cron); do
+            [ "$(readlink "/proc/${pid}/root")" = "/" ] || continue
+            for job in $(pgrep -P "${pid}"); do
+                # cron's own copy, which waits for the job, stays
+                [ "$(cat "/proc/${job}/comm" 2>/dev/null)" = cron ] || pkill -TERM -s "${job}"
+            done
+        done
+        ;;
+    esac
+}
+DESKTOP_UID=1100
+
 for svc in ${SERVICES}; do
     if [ "${MODE}" = "start" ]; then
         if is_active "${svc}"; then
@@ -218,6 +249,7 @@ for svc in ${SERVICES}; do
             echo "[SKIP] Stop ${svc%.service}"
             continue
         fi
+        end_first "${svc}"
         systemctl stop "${svc}" >/dev/null 2>&1
         if wait_until inactive "${svc}"; then
             echo "[OK] Stop ${svc%.service}"

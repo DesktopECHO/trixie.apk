@@ -178,8 +178,8 @@ public class HomeActivity extends Activity {
             // the app's own screen showed in the tricerasplash's place.
             long until = android.os.SystemClock.elapsedRealtime() + ROOT_WAIT_MS;
             while (!gone) {
-                answer = RootShell.run("d=down; c=down; for f in /proc/[0-9]*/comm; do read n < $f || continue; "
-                        + "case \"$n\" in xrdp-sesman) d=up; c=up; break;; initd) c=up;; esac; done 2>/dev/null; echo $d $c", 5000);
+                answer = RootShell.run("d=down; c=down; case \"" + RootShell.names(PrefStore.getBinDir(this), "initd", "xrdp-sesman") + "\" in "
+                        + "*xrdp-sesman*) d=up; c=up;; *initd*) c=up;; esac; echo $d $c", 5000);
                 if (answer != null || android.os.SystemClock.elapsedRealtime() >= until) break;
                 try {
                     Thread.sleep(ROOT_AGAIN_MS);

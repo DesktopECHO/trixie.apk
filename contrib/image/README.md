@@ -453,7 +453,7 @@ Vulkan goes through the same renderer (Venus) where the GPU is not one
 Turnip drives: Mesa's virtio Vulkan driver, which the image has beside
 Turnip, sends it over the socket. core/virgl lists the
 Vulkan devices with `vulkaninfo` while the container starts, before the
-desktop does, and keeps the list in `/run/virgl/vulkaninfo`; where
+desktop does (or uses the last start's list, see Hooks), and keeps the list in `/run/virgl/vulkaninfo`; where
 Venus's device is in it (Android 8 and newer, a Vulkan 1.1 driver) it
 also leaves `/run/virgl/vulkan`, whose variables startwm exports
 (`VN_DEBUG=vtest`, and `MESA_VK_WSI_DEBUG=sw`, as the X server has no
@@ -769,6 +769,27 @@ app changes them without a new image; what a user adds goes in
 What they print is shown in the app. They must not start or stop services,
 and must not install a systemctl.
 
+A start uses what an earlier one found out, and waits for little else:
+
+- The app keeps a list of what it put in the container, with sizes and
+  times, in its `init-state` file. While nothing in it has changed, on either
+  side, it copies and compares nothing.
+- core/gpu tests its path at every start (a quarter of a second). What
+  core/virgl's test found is kept in the app's `virgl-kept` folder and used
+  until Android, the drivers or the setting change, where the desktop draws
+  another way; a result without OpenGL or Vulkan only until Android restarts.
+- `/etc/trixie/boot` keeps its part in `/var/lib/trixie/start`, which
+  `sysprep` removes. What it sets in Android (below) is set once for each
+  time Android starts, each install of the app and each version of the
+  script. Android's screen, its font size and the processor's name are the
+  last start's until Android has answered again, in the background; the
+  desktop's session waits for the screen's answers, so a change counts at
+  once. The clock is set in the background too, once there is a network: a
+  start does not wait for one.
+
+At a stop the desktop user's programs are asked to end before xrdp's session
+manager stops (`systemd-services`), and have three seconds for it.
+
 `/etc/trixie/boot` empties `/tmp` at every start, but for `/tmp/.opcache`:
 NextcloudPi points PHP's opcache file cache there
 (`opcache.file_cache`) and makes the folder only when it is installed, and
@@ -948,7 +969,7 @@ its name in the Whisker menu (`whisker_spaced`: the icon view's `spacing`).
 
 The desktop looks the same on every phone: the image's settings are made for
 the moto e20's 280 dpi, and on another screen every size is scaled by
-density/280. `/etc/trixie/boot` reads, at every start and without changing
+density/280. `/etc/trixie/boot` reads, at every start, in the background and without changing
 anything in Android, the screen's density (`wm density`) and short side
 (`wm size`), both as Android uses them, so a "Display size" set in Android's
 settings counts, and Android's font size (`settings get system font_scale`),
@@ -1266,7 +1287,8 @@ only with its accessibility on, which
 sees and sends to FILE.
 
 `/etc/trixie/local` opens the desktop at every start of the container, once
-every service has started, unless the start says otherwise: a start at
+every service has started and before Pi-hole's status is shown (at a new
+container's first start after Pi-hole's update), unless the start says otherwise: a start at
 Android's boot (App settings' Automatic start) runs `cli.sh start -d`, which
 `trixie-init` gets as `DESKTOP`. `open` (the default, and the boot's with
 Trixie.apk Launcher) opens it; `warm` (Desktop) starts the desktop's session
@@ -1286,9 +1308,9 @@ initd, and the desktop shows as the app opens it, 13 seconds in. That client log
 asks for no password from 127.0.0.1 (`/usr/local/sbin/android-local`, run by
 `etc/pam.d/xrdp-sesman`).
 
-`/etc/trixie/boot` also sets the device up for serving at every start: the
+`/etc/trixie/boot` also sets the device up for serving: at every start the
 kernel's `vm.swappiness` to 100, so idle memory goes to swap (zram) sooner,
-and through `unchroot` Android's Wi-Fi settings `wifi_power_save` 0,
+and, once for each time Android starts, through `unchroot`, Android's Wi-Fi settings `wifi_power_save` 0,
 `wifi_scan_always_enabled` 0 and `wifi_supplicant_scan_interval` 60, so
 Wi-Fi stays awake and Android does not scan in the background. The Wi-Fi
 settings stay in Android after the container stops.

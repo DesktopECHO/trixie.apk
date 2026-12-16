@@ -35,6 +35,12 @@ wait_ftl() {
         done
 }
 
+pihole_status() {
+        wait_ftl
+        echo ; /usr/local/bin/pihole status ; echo
+        status_shown=1
+}
+
 do_start() {
         rm -f /var/run/xrdp/*.pid
 
@@ -49,8 +55,10 @@ do_start() {
         if [ -x /usr/local/bin/trixie-chromium-link ]; then
           nice -n 10 /usr/local/bin/trixie-chromium-link >/dev/null 2>&1 </dev/null &
         fi
-        wait_ftl
-        echo " " ; /usr/local/bin/pihole status ; echo " "
+        # Pi-hole's status shows before its update at a new container's first
+        # start, and after the desktop opens at any other, which does not
+        # wait for it.
+        [ ! -f /var/tmp/pihole-update ] || pihole_status
 
         # A new container's first start (/etc/trixie/boot) updates Pi-hole
         # once every service runs, before the desktop opens. Its updater
@@ -58,17 +66,9 @@ do_start() {
         # /tmp/p4a.log. Once, whatever comes of it; a stop before it ends
         # leaves it for the next start.
         if [ -f /var/tmp/pihole-update ] ; then
-           echo "Pi-hole update, this will take a moment..." ; echo " "
+           echo "Pi-hole update, this will take a moment..." ; echo
            /usr/local/bin/pihole updatePihole >>/tmp/p4a.log 2>&1 </dev/null
            rm -f /var/tmp/pihole-update
-        fi
-
-        # The desktop's Android menu: Android's apps and their icons, as they
-        # are now (trixie-android-apps, which cron then runs every 10
-        # minutes). Meanwhile the start goes on: the menu of a new container
-        # fills while its desktop opens.
-        if [ -x /usr/local/sbin/trixie-android-apps ] && [ -e /usr/lib/trixie-scrcpy/share/trixie-applist.jar ]; then
-          /usr/local/sbin/trixie-android-apps >/dev/null 2>&1 </dev/null &
         fi
 
         # Open the desktop in the app's own client, which logs in by
@@ -85,6 +85,16 @@ do_start() {
           unchroot sh -c "am start -n com.desktopecho.trixie/.activity.DesktopActivity" >/dev/null 2>&1
         fi
 
+        [ -n "$status_shown" ] || pihole_status
+
+        # The desktop's Android menu: Android's apps and their icons, as they
+        # are now (trixie-android-apps, which cron then runs every 10
+        # minutes). Meanwhile the start goes on: the menu of a new container
+        # fills while its desktop opens.
+        if [ -x /usr/local/sbin/trixie-android-apps ] && [ -e /usr/lib/trixie-scrcpy/share/trixie-applist.jar ]; then
+          /usr/local/sbin/trixie-android-apps >/dev/null 2>&1 </dev/null &
+        fi
+
         if [ -f /var/tmp/p4a ] ; then
            P4A=`cat /var/tmp/p4a`
            rm /var/tmp/p4a
@@ -93,13 +103,13 @@ do_start() {
            # it is in no command line and no broadcast.
            printf '%s' "$P4A" | unchroot sh -c 'umask 077; cat > /data/data/com.desktopecho.trixie/files/.password && am broadcast -n com.desktopecho.trixie/.receiver.ActionReceiver -a com.desktopecho.trixie.BROADCAST_ACTION --ez password true' >/dev/null 2>&1
            echo '_______________________________________________'
-           echo " "
+           echo
            echo " IMPORTANT: RDP/SSH/Pi-hole admin password is"
            echo "            shown below ONCE, record it now!"
-           echo " "
+           echo
            echo "            --> $P4A <--"
            echo '_______________________________________________'
-           echo " "
+           echo
            P4A=" "
         fi
 
@@ -116,10 +126,9 @@ do_stop() {
 	# A stop runs this first, before the services stop, so the banner comes
 	# right after the app's ">>> stop".
 	echo '_______________________________________________'
-	echo '                                               '
-	echo '    *** Container shutdown in progress ***     '
+	echo '    *** Container shutdown in progress ***'
 	echo '_______________________________________________'
-	echo ' '
+	echo
 	if [ -x /etc/rc.shutdown ]; then
 	        [ "$VERBOSE" != no ] && log_begin_msg "Running local shutdown scripts (/etc/rc.shutdown)"
 		/etc/rc.shutdown

@@ -409,9 +409,8 @@ public final class StatsHistory {
         boolean status = now - statusAt >= 60000;
         String answer = RootShell.run(
                 // the container's init: the one found last time, else looked for
-                "i=" + initd + "; n=; [ -n \"$i\" ] && read n < /proc/$i/comm 2>/dev/null; "
-                + "[ \"$n\" = initd ] || { i=; for d in /proc/[0-9]*; do read n < $d/comm || continue; "
-                + "[ \"$n\" = initd ] && { i=${d#/proc/}; break; }; done 2>/dev/null; }; "
+                "i=" + initd + "; n=; [ -n \"$i\" ] && n=$(cat /proc/$i/comm 2>/dev/null); "
+                + "[ \"$n\" = initd ] || i=" + RootShell.firstPid(bin, "initd") + "; "
                 + "[ -n \"$i\" ] || exit 0; echo \"initd $i\"; "
                 // the GPU's path: core/gpu's mode, else virgl where its test passed
                 + "c=/proc/$i/root; m=; [ -r $c/run/gpu/mode ] && read m < $c/run/gpu/mode; "

@@ -44,8 +44,10 @@ glmark2-es2 in an 800x600 window, four scenes (build, texture, shading=phong, je
 | OnePlus Nord N200 | Zink on Turnip | 133 to 172 | 81 | 75 |
 | Fire HD 8 (douglas) | libhybris | 114 to 125 | 19 | 30 |
 | Fire 7 (austin) | libhybris | 104 | – | 17 |
-| Matricom G-Box Q3 Rel | libhybris | 86 | – | 25 |
+| Matricom G-Box Q3 Rel | libhybris | 68 to 86 | – | 25 |
 | RK3288 box | libhybris | 52 | 7 | 20 |
+
+The G-Box's kernel moves its GPU between 285 and 500 MHz by itself, so its results vary most from run to run.
 
 Most of a frame's time goes into copying it to the window, not into drawing it: off-screen the same GPUs score two to five times as much.
 
@@ -82,7 +84,7 @@ Where `/run/gpu/mode` says `hybris`, the desktop session's programs draw with th
 | Fire HD 8, Mali-T720 | 93 to 96 fps | 11 to 12 (virgl) |
 | RK3288 box, Mali-T760, 1920x1080 | about 23 fps | 2 (virgl) |
 | Fire 7, Mali-450 | 90 to 140 fps | 5 (software) |
-| G-Box Q3, Mali-450, 1920x1080 | 41 to 48 fps | 2 (software) |
+| G-Box Q3, Mali-450, 1920x1080 | 31 to 82 fps | 2 (software) |
 
 A program gets OpenGL up to 2.1 this way. One that needs OpenGL 3 or newer is started with Mesa instead, on virgl or in software:
 

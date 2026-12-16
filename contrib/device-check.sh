@@ -14,11 +14,7 @@ bad=0
 bad() { echo "BAD: $*"; bad=1; }
 
 # One container: its init, as the app looks for it.
-inits=
-for d in /proc/[0-9]*; do
-    read -r n < "$d/comm" || continue
-    [ "$n" = initd ] && inits="$inits ${d#/proc/}"
-done 2>/dev/null
+inits=" $($B grep -lx initd /proc/[0-9]*/comm 2>/dev/null | $B cut -d/ -f3 | $B tr '\n' ' ')"
 set -- $inits
 [ $# -gt 0 ] || { echo "Trixie is not running"; exit 1; }
 [ $# -eq 1 ] || bad "$# containers run: initd is$inits"
@@ -51,6 +47,11 @@ mode=$(cat "$R/run/gpu/mode" 2>/dev/null)
 if $B grep -q ' /apex ' "/proc/$P/mountinfo" && [ -n "$lost" ]; then
     bad "Android's parts missing where Trixie runs:$lost"
 fi
+
+# It is not in one of the groups Android gives apps that are not on the screen,
+# which get some of the processor's cores and less of their time.
+slow=$($B sed -nE 's/^[0-9]+:(cpuset|schedtune|cpu|blkio|freezer):(\/.+)$/\1 \2/p' "/proc/$P/cgroup" | $B tr '\n' ',')
+[ -z "$slow" ] || bad "the container is held in Android's group: ${slow%,}"
 
 # The GPU: a driver's test that crashed, and the setting against what is used.
 # A crash matters where no driver was left to use: on a Qualcomm phone with

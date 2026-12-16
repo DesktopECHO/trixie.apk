@@ -331,7 +331,8 @@ public class MainActivity extends AppCompatActivity {
     private boolean desktopIsUp() throws IOException {
         if (desktopGone) throw new IOException("the activity is gone");
         String target = PrefStore.getTargetPath(this);
-        String answer = RootShell.run("d=down; c=down; for f in /proc/[0-9]*/comm; do read n < $f || continue; case \"$n\" in xrdp-sesman) d=up; c=up; break;; initd) c=up;; esac; done 2>/dev/null; "
+        String answer = RootShell.run("d=down; c=down; case \"" + RootShell.names(PrefStore.getBinDir(this), "initd", "xrdp-sesman") + "\" in "
+                        + "*xrdp-sesman*) d=up; c=up;; *initd*) c=up;; esac; "
                 + "p=\"" + target.replace("\"", "\\\"") + "\"; case \"$p\" in \"\"|/*) ;; *) p=\"" + PrefStore.getEnvDir(this) + "/$p\" ;; esac; "
                 + "if [ -z \"$p\" ] || [ -e \"$p\" ]; then i=present; else i=missing; fi; echo $d $c $i", 5000);
         if (answer == null) throw new IOException("no root");

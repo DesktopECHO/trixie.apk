@@ -23,6 +23,9 @@ VIRGL_RENDER_SERVER="${ENV_DIR}/bin/virgl_render_server_android"
 VIRGL_RUN="/run/virgl"
 VIRGL_SOCKET="${VIRGL_RUN}/vtest.sock"
 VIRGL_PIDFILE="${TEMP_DIR}/virgl-keep.pid"
+# What the test found at the last start: the files it left in /run/virgl, and
+# the Android, the drivers and the setting they are for ("for").
+VIRGL_KEPT="${ENV_DIR}/virgl-kept"
 
 virgl_stop()
 {
@@ -128,6 +131,52 @@ vulkan_test()
     esac
 }
 
+# The test, its result for the app's setting, and both kept for the next start.
+virgl_test_keep()
+{
+    local kept="${VIRGL_KEPT}.new" file
+    rm -rf "${kept}" && mkdir -p "${kept}"
+    virgl_test >/dev/null 2>&1 </dev/null
+    # a stop has begun, or the renderer gave up: nothing was found out
+    [ -d "${CHROOT_DIR}${VIRGL_RUN}" ] || { rm -rf "${kept}"; return 0; }
+    for file in ok env vulkan vulkaninfo
+    do
+        [ ! -e "${CHROOT_DIR}${VIRGL_RUN}/${file}" ] || cp "${CHROOT_DIR}${VIRGL_RUN}/${file}" "${kept}/"
+    done
+    virgl_for "${kept}" > "${kept}/for"
+    rm -rf "${VIRGL_KEPT}" && mv "${kept}" "${VIRGL_KEPT}"
+    if [ -e "${VIRGL_KEPT}/ok" ]; then
+        : > "${ENV_DIR}/gpu/virgl"
+        chmod 644 "${ENV_DIR}/gpu/virgl"
+    else
+        rm -f "${ENV_DIR}/gpu/virgl"
+    fi
+}
+
+# virgl_for FOLDER: what the results in it are for. One without OpenGL or
+# Vulkan is for this run of Android only: a restart may mend what was wrong.
+virgl_for()
+{
+    [ -e "$1/ok" ] && [ -e "$1/vulkan" ] || cat /proc/sys/kernel/random/boot_id
+    getprop ro.build.fingerprint
+    ls -lL "${VIRGL_SERVER}" "${VIRGL_RENDER_SERVER}" "${CHROOT_DIR}/usr/bin/eglinfo" \
+        "${CHROOT_DIR}"/usr/lib/*/libgallium-*.so "${CHROOT_DIR}"/usr/local/share/vulkan/icd.d/virtio_icd.*.json 2>/dev/null
+}
+
+# The result of the last start, where nothing it depends on has changed.
+virgl_kept()
+{
+    local file
+    [ "$(cat "${VIRGL_KEPT}/for" 2>/dev/null)" = "$(virgl_for "${VIRGL_KEPT}")" ] || return 1
+    for file in ok env vulkan vulkaninfo
+    do
+        [ -e "${VIRGL_KEPT}/${file}" ] || continue
+        cp "${VIRGL_KEPT}/${file}" "${CHROOT_DIR}${VIRGL_RUN}/${file}"
+        chmod 644 "${CHROOT_DIR}${VIRGL_RUN}/${file}"
+    done
+    return 0
+}
+
 do_start()
 {
     virgl_stop
@@ -155,11 +204,16 @@ do_start()
     # what it finds is in /run/virgl when the session starts, which only
     # reads it. OpenGL's part takes a fifth of a second, Vulkan's about one
     # (a Mali-G57).
-    virgl_test >/dev/null 2>&1 </dev/null
-    rm -f "${test_all}" "${ENV_DIR}/gpu/virgl"
+    # It takes another second to start the programs that draw, so a start
+    # that has the last one's result and draws another way (core/gpu's mode)
+    # goes on with it.
+    if [ -s "${CHROOT_DIR}/run/gpu/mode" ] && [ ! -e "${test_all}" ] &&
+        [ "${GPU_DRIVER}" != virgl ] && virgl_kept; then
+        return 0
+    fi
+    virgl_test_keep
+    rm -f "${test_all}"
     if [ -e "${CHROOT_DIR}${VIRGL_RUN}/ok" ]; then
-        : > "${ENV_DIR}/gpu/virgl"
-        chmod 644 "${ENV_DIR}/gpu/virgl"
         # what the setting names, in place of what core/gpu found
         if [ "${GPU_DRIVER}" = virgl ]; then
             echo virgl > "${CHROOT_DIR}/run/gpu/mode"

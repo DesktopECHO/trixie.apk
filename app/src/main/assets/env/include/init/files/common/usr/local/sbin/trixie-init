@@ -30,26 +30,27 @@ LOG=/var/log/initd.log
 HOOKS=/etc/trixie
 ROUTE=/usr/local/sbin/android-default-route
 
-# The container shares the device's process list, so look only at processes
-# whose root is this container.
+# Those of the process numbers it reads whose root is this container: it
+# shares the device's process list. The lists come from pgrep, one program
+# for all of the device's processes; a program or two for each of them, as
+# this had, took three to nine seconds of every start and stop.
+ours()
+{
+    while read -r pid; do
+        [ "$(readlink "/proc/${pid}/root" 2>/dev/null)" = "/" ] && echo "${pid}"
+    done
+}
+
 initd_pids()
 {
-    for dir in /proc/[0-9]*; do
-        [ "$(cat "${dir}/comm" 2>/dev/null)" = "initd" ] || continue
-        [ "$(readlink "${dir}/root" 2>/dev/null)" = "/" ] || continue
-        echo "${dir#/proc/}"
-    done
+    pgrep -x initd | ours
 }
 
 # Copies Android's default route into the main table, where programs look
 # for the device's address (the script says why). It needs iproute2's ip.
 route_pids()
 {
-    for dir in /proc/[0-9]*; do
-        tr '\0' ' ' < "${dir}/cmdline" 2>/dev/null | grep -q " ${ROUTE} *$" || continue
-        [ "$(readlink "${dir}/root" 2>/dev/null)" = "/" ] || continue
-        echo "${dir#/proc/}"
-    done
+    pgrep -f " ${ROUTE}\$" | ours
 }
 
 route_end()
@@ -117,6 +118,12 @@ desktop_warm()
             n=$((n + 1))
         done
     done
+    # The session scales itself by Android's screen, which /etc/trixie/boot
+    # asks Android for while the start goes on.
+    while [ -e /run/trixie/screen-asked ] && [ "${n}" -lt 600 ]; do
+        sleep 0.1
+        n=$((n + 1))
+    done
     /usr/local/sbin/trixie-desktop-warm --start
 }
 
@@ -168,8 +175,8 @@ start)
         exec env -i PATH="${INITD_PATH}" LANG="${INITD_LANG}" setsid "$0" --socket
     ' "${INITD}" >>"${LOG}" 2>&1 </dev/null &
     tries=0
-    while [ ! -S "${SOCKET}" ] && [ "${tries}" -lt 20 ]; do
-        sleep 0.5
+    while [ ! -S "${SOCKET}" ] && [ "${tries}" -lt 200 ]; do
+        sleep 0.05
         tries=$((tries + 1))
     done
     if [ ! -S "${SOCKET}" ]; then

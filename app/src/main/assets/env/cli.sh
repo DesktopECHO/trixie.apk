@@ -483,9 +483,22 @@ quote_words()
     printf '%s' "${line}"
 }
 
+# What runs a command in the container as root with the groups /etc/group
+# gives root. Older Android kernels let a program open a socket only when it is
+# in aid_inet or has CAP_NET_RAW, and some programs give that up as they start:
+# ping said "socket: Permission denied" to a root with no groups. Nothing where
+# the container has no setpriv, or no root in /etc/passwd yet.
+root_groups()
+{
+    [ -x "${CHROOT_DIR}/usr/bin/setpriv" ] &&
+        grep -q '^root:' "${CHROOT_DIR}/etc/passwd" 2>/dev/null &&
+        echo "/usr/bin/setpriv --reuid 0 --init-groups"
+}
+
 # chroot_exec [-u USER] COMMAND...: without -u, runs COMMAND's words as given;
 # with -u, "su -c" runs them as one line of the user's shell, so a single word
-# can be a whole line ("pihole -up && ...").
+# can be a whole line ("pihole -up && ..."). Either way the command has the
+# user's groups; without -u they are root's (root_groups).
 chroot_exec()
 {
     unset TMP TEMP TMPDIR LD_PRELOAD LD_DEBUG
@@ -503,10 +516,10 @@ chroot_exec()
                 chroot_shell "chroot '${CHROOT_DIR}' /bin/su - ${username}"
             fi
         elif [ $# -eq 0 ]; then
-            PATH="${path}" chroot_shell "chroot '${CHROOT_DIR}'"
+            PATH="${path}" chroot_shell "chroot '${CHROOT_DIR}' $(root_groups) '${SHELL:-/bin/sh}' -i"
         else
             # Each word as it was given: "sh -c 'a; b'" stays three words.
-            PATH="${path}" chroot "${CHROOT_DIR}" "$@"
+            PATH="${path}" chroot "${CHROOT_DIR}" $(root_groups) "$@"
         fi
     ;;
     proot)
@@ -1051,12 +1064,12 @@ container_umount()
 
     msg -n "Release resources ... "
     local is_release=0
-    local lsof_full=$(lsof | awk '{print $1}' | grep -c '^lsof')
-    if [ "${lsof_full}" -eq 0 ]; then
-        local pids=$(lsof | grep "${CHROOT_DIR%/}" | awk '{print $1}' | uniq)
-    else
-        local pids=$(lsof | grep "${CHROOT_DIR%/}" | awk '{print $2}' | uniq)
-    fi
+    # BusyBox's lsof prints the process's number first, another one its name
+    # (its own line starts with "lsof" then).
+    local pids=$(lsof | awk -v dir="${CHROOT_DIR%/}" '
+        $1 == "lsof" { full = 1 }
+        index($0, dir) { n++; first[n] = $1; second[n] = $2 }
+        END { for (i = 1; i <= n; i++) print (full ? second[i] : first[i]) }' | uniq)
     pids=$(get_pids ${pids})
     if [ -n "${pids}" ]; then
         kill -9 ${pids} 2>/dev/null
@@ -1270,19 +1283,35 @@ rootfs_import()
 # Android puts everything an app starts in the app's control group, and
 # stops the whole group when it stops the app. Where "su" does not start
 # its commands from a process of its own (KernelSU), that takes in the
-# container: its services would end with the app. So a command run as root
-# leaves the app's group for the top one.
+# container: its services would end with the app. Android also sorts
+# processes by what is on the screen, and a command begins in the app's
+# place: started while the app was not in front, the whole container would
+# stay in the "background" group, with half of the processor's cores at
+# most. So a command run as root leaves all these groups for the top ones.
 leave_app_cgroup()
 {
     [ "$(id -u 2>/dev/null)" = "0" ] || return 0
-    local group=$(sed -n 's/^[0-9]*:[^:]*:\(\/uid_[0-9]*\/pid_[0-9]*\)$/\1/p' /proc/$$/cgroup 2>/dev/null | head -n 1)
-    [ -n "${group}" ] || return 0
     local dir
-    for dir in $(awk '$3 == "cgroup" || $3 == "cgroup2" { print $2 }' /proc/mounts 2>/dev/null)
+    for dir in $(awk '
+        FNR == 1 { file++ }
+        file == 1 {
+            names = $0; sub(/^[0-9]*:/, "", names)
+            group = names; sub(/^[^:]*:/, "", group); sub(/:.*/, "", names)
+            if (group == "/") next
+            app = group ~ /^\/uid_[0-9]+\/pid_[0-9]+$/
+            if (names == "") { if (app) leave["cgroup2"] = 1; next }
+            count = split(names, name, ",")
+            for (i = 1; i <= count; i++)
+                if (app || name[i] ~ /^(cpuset|schedtune|cpu|blkio|freezer)$/) leave[name[i]] = 1
+            next
+        }
+        $3 == "cgroup2" && ("cgroup2" in leave) { print $2 }
+        $3 == "cgroup" {
+            count = split($4, name, ",")
+            for (i = 1; i <= count; i++) if (name[i] in leave) { print $2; break }
+        }' /proc/$$/cgroup /proc/mounts 2>/dev/null)
     do
-        if [ -d "${dir}${group}" ]; then
-            { echo $$ > "${dir}/cgroup.procs"; } 2>/dev/null
-        fi
+        { echo $$ > "${dir}/cgroup.procs"; } 2>/dev/null
     done
     return 0
 }
@@ -1319,6 +1348,12 @@ rootfs_export()
     # /dev, /sys and /proc are the device's. What is in /run belongs to the
     # running system and is made anew at every start; a desktop session can
     # leave a mount there that not even root may read, which fails the archive.
+    # /system, /vendor, /apex and /linkerconfig are Android's, which core/gpu
+    # shows in the container for the device's own driver: only the folders go
+    # in. The patterns are for tar, so the shell does not expand them.
+    local excludes="--exclude=./dev --exclude=./sys --exclude=./proc --exclude=./run/*"
+    excludes="${excludes} --exclude=./system/* --exclude=./vendor/* --exclude=./apex/* --exclude=./linkerconfig/*"
+    set -f
     local errors="${TEMP_DIR}/export.err"
     local status="${TEMP_DIR}/export.status"
     local result=0
@@ -1327,22 +1362,23 @@ rootfs_export()
     msg -n "Exporting rootfs as tar.${kind} archive ... "
     case "${kind}" in
     gz)
-        tar czf "${rootfs_file}" --exclude='./dev' --exclude='./sys' --exclude='./proc' --exclude='./run/*' -C "${CHROOT_DIR}" . 2>"${errors}"
+        tar czf "${rootfs_file}" ${excludes} -C "${CHROOT_DIR}" . 2>"${errors}"
         result=$?
     ;;
     bz2)
-        tar cjf "${rootfs_file}" --exclude='./dev' --exclude='./sys' --exclude='./proc' --exclude='./run/*' -C "${CHROOT_DIR}" . 2>"${errors}"
+        tar cjf "${rootfs_file}" ${excludes} -C "${CHROOT_DIR}" . 2>"${errors}"
         result=$?
     ;;
     xz)
         (
-            tar cf - --exclude='./dev' --exclude='./sys' --exclude='./proc' --exclude='./run/*' -C "${CHROOT_DIR}" . 2>"${errors}"
+            tar cf - ${excludes} -C "${CHROOT_DIR}" . 2>"${errors}"
             echo $? > "${status}"
-        ) | chroot_exec /usr/bin/xz -T0 --memlimit-compress=30% -c > "${rootfs_file}" 2>>"${errors}"
+        ) | { set +f; chroot_exec /usr/bin/xz -T0 --memlimit-compress=30% -c; } > "${rootfs_file}" 2>>"${errors}"
         result=$?
         [ "$(cat "${status}" 2>/dev/null)" = "0" ] || result=1
     ;;
     esac
+    set +f
 
     # Error output is hidden unless Debug Mode is on, so say here why an
     # export failed.
@@ -1512,13 +1548,17 @@ join_container_namespace()
     [ -n "${CHROOT_DIR}" ] || return 0
     is_mounted "${CHROOT_DIR}" && is_mounted "${CHROOT_DIR%/}/proc" && return 0
     local nsenter="${ENV_DIR}/bin/busybox nsenter"
-    local dir pid
-    for dir in /proc/[0-9]*
+    # One process of each namespace is enough, and one program reads the
+    # links or the lists of all: a program or two for each of Android's
+    # processes took eight seconds of a start on a phone that runs 500.
+    local pid inside spaces
+    inside=$(ls -l /proc/[0-9]*/root 2>/dev/null |
+        sed -n "s|^.* /proc/\([0-9]*\)/root -> ${CHROOT_DIR%/}\$|\1|p")
+    spaces=$(ls -l /proc/[0-9]*/ns/mnt 2>/dev/null | awk '!seen[$NF]++ { print $(NF - 2) }' |
+        sed -n 's|^/proc/\([0-9]*\)/ns/mnt$|/proc/\1/mounts|p')
+    [ -n "${spaces}" ] || spaces=$(ls -d /proc/[0-9]*/mounts 2>/dev/null)
+    for pid in ${inside} $(grep -l " ${CHROOT_DIR%/}/proc " ${spaces} /dev/null 2>/dev/null | sed 's|^/proc/\([0-9]*\)/.*|\1|')
     do
-        if [ "$(readlink "${dir}/root" 2>/dev/null)" != "${CHROOT_DIR%/}" ]; then
-            grep -q " ${CHROOT_DIR%/}/proc " "${dir}/mounts" 2>/dev/null || continue
-        fi
-        pid="${dir#/proc/}"
         ${nsenter} -t "${pid}" -m grep -q " ${CHROOT_DIR%/}/proc " /proc/mounts 2>/dev/null || continue
         TRIXIE_NS_JOINED=1 ${nsenter} -t "${pid}" -m sh "${ENV_DIR}/bin/trixie" "$@"
         exit $?

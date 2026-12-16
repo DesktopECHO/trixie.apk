@@ -81,6 +81,8 @@ final class TextFocusListener
 		// an Android app's window came to the front of the desktop, or one of the
 		// desktop's own did
 		void onFrontAndroid(boolean android);
+		// the window in front is in full screen, over the panel, or no longer is
+		void onFullscreen(boolean fullscreen);
 		// the session's first menu (Whisker) is still to open
 		void onMenuComing();
 		// the open menu's buttons that take a finger held on them (its foot's)
@@ -308,6 +310,12 @@ final class TextFocusListener
 		{
 			final boolean android = line.equals("front android");
 			ui.post(() -> callback.onFrontAndroid(android));
+			return;
+		}
+		if (line.startsWith("fullscreen "))
+		{
+			final boolean fullscreen = line.equals("fullscreen 1");
+			ui.post(() -> callback.onFullscreen(fullscreen));
 			return;
 		}
 		if (line.startsWith("panel "))

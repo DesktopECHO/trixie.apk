@@ -55,6 +55,9 @@ public class FloatingToolbar
 	// rule for that pane (skel's gtk.css), 5% from the window's colour to white
 	private static final int MENU_COLOR = 0xFF2D2D31;
 	private android.graphics.drawable.Drawable ownBackground;
+	// the icon's outline alone, over a window in full screen
+	private boolean bare;
+	private android.graphics.drawable.Drawable icon;
 	private int ownPadding, ownButton, ownButtonWidth;
 	// where the panel's menu button starts from the screen's left
 	private int buttonLeft;
@@ -180,7 +183,6 @@ public class FloatingToolbar
 		menuPlace = place;
 		if (!was)
 		{
-			ownBackground = container.getBackground();
 			ownPadding = container.getPaddingLeft();
 			ownButton = keyboardButton.getLayoutParams().height;
 			ownButtonWidth = keyboardButton.getLayoutParams().width;
@@ -192,7 +194,7 @@ public class FloatingToolbar
 		container.animate().cancel();
 		if (place != null)
 		{
-			container.setBackgroundColor(MENU_COLOR);
+			look();
 			container.setPadding(0, 0, 0, 0);
 			size(container, place.width(), place.height());
 			size(buttons, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
@@ -213,7 +215,7 @@ public class FloatingToolbar
 		else
 		{
 			restoring = true;
-			container.setBackground(ownBackground);
+			look();
 			container.setPadding(ownPadding, ownPadding, ownPadding, ownPadding);
 			size(container, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
 			size(buttons, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -230,6 +232,32 @@ public class FloatingToolbar
 				}
 			}, 100);
 		}
+	}
+
+	/**
+	 * A window in full screen is in front, and covers the panel the button is a
+	 * part of: the button is its icon's outline alone, with no background, until
+	 * the panel is seen again, as it is with the menu open over the window. A
+	 * menu that stayed open behind the window does not count.
+	 */
+	public void setBare(boolean bare)
+	{
+		if (bare == this.bare)
+			return;
+		this.bare = bare;
+		look();
+	}
+
+	private void look()
+	{
+		if (bare || menuPlace == null)
+			container.setBackground(bare ? null : ownBackground);
+		else
+			container.setBackgroundColor(MENU_COLOR);
+		if (bare)
+			keyboardButton.setImageResource(R.drawable.triceratops_outline);
+		else
+			keyboardButton.setImageDrawable(icon);
 	}
 
 	private static void size(View view, int width, int height)
@@ -257,6 +285,28 @@ public class FloatingToolbar
 	private static final String KEPT_LEFT = "trixie.toolbar_left";
 	private final Listener listener;
 	private final android.content.SharedPreferences kept;
+
+	/**
+	 * The button goes back to where the image has the panel, the top edge's
+	 * left end: a desktop newly installed starts there, wherever the one
+	 * before it had the button.
+	 */
+	public static void forgetPlace(android.content.Context context)
+	{
+		androidx.preference.PreferenceManager.getDefaultSharedPreferences(context)
+		    .edit().remove(KEPT_EDGE).remove(KEPT_FRACTION).apply();
+	}
+
+	// How far along its edge the button is (0 to 1), AT pixels of AVAILABLE
+	// from the edge's start. Within half the button's SIZE of either end it is
+	// at that end: a finger does not let go at the very corner, and the panel,
+	// which goes where the button is, stood a few pixels below the screen's top.
+	private static float along(float at, float available, float size)
+	{
+		if (available <= 0 || at < size / 2)
+			return 0f;
+		return at > available - size / 2 ? 1f : at / available;
+	}
 
 	// Where the button belongs by its edge and how far along it is, whatever
 	// Android's keyboard covers: { left, top } in its parent, or null.
@@ -322,6 +372,7 @@ public class FloatingToolbar
 		this.listener = listener;
 		kept = androidx.preference.PreferenceManager.getDefaultSharedPreferences(activity);
 		container = activity.findViewById(R.id.floating_toolbar_container);
+		ownBackground = container.getBackground();
 		buttons = activity.findViewById(R.id.floating_toolbar_buttons);
 		View.OnTouchListener dragListener = buildDragListener(activity);
 		container.setOnTouchListener(dragListener);
@@ -340,8 +391,8 @@ public class FloatingToolbar
 		    activity.findViewById(R.id.floating_toolbar_sys_keyboard);
 		keyboardButton = keyboard;
 		// the app's own icon, as the desktop's panel has it on its menu button
-		keyboard.setImageDrawable(
-		    activity.getApplicationInfo().loadIcon(activity.getPackageManager()));
+		icon = activity.getApplicationInfo().loadIcon(activity.getPackageManager());
+		keyboard.setImageDrawable(icon);
 		keyboard.setOnClickListener(ignored -> listener.onMenu());
 		// the size it had last, before the desktop says (setPanel)
 		int size = kept.getInt(KEPT_SIZE, 0);
@@ -411,7 +462,14 @@ public class FloatingToolbar
 		{
 			snappedEdge = Edge.TOP;
 		}
-		snappedFraction = Math.max(0f, Math.min(1f, kept.getFloat(KEPT_FRACTION, 0f)));
+		// a place kept before along() can be a little short of the corner
+		float available = snappedEdge == Edge.LEFT || snappedEdge == Edge.RIGHT
+		                      ? parent.getHeight() - insetTop - insetBottom - container.getHeight()
+		                      : parent.getWidth() - insetLeft - insetRight - container.getWidth();
+		snappedFraction = along(kept.getFloat(KEPT_FRACTION, 0f) * available, available,
+		                        snappedEdge == Edge.LEFT || snappedEdge == Edge.RIGHT
+		                            ? container.getHeight()
+		                            : container.getWidth());
 		int orientation = (snappedEdge == Edge.LEFT || snappedEdge == Edge.RIGHT)
 		                      ? LinearLayout.VERTICAL
 		                      : LinearLayout.HORIZONTAL;
@@ -588,14 +646,15 @@ public class FloatingToolbar
 			if (snappedEdge == Edge.LEFT || snappedEdge == Edge.RIGHT)
 			{
 				float available = ph - insetTop - insetBottom - h;
-				snappedFraction =
-				    available > 0 ? Math.max(0f, Math.min(1f, (ty - insetTop) / available)) : 0.5f;
+				snappedFraction = along(ty - insetTop, available, h);
+				ty = Math.min(insetTop + snappedFraction * Math.max(0f, available),
+				              ph - h - bottom());
 			}
 			else
 			{
 				float available = pw - insetLeft - insetRight - w;
-				snappedFraction =
-				    available > 0 ? Math.max(0f, Math.min(1f, (tx - insetLeft) / available)) : 0.5f;
+				snappedFraction = along(tx - insetLeft, available, w);
+				tx = insetLeft + snappedFraction * Math.max(0f, available);
 			}
 			container.animate().x(overButton(tx, w, pw)).y(ty).setDuration(250).start();
 			kept.edit()

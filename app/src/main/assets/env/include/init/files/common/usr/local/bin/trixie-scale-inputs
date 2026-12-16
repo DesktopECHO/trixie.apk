@@ -21,12 +21,28 @@
 # session to one client at a time, and a session can move from one client to
 # the other without a new login. While both are connected, as for a moment
 # when the session moves, the screen's size tells: the phone's client makes
-# it the phone's.
+# it the phone's. Another computer's screen can have that size too, its
+# height the phone's width (1920x1080, 2560x1440), so trixie-screen-fit asks
+# again once one of them is gone: "trixie-scale-inputs --both" says whether
+# both are connected, with its exit status.
 #
 # Prints nothing when there is nothing to tell (no X screen, or no density
 # for the phone).
 
 REMOTE_DPI=224
+
+here=0
+away=0
+for peer in $(ss -tnH state established '( sport = :3389 or sport = :3390 )' 2>/dev/null | awk '{ print $4 }'); do
+	case "${peer}" in
+	127.*|"[::1]:"*|"[::ffff:127."*) here=1 ;;
+	*) away=1 ;;
+	esac
+done
+if [ "$1" = --both ]; then
+	[ "${here}${away}" = 11 ]
+	exit
+fi
 
 size=$(xrandr 2>/dev/null | sed -n 's/^Screen 0:.* current \([0-9]*\) x \([0-9]*\),.*/\1 \2/p')
 set -- ${size}
@@ -51,14 +67,6 @@ if [ -n "${scaled_width}" ] && [ "${short}" -ge $((scaled_width - 2)) ] &&
    [ "${short}" -le $((scaled_width + 2)) ]; then
 	own_size=1
 fi
-here=0
-away=0
-for peer in $(ss -tnH state established '( sport = :3389 or sport = :3390 )' 2>/dev/null | awk '{ print $4 }'); do
-	case "${peer}" in
-	127.*|"[::1]:"*|"[::ffff:127."*) here=1 ;;
-	*) away=1 ;;
-	esac
-done
 kind=phone
 if [ "${away}" = 1 ] && { [ "${here}" = 0 ] || [ "${own_size}" = 0 ]; }; then
 	kind=remote

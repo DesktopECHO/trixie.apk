@@ -27,10 +27,20 @@ redirect="/run/user/$(id -u)/Redirect"
 
 # Cleanup old AirPlay cover art:
 rm -f /tmp/shairport-sync/.cache/coverart/*.jpg
-# The client's drives (Android's files) are in the home folder as Android;
-# the link of the earlier name, Redirect, is taken away.
+# The client's drives (Android's files) are in the home folder as Redirect,
+# a link to where xrdp shows them. It is made whether they are there yet or
+# not: they come as a client connects, which can be long after this, as for
+# the session that starts ahead of it. The link an earlier version made,
+# Android, is taken away.
+case "$(readlink "$HOME/Android")" in
+/run/user/*/Redirect) rm -f "$HOME/Android" ;;
+esac
+if [ -L "$HOME/Redirect" ] || [ ! -e "$HOME/Redirect" ]; then
+        ln -sfn "$redirect" "$HOME/Redirect"
+fi
+
 # One devilspie2 per user: each copy would act on every new window.
-bash -c "sleep 5 ; [ -L $HOME/Redirect ] && rm -f $HOME/Redirect ; [ -e /run/user/$(id -u)/Redirect ] && ln -sfn /run/user/$(id -u)/Redirect $HOME/Android ; pgrep -x -u $(id -u) devilspie2 >/dev/null || exec devilspie2" &
+bash -c "sleep 5 ; pgrep -x -u $(id -u) devilspie2 >/dev/null || exec devilspie2" &
 
 # Scale the desktop to the screen, so that it looks the same on every phone
 # and on a computer's: its settings are made for 280 dpi, and trixie-scale
@@ -53,6 +63,15 @@ if [ -x /usr/local/bin/trixie-scale ]; then
         else
                 /usr/local/bin/trixie-scale $inputs
         fi
+fi
+
+# The panel's CPU graph is coloured as "Fire". A user made when it was
+# "Detailed" gets that here, once, in the file Xfce has not read yet (the
+# panel keeps its own idea of it while it runs): afterwards it is the user's.
+panel="$HOME/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml"
+if [ -f "$panel" ] && [ ! -e "$HOME/.config/trixie/meter-fire" ]; then
+        sed -i '/value="cpugraph"/,/<\/property>$/ s/\(name="color-mode" type="int" value="\)3"/\12"/' "$panel"
+        mkdir -p "$HOME/.config/trixie" && : > "$HOME/.config/trixie/meter-fire"
 fi
 
 # Start xfce4:

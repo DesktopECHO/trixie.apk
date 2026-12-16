@@ -42,7 +42,10 @@
 #   from the phone to a computer through RDP or back (trixie-scale --live,
 #   when trixie-scale-inputs gives something else than the settings were
 #   scaled for), before the menu is fitted to it, and its sound is moved to
-#   that screen (trixie-session-sound --move).
+#   that screen (trixie-session-sound --move). When the screen's size
+#   changes, and each time a client takes the session, as that screen can
+#   have the size of the one before: /etc/xrdp/reconnectwm.sh, which xrdp
+#   runs then, sets _TRIXIE_CLIENT on the root window.
 #
 # It starts as the session's bus does (/etc/X11/Xsession.d/96trixie-early),
 # before Xfce's own programs; a second copy, from its autostart entry, ends
@@ -55,13 +58,26 @@ MENU_REOPEN="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/trixie-menu-reopen"
 # trixie-text-focus does that itself, with a fade, while this is new.
 MENU_TURNING="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/trixie-menu-turning"
 
+# Fails when the desktop was scaled for this screen already. One at a time,
+# from asking which screen it is: what was found first is never set last.
 rescale() {
-	inputs=$(/usr/local/bin/trixie-scale-inputs)
-	[ -n "${inputs}" ] || return
-	[ "${inputs}" = "$(cat "${HOME}/.config/trixie/scale-inputs" 2>/dev/null)" ] && return
-	/usr/local/bin/trixie-scale --live ${inputs}
-	# The session's sound to the new screen too.
-	/usr/local/bin/trixie-session-sound --move
+	(
+		flock 8
+		inputs=$(/usr/local/bin/trixie-scale-inputs)
+		[ -n "${inputs}" ] || exit 1
+		[ "${inputs}" = "$(cat "${HOME}/.config/trixie/scale-inputs" 2>/dev/null)" ] && exit 1
+		/usr/local/bin/trixie-scale --live ${inputs} 8>&-
+		# The session's sound to the new screen too.
+		/usr/local/bin/trixie-session-sound --move 8>&-
+		exit 0
+	) 8>"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/trixie-rescale${DISPLAY}.lock"
+}
+
+# What is not maximized, to a screen that changed.
+fit_windows() {
+	/usr/local/bin/chromium-fs --fit
+	/usr/local/bin/trixie-fit-dialog --all
+	/usr/local/bin/trixie-fit-window --all
 }
 
 # The first panel's height in the screen's pixels: its row is the title bar
@@ -167,16 +183,19 @@ title_bars() {
 }
 
 # A dragged window sticks to the desktop's edges, the panel's and other
-# windows' once it is within a third of the panel's height of them: the
-# window manager's own 5 pixels are less than a finger can tell.
+# windows', but only right at them: within a tenth of the panel's height, so
+# as far on the glass of every screen. The window manager pulls a window that
+# far ahead of the finger, holds it for as long and lets it jump after: from
+# a third of the height, as it was, that could be seen and felt.
 snap_edges() {
 	scale=$(xfconf-query -c xsettings -p /Gdk/WindowScalingFactor 2>/dev/null)
 	[ "${scale:-0}" -ge 1 ] 2>/dev/null || scale=1
 	panel=$(xfconf-query -c xfce4-panel -p /panels -l 2>/dev/null | grep '/size$' | sort | head -n 1)
 	size=$(xfconf-query -c xfce4-panel -p "${panel:-/panels/panel-1/size}" 2>/dev/null)
 	[ "${size:-0}" -ge 1 ] 2>/dev/null || return 0
-	width=$(( size * scale / 3 ))
-	# the window manager takes no more
+	width=$(( size * scale / 10 ))
+	# the window manager's own distance, and the most it takes
+	[ "${width}" -ge 5 ] || width=5
 	[ "${width}" -le 100 ] || width=100
 	xfconf-query -c xfwm4 -p /general/snap_to_border -n -t bool -s true 2>/dev/null
 	xfconf-query -c xfwm4 -p /general/snap_to_windows -n -t bool -s true 2>/dev/null
@@ -285,10 +304,29 @@ do
 	# takes the size just set.
 	[ -z "${changed}" ] || resize_menu
 	[ -z "${turned}" ] || reopen_menu
-	/usr/local/bin/chromium-fs --fit
-	/usr/local/bin/trixie-fit-dialog --all
-	/usr/local/bin/trixie-fit-window --all
+	fit_windows
 	[ -z "${changed}" ] || /usr/local/bin/trixie-place-window --all
+done &
+
+# A client took the session (reconnectwm.sh), and once at the start: the
+# screen may be another of the same size, and the one before may still have
+# been connected as its size was looked at. Once only one is connected, the
+# desktop is scaled for it. A computer that stays connected without the
+# session, as at xrdp's login, is waited for no longer than 30 seconds.
+xprop -root -f _TRIXIE_CLIENT 32c -set _TRIXIE_CLIENT 0 2>/dev/null
+xprop -root -spy _TRIXIE_CLIENT 2>/dev/null |
+while read -r line
+do
+	tries=60
+	while [ "${tries}" -gt 0 ] && /usr/local/bin/trixie-scale-inputs --both
+	do
+		sleep 0.5
+		tries=$(( tries - 1 ))
+	done
+	rescale || continue
+	fit_menu
+	resize_menu
+	fit_windows
 done &
 
 # Each new window: one too large to maximize is fitted (trixie-fit-window).

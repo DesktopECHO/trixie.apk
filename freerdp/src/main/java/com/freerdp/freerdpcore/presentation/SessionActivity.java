@@ -813,6 +813,12 @@ public class SessionActivity extends AppCompatActivity
 				androidInFront = android;
 				applyWindowFocusable();
 			}
+			@Override public void onFullscreen(boolean fullscreen)
+			{
+				if (floatingToolbar != null)
+					floatingToolbar.setBare(fullscreen);
+			}
+
 			@Override public void onPanel(int height, int width, int left)
 			{
 				panel = height;

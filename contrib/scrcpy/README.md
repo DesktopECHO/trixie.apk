@@ -67,11 +67,6 @@ How it works
   During a drag of an edge the size is asked for once the drag pauses.
 - The window opens maximized (`IKA_WINDOW_MAXIMIZED=1`) and the app starts
   once the display has the maximized window's size, so it draws once.
-- A window dragged by its title bar sticks to the desktop's edges once it
-  is within the window manager's `snap_width` of them (`IKA_SNAP_WIDTH`,
-  which `android-app` reads from xfconf): the window moves itself, so the
-  window manager's own attraction does not reach it. It does not stick to
-  other windows.
 - The border of a window that is not maximized has its title bar's colour,
   the active one's or the inactive one's.
 - The app starts without Android's animation of an opening app

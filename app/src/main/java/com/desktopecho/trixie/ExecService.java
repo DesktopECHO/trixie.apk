@@ -97,6 +97,10 @@ public class ExecService extends JobIntentService {
                     break;
                 case "deploy":
                     PrefStore.showNotification(getBaseContext(), null);
+                    // a new image (Configure has arguments): its desktop has
+                    // the panel, and the app's button over it, at the top left
+                    if (args == null || args.trim().isEmpty())
+                        com.freerdp.freerdpcore.presentation.FloatingToolbar.forgetPlace(getApplicationContext());
                     // After successful deployment, start the debian instance,
                     // in the same root shell
                     EnvUtils.cli(getApplicationContext(), cmd, args, "start", "-m");

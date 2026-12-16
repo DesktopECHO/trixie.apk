@@ -978,9 +978,12 @@ session. `trixie-scale-inputs` tells the two from the session's client, the
 one connected to xrdp's port now: the phone itself (127.0.0.1) or another
 address. While both are connected, as for a moment when a session moves, the
 screen's size tells. A session can move between the phone and a computer
-without a new login, as xrdp hands a user's session to the next client; the
-screen then changes size, and `/usr/local/bin/trixie-screen-fit` runs
-`trixie-scale --live` when the inputs differ. In a running session Xfce's
+without a new login, as xrdp hands a user's session to the next client;
+`/usr/local/bin/trixie-screen-fit` then runs `trixie-scale --live` when the
+inputs differ. It looks when the screen's size changes and each time a
+client takes the session (xrdp runs `/etc/xrdp/reconnectwm.sh`, which sets
+`_TRIXIE_CLIENT` on the root window), once only one client is connected: a
+computer's screen can have the size of the phone's, or its width. In a running session Xfce's
 settings are in xfconfd, so they are read and set through `xfconf-query`,
 and Xfce, xfwm4, GTK and Qt programs follow at once; Window Scaling in a
 program already open follows when it starts again. `QT_SCALE_FACTOR` or
@@ -1050,6 +1053,12 @@ The app uses only touches on the desktop's picture: one that starts on the
 glass around it, as beside the camera, does nothing, and a drag that goes
 there stays where it left the picture.
 
+A window in full screen covers the panel, but not the app's menu button over
+it, the triceratops, which still opens the menu. `trixie-text-focus` tells the
+app when such a window is in front ("fullscreen 1"), and the button is then
+the icon's outline alone, without its dark background; over the open menu it
+is filled again.
+
 A finger on a title bar drags the window, and elsewhere scrolls, so
 `trixie-text-focus` tells the app where title bars are: the window manager's,
 an Android app's window's own, and a GTK program's header bar, as gedit's,
@@ -1072,10 +1081,10 @@ dragged, and a window fitted above the keyboard keeps the place it is
 dragged to.
 
 A dragged window sticks to the desktop's edges, the panel's and other
-windows' once it is within a third of the panel's height of them
-(`trixie-screen-fit` sets the window manager's `snap_width`, 5 pixels as Xfce
-has it, and `snap_to_windows`, when the session starts and when the panel's
-size changes).
+windows', but only right at them, within a tenth of the panel's height
+(`trixie-screen-fit` sets the window manager's `snap_width` and
+`snap_to_windows`, when the session starts and when the panel's size
+changes): the window manager pulls a window ahead of the finger by that much.
 
 The menu's Chromium entries run
 `/usr/local/bin/chromium-fs` (and `chromium-mfs`, with a phone's user agent), which maximizes its window when it can be: when it has the window manager's

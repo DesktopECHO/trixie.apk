@@ -1165,6 +1165,10 @@ public class ScrollView2D extends FrameLayout
 				lastCenterContentH = contentH;
 				lastCenterTop = top;
 			}
+			// Trixie: only as far down as the content fits: a desktop sized for the room above
+			// the keyboard can arrive while the keyboard is away and is centered in all of the
+			// screen then; with the keyboard back it stayed there, half under the keyboard
+			top = Math.min(top, getPaddingTop() + Math.max(0, usableH - contentH));
 			child.layout(left, top, left + child.getMeasuredWidth(),
 			             top + child.getMeasuredHeight());
 		}

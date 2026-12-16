@@ -39,15 +39,31 @@ glmark2-es2 in an 800x600 window, four scenes (build, texture, shading=phong, je
 
 | Device | Path | Score | virgl | Software (llvmpipe) |
 |---|---|---|---|---|
-| moto e20 | libhybris | 224 | 86 | 73 |
+| moto e20 | libhybris | 223 | 80 | 72 |
 | Razer Phone 2 | Zink on Turnip | 217 | 115 | 65 |
-| OnePlus Nord N200 | Zink on Turnip | 172 | 79 | 70 |
-| Fire HD 8 (douglas) | libhybris | 125 | 19 | 25 |
-| Fire 7 (austin) | libhybris | 102 | – | 18 |
-| Matricom G-Box Q3 Rel | libhybris | 84 | – | 24 |
-| RK3288 box | libhybris | 46 | 7 | 19 |
+| OnePlus Nord N200 | Zink on Turnip | 133 to 172 | 81 | 75 |
+| Fire HD 8 (douglas) | libhybris | 114 to 125 | 19 | 30 |
+| Fire 7 (austin) | libhybris | 104 | – | 17 |
+| Matricom G-Box Q3 Rel | libhybris | 86 | – | 25 |
+| RK3288 box | libhybris | 52 | 7 | 20 |
 
 Most of a frame's time goes into copying it to the window, not into drawing it: off-screen the same GPUs score two to five times as much.
+
+On the RK3288 box glmark2's jellyfish scene through gl4es (`glmark2`, not `glmark2-es2`) ends with a segmentation fault; the other scenes run.
+
+A whole five-minute YouTube video (AV1 and VP9, 24 frames a second), in full screen in Chromium. Video is decoded on the processor everywhere, and only where Chromium draws on the GPU is the rest of the work taken off it:
+
+| Device | Chromium draws on | Video | Shown | Dropped |
+|---|---|---|---|---|
+| Razer Phone 2 | the GPU | 480p | 24 fps | 0.1% |
+| OnePlus Nord N200 | the GPU | 720p | 24 fps | 0.2% |
+| moto e20 | the GPU | 720p | 23.5 fps | 0.5% |
+| Fire HD 8 (douglas) | the GPU | 480p | 23.4 fps | 1% |
+| Fire 7 (austin) | the processor | 480p | 9.5 fps | 60% |
+| RK3288 box, 1920x1080 | the GPU | 480p | 9 fps | 61% |
+| Matricom G-Box Q3 Rel, 1920x1080 | the processor | 480p | 6.5 fps | 72% |
+
+All seven play it to the end in the time it lasts, give or take a few seconds. On the RK3288 box YouTube's automatic quality gave "Something went wrong" instead; choose 480p there.
 
 vkmark, off-screen at 800x600:
 
@@ -62,7 +78,7 @@ Where `/run/gpu/mode` says `hybris`, the desktop session's programs draw with th
 
 | Full-screen glxgears | With the driver | virgl or software |
 |---|---|---|
-| moto e20, Mali-G57 | 148 to 154 fps | 52 to 58 (virgl) |
+| moto e20, Mali-G57 | 148 to 160 fps | 52 to 58 (virgl) |
 | Fire HD 8, Mali-T720 | 93 to 96 fps | 11 to 12 (virgl) |
 | RK3288 box, Mali-T760, 1920x1080 | about 23 fps | 2 (virgl) |
 | Fire 7, Mali-450 | 90 to 140 fps | 5 (software) |
@@ -136,7 +152,7 @@ Video is decoded on the CPU either way.
 - It was tried on the moto e20 (32-bit container, Android 11) and the Fire HD 8 (64-bit container, Android 10), for a few minutes a run. Older Adrenos, the RK3288 and long sessions were not tried.
 - A program Chromium starts gets libhybris's variables too.
 
-Venus also runs vkcube in a window on the desktop: about 90 fps on the moto e20, 80 on the Razer Phone 2 and 53 on the N200 (28 before Mesa put the frame from shared memory, see below; the Razer Phone 2 has not been measured since). On the Adrenos, Vulkan lists Venus before Turnip, so a program that takes the first device it is given gets Venus.
+Venus also runs vkcube in a window on the desktop: 70 to 90 fps on the moto e20, 80 on the Razer Phone 2 and 53 on the N200 (28 before Mesa put the frame from shared memory, see below; the Razer Phone 2 has not been measured since). On the Adrenos, Vulkan lists Venus before Turnip, so a program that takes the first device it is given gets Venus.
 
 ## Limits
 

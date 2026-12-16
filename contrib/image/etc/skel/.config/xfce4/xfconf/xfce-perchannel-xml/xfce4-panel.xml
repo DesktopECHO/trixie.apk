@@ -108,7 +108,7 @@
       <property name="time-scale" type="int" value="0"/>
       <property name="size" type="int" value="8"/>
       <property name="mode" type="int" value="3"/>
-      <property name="color-mode" type="int" value="3"/>
+      <property name="color-mode" type="int" value="2"/>
       <property name="frame" type="int" value="0"/>
       <property name="border" type="int" value="0"/>
       <property name="bars" type="int" value="0"/>

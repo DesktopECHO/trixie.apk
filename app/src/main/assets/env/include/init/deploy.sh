@@ -144,6 +144,7 @@ init_install()
     # Those libraries, built: the ones /etc/ld.so.preload lists below.
     init_libs "${arch}" || return 1
     init_copy "${INIT_FILES}/common/etc/xrdp/startwm.sh" /etc/xrdp/startwm.sh 755 || return 1
+    init_copy "${INIT_FILES}/common/etc/xrdp/reconnectwm.sh" /etc/xrdp/reconnectwm.sh 755 || return 1
     # Android apps in windows: the desktop's user starts scrcpy's server on
     # Android through sudo, and hears which apps ask for the keyboard, and
     # the menu follows the apps Android has.

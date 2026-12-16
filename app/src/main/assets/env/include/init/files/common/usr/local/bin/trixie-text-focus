@@ -40,6 +40,10 @@
 #                     the button under the finger let go of its press
 #     front desktop   a window of the desktop came to the front instead. Sent
 #                     as a connection opens too
+#     fullscreen 1    the window in front is in full screen, over the panel:
+#                     the client's button, which stays, has no background
+#                     there. "fullscreen 0" as it no longer is. Sent as a
+#                     connection opens too
 #     panel H         the panel is H pixels high: the client's button is as
 #                     high. Sent as a connection opens and when it changes
 #     kind K          what the text that has the focus takes, sent before its
@@ -350,9 +354,9 @@ def connect():
         sock.sendall((line + "\n").encode())
     front = globals().get("front_window")
     if front is not None and front.program:
-        line = front.front_line()
-        log("send " + line)
-        sock.sendall((line + "\n").encode())
+        for line in (front.front_line(), front.fullscreen_line()):
+            log("send " + line)
+            sock.sendall((line + "\n").encode())
     # the text field that has the focus already, as the Whisker menu's search
     # field when the menu was open as the client went (the app was updated,
     # or Android closed it): a tap in it opens the keyboard. Not a "show",
@@ -1663,7 +1667,11 @@ class MenuWindow:
 
     def to_top(self):
         """Moves the menu to its place right under the panel, whose row is
-        the title bar of the window in front; true when it was not there."""
+        the title bar of the window in front, and back onto the screen; true
+        when it was not there. Whisker opens its menu under its button where
+        it fits there: one that opened narrower than the screen and was
+        widened after (wrong_size) kept its left edge at the button, past
+        the CPU graph, and its right one was off the screen."""
         if not self.window:
             return False
         sx, sy, child = ctypes.c_int(), ctypes.c_int(), ctypes.c_ulong()
@@ -1671,10 +1679,13 @@ class MenuWindow:
                                             ctypes.byref(sx), ctypes.byref(sy),
                                             ctypes.byref(child)):
             return False
-        top = menu_top()
-        if sy.value == top:
+        top, left = menu_top(), sx.value
+        size, screen = self.size_of(self.window), self.size_of(self.root)
+        if size and screen:
+            left = max(min(left, screen[0] - size[0]), 0)
+        if (sx.value, sy.value) == (left, top):
             return False
-        self.x.XMoveWindow(self.dpy, self.window, sx.value, top)
+        self.x.XMoveWindow(self.dpy, self.window, left, top)
         self.x.XFlush(self.dpy)
         return True
 
@@ -1976,10 +1987,13 @@ class MenuWindow:
     COVER_AT_MOST = 3000
 
     def root_size(self):
+        return self.size_of(self.root)
+
+    def size_of(self, window):
         width, height = ctypes.c_uint(), ctypes.c_uint()
         other, n = ctypes.c_uint(), ctypes.c_int()
         win = ctypes.c_ulong()
-        if not self.x.XGetGeometry(self.dpy, self.root, ctypes.byref(win), ctypes.byref(n),
+        if not self.x.XGetGeometry(self.dpy, window, ctypes.byref(win), ctypes.byref(n),
                                    ctypes.byref(n), ctypes.byref(width), ctypes.byref(height),
                                    ctypes.byref(other), ctypes.byref(other)):
             return None
@@ -3674,6 +3688,8 @@ class FrontWindow:
     HELPER = "/usr/local/sbin/trixie-ime-requests"
     PROPERTY_CHANGE_MASK = 1 << 22
     PROPERTY_NOTIFY = 28
+    STRUCTURE_NOTIFY_MASK = 1 << 17
+    DESTROY_NOTIFY = 17
 
     class Event(ctypes.Structure):
         _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong),
@@ -3695,6 +3711,8 @@ class FrontWindow:
         self.quick_ends = 0
         self.program = None
         self.window = 0
+        self.fullscreen = False     # whether that window is in full screen
+        self.followed = 0           # the window whose state is followed
         # the windows that went to the back with the keyboard open, the
         # last one last
         self.had_keyboard = []
@@ -3725,11 +3743,40 @@ class FrontWindow:
         if not self.dpy:
             return
         self.active_atom = x.XInternAtom(self.dpy, b"_NET_ACTIVE_WINDOW", 0)
+        self.state_atom = x.XInternAtom(self.dpy, b"_NET_WM_STATE", 0)
+        self.fullscreen_atom = x.XInternAtom(self.dpy, b"_NET_WM_STATE_FULLSCREEN", 0)
+        self.hidden_atom = x.XInternAtom(self.dpy, b"_NET_WM_STATE_HIDDEN", 0)
         x.XSelectInput(self.dpy, x.XDefaultRootWindow(self.dpy), self.PROPERTY_CHANGE_MASK)
         x.XFlush(self.dpy)
         GLib.io_add_watch(x.XConnectionNumber(self.dpy), GLib.PRIORITY_DEFAULT,
                           GLib.IO_IN, self.on_root)
         self.window, self.program = self.front_program()
+        self.follow_state()
+
+    def follow_state(self):
+        """Whether the window in front is in full screen, now and as its
+        state changes (on_root). Not one that is minimized or gone, nor one
+        the menu is open over: the menu is then the active window, which it
+        is not when it stayed open behind."""
+        if self.window != self.followed:
+            if self.followed:
+                self.x.XSelectInput(self.dpy, self.followed, 0)
+            self.followed = self.window
+            if self.window:
+                self.x.XSelectInput(self.dpy, self.window,
+                                    self.PROPERTY_CHANGE_MASK | self.STRUCTURE_NOTIFY_MASK)
+            self.x.XFlush(self.dpy)
+        state = window_fit.longs(self.window, self.state_atom) if self.window else []
+        active = window_fit.longs(window_fit.root, window_fit.ACTIVE)
+        fullscreen = (self.window in active and self.fullscreen_atom in state and
+                      self.hidden_atom not in state)
+        if fullscreen != self.fullscreen:
+            self.fullscreen = fullscreen
+            log(self.fullscreen_line())
+            send(self.fullscreen_line())
+
+    def fullscreen_line(self):
+        return "fullscreen %d" % self.fullscreen
 
     def front_program(self):
         """The window in front and its program, if it is a program's window
@@ -3811,13 +3858,25 @@ class FrontWindow:
 
     def on_root(self, fd, condition):
         event = self.Event()
-        changed = False
+        changed = state = False
         while self.x.XPending(self.dpy):
             self.x.XNextEvent(self.dpy, ctypes.byref(event))
             if event.type == self.PROPERTY_NOTIFY and event.atom == self.active_atom:
                 changed = True
+            elif event.type == self.PROPERTY_NOTIFY and event.atom == self.state_atom:
+                state = True
+            elif event.type == self.DESTROY_NOTIFY and event.window == self.followed:
+                # forgotten, as the next program's window may get its number:
+                # taken for this one, it would not be followed
+                self.followed = 0
+                if self.window == event.window:
+                    self.window = 0
+                state = True
         if changed:
             self.front_changed()
+        if changed or state:
+            self.follow_state()
+        if changed:
             # the last window may have closed or been minimized
             home = globals().get("menu_home")
             if home is not None:

@@ -117,6 +117,9 @@ public class MainActivity extends AppCompatActivity {
         });
         // over the whole window, its bar too, and Android's bars hidden as
         // the desktop's client hides them: the screen is black but for it
+        // (without the LAYOUT flags: they would lay the app out under those
+        // bars, AppCompat then moves the app's own bar clear of them, and on
+        // Android 11 and newer leaves it there once they are shown again)
         android.view.View decor = getWindow().getDecorView();
         ((android.view.ViewGroup) decor).addView(startSplash, new android.view.ViewGroup.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
@@ -124,10 +127,7 @@ public class MainActivity extends AppCompatActivity {
         barsBefore = decor.getSystemUiVisibility();
         decor.setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
                 | android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                | android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                | android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                | android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+                | android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
         Logger.show();
     }
 

@@ -130,6 +130,11 @@ these exceptions, in `arm64/` and `armhf/`:
   installs it with apt, which brings SDL 3, FFmpeg and socat from Debian, and
   keeps the file at `/usr/local/share/trixie/trixie-scrcpy.deb`: a run with
   the same file installs nothing.
+- `arm64/usr/local/share/trixie/gnome-resources.deb` and
+  `armhf/usr/local/share/trixie/gnome-resources.deb` are Resources, GNOME's
+  system monitor, which Debian does not package, built for each architecture
+  by `contrib/resources/build.sh`. `to-initd.sh` installs it as it does
+  trixie-scrcpy, and apt brings libadwaita from Debian.
 - `arm64/usr/local/share/trixie/xrdp/` and `armhf/usr/local/share/trixie/xrdp/`
   hold xrdp (Debian's, from trixie-backports) and xorgxrdp with Trixie's
   mouse driver (`VERSION+trixie1`), made by `trixie-xrdp-build` in a Debian
@@ -422,6 +427,12 @@ variable a line, which startwm exports: OpenGL ES 3 then. Without the
 GPU (Android older than 7, a GPU driver without OpenGL ES 3, a renderer
 that does not start) the session keeps software rendering.
 
+The app's GPU setting (`GPU_DRIVER` in its cli.conf) names the path
+instead, and the mode is then `turnip`, `hybris`, `virgl` or `software`.
+For the last two startwm sets `VK_DRIVER_FILES` as well, so that Vulkan
+does not go to Turnip on an Adreno: to Venus, or to Mesa's lavapipe where
+it is installed.
+
 Vulkan goes through the same renderer (Venus) where the GPU is not one
 Turnip drives: Mesa's virtio Vulkan driver, which the image has beside
 Turnip, sends it over the socket. core/virgl lists the
@@ -454,8 +465,8 @@ files. A build removes what it installed for itself afterwards (unless
 
 The image needs `mesa-utils` for the test (`eglinfo`), `vulkan-tools` for
 Venus's (`vulkaninfo`), and a Mesa with the virgl and zink drivers, which
-Debian's has. `touch /etc/novirgl` turns all
-of it off; `GALLIUM_DRIVER=llvmpipe PROGRAM` does for one program.
+Debian's has. Software as the setting, or `touch /etc/novirgl`, turns all
+of it off; GPU.md says how to do it for one program.
 
 `etc/chromium.d/trixie-gpu` owns Chromium's rendering flags (it is read
 after `default-flags` and takes out any rendering flag an earlier file
@@ -819,8 +830,10 @@ apart from the list of programs.
 
 `trixie-headerbar.css`, which `trixie-scale` writes in `~/.config/gtk-3.0`
 and `~/.config/gtk-4.0` at every session start, so that it reaches a user
-whose `gtk.css` came from an older image, also hides scrollbars and widens
-a button in the Whisker menu. A scrollbar is hidden, in GTK 3 and GTK 4
+whose `gtk.css` came from an older image, also hides scrollbars, widens
+a button in the Whisker menu, and gives GTK 4's menus (what a right-click, a
+long press, opens in Resources) the larger names, the room between them and
+the colours that `trixie-dialogs` gives GTK 3's. A scrollbar is hidden, in GTK 3 and GTK 4
 alike: a finger drags the view itself (one-finger scrolling in Trixie.apk's
 client), and a hidden scrollbar takes no room (1 pixel in GTK 3, none in GTK
 4); its selectors outweigh the scrollbar sizes an older `gtk.css` gave. The
@@ -1006,7 +1019,8 @@ it stays clear of Android's keyboard (Xfce's window manager centres a dialog
 on its window, which fills the screen). The rule moves the dialog itself as
 it opens. A GTK 3 program's dialog is not drawn until then, so it is not
 seen in the middle of the screen first: `libtrixie-dialogs.so`, a GTK module
-the session names in `GTK_MODULES` (`contrib/dialogs`), has it transparent
+the session names in `GTK_MODULES` (`contrib/dialogs`; `sudo` keeps it, so a
+program that runs as root, as Synaptic, loads it too), has it transparent
 before it is shown, and the rule has it drawn again once it has moved it
 (`trixie-fit-dialog`, once it has maximized it).
 

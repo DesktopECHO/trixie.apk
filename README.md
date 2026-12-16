@@ -15,7 +15,8 @@
  - Preconfigured Pi-hole DNS ad-blocker with Unbound DoT forwarder
  - Performant Xfce mobile desktop interface optimized for touch: Single click to open, one-finger scrolling in apps
  - Desktop environment can be accessed on-device or remotely, and on-device sessions can be resumed over RDP
- - Automatic start with Android, the first of App settings: tick it to turn it on, and tap its name to choose what starts and after how long. Server (no GUI) starts the container alone; Desktop also starts the desktop's session, so it opens at once; Trixie.apk Launcher makes the desktop Android's home screen and opens it
+ - Linux programs draw with the device's GPU. GPU, the first of App settings, shows how and lets you choose another way that works on the device, or Software; a choice is used the next time Trixie starts ([GPU.md](GPU.md))
+ - Automatic start with Android, in App settings: tick it to turn it on, and tap its name to choose what starts and after how long. Server (no GUI) starts the container alone; Desktop also starts the desktop's session, so it opens at once; Trixie.apk Launcher makes the desktop Android's home screen and opens it
  - Hold volume down while the app starts (with Trixie.apk Launcher: while the triceratops shows) to turn automatic start off and choose another home screen
  - Microphone and speakers (audio in/out) both work
  - AirPlay 2 (Shairplay-sync) makes any attached speaker visible to Apple devices on your network
@@ -53,7 +54,7 @@
 
 - Everything else is in the menu (**≡**), at the top left: **App settings** and **Container setup**, **Android settings** (the device's own), and under **Maintenance** **Install**, **Configure**, **Export** and **Status**.
 
-- **Status** shows graphs of the processor, the memory and the network, drawn anew every second, battery protection (the level, the two levels charging is kept between, temperature, current, voltage and power source), and the system, the components and what is mounted.
+- **Status** shows graphs of the last five minutes of the processor, the memory, the storage and the network, and battery protection: a graph of the level over the last 12 hours (yellow where it charged) with the two levels charging is kept between, and the temperature, current, voltage and power source. Each graph says how long a time it covers. Below are the system, the components (the GPU, the driver in use and the kernel's modules for it at core/gpu) and what is mounted.
 
 - **Export** writes the container as an archive, by default `/sdcard/Documents/trixie.tar.gz` (`/data/local/tmp/` where Documents cannot be written); the name's ending (`.tar.gz`, `.tar.bz2` or `.tar.xz`) says how it is packed.
 

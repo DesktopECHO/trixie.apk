@@ -4,11 +4,14 @@
     trixie-status          the window
     trixie-status --text   a line every 2 seconds in a terminal
     trixie-status --cpu    the processor's name, its cores and the memory's type
+    trixie-status --about  the figures at the window's foot, "name<tab>value"
 
-The battery and its protection, and graphs of the last five minutes of
-the processor, the memory, the GPU, the network and the storage, laid out
-as the app lays them out: held upright the battery across the top and the
-graphs under it, on its side two by two. The Network card names the device's address, and at the bottom are
+The battery and its protection, with a graph of its level over twelve hours
+(yellow where it charged), and graphs of the last five minutes of the
+processor, the memory, the network and the storage, each with the time it
+covers on it, laid out as the app lays them out: the battery across the top
+and the graphs under it, all the same size, two by two where there is room.
+The Network card names the device's address, and at the bottom are
 the figures of the desktop's own system that Xfce's About shows: the device,
 Debian and its kind, Xfce's and GTK's versions, the kernel, the windowing
 system, the processor, the memory, the GPU and the disk.
@@ -17,12 +20,10 @@ The figures are the app's own. While the app runs it writes its samples to
 /run/trixie/stats, all of the last five minutes, so the graphs are full when
 this opens; and while this is open (it touches trixie-status-wanted in
 XDG_RUNTIME_DIR every few seconds) it adds "trixie-battery --status" to
-/run/trixie/battery every 2 seconds and "trixie status" to
-/run/trixie/status every minute. Where the app is not running, this samples
+/run/trixie/battery and "trixie status" to /run/trixie/status every minute. The battery's level is in
+/run/trixie/battery-history, a line a minute. Where the app is not running, this samples
 the same files itself, every 2 seconds from when it opens, and says what
-the container itself knows of the system and the battery. A Mali's load
-that only its job trace gives is the app's alone: this has no load of its
-own for it.
+the container itself knows of the system and the battery.
 
 The graphs are drawn as SVG, which GdkPixbuf reads, as Python's GTK has no
 cairo in the image.
@@ -40,6 +41,8 @@ EVERY = 2
 STATS = "/run/trixie/stats"
 STATUS = "/run/trixie/status"
 BATTERY = "/run/trixie/battery"
+BATTERY_HISTORY = "/run/trixie/battery-history"
+BATTERY_HOURS = 12
 
 # the app's dark theme, which is the desktop's
 SURROUND = "#2E2E32"
@@ -47,14 +50,14 @@ CARD = "#222226"
 FRAME = "#3D3D42"
 TEXT = "#DEDEE0"
 SECONDARY = "#9E9EA4"
-BLUE = "#4F86D9"      # the processor's, and action
-GREEN = "#3DB489"     # the memory's, and running
-ORANGE = "#E5894B"    # the GPU's
-PURPLE = "#A07BE0"    # the network's
-AMBER = "#E0A030"     # what is sent, and busy
-ROSE = "#D9728A"      # the storage's
-GREY = "#888888"      # idle
-YELLOW = "#E8C33A"
+# each graph's, the same as in Resources and the app
+PROCESSOR = "#3584E4"
+MEMORY = "#C52F90"
+NETWORK = "#259AAB"
+SENT = "#8FDCE6"      # what is sent, on the network's
+STORAGE = "#FF7800"
+GREEN = "#33D17A"     # the battery's
+YELLOW = "#F5C211"    # where the battery charged
 
 
 def read(path):
@@ -81,15 +84,13 @@ def boottime_ms():
 
 class Sample:
     __slots__ = ("at", "cpu_total", "cpu_idle", "mem_total", "mem_used", "swap_total", "swap_used",
-                 "rx", "tx", "disk_total", "disk_used", "gpu_load", "gpu_clock", "gpu_max")
+                 "rx", "tx", "disk_total", "disk_used")
 
     def __init__(self, values=None):
         names = self.__slots__
         values = values or [0] * len(names)
         for name, value in zip(names, values):
             setattr(self, name, value)
-        if values is None or len(values) < len(names):
-            self.gpu_load = -1
 
 
 def app_samples():
@@ -100,56 +101,11 @@ def app_samples():
     now = boottime_ms()
     for line in (text or "").splitlines():
         words = line.split()
-        if len(words) >= 14:
-            s = Sample([number(w) for w in words[:14]])
+        if len(words) >= 11:
+            s = Sample([number(w) for w in words[:11]])
             if now - s.at <= (HISTORY + 1) * EVERY * 1000:
                 samples.append(s)
     return samples, bool(samples) and now - samples[-1].at <= 15000
-
-
-def gpu_figures(s):
-    """The GPU's load and clock, from where the app reads them."""
-    kgsl = "/sys/class/kgsl/kgsl-3d0"
-    freq = None
-    busy = read(kgsl + "/gpu_busy_percentage")
-    if busy is not None:
-        s.gpu_load = min(100, number(busy.split()[0]))
-        freq = kgsl + "/devfreq"
-    else:
-        try:
-            for name in sorted(os.listdir("/sys/class/devfreq")):
-                if any(k in name for k in ("gpu", "mali", "kgsl")):
-                    freq = "/sys/class/devfreq/" + name
-                    break
-        except OSError:
-            pass
-    if freq and read(freq + "/cur_freq") is not None:
-        s.gpu_clock = number(read(freq + "/cur_freq"))
-        s.gpu_max = number(read(freq + "/max_freq"))
-        load = read(freq + "/load")
-        if load is not None and s.gpu_load < 0:
-            s.gpu_load = min(100, number(load.split("@")[0]))
-    util = read("/proc/mali/utilization")
-    if util is not None and s.gpu_load < 0:
-        m = re.search(r"=\s*(\d+)", util)
-        if m:
-            v = int(m.group(1))
-            s.gpu_load = round(100 * v / 256) if "gpu/gp/pp" in util else min(100, v)
-    clock = read("/sys/class/misc/mali0/device/clock")
-    if clock and not s.gpu_clock:
-        m = re.search(r"current_gpu_clk_freq\s*:\s*(\d+)", clock)
-        if m:
-            s.gpu_clock = int(m.group(1)) * 1000
-            if "possible_freqs" in clock:
-                s.gpu_max = 1000 * max(int(x) for x in re.findall(r"\d+", clock.split("possible_freqs", 1)[1]))
-    dump = read("/proc/gpufreq/gpufreq_var_dump")
-    if dump and not s.gpu_clock:
-        m = re.search(r"frequency\s*=\s*(\d+)", dump)
-        if m:
-            s.gpu_clock = int(m.group(1)) * 1000
-            opp = re.findall(r"freq\s*=\s*(\d+)", read("/proc/gpufreq/gpufreq_opp_dump") or "")
-            if opp:
-                s.gpu_max = 1000 * max(int(x) for x in opp)
 
 
 def gpu_name():
@@ -162,20 +118,36 @@ def gpu_name():
     if info:
         name = info.split()[0]
         return name[:-1] + "0" if re.fullmatch(r"Mali-[A-Z]\d+x", name) else name
-    try:
-        if any(n.startswith("mali-utgard") for n in os.listdir("/sys/devices/platform")):
-            return "Mali-400"
-    except OSError:
-        pass
+    # what Android's own driver said in core/gpu's test
+    m = re.search(r"^OpenGL ES profile renderer: (.+)$", read("/run/gpu/test.log") or "", re.M)
+    return re.sub(r"\s+MP\d*$", "", m.group(1).strip()) if m else None
+
+
+def kernel_module(*devices):
+    """The kernel's module for the first of these devices that has a driver,
+    or the driver by the kernel's name where it is built in, as the app finds
+    it."""
+    for device in devices:
+        driver = "/sys/class/%s/device/driver" % device
+        if not os.path.exists(driver):
+            continue
+        module = driver + "/module"
+        name = os.path.basename(os.path.realpath(module if os.path.exists(module) else driver))
+        known = {"mali": "mali_kbase", "mali-utgard": "mali"}.get(name)
+        if known and os.path.exists("/sys/module/" + known):
+            name = known
+        return name
     return None
 
 
 GPU_NAME = gpu_name()
+GPU_MODULE = kernel_module("kgsl/kgsl-3d0", "misc/mali0", "misc/mali")
+DISPLAY_MODULE = kernel_module("drm/card0", "graphics/fb0")
 
 
 def gpu_path():
     """The way the desktop's programs draw, as etc/xrdp/startwm.sh picks it,
-    with hybris where the session's programs have the vendor's driver."""
+    by the names of the app's GPU setting."""
     mode = read("/run/gpu/mode")
     if mode == "turnip":
         return "Turnip"
@@ -184,19 +156,22 @@ def gpu_path():
     if mode == "hybris" and not off and \
             os.path.exists("/usr/lib/hybris/libhybris/eglplatform_x11.so"):
         return "Hybris"
-    desktop = "VirGL" if virgl else "LLVMpipe"
-    return "Hybris + " + desktop if mode == "hybris" else desktop
+    return "VirGL" if virgl else "Software"
 
 
 def gpu_title():
-    return " \u00b7 ".join(x for x in (gpu_path(), GPU_NAME) if x)
+    """The GPU, the driver in use and the kernel's modules below it, the
+    GPU's, which Software has none of, and the display's: "Adreno 619 \u00b7
+    Turnip \u00b7 kgsl-3d, msm_drm"."""
+    path = gpu_path()
+    modules = ", ".join(x for x in (GPU_MODULE if path != "Software" else None, DISPLAY_MODULE) if x)
+    return " \u00b7 ".join(x for x in (GPU_NAME, path, modules) if x)
 
 
 def own_sample():
     """A sample of the same files as the app's."""
     s = Sample()
     s.at = boottime_ms()
-    s.gpu_load = -1
     words = (read("/proc/stat") or "").splitlines()[0].split()
     if words and words[0] == "cpu":
         values = [number(w) for w in words[1:9]]
@@ -228,8 +203,18 @@ def own_sample():
         s.disk_used = s.disk_total - fs.f_bavail * fs.f_frsize
     except OSError:
         pass
-    gpu_figures(s)
     return s
+
+
+def battery_samples():
+    """The battery's level, oldest first: when, in percent, and whether it
+    charged."""
+    samples = []
+    for line in (read(BATTERY_HISTORY) or "").splitlines():
+        words = line.split()
+        if len(words) >= 3:
+            samples.append((number(words[0]), min(100, number(words[1])), words[2] == "1"))
+    return samples
 
 
 class History:
@@ -259,7 +244,7 @@ class History:
 
     def series(self):
         """The values between each sample and the one before."""
-        out = {k: [] for k in ("cpu", "mem", "gpu", "down", "up", "disk")}
+        out = {k: [] for k in ("cpu", "mem", "down", "up", "disk")}
         all_ = self.samples[-(HISTORY + 1):]
         for was, now in zip(all_, all_[1:]):
             cpu = 0.0
@@ -271,27 +256,7 @@ class History:
             out["up"].append(max(0, now.tx - was.tx) / seconds)
             out["mem"].append(100 * now.mem_used / now.mem_total if now.mem_total else 0)
             out["disk"].append(100 * now.disk_used / now.disk_total if now.disk_total else 0)
-            out["gpu"].append(gpu_percent(now))
-        # where the newest sample has the GPU's load, the graph is of the
-        # load alone, from the first sample of the run that has it: before
-        # a Status opened, a Mali whose load comes from its job trace had
-        # only its clock, which is another measure
-        if all_ and all_[-1].gpu_load >= 0:
-            run = 0
-            while run < len(out["gpu"]) and all_[-1 - run].gpu_load >= 0:
-                run += 1
-            out["gpu"] = out["gpu"][len(out["gpu"]) - run:]
         return out
-
-
-def gpu_percent(s):
-    """The GPU's load, or where its driver does not say that, its clock as a
-    share of its highest."""
-    if s.gpu_load >= 0:
-        return s.gpu_load
-    if s.gpu_clock > 0 and s.gpu_max > 0:
-        return min(100, 100 * s.gpu_clock / s.gpu_max)
-    return 0
 
 
 def megabytes(kb):
@@ -300,10 +265,6 @@ def megabytes(kb):
     if kb >= 1024 * 1024:
         return "%.1f GB" % (kb / 1048576)
     return "%d MB" % (kb // 1024)
-
-
-def megahertz(hz):
-    return "%d MHz" % (hz // 1000000)
 
 
 def rate(b):
@@ -395,11 +356,19 @@ def package_version(name):
     return None
 
 
+# the hardware, the system and the desktop, as Resources' Device Info has them
+# in groups
+ABOUT = ("Device", "CPU", "GPU", "Memory", "Disk",
+         "OS Name", "OS Type", "Distributor", "Kernel Version",
+         "Xfce Version", "GTK Version", "Windowing System")
+
+
 def about(device):
     """What Xfce's About says of the system on its first tab, as (name,
-    value): the device, the system and its kind, the distributor where
-    the desktop names one, Xfce's and GTK's versions, the kernel, the
-    windowing system, the processor, the memory, the GPU and the disk."""
+    value) in ABOUT's order: the device, the system and its kind, the
+    distributor where the desktop names one, Xfce's and GTK's versions, the
+    kernel, the windowing system, the processor, the memory, the GPU and the
+    disk."""
     rows = []
     model = read("/proc/device-tree/model") or read("/sys/firmware/devicetree/base/model")
     rows.append(("Device", device or device_name() or (model or "").strip("\0 ") or None))
@@ -439,10 +408,11 @@ def about(device):
         rows.append(("Disk", megabytes(fs.f_blocks * fs.f_frsize // 1024)))
     except OSError:
         pass
-    return [(name, value) for name, value in rows if value]
+    return [(name, value) for name, value in sorted(rows, key=lambda row: ABOUT.index(row[0])) if value]
 
 
 def power_source():
+    """What the kernel says, where the app has not said what Android does."""
     for name, label in (("ac", "AC"), ("usb", "USB"), ("wireless", "Wireless"), ("dc", "AC")):
         if read("/sys/class/power_supply/%s/online" % name) == "1":
             return label
@@ -725,10 +695,8 @@ def text_mode():
         s = history.samples[-1]
         series = history.series()
         cpu = "%3.0f%%" % series["cpu"][-1] if series["cpu"] else "  –"
-        gpu = ("%d%%" % s.gpu_load if s.gpu_load >= 0 else "–") + \
-            ("  %s of %s" % (megahertz(s.gpu_clock), megahertz(s.gpu_max)) if s.gpu_clock else "")
-        print("cpu %s  memory %s / %s  %s %s  (%s)" % (
-            cpu, megabytes(s.mem_used), megabytes(s.mem_total), gpu_title(), gpu,
+        print("cpu %s  memory %s / %s  %s  (%s)" % (
+            cpu, megabytes(s.mem_used), megabytes(s.mem_total), gpu_title(),
             "the app's" if history.from_app else "own"), flush=True)
         time.sleep(1 if history.from_app else EVERY)
 
@@ -740,6 +708,14 @@ if "--cpu" in sys.argv[1:]:
     print(CPU_NAME or "")
     print(CPU_CORES)
     print(MEMORY_TYPE or "")
+    sys.exit(0)
+if "--about" in sys.argv[1:]:
+    # for Resources' Device Info (contrib/resources)
+    import gi  # noqa: E402
+    gi.require_version("Gtk", "3.0")
+    from gi.repository import Gtk  # noqa: E402
+    for name, value in about(None):
+        print(name + "\t" + " ".join(value.split()))
     sys.exit(0)
 if "--text" in sys.argv[1:]:
     try:
@@ -846,11 +822,43 @@ class Drawn(Gtk.Layout):
         return False
 
 
+def over_card(color):
+    """COLOR at 10% over the card's, as Resources has a graph's ground."""
+    pairs = zip(bytes.fromhex(CARD[1:]), bytes.fromhex(color[1:]))
+    return "#%02X%02X%02X" % tuple(round(0.9 * a + 0.1 * b) for a, b in pairs)
+
+
+def ground(w, h, color):
+    """An SVG's beginning with a graph's ground: its colour, dim, with round
+    corners the lines stay within too, up to </g>."""
+    box = '<rect width="%d" height="%d" rx="%d"' % (w, h, INSET)
+    return ('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d"><defs><clipPath id="r">%s/></clipPath>'
+            '</defs>%s fill="%s"/><g clip-path="url(#r)">' % (w, h, box, box, over_card(color)))
+
+
+def named(text, x, top, color, anchor="start"):
+    """A graph's name for the time it covers, or for a line: small and dim, on
+    an edge of the colour of COLOR's ground, so that a line below it does not
+    make it unreadable."""
+    at = ('<text x="%.1f" y="%.1f" text-anchor="%s" font-family="sans-serif" font-size="%d" '
+          % (x, top + dp(11), anchor, dp(12)))
+    return (at + 'fill="none" stroke="%s" stroke-width="%d" stroke-linejoin="round">%s</text>'
+            % (over_card(color), dp(3), text)
+            + at + 'fill="%s">%s</text>' % (SECONDARY, text))
+
+
+# from a graph's side to a name on it
+INSET = dp(6)
+# how high a digit of a name is
+DIGIT = 0.71 * dp(12)
+
+
 class Graph(Drawn):
-    """HISTORY of one or two values as lines, the first filled below."""
+    """HISTORY of one or two values as lines, the first filled below, and
+    the time from one side to the other where the oldest is."""
 
     def __init__(self, color, second=None, fixed_max=100):
-        super().__init__(dp(56))
+        super().__init__(dp(88))
         self.color, self.second, self.fixed_max = color, second, fixed_max
         self.a, self.b = [], []
 
@@ -859,14 +867,15 @@ class Graph(Drawn):
         self.redraw()
 
     def svg(self, w, h):
-        parts = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d">' % (w, h)]
+        parts = [ground(w, h, self.color)]
         for i in (1, 2, 3):
             y = h * i / 4
             parts.append('<line x1="0" y1="%.1f" x2="%d" y2="%.1f" stroke="#808080" '
                          'stroke-opacity="0.13" stroke-width="%.1f"/>' % (y, w, y, max(1, DP / 2)))
         n = len(self.a)
+        # at least 10 kB/s, so that an idle network draws a flat line
+        peak = self.fixed_max or max([10240] + self.a + self.b)
         if n >= 2:
-            peak = self.fixed_max or max([10240] + self.a + self.b)
             step = w / (HISTORY - 1)
             x0 = w - step * (n - 1)
             top = 1.5 * DP
@@ -875,57 +884,94 @@ class Graph(Drawn):
                 return " ".join("%.1f,%.1f" % (x0 + step * i, h - (h - top) * min(1, v / peak))
                                 for i, v in enumerate(values))
             line = points(self.a)
-            parts.append('<polygon points="%s %d,%d %.1f,%d" fill="%s" fill-opacity="0.2"/>'
+            parts.append('<polygon points="%s %d,%d %.1f,%d" fill="%s" fill-opacity="0.4"/>'
                          % (line, w, h, x0, h, self.color))
             parts.append('<polyline points="%s" fill="none" stroke="%s" stroke-width="%.1f" '
                          'stroke-linejoin="round"/>' % (line, self.color, 1.5 * DP))
             if self.second and len(self.b) == n:
                 parts.append('<polyline points="%s" fill="none" stroke="%s" stroke-width="%.1f" '
                              'stroke-linejoin="round"/>' % (points(self.b), self.second, 1.5 * DP))
+        parts.append("</g>")
+        parts.append(named("%d min" % (HISTORY * EVERY // 60), INSET, INSET / 2, self.color))
+        # the value at the top
+        parts.append(named("%d%%" % peak if self.fixed_max else rate(peak), w - INSET, INSET / 2, self.color, "end"))
         parts.append("</svg>")
         return "".join(parts)
 
 
-class BatteryBar(Drawn):
-    """The level as a bar in three colours, with the two levels protection
-    keeps it between marked on it and named under it."""
+class BatteryGraph(Drawn):
+    """The battery's level over BATTERY_HOURS, up to now: green, and yellow
+    where it charged, filled below. The two levels protection keeps it
+    between are lines across it, named at the end."""
 
     def __init__(self):
-        super().__init__(dp(44))
-        self.level, self.low, self.high, self.color = -1, -1, -1, GREY
+        super().__init__(dp(88))
+        self.samples, self.low, self.high = [], -1, -1
 
-    def set(self, level, low, high, color):
-        self.level, self.low, self.high, self.color = level, low, high, color
+    def set(self, samples):
+        self.samples = samples
         self.redraw()
 
-    def zones(self, w, top, bar, opacity):
-        if self.low >= 0 and self.high > self.low:
-            a, b = w * self.low / 100, w * self.high / 100
-            return "".join('<rect x="%.1f" y="%d" width="%.1f" height="%d" fill="%s" fill-opacity="%s"/>'
-                           % (x, top, x2 - x, bar, c, opacity)
-                           for x, x2, c in ((0, a, BLUE), (a, b, GREEN), (b, w, YELLOW)))
-        return '<rect x="0" y="%d" width="%d" height="%d" fill="%s" fill-opacity="%s"/>' % (
-            top, w, bar, self.color, opacity)
+    def limits(self, low, high):
+        self.low, self.high = low, high
+        self.redraw()
 
-    def svg(self, w, h):
-        bar, top = dp(14), dp(4)
-        level = max(0, min(100, self.level))
-        out = ['<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d">' % (w, h),
-               '<defs><clipPath id="r"><rect x="0" y="%d" width="%d" height="%d" rx="%d"/></clipPath>'
-               '<clipPath id="l"><rect x="0" y="0" width="%.1f" height="%d"/></clipPath></defs>'
-               % (top, w, bar, bar // 2, w * level / 100, h),
-               '<g clip-path="url(#r)"><rect x="0" y="%d" width="%d" height="%d" fill="#808080" '
-               'fill-opacity="0.2"/>' % (top, w, bar),
-               self.zones(w, top, bar, "0.12"),
-               '<g clip-path="url(#l)">' + self.zones(w, top, bar, "1") + "</g></g>"]
-        if self.low >= 0 and self.high > self.low:
-            for at in (self.low, self.high):
-                x = w * at / 100
-                out.append('<line x1="%.1f" y1="%d" x2="%.1f" y2="%d" stroke="%s" stroke-width="%d"/>'
-                           % (x, top - dp(3), x, top + bar + dp(3), SECONDARY, dp(1)))
-                out.append('<text x="%.1f" y="%d" fill="%s" font-family="sans-serif" font-size="%d" '
-                           'text-anchor="middle">%d%%</text>' % (max(dp(14), min(w - dp(14), x)),
-                                                                 top + bar + dp(19), SECONDARY, dp(13), at))
+    def svg(self, width, h):
+        limits = self.low >= 0 and self.high > self.low
+        # the limits' names, and the scale's, have the graph's end to themselves
+        w = width - dp(44) if limits else width
+        out = [ground(width, h, GREEN)]
+        for i in (1, 2, 3):
+            out.append('<line x1="0" y1="%.1f" x2="%d" y2="%.1f" stroke="#808080" stroke-opacity="0.13" '
+                       'stroke-width="%.1f"/>' % (h * i / 4, w, h * i / 4, max(1, DP / 2)))
+        now, span = boottime_ms(), BATTERY_HOURS * 3600000
+
+        def y(level):
+            return h - (h - 2 * DP) * level / 100
+        points = [(max(0, w - w * (now - at) / span), y(level), charging)
+                  for at, level, charging in self.samples]
+        if points:
+            # the last level goes on to the end
+            points.append((w, points[-1][1], points[-1][2]))
+        # a stretch for each time it charged or did not, from the last sample
+        # of the one before
+        start = 0
+        while start < len(points):
+            end = start
+            while end + 1 < len(points) and points[end + 1][2] == points[start][2]:
+                end += 1
+            part = points[max(0, start - 1):end + 1]
+            color = YELLOW if points[start][2] else GREEN
+            line = " ".join("%.1f,%.1f" % p[:2] for p in part)
+            out.append('<polygon points="%s %.1f,%d %.1f,%d" fill="%s" fill-opacity="0.4"/>'
+                       % (line, part[-1][0], h, part[0][0], h, color))
+            out.append('<polyline points="%s" fill="none" stroke="%s" stroke-width="%.1f" '
+                       'stroke-linejoin="round"/>' % (line, color, 1.5 * DP))
+            start = end + 1
+        out.append("</g>")
+        if limits:
+            # each line ends at the middle of its digits; where the lines are
+            # too close together for both names, or to the graph's edge, the
+            # names are moved and the lines' ends slant to them
+            low, high = y(self.low), y(self.high)
+            tall, edge = DIGIT + 4 * DP, DIGIT / 2 + 2 * DP
+            # the top of the scale has its name there too
+            first = edge + tall if self.high < 100 else edge
+            more = max(0, tall - (low - high)) / 2
+            high_at = max(first, high - more)
+            low_at = min(h - edge, max(high_at + tall, low + more))
+            high_at = max(first, min(high_at, low_at - tall))
+            for level, at, middle in ((self.low, low, low_at), (self.high, high, high_at)):
+                out.append('<polyline points="0,%.1f %d,%.1f %.1f,%.1f" fill="none" stroke="%s" '
+                           'stroke-opacity="0.5" stroke-width="%.1f"/>'
+                           % (at, w, at, w + INSET - 2 * DP, middle, SECONDARY, max(1, DP / 2)))
+                # named() has the digits' foot 11 dp below its top
+                out.append(named("%d%%" % level, w + INSET, middle + DIGIT / 2 - dp(11), GREEN))
+        if not limits:
+            out.append(named("100%", w - INSET, INSET / 2, GREEN, "end"))
+        elif self.high < 100:
+            out.append(named("100%", w + INSET, edge + DIGIT / 2 - dp(11), GREEN))
+        out.append(named("%d hours" % BATTERY_HOURS, INSET, INSET / 2, GREEN))
         out.append("</svg>")
         return "".join(out)
 
@@ -941,8 +987,7 @@ class StatusWindow(Gtk.Window):
     def __init__(self):
         super().__init__(title="Device Info")
         self.set_icon_name("utilities-system-monitor")
-        # the screen's work area, upright or on its side: the layout is the
-        # window's shape
+        # the screen's work area, upright or on its side
         self.set_default_size(900, 720)
         try:
             from gi.repository import Gdk
@@ -969,17 +1014,17 @@ class StatusWindow(Gtk.Window):
         self.scroll = scroll
         self.history = History()
         self.layout = None
-        self.status_text = self.battery_text = None
+        self.status_text = self.battery_text = self.battery_at = None
         self.connect("size-allocate", self._allocated)
         self.connect("destroy", self._closed)
         self.wanted = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/tmp", "trixie-status-wanted")
         self.tick()
         GLib.timeout_add_seconds(1, self.tick)
 
-    # which layout: held upright narrow, upright wide, or on its side
+    # which layout: the four graphs two by two, or one under the other
     def _allocated(self, widget, allocation):
-        w, h = allocation.width, allocation.height
-        layout = "side" if w > h else "wide" if w >= dp(600) else "narrow"
+        w = allocation.width
+        layout = "wide" if w >= dp(600) or w > allocation.height else "narrow"
         if layout != self.layout:
             self.layout = layout
             GLib.idle_add(self.arrange)
@@ -1025,9 +1070,9 @@ class StatusWindow(Gtk.Window):
         words.pack_start(rule, False, False, 0)
         top.pack_start(words, True, True, 0)
         box.pack_start(top, False, False, dp(4))
-        bar = BatteryBar()
-        bar.set_margin_top(dp(6))
-        box.pack_start(bar, False, False, 0)
+        graph = BatteryGraph()
+        graph.set_margin_top(dp(6))
+        box.pack_start(graph, True, True, 0)
         tiles = Gtk.Box(homogeneous=True)
         tiles.set_margin_top(dp(8))
         values = {}
@@ -1041,7 +1086,7 @@ class StatusWindow(Gtk.Window):
         switches = label("", "small", wrap=True, select=True)
         switches.set_margin_top(dp(10))
         box.pack_start(switches, False, False, 0)
-        self.w["battery"] = (level, state, rule, bar, tiles, values, switches)
+        self.w["battery"] = (level, state, rule, graph, tiles, values, switches)
         return box
 
     def arrange(self):
@@ -1049,35 +1094,25 @@ class StatusWindow(Gtk.Window):
             self.page.remove(child)
         self.w = {}
         battery = self.battery_card()
-        cpu = self.graph_card("cpu", CPU_NAME or "Processor", BLUE)
-        mem = self.graph_card("mem", MEMORY_TYPE or "Memory", GREEN)
-        gpu = self.graph_card("gpu", gpu_title(), ORANGE)
-        net = self.graph_card("net", "Network", PURPLE, AMBER, 0)
+        cpu = self.graph_card("cpu", CPU_NAME or "Processor", PROCESSOR)
+        mem = self.graph_card("mem", MEMORY_TYPE or "Memory", MEMORY)
+        net = self.graph_card("net", "Network", NETWORK, SENT, 0)
         self.address = None
-        disk = self.graph_card("disk", "File systems", ROSE)
-        if self.layout == "side":
-            # two by two, each row as tall as the others
-            grid = Gtk.Grid(column_homogeneous=True, row_homogeneous=True,
-                            column_spacing=dp(10), row_spacing=dp(10))
-            for i, w in enumerate((battery, cpu, mem, gpu, disk, net)):
-                w.set_hexpand(True)
-                w.set_vexpand(True)
-                grid.attach(w, i % 2, i // 2, 1, 1)
-            self.page.pack_start(grid, False, False, 0)
-        elif self.layout == "wide":
+        disk = self.graph_card("disk", "File systems", STORAGE)
+        if self.layout == "wide":
             self.page.pack_start(battery, False, False, 0)
-            for row in ((cpu, mem, gpu), (net, disk)):
+            for row in ((cpu, mem), (net, disk)):
                 box = Gtk.Box(spacing=dp(10), homogeneous=True)
                 for w in row:
                     box.pack_start(w, True, True, 0)
                 self.page.pack_start(box, False, False, 0)
         else:
-            for w in (battery, cpu, mem, gpu, net, disk):
+            for w in (battery, cpu, mem, net, disk):
                 self.page.pack_start(w, False, False, 0)
         self.cards = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=dp(10))
         self.page.pack_start(self.cards, False, False, 0)
         self.page.show_all()
-        self.status_text = self.battery_text = None
+        self.status_text = self.battery_text = self.battery_at = None
         self.tick()
         self.top()
         return False
@@ -1109,7 +1144,7 @@ class StatusWindow(Gtk.Window):
         if status != self.status_text:
             self.status_text = status
             self.show_status(status)
-        battery = read(BATTERY) if fresh(BATTERY, 30) else None
+        battery = read(BATTERY) if fresh(BATTERY, 180) else None
         if battery is None:
             sections = [s for s in parse_status(status) if s[0].startswith("Battery protection")]
             battery = "\n".join(sections[0][4]) if sections else None
@@ -1117,6 +1152,12 @@ class StatusWindow(Gtk.Window):
         if battery != self.battery_text:
             self.battery_text = battery
             self.show_battery(battery)
+        # drawn again each minute, with or without a new sample: it ends now
+        samples = battery_samples()
+        at = (samples[-1][0] if samples else 0, boottime_ms() // 60000)
+        if at != self.battery_at:
+            self.battery_at = at
+            self.w["battery"][3].set(samples)
         return True
 
     def show_history(self):
@@ -1133,19 +1174,6 @@ class StatusWindow(Gtk.Window):
             value.set_text("%s / %s" % (megabytes(last.mem_used), megabytes(last.mem_total)))
             note.set_text("Swap  %s / %s" % (megabytes(last.swap_used), megabytes(last.swap_total))
                           if last.swap_total else " ")
-        graph, value, note = self.w["gpu"]
-        graph.set(series["gpu"])
-        clock = None
-        if last.gpu_clock > 0:
-            clock = megahertz(last.gpu_clock) + (" / " + megahertz(last.gpu_max) if last.gpu_max else "")
-        if last.gpu_load >= 0:
-            value.set_text("%d%%" % last.gpu_load)
-            note.set_text(clock or " ")
-        elif last.gpu_clock > 0:
-            value.set_text(megahertz(last.gpu_clock))
-            note.set_text("Clock, of " + (megahertz(last.gpu_max) if last.gpu_max else "–"))
-        else:
-            note.set_text("Its driver does not say")
         graph, value, note = self.w["net"]
         # the address, again every sample: it changes with the network
         ip = address()
@@ -1187,8 +1215,9 @@ class StatusWindow(Gtk.Window):
     # ---- the battery ----
 
     def show_battery(self, text):
-        level_w, state_w, rule_w, bar, tiles, tile, switches_w = self.w["battery"]
+        level_w, state_w, rule_w, graph, tiles, tile, switches_w = self.w["battery"]
         level, low, high, on, state, running, charging = -1, -1, -1, False, "", "", ""
+        source = None
         protection = False
         switches = []
         for raw in text.splitlines():
@@ -1218,6 +1247,8 @@ class StatusWindow(Gtk.Window):
                 charging = line[10:]
             elif line.startswith("Switch "):
                 switches.append(line)
+            elif line.startswith("Source: "):
+                source = line[8:]
             elif line.startswith("Voltage: "):
                 v = number(line[9:])
                 if v > 100000:
@@ -1227,10 +1258,11 @@ class StatusWindow(Gtk.Window):
             elif line == "No battery":
                 state = line
         none = state == "No battery"
-        for w in (level_w, bar, tiles, rule_w):
+        for w in (level_w, graph, tiles, rule_w):
             w.set_visible(not none)
         paused = charging.startswith("paused")
-        tint = AMBER if paused else GREEN if state in ("Charging", "Full") else GREY
+        # the colour the graph has for it
+        tint = YELLOW if state == "Charging" and not paused else GREEN
         level_w.set_text("%d%%" % level if level >= 0 else "–")
         state_w.set_markup('<span foreground="%s">●</span>  %s' % (
             tint, GLib.markup_escape_text("Charging paused" if paused else state)))
@@ -1246,10 +1278,10 @@ class StatusWindow(Gtk.Window):
             rule += "\nProtection is not running"
         rule_w.set_text(rule)
         rule_w.set_visible(bool(rule) and not none)
-        bar.set(level, low if on else -1, high if on else -1, tint)
+        graph.limits(low if on else -1, high if on else -1)
         switches_w.set_text("\n".join(switches))
         switches_w.set_visible(bool(switches))
-        tile["Power"].set_text(power_source())
+        tile["Power"].set_text(source or power_source())
 
 
 def main():

@@ -867,6 +867,15 @@ mount_part()
             mount -o remount,exec,suid,dev "${CHROOT_DIR}"
             msg "skip"
         fi
+        # What is mounted in the container stays in this mount namespace.
+        # /data is shared with the namespaces of Android's apps and of other
+        # root shells, and so is a bind mount of it: each mount below was
+        # copied into them, where it stayed when a namespace it came from
+        # ended (Android's folders 23 times over after a day of restarts),
+        # and on a kernel before 4.6 copying it can crash the device
+        # (propagate_one, CVE-2016-4581). Only while nothing is mounted in it:
+        # copies made before stay when it is made private under them.
+        is_mounted "${CHROOT_DIR%/}/proc" || mount --make-private "${CHROOT_DIR}" 2>/dev/null
     ;;
     run)
         # An empty /run at every start, as on a system that was booted. In
@@ -914,6 +923,8 @@ mount_part()
             [ -d "${target}" ] || mkdir -p "${target}"
             mount -o bind /dev "${target}"
             is_ok "fail" "done"
+            # or /dev/pts below is mounted a second time on Android's own
+            mount --make-private "${target}" 2>/dev/null
         else
             msg "skip"
         fi
@@ -1488,7 +1499,9 @@ EOF
 # the command there. The namespace is found by its processes: one inside the
 # container (its root is the container: initd, a service), whose own mount
 # list hides the container's mount point, or one outside it that lists the
-# mount. BusyBox's nsenter enters it, as Android's own fails on some devices
+# mount. The container's own mount point is copied to other namespaces, what
+# is mounted in it is not (mount_part), so its /proc says where it is mounted.
+# BusyBox's nsenter enters it, as Android's own fails on some devices
 # ("/proc/PID/ns/ipc"). On a kernel that cannot change the namespace, the
 # command runs here as before.
 join_container_namespace()
@@ -1497,16 +1510,16 @@ join_container_namespace()
     [ -z "${TRIXIE_NS_JOINED}" ] || return 0
     [ "${METHOD}" = "chroot" ] || return 0
     [ -n "${CHROOT_DIR}" ] || return 0
-    is_mounted "${CHROOT_DIR}" && return 0
+    is_mounted "${CHROOT_DIR}" && is_mounted "${CHROOT_DIR%/}/proc" && return 0
     local nsenter="${ENV_DIR}/bin/busybox nsenter"
     local dir pid
     for dir in /proc/[0-9]*
     do
         if [ "$(readlink "${dir}/root" 2>/dev/null)" != "${CHROOT_DIR%/}" ]; then
-            grep -q " ${CHROOT_DIR%/} " "${dir}/mounts" 2>/dev/null || continue
+            grep -q " ${CHROOT_DIR%/}/proc " "${dir}/mounts" 2>/dev/null || continue
         fi
         pid="${dir#/proc/}"
-        ${nsenter} -t "${pid}" -m grep -q " ${CHROOT_DIR%/} " /proc/mounts 2>/dev/null || continue
+        ${nsenter} -t "${pid}" -m grep -q " ${CHROOT_DIR%/}/proc " /proc/mounts 2>/dev/null || continue
         TRIXIE_NS_JOINED=1 ${nsenter} -t "${pid}" -m sh "${ENV_DIR}/bin/trixie" "$@"
         exit $?
     done

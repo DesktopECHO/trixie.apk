@@ -29,12 +29,17 @@
     <color name="logSkip">#D09020</color>
     <color name="logFail">#E0554F</color>
     <color name="logMark">#5B93E6</color>
-    <!-- Status: the network graph (the processor's is action, the memory's statusRunning) -->
-    <color name="graphNetwork">#A07BE0</color>
-    <!-- Status: the storage graph -->
-    <color name="graphStorage">#D9728A</color>
-    <!-- Status: the GPU's graph -->
-    <color name="graphGpu">#E5894B</color>
+    <!-- Status: each graph's colour, the same as in Resources and the
+         desktop's Device Info (trixie-status) -->
+    <color name="graphProcessor">#3584E4</color>
+    <color name="graphMemory">#C52F90</color>
+    <color name="graphNetwork">#259AAB</color>
+    <!-- what is sent, on the network's graph -->
+    <color name="graphSent">#8FDCE6</color>
+    <color name="graphStorage">#FF7800</color>
+    <color name="graphBattery">#33D17A</color>
+    <!-- the battery's where it charged -->
+    <color name="graphCharging">#F5C211</color>
     <!-- the main screen's menu -->
     <color name="dialogDark">#36363A</color>
     <color name="drawerDark">#222226</color>

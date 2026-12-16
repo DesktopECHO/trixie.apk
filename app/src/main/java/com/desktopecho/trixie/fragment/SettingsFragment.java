@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
 import android.content.SharedPreferences.OnSharedPreferenceChangeListener;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
+import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
 import androidx.core.app.ActivityCompat;
@@ -21,6 +22,7 @@ import androidx.preference.PreferenceScreen;
 
 import com.desktopecho.trixie.Battery;
 import com.desktopecho.trixie.EnvUtils;
+import com.desktopecho.trixie.GpuDriver;
 import com.desktopecho.trixie.PrefStore;
 import com.desktopecho.trixie.R;
 import com.desktopecho.trixie.RemoveEnvTask;
@@ -58,6 +60,7 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
     public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
         getPreferenceManager().setSharedPreferencesName(PrefStore.getSettingsSharedName());
         setPreferencesFromResource(R.xml.settings, rootKey);
+        gpuEntries();
         initSummaries(getPreferenceScreen());
         AutostartPreference autostart = findPreference("autostart_on");
         if (autostart != null) {
@@ -80,6 +83,23 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
                 battery.setSummary(R.string.summary_battery_none);
             }
         }
+    }
+
+    /**
+     * The GPU setting's entries: automatic, with what it takes on this
+     * device, and what else works here.
+     */
+    private void gpuEntries() {
+        ListPreference gpu = findPreference("gpu_driver");
+        if (gpu == null) return;
+        java.util.List<String> values = GpuDriver.choices(getContext(), gpu.getValue());
+        String[] names = new String[values.size()];
+        for (int i = 0; i < names.length; i++) names[i] = GpuDriver.name(values.get(i));
+        String automatic = GpuDriver.automatic(getContext());
+        names[0] = automatic == null ? getString(R.string.gpu_automatic)
+                : getString(R.string.gpu_automatic_takes, GpuDriver.name(automatic));
+        gpu.setEntries(names);
+        gpu.setEntryValues(values.toArray(new String[0]));
     }
 
     // What automatic start can start, as its window lists it
@@ -146,9 +166,12 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
             public void onNothingSelected(android.widget.AdapterView<?> parent) {
             }
         });
-        final android.widget.EditText delay = batteryField(c, layout,
-                R.string.dialog_title_autostart_delay_preference,
-                String.valueOf(PrefStore.getAutostartDelay(c)));
+        android.widget.TextView after = new android.widget.TextView(c);
+        after.setText(R.string.dialog_title_autostart_delay_preference);
+        layout.addView(after);
+        final android.widget.EditText delay =
+                numberField(c, String.valueOf(PrefStore.getAutostartDelay(c)));
+        layout.addView(delay, numberWidth(delay), android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
         android.widget.ScrollView scroll = new android.widget.ScrollView(c);
         scroll.addView(layout);
         new AlertDialog.Builder(c)
@@ -172,11 +195,8 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
         if (battery == null || !battery.isEnabled()) return;
         int max = number(PrefStore.getBatteryMax(getContext()), 50);
         battery.setSummaryOff(R.string.summary_battery_max_off);
-        if (max >= 100)
-            battery.setSummaryOn(R.string.summary_battery_max_off);
-        else
-            battery.setSummaryOn(getString(R.string.summary_battery_max, String.valueOf(max),
-                    PrefStore.getBatteryMin(getContext())));
+        battery.setSummaryOn(getString(R.string.summary_battery_max, String.valueOf(max),
+                PrefStore.getBatteryMin(getContext())));
     }
 
     /**
@@ -186,14 +206,15 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
         final Context c = getContext();
         if (c == null) return;
         float dp = getResources().getDisplayMetrics().density;
+        // the two on one line: [30] % to [50] %
         android.widget.LinearLayout layout = new android.widget.LinearLayout(c);
-        layout.setOrientation(android.widget.LinearLayout.VERTICAL);
         int pad = (int) (24 * dp);
-        layout.setPadding(pad, (int) (8 * dp), pad, 0);
-        final android.widget.EditText max = batteryField(c, layout, R.string.dialog_battery_max,
-                PrefStore.getBatteryMax(c));
+        layout.setPadding(pad, (int) (18 * dp), pad, 0);
         final android.widget.EditText min = batteryField(c, layout, R.string.dialog_battery_min,
                 PrefStore.getBatteryMin(c));
+        layout.addView(batteryText(c, min, getString(R.string.dialog_battery_to)));
+        final android.widget.EditText max = batteryField(c, layout, R.string.dialog_battery_max,
+                PrefStore.getBatteryMax(c));
         new AlertDialog.Builder(c)
                 .setTitle(R.string.title_battery_max_preference)
                 .setMessage(R.string.dialog_message_battery_preference)
@@ -204,31 +225,79 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
                 .show();
     }
 
-    private static android.widget.EditText batteryField(Context c, android.widget.LinearLayout layout,
-                                                       int label, String value) {
+    /** Text beside a field, as large as what is in the field. */
+    private static android.widget.TextView batteryText(Context c, android.widget.EditText field,
+                                                      String value) {
         android.widget.TextView text = new android.widget.TextView(c);
-        text.setText(label);
-        layout.addView(text);
-        android.widget.EditText edit = new android.widget.EditText(c);
+        text.setText(value);
+        text.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, field.getTextSize());
+        int side = (int) (6 * c.getResources().getDisplayMetrics().density);
+        // the % right at its number
+        text.setPadding("%".equals(value) ? 0 : side, 0, side, 0);
+        return text;
+    }
+
+    private static android.widget.EditText numberField(Context c, String value) {
+        final android.widget.EditText edit = new android.widget.EditText(c);
         edit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         edit.setSingleLine(true);
         edit.setText(value);
         edit.setSelectAllOnFocus(true);
-        layout.addView(edit);
+        edit.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+                android.view.ViewGroup.LayoutParams size = edit.getLayoutParams();
+                if (size == null) return;
+                size.width = numberWidth(edit);
+                edit.setLayoutParams(size);
+            }
+        });
+        return edit;
+    }
+
+    /** As wide as its digits (one, when it is empty), and the cursor after them. */
+    private static int numberWidth(android.widget.EditText edit) {
+        String text = edit.getText().length() > 0 ? edit.getText().toString() : "0";
+        return (int) Math.ceil(edit.getPaint().measureText(text)
+                + 2 * edit.getResources().getDisplayMetrics().density)
+                + edit.getPaddingLeft() + edit.getPaddingRight();
+    }
+
+    /** A field for a percentage, with its % beside it. */
+    private static android.widget.EditText batteryField(Context c, android.widget.LinearLayout layout,
+                                                       int label, String value) {
+        android.widget.EditText edit = numberField(c, value);
+        // for a screen reader: the message says which is which
+        edit.setContentDescription(c.getString(label));
+        edit.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(3)});
+        // the number next to its %
+        edit.setGravity(android.view.Gravity.RIGHT | android.view.Gravity.CENTER_VERTICAL);
+        edit.setPadding(edit.getPaddingLeft(), 0, edit.getPaddingRight(), edit.getPaddingBottom());
+        layout.addView(edit, numberWidth(edit), android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+        layout.addView(batteryText(c, edit, "%"));
         return edit;
     }
 
     /**
-     * Keeps the maximum charge 30 to 100%, and the minimum 5% to 5% below the
-     * maximum (20% below it when not given), which trixie-battery reads from
-     * cli.conf. Its checkbox turns battery protection on and off.
+     * Keeps the minimum charge 10 to 95% (20% below the maximum when not
+     * given), and the maximum the minimum plus 5% to 100%, which
+     * trixie-battery reads from cli.conf. Its checkbox turns battery
+     * protection on and off.
      */
     private void setBattery(String maxText, String minText) {
         Context c = getContext();
         if (c == null) return;
-        int max = Math.max(30, Math.min(100, number(maxText, 50)));
-        int min = number(minText, Math.max(5, max - 20));
-        min = Math.max(5, Math.min(max - 5, min));
+        int max = number(maxText, 50);
+        int min = Math.max(10, Math.min(95, number(minText, max - 20)));
+        max = Math.max(min + 5, Math.min(100, max));
         c.getSharedPreferences(PrefStore.getSettingsSharedName(), Context.MODE_PRIVATE).edit()
                 .putString("battery_max", String.valueOf(max))
                 .putString("battery_min", String.valueOf(min))
@@ -254,6 +323,9 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
         // turned off elsewhere meanwhile (volume down held, HomeChooser)
         AutostartPreference autostart = findPreference("autostart_on");
         if (autostart != null) autostart.setChecked(PrefStore.isAutostart(getContext()));
+        // the container may have started meanwhile and found what works
+        gpuEntries();
+        setSummary(findPreference("gpu_driver"), true);
 
         getPreferenceScreen().getSharedPreferences()
                 .registerOnSharedPreferenceChangeListener(this);
@@ -290,6 +362,11 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
                 PrefStore.dumpSettings(getContext());
                 // on again: started (off, it ends by itself)
                 Battery.start(getContext());
+                break;
+            case "gpu_driver":
+                // the container's start reads it from cli.conf
+                PrefStore.dumpSettings(getContext());
+                Toast.makeText(getContext(), R.string.toast_gpu_next_start, Toast.LENGTH_LONG).show();
                 break;
             case "theme":
                 // the desktop viewer follows it before Android 10

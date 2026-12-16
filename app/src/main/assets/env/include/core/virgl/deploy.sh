@@ -134,6 +134,10 @@ do_start()
     [ -x "${VIRGL_SERVER}" ] || return 0
     # "touch /etc/novirgl" in the container keeps it on software rendering.
     [ ! -e "${CHROOT_DIR}/etc/novirgl" ] || return 0
+    # So does the app's GPU setting; the test still runs when core/gpu tries
+    # every path, for what the setting offers.
+    local test_all="${CHROOT_DIR}/run/gpu/test-all"
+    [ "${GPU_DRIVER}" != software ] || [ -e "${test_all}" ] || return 0
 
     mkdir -p "${CHROOT_DIR}${VIRGL_RUN}" || return 0
     chmod 755 "${CHROOT_DIR}${VIRGL_RUN}"
@@ -152,6 +156,17 @@ do_start()
     # reads it. OpenGL's part takes a fifth of a second, Vulkan's about one
     # (a Mali-G57).
     virgl_test >/dev/null 2>&1 </dev/null
+    rm -f "${test_all}" "${ENV_DIR}/gpu/virgl"
+    if [ -e "${CHROOT_DIR}${VIRGL_RUN}/ok" ]; then
+        : > "${ENV_DIR}/gpu/virgl"
+        chmod 644 "${ENV_DIR}/gpu/virgl"
+        # what the setting names, in place of what core/gpu found
+        if [ "${GPU_DRIVER}" = virgl ]; then
+            echo virgl > "${CHROOT_DIR}/run/gpu/mode"
+            chmod 644 "${CHROOT_DIR}/run/gpu/mode"
+        fi
+    fi
+    [ "${GPU_DRIVER}" != software ] || virgl_stop
     return 0
 }
 
@@ -172,8 +187,8 @@ do_help()
 {
 cat <<EOF
    OpenGL through the device's GPU (virgl), and Vulkan (Venus), are used
-   when the device can do them. Create /etc/novirgl in the container to keep
-   software rendering.
+   when the device can do them. Software as the app's GPU setting, or
+   /etc/novirgl in the container, keeps software rendering.
 
 EOF
 }

@@ -37,10 +37,20 @@
 # (etc/xrdp/startwm.sh) and Chromium (etc/chromium.d/trixie-gpu) read it and
 # pick the driver; where it does not name a working path they fall back to
 # virgl if /run/virgl/ok is there, then to software.
+#
+# The app's GPU setting (GPU_DRIVER in cli.conf) names one of the four
+# instead: turnip, hybris, virgl or software. It is used where its test
+# passes, and the mode then names it; else the best path is, as with "auto".
+# The setting offers the paths that passed, which are the files turnip,
+# hybris and virgl in the app's gpu folder. Automatic stops at the first
+# path that works, so the others are tried too when the folder's "for" does
+# not name this Android and these drivers, which is at the first start and
+# after an update of either.
 
 GPU_RUN="/run/gpu"
 GPU_MODE="${GPU_RUN}/mode"
 GPU_MOUNTS="${TEMP_DIR}/gpu-mounts"
+GPU_FOUND="${ENV_DIR}/gpu"
 
 # What the vendor driver needs from Android, mounted into the container only
 # for hybris: its libraries (/system, /vendor), Android 10's and later's
@@ -50,6 +60,11 @@ GPU_MOUNTS="${TEMP_DIR}/gpu-mounts"
 # container's /dev has empty: Android's buffer allocator is reached through
 # them, for a window's buffers). On a Turnip device nothing of Android's is
 # needed, so nothing is mounted.
+#
+# A copy is the original's slave: an unmount in it must not reach the
+# original. Where it did (Magisk's root shells have every mount shared),
+# taking the copy of /apex away took Android's C library from under /apex in
+# the namespace Trixie starts in, and libhybris crashed at every later start.
 gpu_mount()
 {
     local src dst
@@ -61,6 +76,7 @@ gpu_mount()
         [ -d "${dst}" ] || mkdir -p "${dst}"
         if ! is_mounted "${dst}"; then
             if mount -o rbind "${src}" "${dst}" 2>/dev/null; then
+                mount --make-rslave "${dst}" 2>/dev/null
                 echo "${dst}" >> "${GPU_MOUNTS}"
             fi
         fi
@@ -253,8 +269,66 @@ gpu_set_mode()
     chmod 644 "${CHROOT_DIR}${GPU_MODE}"
 }
 
+# gpu_found PATH TEST...: runs a path's test and keeps its result for the
+# app's setting. "all" is do_start's: every path is being tried afresh.
+gpu_found()
+{
+    local name="$1"
+    shift
+    if "$@"; then
+        : > "${GPU_FOUND}/${name}"
+        return 0
+    fi
+    # It worked with this Android and these drivers before: say so, as
+    # programs would only be slower, with nothing to tell why.
+    if [ -z "${all}" ] && [ -e "${GPU_FOUND}/${name}" ]; then
+        msg ":: ${COMPONENT}: ${name} worked before and fails now (/run/gpu/test.log); restarting the device may help"
+    fi
+    rm -f "${GPU_FOUND}/${name}"
+    return 1
+}
+
+# What the results in the gpu folder are for: this Android, and the drivers
+# in the container.
+gpu_for()
+{
+    getprop ro.build.fingerprint
+    ls -lL "${CHROOT_DIR}"/usr/local/share/vulkan/icd.d/freedreno_icd.*.json \
+        "${CHROOT_DIR}/usr/lib/hybris/libEGL.so.1" "${ENV_DIR}/bin/virgl_test_server_android" 2>/dev/null
+}
+
+gpu_try_turnip()
+{
+    gpu_is_adreno && gpu_turnip_ready && gpu_test_turnip
+}
+
+# Leaves Android's folders mounted where it works.
+gpu_try_hybris()
+{
+    if ! gpu_has_blob; then
+        gpu_log hybris "no OpenGL ES driver of Android's for this architecture"
+        return 1
+    fi
+    if ! gpu_hybris_ready; then
+        gpu_log hybris "libhybris is not built (trixie-hybris-build)"
+        # The driver is there, libhybris is not built yet: a note for
+        # the user (trixie-hybris-build makes this path live).
+        : > "${CHROOT_DIR}${GPU_RUN}/hybris-available"
+        chmod 644 "${CHROOT_DIR}${GPU_RUN}/hybris-available"
+        return 1
+    fi
+    gpu_shims
+    gpu_props
+    gpu_ui_compat
+    gpu_mount
+    gpu_test_hybris && return 0
+    gpu_umount
+    return 1
+}
+
 do_start()
 {
+    local choice="${GPU_DRIVER:-auto}" all="" mode="" now
     gpu_umount
     rm -rf "${CHROOT_DIR}${GPU_RUN}"
     mkdir -p "${CHROOT_DIR}${GPU_RUN}" || return 0
@@ -263,39 +337,52 @@ do_start()
     # "touch /etc/novirgl" in the container keeps everything in software.
     [ -e "${CHROOT_DIR}/etc/novirgl" ] && return 0
 
-    # Turnip first: the open driver, no blobs, nothing of Android's.
-    if gpu_is_adreno && gpu_turnip_ready && gpu_test_turnip; then
-        gpu_set_mode turnip
-        return 0
+    mkdir -p "${GPU_FOUND}" && chmod 755 "${GPU_FOUND}"
+    now=$(gpu_for)
+    if [ "$(cat "${GPU_FOUND}/for" 2>/dev/null)" != "${now}" ]; then
+        all=1
+        # core/virgl's word to run its test, also where it is not used
+        : > "${CHROOT_DIR}${GPU_RUN}/test-all"
     fi
 
-    # hybris next: any phone with a vendor OpenGL ES driver, which is a Mali
-    # phone, an older Adreno, or one Turnip could not draw on.
-    if gpu_has_blob; then
-        if gpu_hybris_ready; then
-            gpu_shims
-            gpu_props
-            gpu_ui_compat
-            gpu_mount
-            if gpu_test_hybris; then
-                gpu_set_mode hybris
-                return 0
-            fi
-            gpu_umount
-        else
-            gpu_log hybris "libhybris is not built (trixie-hybris-build)"
-            # The driver is there, libhybris is not built yet: a note for
-            # the user (trixie-hybris-build makes this path live).
-            : > "${CHROOT_DIR}${GPU_RUN}/hybris-available"
-            chmod 644 "${CHROOT_DIR}${GPU_RUN}/hybris-available"
+    # Turnip first: the open driver, no blobs, nothing of Android's. hybris
+    # next: any phone with a vendor OpenGL ES driver, which is a Mali phone,
+    # an older Adreno, or one Turnip could not draw on.
+    case "${choice}" in
+    hybris)
+        if gpu_found hybris gpu_try_hybris; then
+            mode=hybris
+            [ -z "${all}" ] || gpu_found turnip gpu_try_turnip
+        elif gpu_found turnip gpu_try_turnip; then
+            mode=turnip
         fi
-    else
-        gpu_log hybris "no OpenGL ES driver of Android's for this architecture"
-    fi
+    ;;
+    software)
+        if [ -n "${all}" ]; then
+            gpu_found turnip gpu_try_turnip
+            gpu_found hybris gpu_try_hybris && gpu_umount
+        fi
+        mode=software
+    ;;
+    *)
+        if gpu_found turnip gpu_try_turnip; then
+            mode=turnip
+            if [ -n "${all}" ]; then
+                gpu_found hybris gpu_try_hybris && gpu_umount
+            fi
+        elif gpu_found hybris gpu_try_hybris; then
+            mode=hybris
+        fi
+    ;;
+    esac
+    printf '%s\n' "${now}" > "${GPU_FOUND}/for"
+    chmod 644 "${GPU_FOUND}"/*
 
-    # The fallback is core/virgl, which runs on its own and leaves
-    # /run/virgl/ok where it works; else software.
+    # Without a mode it is core/virgl, which runs on its own and leaves
+    # /run/virgl/ok where it works; else software. Where virgl is what the
+    # setting names, core/virgl makes it the mode if its test passes.
     rm -f "${CHROOT_DIR}${GPU_MODE}"
+    [ -z "${mode}" ] || gpu_set_mode "${mode}"
     return 0
 }
 
@@ -327,8 +414,9 @@ do_help()
 cat <<EOF
    Graphics through the device's GPU: Turnip and Zink on a Qualcomm phone
    with an Adreno 6xx or 7xx, then the vendor driver through libhybris (a
-   Mali phone, an older Adreno), then virgl, then software. Touch
-   /etc/novirgl in the container to keep everything in software.
+   Mali phone, an older Adreno), then virgl, then software. The app's GPU
+   setting names one of them instead. Touch /etc/novirgl in the container to
+   keep everything in software.
 
 EOF
 }

@@ -1,0 +1,3914 @@
+Description: Device Info page, pinned devices, five-minute charts
+ A Device Info page above Apps has what the desktop's own Device Info says of
+ the device ("trixie-status --about"), in three groups: the hardware, the system
+ and the desktop. The sidebar shows only the drive with
+ the root file system and the network interface in use, and what is pinned in
+ the Devices tab of the preferences. The charts cover five minutes whatever
+ the refresh speed, 2 seconds by default, and open filled with what
+ Trixie.apk sampled (/run/trixie/stats). The Battery page has Device Info's
+ battery figures and the battery protection's limits, which its charts draw
+ as dim lines. Its charts cover twelve hours, a sample a minute that the app
+ keeps (/run/trixie/battery-history), and are yellow where the battery charged.
+ The power's goes up to 15 W, with more than that at its top. Every page's charts
+ name the value at their top. The pages are wider: half as much is left empty
+ beside them.
+ Its Power Usage is what the device uses, plugged in or not: what the kernel
+ measures of the USB input, less what the battery takes of it. Where it does not
+ measure that, it is while plugged in the battery's own: Charging Power, what it is
+ charged with, or Battery Drain, what it adds to a weak charger, or N/A. Currents
+ are in µA, in mA on some phones, or from the gauge of MediaTek's older kernels,
+ which also tells that a battery "Charging" goes down. Which way
+ current_now's flows is its sign's to say, once the app has learnt what the sign
+ means ("Out: plus" or "minus" in /run/trixie/battery). There is no GPU page, nor a GPU column in the lists unless it is
+ turned on: DRM says nothing of an Android device's GPU, and Device Info names
+ it and the driver in use.
+ A device with no battery, or the made-up one of a TV box's kernel
+ (test_battery, or one that is full at 0 V), has no Battery page.
+ .
+ A network interface is called by its name and address, and a process by the
+ whole of its name, of which the kernel keeps 15 letters: for an Android app,
+ the last ones. Android's processes have an icon of their own, the one beside
+ the device's name in the desktop's menu. The text and icons of the process
+ list are larger, and the network page comes after the memory's. The launcher is "Resource/Device Info".
+Forwarded: not-needed
+
+--- a/data/org.gnome.Resources.desktop.in.in
++++ b/data/org.gnome.Resources.desktop.in.in
+@@ -1,5 +1,5 @@
+ [Desktop Entry]
+-Name=Resources
++Name=Resource/Device Info
+ Comment=Keep an eye on system resources
+ Type=Application
+ Exec=resources
+--- a/data/org.gnome.Resources.gschema.xml.in
++++ b/data/org.gnome.Resources.gschema.xml.in
+@@ -22,7 +22,7 @@
+       <summary>Unit Prefix Base</summary>
+     </key>
+     <key name="refresh-speed" type="s">
+-      <default>&quot;Normal&quot;</default>
++      <default>&quot;Slow&quot;</default>
+       <summary>Refresh Speed</summary>
+     </key>
+     <key name="memory-metric" type="s">
+@@ -31,11 +31,19 @@
+     </key>
+     <key name="show-virtual-drives" type="b">
+       <default>false</default>
+-      <summary>Show virtual block devices such as LVM containers</summary>
++      <summary>List virtual block devices such as LVM containers among the drives to pin</summary>
+     </key>
+     <key name="show-virtual-network-interfaces" type="b">
+       <default>false</default>
+-      <summary>Show virtual network interfaces such as Docker interfaces</summary>
++      <summary>List virtual network interfaces such as Docker interfaces among those to pin</summary>
++    </key>
++    <key name="pinned-devices" type="as">
++      <default>[]</default>
++      <summary>Drives and network interfaces that are shown, besides those that are by default</summary>
++    </key>
++    <key name="unpinned-devices" type="as">
++      <default>[]</default>
++      <summary>Drives and network interfaces that are not shown, although they would be by default</summary>
+     </key>
+ 
+ 
+@@ -72,7 +80,7 @@
+       <summary>Display drive write total in Applications view</summary>
+     </key>
+     <key name="apps-show-gpu" type="b">
+-      <default>true</default>
++      <default>false</default>
+       <summary>Display GPU usage in Applications view</summary>
+     </key>
+     <key name="apps-show-encoder" type="b">
+@@ -128,7 +136,7 @@
+       <summary>Display drive write total in Processes view</summary>
+     </key>
+     <key name="processes-show-gpu" type="b">
+-      <default>true</default>
++      <default>false</default>
+       <summary>Display GPU usage in Processes view</summary>
+     </key>
+     <key name="processes-show-encoder" type="b">
+@@ -179,10 +187,6 @@
+       <default>false</default>
+       <summary>Show grids in graphs</summary>
+     </key>
+-    <key name="graph-data-points" type="u">
+-      <default>60</default>
+-      <summary>Amount of data points that should be shown in a graph</summary>
+-    </key>
+     <key name="apps-sort-by" type="u">
+       <default>0</default>
+       <summary>Which column the Applications column view should be sorted by</summary>
+--- /dev/null
++++ b/data/resources/icons/android-process-symbolic.svg
+@@ -0,0 +1,9 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<svg height="16px" viewBox="0 0 16 16" width="16px" xmlns="http://www.w3.org/2000/svg">
++    <path d="M 3.78 4.59 A 4.22 3.53 0 0 1 12.22 4.59 Z M 5.68 2.93 A 0.52 0.52 0 1 0 6.72 2.93 A 0.52 0.52 0 1 0 5.68 2.93 Z M 9.28 2.93 A 0.52 0.52 0 1 0 10.32 2.93 A 0.52 0.52 0 1 0 9.28 2.93 Z" fill="#2e3436" fill-rule="evenodd"/>
++    <path d="M 5.02 0.3 L 5.42 0.05 L 6.34 1.56 L 5.84 1.71 Z" fill="#2e3436"/>
++    <path d="M 10.98 0.3 L 10.58 0.05 L 9.66 1.56 L 10.16 1.71 Z" fill="#2e3436"/>
++    <path d="M 3.85 5.21 H 12.15 V 11.93 A 0.79 0.79 0 0 1 11.36 12.72 H 10.58 V 14.94 A 0.86 0.86 0 0 1 8.85 14.94 V 12.72 H 7.15 V 14.94 A 0.86 0.86 0 0 1 5.42 14.94 V 12.72 H 4.64 A 0.79 0.79 0 0 1 3.85 11.93 Z" fill="#2e3436"/>
++    <path d="M 1.39 6.05 A 0.89 0.89 0 0 1 3.16 6.05 V 9.99 A 0.89 0.89 0 0 1 1.39 9.99 Z" fill="#2e3436"/>
++    <path d="M 12.84 6.05 A 0.89 0.89 0 0 1 14.61 6.05 V 9.99 A 0.89 0.89 0 0 1 12.84 9.99 Z" fill="#2e3436"/>
++</svg>
+--- a/data/resources/resources.gresource.xml
++++ b/data/resources/resources.gresource.xml
+@@ -13,6 +13,7 @@
+     <file preprocess="xml-stripblanks" alias="ethernet-symbolic.svg">icons/ethernet-symbolic.svg</file>
+     <file preprocess="xml-stripblanks" alias="flash-storage-symbolic.svg">icons/flash-storage-symbolic.svg</file>
+     <file preprocess="xml-stripblanks" alias="floppy-symbolic.svg">icons/floppy-symbolic.svg</file>
++    <file preprocess="xml-stripblanks" alias="android-process-symbolic.svg">icons/android-process-symbolic.svg</file>
+     <file preprocess="xml-stripblanks" alias="generic-process-symbolic.svg">icons/generic-process-symbolic.svg</file>
+     <file preprocess="xml-stripblanks" alias="generic-settings-symbolic.svg">icons/generic-settings-symbolic.svg</file>
+     <file preprocess="xml-stripblanks" alias="gpu-symbolic.svg">icons/gpu-symbolic.svg</file>
+@@ -60,6 +61,7 @@
+     <file compressed="true" preprocess="xml-stripblanks">ui/pages/applications.ui</file>
+     <file compressed="true" preprocess="xml-stripblanks">ui/pages/battery.ui</file>
+     <file compressed="true" preprocess="xml-stripblanks">ui/pages/cpu.ui</file>
++    <file compressed="true" preprocess="xml-stripblanks">ui/pages/device_info.ui</file>
+     <file compressed="true" preprocess="xml-stripblanks">ui/pages/drive.ui</file>
+     <file compressed="true" preprocess="xml-stripblanks">ui/pages/gpu.ui</file>
+     <file compressed="true" preprocess="xml-stripblanks">ui/pages/memory.ui</file>
+--- a/data/resources/style.css
++++ b/data/resources/style.css
+@@ -6,6 +6,10 @@ progressbar.slim > trough, progressbar.slim > trough > progress {
+   background-color: @window_bg_color;
+ }
+ 
++.processes-columnview > listview {
++  font-size: 1.15em;
++}
++
+ .bubble {
+   background-color: alpha(currentColor, 0.08);
+   min-width: 32px;
+@@ -45,4 +49,9 @@ flowbox.unselectable-flowbox flowboxchild:hover,
+ flowbox.unselectable-flowbox flowboxchild:selected {
+     background: none;
+     box-shadow: none;
+-}
+\ No newline at end of file
++}
++
++/* a level, not a control */
++scale.limits > trough > slider {
++  opacity: 0;
++}
+--- a/data/resources/ui/dialogs/settings_dialog.ui
++++ b/data/resources/ui/dialogs/settings_dialog.ui
+@@ -67,20 +67,6 @@
+                 <property name="title" translatable="yes">Show Graph Grids</property>
+               </object>
+             </child>
+-            <child>
+-              <object class="AdwSpinRow" id="graph_data_points_row">
+-                <property name="title" translatable="yes">Graph Data Points</property>
+-                <property name="snap-to-ticks">true</property>
+-                <property name="adjustment">
+-                  <object class="GtkAdjustment">
+-                    <property name="upper">600</property>
+-                    <property name="lower">10</property>
+-                    <property name="step-increment">1</property>
+-                    <property name="page-increment">10</property>
+-                  </object>
+-                </property>
+-              </object>
+-            </child>
+             <child>
+             </child>
+             <child>
+@@ -299,22 +285,24 @@
+         <property name="icon-name">device-settings-symbolic</property>
+         <property name="title" translatable="yes">Devices</property>
+         <child>
+-          <object class="AdwPreferencesGroup">
++          <object class="AdwPreferencesGroup" id="drives_group">
+             <property name="title" translatable="yes">Drives</property>
++            <property name="description" translatable="yes">Pinned drives are shown in the sidebar</property>
+             <child>
+               <object class="AdwSwitchRow" id="show_virtual_drives_row">
+-                <property name="title" translatable="yes">Show Virtual Drives</property>
++                <property name="title" translatable="yes">List Virtual Drives</property>
+                 <property name="subtitle" translatable="yes">Virtual drives are for example ZFS volumes or mapped devices</property>
+               </object>
+             </child>
+           </object>
+         </child>
+         <child>
+-          <object class="AdwPreferencesGroup">
++          <object class="AdwPreferencesGroup" id="network_interfaces_group">
+             <property name="title" translatable="yes">Network Interfaces</property>
++            <property name="description" translatable="yes">Pinned network interfaces are shown in the sidebar</property>
+             <child>
+               <object class="AdwSwitchRow" id="show_virtual_network_interfaces_row">
+-                <property name="title" translatable="yes">Show Virtual Network Interfaces</property>
++                <property name="title" translatable="yes">List Virtual Network Interfaces</property>
+                 <property name="subtitle" translatable="yes">Virtual network interfaces are for example bridges or VPN tunnels</property>
+               </object>
+             </child>
+--- a/data/resources/ui/pages/battery.ui
++++ b/data/resources/ui/pages/battery.ui
+@@ -5,13 +5,13 @@
+       <object class="GtkScrolledWindow">
+         <child>
+           <object class="AdwClamp">
+-            <property name="maximum-size">768</property>
++            <property name="maximum-size">1380</property>
+             <child>
+               <object class="GtkBox">
+                 <property name="margin-top">24</property>
+                 <property name="margin-bottom">24</property>
+-                <property name="margin-start">16</property>
+-                <property name="margin-end">16</property>
++                <property name="margin-start">12</property>
++                <property name="margin-end">12</property>
+                 <property name="spacing">24</property>
+                 <property name="orientation">vertical</property>
+                 <property name="hexpand">true</property>
+@@ -19,7 +19,8 @@
+                 <property name="vexpand">true</property>
+                 <child>
+                   <object class="AdwPreferencesGroup">
+-                    <property name="title" translatable="yes">Usage</property>
++                    <property name="title" translatable="yes">History</property>
++                    <property name="description" translatable="yes">Last 12 hours, yellow while charging</property>
+                     <child>
+                       <object class="ResGraphBox" id="charge"/>
+                     </child>
+@@ -29,11 +30,11 @@
+                   </object>
+                 </child>
+                 <child>
+-                  <object class="AdwPreferencesGroup" id="modules">
+-                    <property name="title" translatable="yes">Properties</property>
++                  <object class="AdwPreferencesGroup">
++                    <property name="title" translatable="yes">Status</property>
+                     <child>
+-                      <object class="AdwActionRow" id="health">
+-                        <property name="title" translatable="yes">Battery Health</property>
++                      <object class="AdwActionRow" id="status">
++                        <property name="title" translatable="yes">State</property>
+                         <style>
+                           <class name="property"/>
+                         </style>
+@@ -41,8 +42,8 @@
+                       </object>
+                     </child>
+                     <child>
+-                      <object class="AdwActionRow" id="design_capacity">
+-                        <property name="title" translatable="yes">Design Capacity</property>
++                      <object class="AdwActionRow" id="protection">
++                        <property name="title" translatable="yes">Battery Protection</property>
+                         <style>
+                           <class name="property"/>
+                         </style>
+@@ -50,8 +51,34 @@
+                       </object>
+                     </child>
+                     <child>
+-                      <object class="AdwActionRow" id="charge_cycles">
+-                        <property name="title" translatable="yes">Charge Cycles</property>
++                      <object class="AdwPreferencesRow" id="limits_row">
++                        <property name="activatable">false</property>
++                        <property name="focusable">false</property>
++                        <property name="title" translatable="yes">Battery Protection</property>
++                        <child>
++                          <object class="GtkScale" id="limits">
++                            <property name="can-target">false</property>
++                            <property name="focusable">false</property>
++                            <!-- well in from the card's sides, and the name "100 %" below the bar's end too -->
++                            <property name="margin-start">32</property>
++                            <property name="margin-end">32</property>
++                            <property name="margin-top">6</property>
++                            <property name="margin-bottom">6</property>
++                            <property name="adjustment">
++                              <object class="GtkAdjustment">
++                                <property name="upper">100</property>
++                              </object>
++                            </property>
++                            <style>
++                              <class name="limits"/>
++                            </style>
++                          </object>
++                        </child>
++                      </object>
++                    </child>
++                    <child>
++                      <object class="AdwActionRow" id="temperature">
++                        <property name="title" translatable="yes">Temperature</property>
+                         <style>
+                           <class name="property"/>
+                         </style>
+@@ -59,8 +86,8 @@
+                       </object>
+                     </child>
+                     <child>
+-                      <object class="AdwActionRow" id="technology">
+-                        <property name="title" translatable="yes">Technology</property>
++                      <object class="AdwActionRow" id="current">
++                        <property name="title" translatable="yes">Current</property>
+                         <style>
+                           <class name="property"/>
+                         </style>
+@@ -68,8 +95,8 @@
+                       </object>
+                     </child>
+                     <child>
+-                      <object class="AdwActionRow" id="manufacturer">
+-                        <property name="title" translatable="yes">Manufacturer</property>
++                      <object class="AdwActionRow" id="voltage">
++                        <property name="title" translatable="yes">Voltage</property>
+                         <style>
+                           <class name="property"/>
+                         </style>
+@@ -77,8 +104,8 @@
+                       </object>
+                     </child>
+                     <child>
+-                      <object class="AdwActionRow" id="model_name">
+-                        <property name="title" translatable="yes">Model Name</property>
++                      <object class="AdwActionRow" id="power_source">
++                        <property name="title" translatable="yes">Power Source</property>
+                         <style>
+                           <class name="property"/>
+                         </style>
+@@ -86,8 +113,8 @@
+                       </object>
+                     </child>
+                     <child>
+-                      <object class="AdwActionRow" id="device">
+-                        <property name="title" translatable="yes">Device</property>
++                      <object class="AdwActionRow" id="charge_switches">
++                        <property name="title" translatable="yes">Charging Switches</property>
+                         <style>
+                           <class name="property"/>
+                         </style>
+--- a/data/resources/ui/pages/cpu.ui
++++ b/data/resources/ui/pages/cpu.ui
+@@ -5,13 +5,13 @@
+       <object class="GtkScrolledWindow">
+         <child>
+           <object class="AdwClamp">
+-            <property name="maximum-size">768</property>
++            <property name="maximum-size">1380</property>
+             <child>
+               <object class="GtkBox">
+                 <property name="margin-top">24</property>
+                 <property name="margin-bottom">24</property>
+-                <property name="margin-start">16</property>
+-                <property name="margin-end">16</property>
++                <property name="margin-start">12</property>
++                <property name="margin-end">12</property>
+                 <property name="spacing">24</property>
+                 <property name="orientation">vertical</property>
+                 <property name="hexpand">true</property>
+@@ -35,6 +35,7 @@
+                     <child>
+                       <object class="AdwPreferencesGroup" id="total_page">
+                         <property name="title" translatable="yes">Usage</property>
++                        <property name="description" translatable="yes">Last 5 minutes</property>
+                         <child>
+                           <object class="ResGraphBox" id="total_cpu"/>
+                         </child>
+--- /dev/null
++++ b/data/resources/ui/pages/device_info.ui
+@@ -0,0 +1,42 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<interface>
++  <template class="ResDeviceInfo" parent="AdwBin">
++    <property name="child">
++      <object class="GtkScrolledWindow">
++        <child>
++          <object class="AdwClamp">
++            <property name="maximum-size">1380</property>
++            <child>
++              <object class="GtkBox">
++                <property name="margin-top">24</property>
++                <property name="margin-bottom">24</property>
++                <property name="margin-start">12</property>
++                <property name="margin-end">12</property>
++                <property name="spacing">24</property>
++                <property name="orientation">vertical</property>
++                <property name="hexpand">true</property>
++                <property name="valign">start</property>
++                <property name="vexpand">true</property>
++                <child>
++                  <object class="AdwPreferencesGroup" id="hardware">
++                    <property name="title" translatable="yes">Hardware</property>
++                  </object>
++                </child>
++                <child>
++                  <object class="AdwPreferencesGroup" id="system">
++                    <property name="title" translatable="yes">System</property>
++                  </object>
++                </child>
++                <child>
++                  <object class="AdwPreferencesGroup" id="desktop">
++                    <property name="title" translatable="yes">Desktop</property>
++                  </object>
++                </child>
++              </object>
++            </child>
++          </object>
++        </child>
++      </object>
++    </property>
++  </template>
++</interface>
+--- a/data/resources/ui/pages/drive.ui
++++ b/data/resources/ui/pages/drive.ui
+@@ -5,13 +5,13 @@
+       <object class="GtkScrolledWindow">
+         <child>
+           <object class="AdwClamp">
+-            <property name="maximum-size">768</property>
++            <property name="maximum-size">1380</property>
+             <child>
+               <object class="GtkBox">
+                 <property name="margin-top">24</property>
+                 <property name="margin-bottom">24</property>
+-                <property name="margin-start">16</property>
+-                <property name="margin-end">16</property>
++                <property name="margin-start">12</property>
++                <property name="margin-end">12</property>
+                 <property name="spacing">24</property>
+                 <property name="orientation">vertical</property>
+                 <property name="hexpand">true</property>
+@@ -20,6 +20,10 @@
+                 <child>
+                   <object class="AdwPreferencesGroup">
+                     <property name="title" translatable="yes">Usage</property>
++                    <property name="description" translatable="yes">Last 5 minutes</property>
++                    <child>
++                      <object class="ResGraphBox" id="storage"/>
++                    </child>
+                     <child>
+                       <object class="ResGraphBox" id="total_usage"/>
+                     </child>
+--- a/data/resources/ui/pages/memory.ui
++++ b/data/resources/ui/pages/memory.ui
+@@ -14,13 +14,13 @@
+           <object class="GtkScrolledWindow">
+             <child>
+               <object class="AdwClamp">
+-                <property name="maximum-size">768</property>
++                <property name="maximum-size">1380</property>
+                 <child>
+                   <object class="GtkBox">
+                     <property name="margin-top">24</property>
+                     <property name="margin-bottom">24</property>
+-                    <property name="margin-start">16</property>
+-                    <property name="margin-end">16</property>
++                    <property name="margin-start">12</property>
++                    <property name="margin-end">12</property>
+                     <property name="spacing">24</property>
+                     <property name="orientation">vertical</property>
+                     <property name="hexpand">true</property>
+@@ -29,6 +29,7 @@
+                     <child>
+                       <object class="AdwPreferencesGroup">
+                         <property name="title" translatable="yes">Usage</property>
++                        <property name="description" translatable="yes">Last 5 minutes</property>
+                         <child>
+                           <object class="ResGraphBox" id="memory"/>
+                         </child>
+--- a/data/resources/ui/pages/network.ui
++++ b/data/resources/ui/pages/network.ui
+@@ -5,13 +5,13 @@
+       <object class="GtkScrolledWindow">
+         <child>
+           <object class="AdwClamp">
+-            <property name="maximum-size">768</property>
++            <property name="maximum-size">1380</property>
+             <child>
+               <object class="GtkBox">
+                 <property name="margin-top">24</property>
+                 <property name="margin-bottom">24</property>
+-                <property name="margin-start">16</property>
+-                <property name="margin-end">16</property>
++                <property name="margin-start">12</property>
++                <property name="margin-end">12</property>
+                 <property name="spacing">24</property>
+                 <property name="orientation">vertical</property>
+                 <property name="hexpand">true</property>
+@@ -20,6 +20,7 @@
+                 <child>
+                   <object class="AdwPreferencesGroup">
+                     <property name="title" translatable="yes">Usage</property>
++                    <property name="description" translatable="yes">Last 5 minutes</property>
+                     <child>
+                       <object class="ResGraphBox" id="receiving"/>
+                     </child>
+@@ -76,6 +77,15 @@
+                         <property name="title" translatable="yes">Interface</property>
+                       </object>
+                     </child>
++                    <child>
++                      <object class="AdwActionRow" id="addresses">
++                        <style>
++                          <class name="property"/>
++                        </style>
++                        <property name="subtitle-selectable">true</property>
++                        <property name="title" translatable="yes">IP Addresses</property>
++                      </object>
++                    </child>
+                     <child>
+                       <object class="AdwActionRow" id="hw_address">
+                         <style>
+--- a/data/resources/ui/pages/npu.ui
++++ b/data/resources/ui/pages/npu.ui
+@@ -20,6 +20,7 @@
+                 <child>
+                   <object class="AdwPreferencesGroup">
+                     <property name="title" translatable="yes">Usage</property>
++                    <property name="description" translatable="yes">Last 5 minutes</property>
+                     <child>
+                       <object class="ResGraphBox" id="npu_usage"/>
+                     </child>
+--- a/data/resources/ui/widgets/process_name_cell.ui
++++ b/data/resources/ui/widgets/process_name_cell.ui
+@@ -4,7 +4,7 @@
+     <property name="spacing">12</property>
+     <child>
+       <object class="GtkImage" id="image">
+-        <property name="pixel-size">16</property>
++        <property name="pixel-size">20</property>
+         <style>
+           <class name="lowres-icon"/>
+         </style>
+--- a/data/resources/ui/window.ui
++++ b/data/resources/ui/window.ui
+@@ -50,6 +50,45 @@
+               <object class="GtkStack" id="content_stack">
+                 <property name="vexpand">True</property>
+                 <property name="vhomogeneous">False</property>
++                <child>
++                  <object class="GtkStackPage" id="device_info_page">
++                    <property name="title" translatable="yes">Device Info</property>
++                    <property name="child">
++                      <object class="AdwToolbarView">
++                        <child type="top">
++                          <object class="AdwHeaderBar">
++                            <property name="title-widget">
++                              <object class="AdwWindowTitle">
++                                <property name="title" translatable="yes">Device Info</property>
++                              </object>
++                            </property>
++                            <style>
++                              <class name="flat"/>
++                            </style>
++                            <child type="end">
++                              <object class="GtkMenuButton">
++                                <property name="menu-model">primary_menu</property>
++                                <property name="tooltip-text" translatable="yes">Main Menu</property>
++                                <property name="icon-name">open-menu-symbolic</property>
++                                <property name="primary">True</property>
++                              </object>
++                            </child>
++                            <child type="end">
++                              <object class="GtkToggleButton">
++                                <property name="icon-name">sidebar-show-symbolic</property>
++                                <property name="visible" bind-source="split_view" bind-property="collapsed" bind-flags="sync-create"/>
++                                <property name="active" bind-source="split_view" bind-property="show-sidebar" bind-flags="sync-create|bidirectional"/>
++                              </object>
++                            </child>
++                          </object>
++                        </child>
++                        <property name="content">
++                          <object class="ResDeviceInfo" id="device_info"/>
++                        </property>
++                      </object>
++                    </property>
++                  </object>
++                </child>
+                 <child>
+                   <object class="GtkStackPage" id="apps_page">
+                     <property name="title" translatable="yes">Apps</property>
+--- a/po/POTFILES.in
++++ b/po/POTFILES.in
+@@ -11,6 +11,7 @@ data/resources/ui/dialogs/process_options_dialog.ui
+ data/resources/ui/dialogs/settings_dialog.ui
+ data/resources/ui/pages/applications.ui
+ data/resources/ui/pages/battery.ui
++data/resources/ui/pages/device_info.ui
+ data/resources/ui/pages/cpu.ui
+ data/resources/ui/pages/drive.ui
+ data/resources/ui/pages/gpu.ui
+@@ -36,6 +37,7 @@ src/ui/dialogs/process_options_dialog.rs
+ src/ui/pages/applications/application_entry.rs
+ src/ui/pages/applications/mod.rs
+ src/ui/pages/battery.rs
++src/ui/pages/device_info.rs
+ src/ui/pages/cpu.rs
+ src/ui/pages/drive.rs
+ src/ui/pages/gpu.rs
+--- a/src/devices/app.rs
++++ b/src/devices/app.rs
+@@ -21,7 +21,7 @@ use process_data::{
+     pci_slot::PciSlot,
+ };
+ 
+-use crate::utils::{boot_time, i18n::i18n, read_parsed, snapd};
++use crate::utils::{boot_time, i18n::i18n, read_parsed, snapd, trixie::AndroidProcesses};
+ 
+ use futures::future::{FutureExt, LocalBoxFuture, Shared};
+ 
+@@ -474,7 +474,11 @@ impl App {
+     /// updates the `Process`' icon to the one of this
+     /// `App`
+     pub fn add_process(&mut self, process: &mut Process) {
+-        process.icon = self.icon.clone();
++        process.icon = if self.id.is_none() && process.is_android {
++            ThemedIcon::new("android-process-symbolic").into()
++        } else {
++            self.icon.clone()
++        };
+         self.processes.push(process.data.pid);
+     }
+ 
+@@ -983,6 +987,17 @@ impl AppsContext {
+ 
+         let mut updated_processes = HashSet::new();
+ 
++        // which of the processes that are new are Android's
++        let android_processes: HashSet<libc::pid_t> = AndroidProcesses::new(&new_process_data)
++            .map(|android| {
++                new_process_data
++                    .iter()
++                    .map(|data| data.pid)
++                    .filter(|pid| !self.processes.contains_key(pid) && android.contains(*pid))
++                    .collect()
++            })
++            .unwrap_or_default();
++
+         for mut process_data in new_process_data {
+             trace!("Refreshing process {}…", process_data.pid);
+             updated_processes.insert(process_data.pid);
+@@ -1024,6 +1039,7 @@ impl AppsContext {
+ 
+                 let mut new_process = Process::from_process_data(process_data);
+                 let pid = new_process.data.pid;
++                new_process.is_android = android_processes.contains(&pid);
+ 
+                 match self.app_associated_with_process(&new_process) {
+                     AppAssociation::Resolved(app_id) => {
+--- a/src/devices/battery.rs
++++ b/src/devices/battery.rs
+@@ -2,11 +2,13 @@ use std::{
+     fmt::Display,
+     path::{Path, PathBuf},
+     str::{self, FromStr},
++    sync::Mutex,
+ };
+ 
+ use crate::utils::{
+     i18n::{i18n, i18n_f},
+     read_parsed,
++    trixie::{BatteryDetails, power_source},
+     units::convert_energy,
+ };
+ use anyhow::{Context, Result, bail};
+@@ -20,10 +22,155 @@ static HEX_ENCODED_REGEX: Lazy<Regex> = lazy_regex!(r"^(0x[0-9a-fA-F]{2}\s*)*$")
+ pub struct BatteryData {
+     pub inner: Battery,
+     pub charge: Result<f64>,
+-    pub power_usage: Result<f64>,
++    pub power_usage: Option<f64>,
++    pub power_kind: PowerKind,
+     pub health: Result<f64>,
+     pub state: Result<State>,
+     pub charge_cycles: Result<usize>,
++    pub details: BatteryDetails,
++    pub power_source: String,
++    /// The battery the app samples, and no other the device may have
++    pub is_devices_own: bool,
++}
++
++/// What current_now counts in, once known: Linux has it in µA, some phones'
++/// kernels in mA
++static CURRENT_UNIT: Mutex<Option<f64>> = Mutex::new(None);
++
++/// Less than this is no measurement of a running device
++const LEAST_WATTS: f64 = 0.05;
++
++/// The power into or out of the battery, from its current and voltage
++///
++/// While it charges and is not nearly full, when little flows, a current that
++/// would be next to nothing in µA is taken for one in mA, if no more than what
++/// comes in (input, where it is measured): the app does not know the unit of
++/// such a kernel before the battery has discharged.
++fn battery_power(
++    battery: &Battery,
++    details: &BatteryDetails,
++    charges: bool,
++    input: Option<f64>,
++) -> Option<f64> {
++    let raw = read_parsed::<f64>(battery.sysfs_path.join("current_now"))
++        .ok()
++        .map(f64::abs);
++    let amperes = details
++        .milliamperes
++        .map(|milliamperes| milliamperes as f64 / 1000.0);
++    let mut unit = CURRENT_UNIT.lock().unwrap();
++
++    if let Some(raw) = raw {
++        if raw >= 16_000.0 {
++            // 16 A is more than any device takes
++            *unit = Some(1e-6);
++        } else if unit.is_none()
++            && raw > 0.0
++            && details.paused.is_some()
++            && let Some(amperes) = amperes
++            && amperes >= 0.05
++        {
++            // the app has found the unit out
++            *unit = Some(if raw < amperes * 10_000.0 { 1e-3 } else { 1e-6 });
++        } else if unit.is_none()
++            && charges
++            && details.paused == Some(false)
++            && milliamperes_fit(raw, details.volts?, input)
++        {
++            *unit = Some(1e-3);
++        }
++    }
++
++    // the kernel's is newer than the app's, which is asked once a minute
++    let amperes = raw
++        .zip(*unit)
++        .map(|(raw, unit)| raw * unit)
++        .or_else(|| amperes.filter(|_| raw.is_none() || details.paused.is_some()))?;
++
++    Some(amperes * details.volts?)
++}
++
++fn milliamperes_fit(raw: f64, volts: f64, input: Option<f64>) -> bool {
++    raw >= 100.0 && input.is_none_or(|input| raw / 1000.0 * volts <= input)
++}
++
++/// The chargers and computers that are plugged in
++fn inputs(supplies: &Path) -> Vec<PathBuf> {
++    std::fs::read_dir(supplies)
++        .into_iter()
++        .flatten()
++        .flatten()
++        .map(|entry| entry.path())
++        .filter(|path| {
++            read_parsed::<String>(path.join("type")).is_ok_and(|kind| kind != "Battery")
++                && read_parsed::<i64>(path.join("online")).is_ok_and(|online| online > 0)
++        })
++        .collect()
++}
++
++/// The power that comes in, where the kernel measures it (Qualcomm's do)
++fn input_power(inputs: &[PathBuf]) -> Option<f64> {
++    inputs.iter().find_map(|path| {
++        let current = read_parsed::<f64>(path.join("input_current_now"))
++            .or_else(|_| read_parsed::<f64>(path.join("current_now")))
++            .ok()?;
++        let voltage = read_parsed::<f64>(path.join("voltage_now")).ok()?;
++        (voltage > 0.0).then_some(current.abs() / 1e6 * voltage / 1e6)
++    })
++}
++
++/// The battery's current from the fuel gauge of MediaTek's older kernels, which
++/// have no current_now: in mA, below 0 out of the battery. Theirs is in 0.1 mA,
++/// above 0 out of it.
++fn gauge_current(platform: &Path) -> Option<i64> {
++    ["battery", "mt-battery"].iter().find_map(|device| {
++        let path = platform.join(device).join("FG_Battery_CurrentConsumption");
++        // printed unsigned
++        let raw = read_parsed::<i64>(path).ok()? as i32;
++        Some(i64::from(raw) / -10)
++    })
++}
++
++/// What the power shown is
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
++pub enum PowerKind {
++    /// What the device uses
++    #[default]
++    Usage,
++    /// What the battery is charged with
++    Charging,
++    /// What the battery adds to a charger that gives less than the device uses
++    Drain,
++}
++
++/// Whether the battery takes current: what the sign of `current_now` says once
++/// it is known what that means, and until then that it is charging. A charger
++/// that gives about what the device uses has the current go to and fro, and the
++/// kernel says "Charging" all the while.
++fn flows_in(current: Option<f64>, plus_is_out: Option<bool>, charging: bool) -> bool {
++    match (current, plus_is_out) {
++        (Some(current), Some(plus_is_out)) if current != 0.0 => (current > 0.0) != plus_is_out,
++        _ => charging,
++    }
++}
++
++/// What the device uses: what comes in less what the battery takes of it, or
++/// with what the battery adds to it. Where what comes in is not measured that
++/// is known only with nothing plugged in; else it is the battery's own.
++fn device_power(
++    input: Option<f64>,
++    battery: Option<f64>,
++    flows_in: bool,
++    plugged: bool,
++) -> Option<(f64, PowerKind)> {
++    let (watts, kind) = match (input, battery) {
++        (Some(input), Some(battery)) if flows_in => (input - battery, PowerKind::Usage),
++        (Some(input), battery) => (input + battery.unwrap_or_default(), PowerKind::Usage),
++        (None, battery) if flows_in => (battery?, PowerKind::Charging),
++        (None, battery) if plugged => (battery?, PowerKind::Drain),
++        (None, battery) => (battery?, PowerKind::Usage),
++    };
++    (watts >= LEAST_WATTS).then_some((watts, kind))
+ }
+ 
+ impl BatteryData {
+@@ -34,18 +181,56 @@ impl BatteryData {
+ 
+         let inner = Battery::from_sysfs(path);
+         let charge = inner.charge();
+-        let power_usage = inner.power_usage();
+         let health = inner.health();
+-        let state = inner.state();
++        let mut state = inner.state();
+         let charge_cycles = inner.charge_cycles();
+ 
++        let mut details = BatteryDetails::new(path);
++        if !path.join("current_now").exists()
++            && path.file_name().is_some_and(|name| name == "battery")
++            && let Some(milliamperes) = gauge_current(Path::new("/sys/devices/platform"))
++        {
++            details.milliamperes = Some(milliamperes.abs());
++            // the kernel says "Charging" all the same
++            if milliamperes <= -5 && matches!(state, Ok(State::Charging)) {
++                state = Ok(State::Discharging);
++                if details.paused != Some(true) {
++                    details.status = Some(State::Discharging.to_string());
++                }
++            }
++        }
++        let charging = matches!(state, Ok(State::Charging)) && details.paused != Some(true);
++        let inputs = inputs(Path::new("/sys/class/power_supply"));
++        let input = input_power(&inputs);
++        let charges = charging && charge.as_ref().is_ok_and(|charge| *charge < 0.9);
++        let power = device_power(
++            input,
++            inner
++                .power_usage()
++                .ok()
++                .or_else(|| battery_power(&inner, &details, charges, input)),
++            flows_in(
++                read_parsed(path.join("current_now")).ok(),
++                details.plus_is_out,
++                charging,
++            ),
++            !inputs.is_empty(),
++        );
++        let is_devices_own = path.file_name().is_some_and(|name| name == "battery")
++            || Battery::get_sysfs_paths().is_ok_and(|paths| paths.len() == 1);
++        let power_source = details.source.clone().unwrap_or_else(power_source);
++
+         let battery_data = Self {
+             inner,
+             charge,
+-            power_usage,
++            power_usage: power.map(|(watts, _)| watts),
++            power_kind: power.map(|(_, kind)| kind).unwrap_or_default(),
+             health,
+             state,
+             charge_cycles,
++            details,
++            power_source,
++            is_devices_own,
+         };
+ 
+         trace!(
+@@ -63,6 +248,7 @@ pub enum State {
+     Discharging,
+     Empty,
+     Full,
++    NotCharging,
+     #[default]
+     Unknown,
+ }
+@@ -76,6 +262,7 @@ impl str::FromStr for State {
+             "discharging" => Self::Discharging,
+             "empty" => Self::Empty,
+             "full" => Self::Full,
++            "not charging" => Self::NotCharging,
+             _ => Self::Unknown,
+         };
+ 
+@@ -93,6 +280,7 @@ impl Display for State {
+                 Self::Discharging => i18n("Discharging"),
+                 Self::Empty => i18n("Empty"),
+                 Self::Full => i18n("Full"),
++                Self::NotCharging => i18n("Not charging"),
+                 Self::Unknown => i18n("Unknown"),
+             }
+         )
+@@ -189,7 +377,27 @@ impl Battery {
+         let power_supply_scope_is_not_device = read_parsed::<String>(path.join("scope"))
+             .map_or(true, |ps_scope| ps_scope.trim() != "Device");
+ 
+-        power_supply_type_is_battery && power_supply_scope_is_not_device
++        // a battery that can be taken out may not be there
++        let power_supply_is_present =
++            read_parsed::<u8>(path.join("present")).map_or(true, |present| present != 0);
++
++        // As Trixie.apk has it, a battery with "test" in its name is made up,
++        // as test_battery of the kernel's test_power driver, which many TV
++        // boxes' kernels have
++        let power_supply_is_test = path
++            .file_name()
++            .is_some_and(|name| name.to_string_lossy().to_lowercase().contains("test"));
++
++        // nor is a battery full without a voltage, as other TV boxes have it
++        let power_supply_is_full_at_no_voltage = read_parsed::<u8>(path.join("capacity"))
++            .is_ok_and(|capacity| capacity == 100)
++            && read_parsed::<i64>(path.join("voltage_now")).is_ok_and(|voltage| voltage == 0);
++
++        power_supply_type_is_battery
++            && power_supply_scope_is_not_device
++            && power_supply_is_present
++            && !power_supply_is_test
++            && !power_supply_is_full_at_no_voltage
+     }
+ 
+     pub fn from_sysfs<P: AsRef<Path>>(sysfs_path: P) -> Self {
+@@ -307,19 +515,6 @@ impl Battery {
+         read_parsed::<f64>(self.sysfs_path.join("power_now"))
+             .context("unable to read power_now file")
+             .map(|microwatts| microwatts.abs() / 1_000_000.0)
+-            .or_else(|_| self.power_usage_from_voltage_and_current())
+-    }
+-
+-    fn power_usage_from_voltage_and_current(&self) -> Result<f64> {
+-        let voltage = read_parsed::<f64>(self.sysfs_path.join("voltage_now"))
+-            .map(|microvolts| microvolts / 1_000_000.0)
+-            .context("unable to parse voltage_now sysfs file")?;
+-
+-        let current = read_parsed::<f64>(self.sysfs_path.join("current_now"))
+-            .map(|microamps| microamps / 1_000_000.0)
+-            .context("unable to parse current_now sysfs file")?;
+-
+-        Ok(f64::abs(voltage * current))
+     }
+ 
+     pub fn state(&self) -> Result<State> {
+@@ -334,9 +529,141 @@ impl Battery {
+ 
+ #[cfg(test)]
+ mod test {
+-    use super::Battery;
++    use super::{
++        Battery, PowerKind, device_power, flows_in, gauge_current, input_power, inputs,
++        milliamperes_fit,
++    };
+     use pretty_assertions::assert_eq;
+ 
++    #[test]
++    fn power_of_device() {
++        let dir = std::env::temp_dir().join(format!("resources-input-{}", std::process::id()));
++        for (name, files) in [
++            ("ac", [("type", "Mains"), ("online", "1"), ("x", "")]),
++            (
++                "battery",
++                [
++                    ("type", "Battery"),
++                    ("online", "1"),
++                    ("current_now", "900000"),
++                ],
++            ),
++            (
++                "usb",
++                [
++                    ("type", "USB_DCP"),
++                    ("online", "1"),
++                    ("current_now", "600000"),
++                ],
++            ),
++        ] {
++            std::fs::create_dir_all(dir.join(name)).unwrap();
++            for (file, value) in files {
++                std::fs::write(dir.join(name).join(file), format!("{value}\n")).unwrap();
++            }
++        }
++        std::fs::write(dir.join("battery/voltage_now"), "4000000\n").unwrap();
++        let unmeasured = input_power(&inputs(&dir));
++        std::fs::write(dir.join("usb/voltage_now"), "5000000\n").unwrap();
++        let input = input_power(&inputs(&dir));
++        std::fs::remove_dir_all(&dir).unwrap();
++        assert_eq!(unmeasured, None);
++        assert_eq!(input, Some(3.0));
++
++        let usage = |watts| Some((watts, PowerKind::Usage));
++        assert_eq!(device_power(Some(6.0), Some(4.0), true, true), usage(2.0));
++        assert_eq!(device_power(Some(0.0), Some(2.5), false, true), usage(2.5));
++        assert_eq!(device_power(Some(3.0), None, false, true), usage(3.0));
++        assert_eq!(device_power(None, Some(2.5), false, false), usage(2.5));
++        assert_eq!(
++            device_power(None, Some(5.5), true, true),
++            Some((5.5, PowerKind::Charging))
++        );
++        assert_eq!(
++            device_power(None, Some(0.4), false, true),
++            Some((0.4, PowerKind::Drain))
++        );
++        // charging paused, and the input not measured
++        assert_eq!(device_power(None, Some(0.004), false, true), None);
++    }
++
++    #[test]
++    fn direction_of_current() {
++        // a OnePlus Nord N200 on a weak charger: above 0 is out of the battery
++        assert!(flows_in(Some(-97.0), Some(true), true));
++        assert!(!flows_in(Some(415.0), Some(true), true));
++        // the other way round
++        assert!(flows_in(Some(97_000.0), Some(false), false));
++        assert!(!flows_in(Some(-97_000.0), Some(false), true));
++        // not known, or nothing flows
++        assert!(flows_in(Some(415.0), None, true));
++        assert!(!flows_in(Some(0.0), Some(true), false));
++        assert!(flows_in(None, Some(true), true));
++    }
++
++    #[test]
++    fn unit_while_charging() {
++        // a OnePlus Nord N200: 219 mA of 2.33 W
++        assert!(milliamperes_fit(219.0, 3.772, Some(2.33)));
++        assert!(milliamperes_fit(2100.0, 4.0, None));
++        // 5 mA in µA: 5 A would be more than comes in
++        assert!(!milliamperes_fit(5000.0, 4.0, Some(2.33)));
++        assert!(!milliamperes_fit(0.0, 4.0, Some(2.33)));
++    }
++
++    #[test]
++    fn current_of_gauge() {
++        let dir = std::env::temp_dir().join(format!("resources-gauge-{}", std::process::id()));
++        assert_eq!(gauge_current(&dir), None);
++        std::fs::create_dir_all(dir.join("battery")).unwrap();
++        let file = dir.join("battery/FG_Battery_CurrentConsumption");
++        std::fs::write(&file, "1061\n").unwrap();
++        let out = gauge_current(&dir);
++        std::fs::write(&file, "4294963793\n").unwrap();
++        let into = gauge_current(&dir);
++        std::fs::remove_dir_all(&dir).unwrap();
++        assert_eq!((out, into), (Some(-106), Some(350)));
++    }
++
++    #[test]
++    fn real_batteries_only() {
++        let dir = std::env::temp_dir().join(format!("resources-supplies-{}", std::process::id()));
++        let supply = |name: &str, files: &[(&str, &str)]| {
++            let path = dir.join(name);
++            std::fs::create_dir_all(&path).unwrap();
++            for (file, value) in files {
++                std::fs::write(path.join(file), format!("{value}\n")).unwrap();
++            }
++            Battery::is_valid_power_supply(path)
++        };
++        let found = [
++            supply("battery", &[("type", "Battery"), ("present", "1")]),
++            supply("BAT0", &[("type", "Battery")]),
++            supply("test_battery", &[("type", "Battery"), ("present", "1")]),
++            supply("BAT1", &[("type", "Battery"), ("present", "0")]),
++            supply(
++                "ac_battery",
++                &[
++                    ("type", "Battery"),
++                    ("capacity", "100"),
++                    ("voltage_now", "0"),
++                ],
++            ),
++            supply(
++                "full",
++                &[
++                    ("type", "Battery"),
++                    ("capacity", "100"),
++                    ("voltage_now", "4383777"),
++                ],
++            ),
++            supply("mouse", &[("type", "Battery"), ("scope", "Device")]),
++            supply("usb", &[("type", "USB"), ("present", "1")]),
++        ];
++        std::fs::remove_dir_all(&dir).unwrap();
++        assert_eq!(found, [true, true, false, false, false, true, false, false]);
++    }
++
+     #[test]
+     fn dont_untangle_untangled_string() {
+         let untangled_string = String::from("This is a normal string");
+--- a/src/devices/drive.rs
++++ b/src/devices/drive.rs
+@@ -1,6 +1,6 @@
+ use crate::devices::link::{Link, LinkData};
+ use crate::utils::i18n::{i18n, i18n_f};
+-use crate::utils::{read_parsed, units::convert_storage};
++use crate::utils::{read_parsed, settings::SETTINGS, trixie, units::convert_storage};
+ use anyhow::{Context, Result, bail};
+ use gtk::gio::{Icon, ThemedIcon};
+ use lazy_regex::{Lazy, Regex, lazy_regex};
+@@ -201,6 +201,40 @@ impl Drive {
+         Ok(list)
+     }
+ 
++    /// What the drive is pinned as: the one with the root file system as "/",
++    /// as its name may differ the next time
++    pub fn pin_id(&self) -> String {
++        if self.is_root() {
++            "drive:/".to_string()
++        } else {
++            format!("drive:{}", self.block_device)
++        }
++    }
++
++    pub fn is_root(&self) -> bool {
++        trixie::root_block_device() == Some(self.block_device.as_str())
++    }
++
++    pub fn is_pinned(sysfs_path: &Path) -> bool {
++        let drive = Self {
++            block_device: sysfs_path
++                .file_name()
++                .unwrap_or_default()
++                .to_string_lossy()
++                .to_string(),
++            ..Default::default()
++        };
++        SETTINGS.device_pinned(&drive.pin_id(), drive.is_root())
++    }
++
++    pub fn tab_name(&self) -> String {
++        if self.is_root() {
++            i18n("Storage (/)")
++        } else {
++            self.display_name()
++        }
++    }
++
+     pub fn display_name(&self) -> String {
+         let capacity_formatted = convert_storage(self.capacity().unwrap_or_default() as f64, true);
+         match self.drive_type {
+--- a/src/devices/network.rs
++++ b/src/devices/network.rs
+@@ -9,7 +9,7 @@ use gtk::gio::{Icon, ThemedIcon};
+ use log::trace;
+ 
+ use super::pci::Device;
+-use crate::utils::{i18n::i18n, read_parsed, read_uevent};
++use crate::utils::{i18n::i18n, read_parsed, read_uevent, settings::SETTINGS, trixie};
+ 
+ const PATH_SYSFS: &str = "/sys/class/net";
+ 
+@@ -42,7 +42,7 @@ pub struct NetworkData {
+     pub is_virtual: bool,
+     pub received_bytes: Result<usize>,
+     pub sent_bytes: Result<usize>,
+-    pub display_name: String,
++    pub addresses: Vec<String>,
+ }
+ 
+ impl NetworkData {
+@@ -55,14 +55,14 @@ impl NetworkData {
+         let is_virtual = inner.is_virtual();
+         let received_bytes = inner.received_bytes();
+         let sent_bytes = inner.sent_bytes();
+-        let display_name = inner.display_name();
++        let addresses = inner.addresses();
+ 
+         let network_data = Self {
+             inner,
+             is_virtual,
+             received_bytes,
+             sent_bytes,
+-            display_name,
++            addresses,
+         };
+ 
+         trace!(
+@@ -178,6 +178,21 @@ impl NetworkInterface {
+         Ok(list)
+     }
+ 
++    pub fn pin_id(&self) -> String {
++        format!("network:{}", self.interface_name.to_string_lossy())
++    }
++
++    pub fn is_pinned(sysfs_path: &Path, default_interface: Option<&str>) -> bool {
++        let interface = Self {
++            interface_name: sysfs_path.file_name().unwrap_or_default().to_owned(),
++            ..Default::default()
++        };
++        SETTINGS.device_pinned(
++            &interface.pin_id(),
++            interface.interface_name.to_str() == default_interface,
++        )
++    }
++
+     /// Returns a `NetworkInterface` based on information
+     /// found in its sysfs path
+     ///
+@@ -234,13 +249,26 @@ impl NetworkInterface {
+         network_interface
+     }
+ 
+-    /// Returns a display name for this Network Interface.
+-    /// It tries to be as human readable as possible.
++    /// The interface's name, as the kernel has it
+     pub fn display_name(&self) -> String {
+-        self.device_label
+-            .clone()
+-            .or_else(|| self.device.map(|device| device.name().to_string()))
+-            .unwrap_or_else(|| self.interface_name.to_string_lossy().to_string())
++        self.interface_name.to_string_lossy().to_string()
++    }
++
++    /// The interface's name and the first of its addresses
++    pub fn title(&self, addresses: &[String]) -> String {
++        let name = self.display_name();
++        addresses
++            .first()
++            .map(|address| format!("{name} · {address}"))
++            .unwrap_or(name)
++    }
++
++    /// The interface's IP addresses, the one to show first
++    pub fn addresses(&self) -> Vec<String> {
++        trixie::addresses_of(&self.display_name())
++            .iter()
++            .map(ToString::to_string)
++            .collect()
+     }
+ 
+     /// Returns the amount of bytes sent by this Network
+--- a/src/devices/process.rs
++++ b/src/devices/process.rs
+@@ -95,6 +95,8 @@ pub struct Process {
+     pub gpu_usage_stats_last: BTreeMap<GpuIdentifier, GpuUsageStats>,
+     pub npu_usage_stats_last: BTreeMap<PciSlot, NpuUsageStats>,
+     pub display_name: String,
++    /// Whether Android runs it, not the desktop
++    pub is_android: bool,
+ }
+ 
+ // TODO: Better name?
+@@ -106,6 +108,24 @@ pub enum ProcessAction {
+     CONT,
+ }
+ 
++/// The kernel keeps 15 bytes of a process' name: the first of a program's or a
++/// script's file, the last of an Android app's, which Android gives it. Returns
++/// the whole of such a name from the command line.
++fn full_name<'a>(comm: &str, commandline: &'a str) -> Option<&'a str> {
++    const COMM_LEN: usize = 15;
++
++    if comm.len() != COMM_LEN {
++        return None;
++    }
++
++    commandline
++        .split('\0')
++        .filter(|argument| !argument.is_empty())
++        .take(3) // an interpreter, an option of it and the script
++        .filter_map(|argument| argument.rsplit('/').next())
++        .find(|name| name.starts_with(comm) || name.ends_with(comm))
++}
++
+ impl Process {
+     /// Returns a `Vec` containing all currently running processes.
+     ///
+@@ -183,7 +203,9 @@ impl Process {
+         let display_name = if executable_name.starts_with(&process_data.comm) {
+             executable_name.clone()
+         } else {
+-            process_data.comm.clone()
++            full_name(&process_data.comm, &process_data.commandline)
++                .unwrap_or(&process_data.comm)
++                .to_string()
+         };
+ 
+         Self {
+@@ -198,6 +220,7 @@ impl Process {
+             gpu_usage_stats_last: Default::default(),
+             npu_usage_stats_last: Default::default(),
+             display_name,
++            is_android: false,
+         }
+     }
+ 
+@@ -535,3 +558,26 @@ impl Process {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod test {
++    use super::full_name;
++    use pretty_assertions::assert_eq;
++
++    #[test]
++    fn full_names() {
++        assert_eq!(
++            full_name("ktopecho.trixie", "com.desktopecho.trixie\0\0\0"),
++            Some("com.desktopecho.trixie")
++        );
++        assert_eq!(
++            full_name(
++                "unattended-upgr",
++                "/usr/bin/python3\0/usr/share/unattended-upgrades/unattended-upgrade-shutdown\0"
++            ),
++            Some("unattended-upgrade-shutdown")
++        );
++        assert_eq!(full_name("bash", "/usr/bin/bash\0"), None);
++        assert_eq!(full_name("Chrome_ChildIOT", "/usr/bin/chromium\0"), None);
++    }
++}
+--- a/src/gui.rs
++++ b/src/gui.rs
+@@ -20,8 +20,9 @@ pub static ARGS: LazyLock<Args> = LazyLock::new(Args::parse);
+ #[derive(Parser, Debug)]
+ #[command(version, about)]
+ pub struct Args {
+-    /// Disable GPU monitoring
+-    #[arg(short = 'g', long, default_value_t = false)]
++    /// Disable GPU monitoring. It always is: Android's kernels say nothing of
++    /// the GPU that DRM would, and Device Info names it and its driver
++    #[arg(short = 'g', long, default_value_t = true)]
+     pub disable_gpu_monitoring: bool,
+ 
+     /// Disable network interface monitoring
+--- a/src/ui/dialogs/settings_dialog.rs
++++ b/src/ui/dialogs/settings_dialog.rs
+@@ -1,13 +1,18 @@
+ use adw::{prelude::*, subclass::prelude::*};
+-use gtk::glib;
++use gtk::{gio, glib, glib::clone};
+ use log::trace;
+ 
+ use crate::{
+     config::DEVLOPMENT_BUILD,
+-    utils::settings::{Base, RefreshSpeed, SETTINGS, SidebarMeterType, TemperatureUnit},
++    devices::{drive::Drive, network::NetworkInterface},
++    utils::{
++        settings::{Base, RefreshSpeed, SETTINGS, SidebarMeterType, TemperatureUnit},
++        trixie,
++    },
+ };
+ 
+ mod imp {
++    use std::cell::RefCell;
+ 
+     use super::*;
+ 
+@@ -28,7 +33,11 @@ mod imp {
+         #[template_child]
+         pub show_graph_grids_row: TemplateChild<adw::SwitchRow>,
+         #[template_child]
+-        pub graph_data_points_row: TemplateChild<adw::SpinRow>,
++        pub drives_group: TemplateChild<adw::PreferencesGroup>,
++        #[template_child]
++        pub network_interfaces_group: TemplateChild<adw::PreferencesGroup>,
++        pub drive_rows: RefCell<Vec<adw::SwitchRow>>,
++        pub network_interface_rows: RefCell<Vec<adw::SwitchRow>>,
+         #[template_child]
+         pub sidebar_meter_type_row: TemplateChild<adw::ComboRow>,
+         #[template_child]
+@@ -181,8 +190,6 @@ impl ResSettingsDialog {
+             .set_selected(SETTINGS.refresh_speed() as u32);
+         imp.show_graph_grids_row
+             .set_active(SETTINGS.show_graph_grids());
+-        imp.graph_data_points_row
+-            .set_value(f64::from(SETTINGS.graph_data_points()));
+         imp.sidebar_meter_type_row
+             .set_selected(SETTINGS.sidebar_meter_type() as u32);
+         imp.normalize_cpu_usage_row
+@@ -255,6 +262,114 @@ impl ResSettingsDialog {
+             .set_active(SETTINGS.show_virtual_drives());
+         imp.show_virtual_network_interfaces_row
+             .set_active(SETTINGS.show_virtual_network_interfaces());
++
++        self.list_drives();
++        self.list_network_interfaces();
++    }
++
++    /// Adds a switch that pins the device
++    fn pin_row(
++        id: String,
++        pinned: bool,
++        icon: &gio::Icon,
++        title: &str,
++        subtitle: &str,
++    ) -> adw::SwitchRow {
++        let row = adw::SwitchRow::builder()
++            .use_markup(false)
++            .title(title)
++            .subtitle(subtitle)
++            .active(pinned)
++            .build();
++        row.add_prefix(&gtk::Image::from_gicon(icon));
++        row.connect_active_notify(move |row| SETTINGS.set_device_pinned(&id, row.is_active()));
++        row
++    }
++
++    /// Lists the drives to pin: the virtual ones only if asked for or pinned
++    fn list_drives(&self) {
++        let imp = self.imp();
++
++        for row in imp.drive_rows.take() {
++            imp.drives_group.remove(&row);
++        }
++
++        let mut drives: Vec<Drive> = Drive::get_sysfs_paths()
++            .unwrap_or_default()
++            .into_iter()
++            .map(Drive::from_sysfs)
++            .filter(|drive| {
++                !drive.is_virtual()
++                    || SETTINGS.show_virtual_drives()
++                    || Drive::is_pinned(&drive.sysfs_path)
++            })
++            .collect();
++        drives.sort_by_key(|drive| {
++            (
++                !drive.is_root(),
++                drive.block_device.len(),
++                drive.block_device.clone(),
++            )
++        });
++
++        for drive in drives {
++            let subtitle = drive.model.as_ref().map_or_else(
++                || drive.block_device.clone(),
++                |model| format!("{model} ({})", drive.block_device),
++            );
++            let row = Self::pin_row(
++                drive.pin_id(),
++                Drive::is_pinned(&drive.sysfs_path),
++                &drive.icon(),
++                &drive.tab_name(),
++                &subtitle,
++            );
++            imp.drives_group.add(&row);
++            imp.drive_rows.borrow_mut().push(row);
++        }
++    }
++
++    /// Lists the network interfaces to pin, as the drives
++    fn list_network_interfaces(&self) {
++        let imp = self.imp();
++
++        for row in imp.network_interface_rows.take() {
++            imp.network_interfaces_group.remove(&row);
++        }
++
++        let default_interface = trixie::default_network_interface();
++        let pinned = |interface: &NetworkInterface| {
++            NetworkInterface::is_pinned(&interface.sysfs_path, default_interface.as_deref())
++        };
++
++        let mut interfaces: Vec<NetworkInterface> = NetworkInterface::get_sysfs_paths()
++            .unwrap_or_default()
++            .iter()
++            .map(|path| NetworkInterface::from_sysfs(path))
++            .filter(|interface| {
++                !interface.is_virtual()
++                    || SETTINGS.show_virtual_network_interfaces()
++                    || pinned(interface)
++            })
++            .collect();
++        interfaces.sort_by_key(|interface| {
++            (
++                interface.interface_name.to_str() != default_interface.as_deref(),
++                interface.interface_name.clone(),
++            )
++        });
++
++        for interface in interfaces {
++            let row = Self::pin_row(
++                interface.pin_id(),
++                pinned(&interface),
++                &interface.icon(),
++                &interface.title(&interface.addresses()),
++                "",
++            );
++            imp.network_interfaces_group.add(&row);
++            imp.network_interface_rows.borrow_mut().push(row);
++        }
+     }
+ 
+     pub fn setup_signals(&self) {
+@@ -293,11 +408,6 @@ impl ResSettingsDialog {
+                 let _ = SETTINGS.set_show_graph_grids(switch_row.is_active());
+             });
+ 
+-        imp.graph_data_points_row.connect_output(|spin_row| {
+-            let _ = SETTINGS.set_graph_data_points(spin_row.value() as u32);
+-            false
+-        });
+-
+         imp.sidebar_meter_type_row
+             .connect_selected_item_notify(|combo_row| {
+                 if let Some(t) = SidebarMeterType::from_repr(combo_row.selected() as u8) {
+@@ -466,14 +576,23 @@ impl ResSettingsDialog {
+                 let _ = SETTINGS.set_processes_show_commandline(switch_row.is_active());
+             });
+ 
+-        imp.show_virtual_drives_row
+-            .connect_active_notify(|switch_row| {
++        imp.show_virtual_drives_row.connect_active_notify(clone!(
++            #[weak(rename_to = this)]
++            self,
++            move |switch_row| {
+                 let _ = SETTINGS.set_show_virtual_drives(switch_row.is_active());
+-            });
++                this.list_drives();
++            }
++        ));
+ 
+         imp.show_virtual_network_interfaces_row
+-            .connect_active_notify(|switch_row| {
+-                let _ = SETTINGS.set_show_virtual_network_interfaces(switch_row.is_active());
+-            });
++            .connect_active_notify(clone!(
++                #[weak(rename_to = this)]
++                self,
++                move |switch_row| {
++                    let _ = SETTINGS.set_show_virtual_network_interfaces(switch_row.is_active());
++                    this.list_network_interfaces();
++                }
++            ));
+     }
+ }
+--- a/src/ui/pages/battery.rs
++++ b/src/ui/pages/battery.rs
+@@ -4,14 +4,18 @@ use log::trace;
+ use std::fmt::Write;
+ 
+ use crate::config::DEVLOPMENT_BUILD;
+-use crate::devices::battery::BatteryData;
++use crate::devices::battery::{BatteryData, PowerKind, State};
+ use crate::ui::set_subtitle_converted_maybe;
+ use crate::ui::widgets::stack_sidebar_item::UsageLabels;
+ use crate::utils::i18n::i18n;
+-use crate::utils::units::{convert_charge_cycles, convert_energy, convert_fraction, convert_power};
++use crate::utils::trixie::BatteryHistory;
++use crate::utils::units::{convert_fraction, convert_power, convert_temperature};
+ 
+ pub const TAB_ID_PREFIX: &str = "battery";
+ 
++/// The top of the power's graph, in watts; more than that stays there
++const POWER_SCALE: f64 = 15.0;
++
+ mod imp {
+     use std::cell::{Cell, RefCell};
+ 
+@@ -34,19 +38,25 @@ mod imp {
+         #[template_child]
+         pub power_usage: TemplateChild<ResGraphBox>,
+         #[template_child]
+-        pub health: TemplateChild<adw::ActionRow>,
++        pub status: TemplateChild<adw::ActionRow>,
++        #[template_child]
++        pub protection: TemplateChild<adw::ActionRow>,
+         #[template_child]
+-        pub design_capacity: TemplateChild<adw::ActionRow>,
++        pub limits_row: TemplateChild<adw::PreferencesRow>,
+         #[template_child]
+-        pub charge_cycles: TemplateChild<adw::ActionRow>,
++        pub limits: TemplateChild<gtk::Scale>,
++        pub shown_limits: Cell<Option<(i64, i64)>>,
++        pub history: RefCell<BatteryHistory>,
+         #[template_child]
+-        pub technology: TemplateChild<adw::ActionRow>,
++        pub temperature: TemplateChild<adw::ActionRow>,
+         #[template_child]
+-        pub manufacturer: TemplateChild<adw::ActionRow>,
++        pub current: TemplateChild<adw::ActionRow>,
+         #[template_child]
+-        pub model_name: TemplateChild<adw::ActionRow>,
++        pub voltage: TemplateChild<adw::ActionRow>,
+         #[template_child]
+-        pub device: TemplateChild<adw::ActionRow>,
++        pub power_source: TemplateChild<adw::ActionRow>,
++        #[template_child]
++        pub charge_switches: TemplateChild<adw::ActionRow>,
+ 
+         #[property(get)]
+         uses_meter: Cell<bool>,
+@@ -91,13 +101,17 @@ mod imp {
+             Self {
+                 charge: Default::default(),
+                 power_usage: Default::default(),
+-                health: Default::default(),
+-                design_capacity: Default::default(),
+-                charge_cycles: Default::default(),
+-                technology: Default::default(),
+-                manufacturer: Default::default(),
+-                model_name: Default::default(),
+-                device: Default::default(),
++                status: Default::default(),
++                protection: Default::default(),
++                limits_row: Default::default(),
++                limits: Default::default(),
++                shown_limits: Default::default(),
++                history: RefCell::default(),
++                temperature: Default::default(),
++                current: Default::default(),
++                voltage: Default::default(),
++                power_source: Default::default(),
++                charge_switches: Default::default(),
+                 uses_meter: Cell::new(true),
+                 main_graph_color: glib::Bytes::from_static(&super::ResBattery::MAIN_GRAPH_COLOR),
+                 icon: RefCell::new(ThemedIcon::new("battery-symbolic").into()),
+@@ -201,43 +215,21 @@ impl ResBattery {
+         );
+         imp.set_tab_id(&tab_id);
+ 
+-        if let Some(design_capacity) = battery.design_capacity {
+-            let converted_energy = convert_energy(design_capacity, false);
+-            imp.design_capacity.set_subtitle(&converted_energy);
+-        } else {
+-            imp.design_capacity.set_subtitle(&i18n("N/A"));
+-        }
+-
+         imp.set_tab_name(&battery.display_name());
+ 
+-        imp.charge.set_title_label(&i18n("Battery Charge"));
++        imp.charge.set_title_label(&i18n("Battery Level"));
+         imp.charge.graph().set_graph_color(
+             Self::MAIN_GRAPH_COLOR[0],
+             Self::MAIN_GRAPH_COLOR[1],
+             Self::MAIN_GRAPH_COLOR[2],
+         );
+ 
++        imp.charge
++            .graph()
++            .set_scale(|charge| convert_fraction(charge, true));
++
+         imp.power_usage.set_title_label(&i18n("Power Usage"));
+         imp.power_usage.graph().set_graph_color(0x26, 0xa2, 0x69);
+-        imp.power_usage.graph().set_locked_max_y(None);
+-
+-        imp.charge_cycles.set_subtitle(
+-            &battery_data
+-                .charge_cycles
+-                .as_ref()
+-                .map_or_else(|_| i18n("N/A"), |c| convert_charge_cycles(*c)),
+-        );
+-
+-        imp.technology.set_subtitle(&battery.technology.to_string());
+-
+-        imp.manufacturer
+-            .set_subtitle(&battery.manufacturer.clone().unwrap_or_else(|| i18n("N/A")));
+-
+-        imp.model_name
+-            .set_subtitle(&battery.model_name.clone().unwrap_or_else(|| i18n("N/A")));
+-
+-        imp.device
+-            .set_subtitle(&battery.sysfs_path.file_name().unwrap().to_string_lossy());
+ 
+         imp.set_tab_detail_string(&battery.sysfs_path.file_name().unwrap().to_string_lossy());
+     }
+@@ -252,44 +244,129 @@ impl ResBattery {
+ 
+         let mut usage_labels = UsageLabels::default();
+ 
++        let mut power_measured = false;
++
+         if let Ok(charge) = battery_data.charge {
+             let mut percentage_string = convert_fraction(charge, true);
+             usage_labels.add_with_icon(
+                 "speedometer-symbolic",
+-                i18n("Battery Charge"),
++                i18n("Battery Level"),
+                 &percentage_string,
+             );
+ 
+-            if let Ok(state) = battery_data.state {
++            if let Some(status) = &battery_data.details.status {
++                let _ = write!(percentage_string, " ({status})");
++            } else if let Ok(state) = battery_data.state {
+                 let _ = write!(percentage_string, " ({state})");
+             }
+ 
++            let mut history = imp.history.borrow_mut();
++            if battery_data.is_devices_own {
++                history.read_app();
++            }
++            // some kernels say the battery charges while battery protection has
++            // paused that, which the app's last sample knows
++            let paused = battery_data
++                .details
++                .paused
++                .unwrap_or_else(|| history.last_charging() == Some(false));
++            let charging = matches!(battery_data.state, Ok(State::Charging)) && !paused;
++            let (levels, watts, charging) = history.add(charge, battery_data.power_usage, charging);
++            power_measured = watts.iter().any(|watts| *watts > 0.0);
++            imp.power_usage.graph().set_levels(watts, charging.clone());
+             imp.charge.graph().set_visible(true);
+-            imp.charge.graph().push_data_point(charge);
++            imp.charge.graph().set_levels(levels, charging);
+             imp.charge.set_subtitle(&percentage_string);
+         } else {
+             imp.charge.graph().set_visible(false);
+             imp.charge.set_subtitle(&i18n("N/A"));
+         }
+-        self.set_property("usage", battery_data.charge.unwrap_or_default());
++        self.set_property(
++            "usage",
++            battery_data.charge.as_ref().copied().unwrap_or_default(),
++        );
+ 
+-        if let Ok(power_usage) = battery_data.power_usage {
++        let power_title = match battery_data.power_kind {
++            PowerKind::Usage => i18n("Power Usage"),
++            PowerKind::Charging => i18n("Charging Power"),
++            PowerKind::Drain => i18n("Battery Drain"),
++        };
++        if let Some(power_usage) = battery_data.power_usage {
+             usage_labels.add_with_icon(
+                 "power-usage-symbolic",
+-                i18n("Power Usage"),
++                power_title.clone(),
+                 &convert_power(power_usage),
+             );
+         }
+ 
++        imp.power_usage.set_title_label(&power_title);
++        imp.power_usage
++            .add_power_point(battery_data.power_usage, None);
++        imp.power_usage.graph().set_locked_max_y(Some(POWER_SCALE));
+         imp.power_usage
+-            .add_power_point(battery_data.power_usage.ok(), None);
++            .graph()
++            .set_scale(|watts| format!("{watts}\u{202f}W"));
++        imp.power_usage.graph().set_visible(power_measured);
++
++        let details = &battery_data.details;
++
++        imp.status
++            .set_subtitle(&details.status.clone().unwrap_or_else(|| i18n("N/A")));
++
++        imp.protection.set_visible(details.protection.is_some());
++        imp.protection
++            .set_subtitle(details.protection.as_deref().unwrap_or_default());
++
++        // Known only while the app is asked for it: until it says otherwise the
++        // last limits stay
++        if details.protection.is_some() {
++            let graph_limits = details
++                .limits
++                .map(|(high, low)| (low as f64 / 100.0, high as f64 / 100.0));
++            imp.charge.graph().set_limits(graph_limits);
++        }
+ 
+-        self.set_tab_usage_labels(usage_labels);
++        // the charge, with marks where charging pauses and resumes
++        imp.limits_row.set_visible(details.limits.is_some());
++        imp.limits
++            .set_value(battery_data.charge.as_ref().map_or(0.0, |c| c * 100.0));
++        if imp.shown_limits.replace(details.limits) != details.limits {
++            imp.limits.clear_marks();
++            if let Some((high, low)) = details.limits {
++                for limit in [low, high] {
++                    imp.limits.add_mark(
++                        limit as f64,
++                        gtk::PositionType::Bottom,
++                        Some(&format!("{limit} %")),
++                    );
++                }
++            }
++        }
++
++        if let Some(temperature) = details.temperature {
++            usage_labels.add_with_icon(
++                "thermometer-symbolic",
++                i18n("Temperature"),
++                &convert_temperature(temperature),
++            );
++        }
++        set_subtitle_converted_maybe(details.temperature, convert_temperature, &imp.temperature);
+ 
+         set_subtitle_converted_maybe(
+-            battery_data.health.ok(),
+-            |fraction| convert_fraction(fraction, true),
+-            &imp.health,
++            details.milliamperes,
++            |milliamperes| format!("{milliamperes} mA"),
++            &imp.current,
+         );
++
++        set_subtitle_converted_maybe(details.volts, |volts| format!("{volts:.2} V"), &imp.voltage);
++
++        imp.power_source.set_subtitle(&battery_data.power_source);
++
++        imp.charge_switches
++            .set_visible(!details.switches.is_empty());
++        imp.charge_switches
++            .set_subtitle(&details.switches.join("\n"));
++
++        self.set_tab_usage_labels(usage_labels);
+     }
+ }
+--- a/src/ui/pages/cpu.rs
++++ b/src/ui/pages/cpu.rs
+@@ -249,6 +249,14 @@ impl ResCPU {
+             Self::MAIN_GRAPH_COLOR[1],
+             Self::MAIN_GRAPH_COLOR[2],
+         );
++        imp.total_cpu.graph().set_scale(|fraction| {
++            let cpus = if SETTINGS.normalize_cpu_usage() {
++                1.0
++            } else {
++                *NUM_CPUS as f64
++            };
++            convert_fraction(fraction * cpus, true)
++        });
+ 
+         // if our CPU happens to only have one thread, showing a single thread box with the exact
+         // same fraction as the progress bar for total CPU usage would be silly, so only do
+@@ -262,6 +270,9 @@ impl ResCPU {
+             thread_box.graph().set_css_classes(&["small-graph"]);
+             thread_box.graph().set_height_request(72);
+             thread_box.graph().set_graph_color(28, 113, 216);
++            thread_box
++                .graph()
++                .set_scale(|fraction| convert_fraction(fraction, true));
+             let flow_box_chld = FlowBoxChild::builder()
+                 .child(&thread_box)
+                 .css_classes(vec!["tile", "card"])
+--- /dev/null
++++ b/src/ui/pages/device_info.rs
+@@ -0,0 +1,184 @@
++use adw::{prelude::*, subclass::prelude::*};
++use gtk::glib;
++use log::trace;
++
++use crate::config::DEVLOPMENT_BUILD;
++use crate::ui::widgets::stack_sidebar_item::UsageLabels;
++use crate::utils::i18n::i18n;
++
++pub const TAB_ID: &str = "device-info";
++
++/// What `trixie-status --about` names of the device and of the desktop; the
++/// rest is the system's
++const HARDWARE: [&str; 5] = ["Device", "CPU", "GPU", "Memory", "Disk"];
++const DESKTOP: [&str; 3] = ["Xfce Version", "GTK Version", "Windowing System"];
++
++mod imp {
++    use std::cell::{Cell, RefCell};
++
++    use crate::ui::pages::DEVICE_INFO_PRIMARY_ORD;
++
++    use super::*;
++
++    use gtk::{
++        CompositeTemplate,
++        gio::{Icon, ThemedIcon},
++        glib::{ParamSpec, Properties, Value},
++    };
++
++    #[derive(CompositeTemplate, Properties)]
++    #[template(resource = "/org/gnome/Resources/ui/pages/device_info.ui")]
++    #[properties(wrapper_type = super::ResDeviceInfo)]
++    pub struct ResDeviceInfo {
++        #[template_child]
++        pub hardware: TemplateChild<adw::PreferencesGroup>,
++        #[template_child]
++        pub system: TemplateChild<adw::PreferencesGroup>,
++        #[template_child]
++        pub desktop: TemplateChild<adw::PreferencesGroup>,
++
++        #[property(get)]
++        uses_meter: Cell<bool>,
++
++        #[property(get)]
++        icon: RefCell<Icon>,
++
++        #[property(get = Self::tab_name, set = Self::set_tab_name, type = glib::GString)]
++        tab_name: Cell<glib::GString>,
++
++        #[property(get = Self::tab_detail_string, set = Self::set_tab_detail_string, type = glib::GString)]
++        tab_detail_string: Cell<glib::GString>,
++
++        #[property(get, set, type = UsageLabels)]
++        tab_usage_labels: RefCell<UsageLabels>,
++
++        #[property(get = Self::tab_id, set = Self::set_tab_id, type = glib::GString)]
++        tab_id: Cell<glib::GString>,
++
++        #[property(get)]
++        graph_locked_max_y: Cell<bool>,
++
++        #[property(get)]
++        primary_ord: Cell<u32>,
++
++        #[property(get, set)]
++        secondary_ord: Cell<u32>,
++    }
++
++    impl ResDeviceInfo {
++        gstring_getter_setter!(tab_name, tab_detail_string, tab_id);
++    }
++
++    impl Default for ResDeviceInfo {
++        fn default() -> Self {
++            Self {
++                hardware: Default::default(),
++                system: Default::default(),
++                desktop: Default::default(),
++                uses_meter: Cell::new(false),
++                icon: RefCell::new(ThemedIcon::new("info-symbolic").into()),
++                tab_name: Cell::new(glib::GString::from(i18n("Device Info"))),
++                tab_detail_string: Cell::new(glib::GString::new()),
++                tab_id: Cell::new(glib::GString::from(TAB_ID)),
++                tab_usage_labels: Default::default(),
++                graph_locked_max_y: Cell::new(true),
++                primary_ord: Cell::new(DEVICE_INFO_PRIMARY_ORD),
++                secondary_ord: Default::default(),
++            }
++        }
++    }
++
++    #[glib::object_subclass]
++    impl ObjectSubclass for ResDeviceInfo {
++        const NAME: &'static str = "ResDeviceInfo";
++        type Type = super::ResDeviceInfo;
++        type ParentType = adw::Bin;
++
++        fn class_init(klass: &mut Self::Class) {
++            Self::bind_template(klass);
++        }
++
++        // You must call `Widget`'s `init_template()` within `instance_init()`.
++        fn instance_init(obj: &glib::subclass::InitializingObject<Self>) {
++            obj.init_template();
++        }
++    }
++
++    impl ObjectImpl for ResDeviceInfo {
++        fn constructed(&self) {
++            self.parent_constructed();
++            let obj = self.obj();
++
++            // Devel Profile
++            if DEVLOPMENT_BUILD {
++                obj.add_css_class("devel");
++            }
++        }
++
++        fn properties() -> &'static [ParamSpec] {
++            Self::derived_properties()
++        }
++
++        fn set_property(&self, id: usize, value: &Value, pspec: &ParamSpec) {
++            self.derived_set_property(id, value, pspec);
++        }
++
++        fn property(&self, id: usize, pspec: &ParamSpec) -> Value {
++            self.derived_property(id, pspec)
++        }
++    }
++
++    impl WidgetImpl for ResDeviceInfo {}
++    impl BinImpl for ResDeviceInfo {}
++}
++
++glib::wrapper! {
++    pub struct ResDeviceInfo(ObjectSubclass<imp::ResDeviceInfo>)
++        @extends gtk::Widget, adw::Bin,
++        @implements gtk::Buildable, gtk::ConstraintTarget, gtk::Accessible;
++}
++
++impl Default for ResDeviceInfo {
++    fn default() -> Self {
++        Self::new()
++    }
++}
++
++impl ResDeviceInfo {
++    pub fn new() -> Self {
++        trace!("Creating ResDeviceInfo GObject…");
++
++        glib::Object::new::<Self>()
++    }
++
++    /// Shows the names and values, the first of which is the device's
++    pub fn set_info(&self, info: &[(String, String)]) {
++        trace!("Setting up ResDeviceInfo widgets…");
++
++        let imp = self.imp();
++        for (name, value) in info {
++            let row = adw::ActionRow::builder()
++                .title(name)
++                .subtitle(value)
++                .subtitle_selectable(true)
++                .use_markup(false)
++                .css_classes(["property"])
++                .build();
++            if HARDWARE.contains(&name.as_str()) {
++                imp.hardware.add(&row);
++            } else if DESKTOP.contains(&name.as_str()) {
++                imp.desktop.add(&row);
++            } else {
++                imp.system.add(&row);
++            }
++        }
++
++        let any = |of: &[&str]| info.iter().any(|(name, _)| of.contains(&name.as_str()));
++        imp.hardware.set_visible(any(&HARDWARE));
++        imp.desktop.set_visible(any(&DESKTOP));
++
++        if let Some((_, device)) = info.first() {
++            self.set_tab_usage_labels(UsageLabels::single_without_icon(device.as_str()));
++        }
++    }
++}
+--- a/src/ui/pages/drive.rs
++++ b/src/ui/pages/drive.rs
+@@ -9,6 +9,7 @@ use crate::devices::drive::{Drive, DriveData};
+ use crate::ui::widgets::stack_sidebar_item::UsageLabels;
+ use crate::ui::{set_subtitle_boolean_maybe, set_subtitle_converted_maybe};
+ use crate::utils::i18n::i18n;
++use crate::utils::trixie;
+ use crate::utils::units::convert_storage;
+ 
+ pub const TAB_ID_PREFIX: &str = "drive";
+@@ -55,6 +56,9 @@ mod imp {
+         pub removable: TemplateChild<adw::ActionRow>,
+         #[template_child]
+         pub link: TemplateChild<adw::ActionRow>,
++        #[template_child]
++        pub storage: TemplateChild<ResGraphBox>,
++        pub is_root: Cell<bool>,
+         pub old_stats: RefCell<HashMap<String, usize>>,
+         pub last_timestamp: Cell<SystemTime>,
+ 
+@@ -128,6 +132,8 @@ mod imp {
+                 tab_name: Cell::new(glib::GString::from(i18n("Drive"))),
+                 tab_detail_string: Cell::new(glib::GString::new()),
+                 tab_id: Cell::new(glib::GString::new()),
++                storage: Default::default(),
++                is_root: Default::default(),
+                 old_stats: Default::default(),
+                 last_timestamp: Cell::new(
+                     SystemTime::now()
+@@ -233,7 +239,12 @@ impl ResDrive {
+         imp.set_tab_id(&tab_id);
+ 
+         imp.set_icon(&drive.icon());
+-        imp.set_tab_name(&drive.display_name());
++        imp.set_tab_name(&drive.tab_name());
++
++        imp.is_root.set(drive.is_root());
++        imp.storage.set_visible(drive.is_root());
++        imp.storage.set_title_label(&i18n("Storage Used"));
++        imp.storage.graph().set_graph_color(0xff, 0x78, 0x00);
+ 
+         imp.total_usage.set_title_label(&i18n("Drive Activity"));
+         imp.total_usage.graph().set_graph_color(
+@@ -296,7 +307,12 @@ impl ResDrive {
+             .duration_since(imp.last_timestamp.get())
+             .map_or(1.0f64, |timestamp| timestamp.as_secs_f64());
+ 
+-        self.set_property("tab_name", inner.display_name());
++        self.set_property("tab_name", inner.tab_name());
++
++        if imp.is_root.get() {
++            let (total, used) = trixie::root_usage().unzip();
++            imp.storage.add_storage_point(used, total);
++        }
+ 
+         let usage_fraction = if let (
+             Some(read_ticks),
+--- a/src/ui/pages/mod.rs
++++ b/src/ui/pages/mod.rs
+@@ -7,6 +7,7 @@ use crate::utils::i18n::pi18n;
+ pub mod applications;
+ pub mod battery;
+ pub mod cpu;
++pub mod device_info;
+ pub mod drive;
+ pub mod gpu;
+ pub mod memory;
+@@ -14,15 +15,16 @@ pub mod network;
+ pub mod npu;
+ pub mod processes;
+ 
+-const APPLICATIONS_PRIMARY_ORD: u32 = 0;
+-const PROCESSES_PRIMARY_ORD: u32 = 1;
+-const CPU_PRIMARY_ORD: u32 = 2;
+-const MEMORY_PRIMARY_ORD: u32 = 3;
+-const GPU_PRIMARY_ORD: u32 = 4;
+-const NPU_PRIMARY_ORD: u32 = 5;
++const DEVICE_INFO_PRIMARY_ORD: u32 = 0;
++const APPLICATIONS_PRIMARY_ORD: u32 = 1;
++const PROCESSES_PRIMARY_ORD: u32 = 2;
++const CPU_PRIMARY_ORD: u32 = 3;
++const MEMORY_PRIMARY_ORD: u32 = 4;
++const NETWORK_PRIMARY_ORD: u32 = 5;
+ const DRIVE_PRIMARY_ORD: u32 = 6;
+-const NETWORK_PRIMARY_ORD: u32 = 7;
+-const BATTERY_PRIMARY_ORD: u32 = 8;
++const GPU_PRIMARY_ORD: u32 = 7;
++const NPU_PRIMARY_ORD: u32 = 8;
++const BATTERY_PRIMARY_ORD: u32 = 9;
+ const MAX_SPEED_LENGTH: u32 = 12; // e.g. "123.45 MiB/s"
+ const MAX_STORAGE_LENGTH: u32 = 10; // e.g. "123.45 MiB"
+ const MAX_PERCENTAGE_LENGTH: u32 = 7; // e.g. "100.0 %"
+--- a/src/ui/pages/network.rs
++++ b/src/ui/pages/network.rs
+@@ -46,6 +46,8 @@ mod imp {
+         #[template_child]
+         pub interface: TemplateChild<adw::ActionRow>,
+         #[template_child]
++        pub addresses: TemplateChild<adw::ActionRow>,
++        #[template_child]
+         pub hw_address: TemplateChild<adw::ActionRow>,
+         #[template_child]
+         pub network_name: TemplateChild<adw::ActionRow>,
+@@ -117,6 +119,7 @@ mod imp {
+                 manufacturer: Default::default(),
+                 driver: Default::default(),
+                 interface: Default::default(),
++                addresses: Default::default(),
+                 hw_address: Default::default(),
+                 network_name: Default::default(),
+                 link: Default::default(),
+@@ -237,8 +240,6 @@ impl ResNetwork {
+ 
+         self.imp().set_icon(&network_interface.icon());
+ 
+-        imp.set_tab_name(&i18n(network_interface.interface_type.to_string()));
+-
+         imp.receiving.set_title_label(&i18n("Receiving"));
+         imp.receiving.graph().set_graph_color(0x34, 0xab, 0xaf);
+         imp.receiving.graph().set_locked_max_y(None);
+@@ -316,7 +317,22 @@ impl ResNetwork {
+         imp.old_sent_bytes
+             .set(network_data.sent_bytes.as_ref().ok().copied());
+ 
+-        imp.set_tab_detail_string(&network_data.display_name);
++        self.show_addresses(network_data);
++    }
++
++    fn show_addresses(&self, network_data: &NetworkData) {
++        let title = network_data.inner.title(&network_data.addresses);
++        if self.tab_name() != title {
++            self.set_tab_name(title);
++        }
++
++        self.imp()
++            .addresses
++            .set_subtitle(&if network_data.addresses.is_empty() {
++                i18n("N/A")
++            } else {
++                network_data.addresses.join("\n")
++            });
+     }
+ 
+     pub fn refresh_page(&self, network_data: NetworkData) {
+@@ -325,12 +341,14 @@ impl ResNetwork {
+             network_data.inner.sysfs_path.to_string_lossy()
+         );
+ 
++        self.show_addresses(&network_data);
++
+         let NetworkData {
+             received_bytes,
+             sent_bytes,
+             inner: _,
+             is_virtual: _,
+-            display_name: _,
++            addresses: _,
+         } = network_data;
+ 
+         let wifi_link = LinkData::from_wifi_adapter(&network_data.inner);
+--- a/src/ui/pages/processes/mod.rs
++++ b/src/ui/pages/processes/mod.rs
+@@ -481,6 +481,7 @@ impl ResProcesses {
+         );
+ 
+         column_view.add_css_class("resources-columnview");
++        column_view.add_css_class("processes-columnview");
+ 
+         *imp.store.borrow_mut() = store;
+         *imp.selection_model.borrow_mut() = selection_model;
+--- a/src/ui/widgets/graph.rs
++++ b/src/ui/widgets/graph.rs
+@@ -8,9 +8,32 @@ use plotters::style::RGBColor;
+ use std::f64;
+ 
+ use crate::application::Application;
+-use crate::utils::settings::SETTINGS;
++use crate::utils::trixie::{GRAPH_DURATION, SAMPLE_INTERVAL};
+ 
+-const MAX_DATA_POINTS: u32 = 600;
++/// What a battery's graph has where the battery charged
++const CHARGING_COLOR: RGBColor = RGBColor(0xf5, 0xc2, 0x11);
++
++/// From a graph's side to the name of its scale
++const SCALE_INSET: f32 = 6.0;
++
++/// How many data points make up the five minutes a graph shows
++fn data_points_shown(interval: f32) -> usize {
++    (GRAPH_DURATION / interval).round() as usize
++}
++
++/// The same time span with its data points `new_interval` apart
++fn resample(data: &[f64], old_interval: f32, new_interval: f32, length: usize) -> Vec<f64> {
++    let mut resampled: Vec<f64> = (0..length)
++        .map(|i| {
++            let from_end = (i as f32 * new_interval / old_interval) as usize;
++            data.len()
++                .checked_sub(from_end + 1)
++                .map_or(0.0, |index| data[index])
++        })
++        .collect();
++    resampled.reverse();
++    resampled
++}
+ 
+ mod imp {
+     use std::{
+@@ -37,26 +60,34 @@ mod imp {
+ 
+     use crate::utils::settings::SETTINGS;
+ 
+-    use super::MAX_DATA_POINTS;
++    use super::{CHARGING_COLOR, SCALE_INSET, data_points_shown, resample};
+ 
+     #[derive(Debug)]
+     pub struct ResGraph {
+         pub data_points: RefCell<VecDeque<f64>>,
++        pub interval: Cell<f32>,
+         pub max_y: Cell<Option<f64>>,
+         pub graph_color: Cell<RGBColor>,
++        pub limits: Cell<Option<(f64, f64)>>,
++        /// How the value at the top of the graph is written there
++        pub scale: Cell<Option<fn(f64) -> String>>,
++        /// For each data point whether the battery charged; empty for anything
++        /// but a battery's level
++        pub charging: RefCell<Vec<bool>>,
+     }
+ 
+     impl Default for ResGraph {
+         fn default() -> Self {
+-            let mut empty_deque = VecDeque::with_capacity(MAX_DATA_POINTS as usize);
+-            for _ in 0..MAX_DATA_POINTS {
+-                empty_deque.push_back(0.0);
+-            }
++            let interval = SETTINGS.refresh_speed().ui_refresh_interval();
+ 
+             Self {
+-                data_points: RefCell::new(empty_deque),
++                data_points: RefCell::new(vec![0.0; data_points_shown(interval)].into()),
++                interval: Cell::new(interval),
+                 max_y: Cell::new(Some(1.0)),
+                 graph_color: Cell::default(),
++                limits: Cell::default(),
++                scale: Cell::default(),
++                charging: RefCell::default(),
+             }
+         }
+     }
+@@ -82,10 +113,44 @@ mod imp {
+             let cr: gtk::cairo::Context = snapshot.append_cairo(&bounds);
+             let backend = CairoBackend::new(&cr, (width, height)).unwrap();
+             self.plot_graph(backend).unwrap();
++            drop(cr);
++
++            let y_max = self.y_max();
++            if let Some(scale) = self.scale.get().filter(|_| y_max > f64::EPSILON) {
++                let obj = self.obj();
++                let layout = obj.create_pango_layout(Some(&scale(y_max)));
++                let x = width as f32 - layout.pixel_size().0 as f32 - SCALE_INSET;
++                let mut color = obj.color();
++                color.set_alpha(color.alpha() * 0.75);
++                snapshot.save();
++                snapshot.translate(&gtk::graphene::Point::new(x, SCALE_INSET / 2.0));
++                snapshot.append_layout(&layout, &color);
++                snapshot.restore();
++            }
+         }
+     }
+ 
+     impl ResGraph {
++        /// Keeps the data points as far apart as the refresh speed has them
++        pub fn follow_refresh_speed(&self) {
++            let interval = SETTINGS.refresh_speed().ui_refresh_interval();
++            let old_interval = self.interval.replace(interval);
++            if interval != old_interval {
++                let data: Vec<f64> = self.data_points.take().into();
++                self.data_points.replace(
++                    resample(&data, old_interval, interval, data_points_shown(interval)).into(),
++                );
++            }
++        }
++
++        /// The value at the top of the graph: the highest one, if it is not set
++        fn y_max(&self) -> f64 {
++            self.max_y.get().unwrap_or_else(|| {
++                let max = self.obj().get_highest_value();
++                if max == 0.0 { f64::EPSILON } else { max }
++            })
++        }
++
+         pub fn plot_graph<'a, DB>(&self, backend: DB) -> Result<(), Box<dyn Error + 'a>>
+         where
+             DB: DrawingBackend + 'a,
+@@ -93,25 +158,14 @@ mod imp {
+             let data_points = self.data_points.borrow();
+             let color = self.graph_color.get();
+ 
+-            let start_point =
+-                (MAX_DATA_POINTS.saturating_sub(SETTINGS.graph_data_points())) as usize;
+-
+             let root = backend.into_drawing_area();
+ 
+             root.fill(&self.graph_color.get().mix(0.1))?;
+ 
+-            let y_max = self.max_y.get().unwrap_or_else(|| {
+-                let max = *data_points
+-                    .range(start_point..(MAX_DATA_POINTS as usize))
+-                    .max_by(|x, y| x.total_cmp(y))
+-                    .unwrap_or(&0.0);
+-                if max == 0.0 { f64::EPSILON } else { max }
+-            });
++            let y_max = self.y_max();
+ 
+-            let mut chart = ChartBuilder::on(&root).build_cartesian_2d(
+-                0f64..(f64::from(SETTINGS.graph_data_points()) - 1.0),
+-                0f64..y_max,
+-            )?;
++            let mut chart = ChartBuilder::on(&root)
++                .build_cartesian_2d(0f64..(data_points.len().max(2) as f64 - 1.0), 0f64..y_max)?;
+ 
+             if SETTINGS.show_graph_grids() {
+                 chart
+@@ -122,16 +176,41 @@ mod imp {
+                     .draw()?;
+             }
+ 
+-            chart.draw_series(
+-                AreaSeries::new(
+-                    (0..)
+-                        .zip(data_points.range(start_point..(MAX_DATA_POINTS as usize)))
+-                        .map(|(x, y)| (f64::from(x), *y)),
+-                    0.0,
+-                    color.mix(0.4),
+-                )
+-                .border_style(color),
+-            )?;
++            // one stretch for each time the battery charged or did not, each
++            // beginning at the point the one before ends with
++            let charging = self.charging.borrow();
++            let charged_at = |x: usize| charging.get(x).copied().unwrap_or_default();
++            let mut start = 0;
++            while start == 0 || start + 1 < data_points.len() {
++                let charged = charged_at(start + 1);
++                let mut end = start + 1;
++                while end + 1 < data_points.len() && charged_at(end + 1) == charged {
++                    end += 1;
++                }
++                let color = if charged { CHARGING_COLOR } else { color };
++                chart.draw_series(
++                    AreaSeries::new(
++                        data_points
++                            .iter()
++                            .enumerate()
++                            .take(end + 1)
++                            .skip(start)
++                            // more than the graph's scale is at its top
++                            .map(|(x, y)| (x as f64, y.min(y_max))),
++                        0.0,
++                        color.mix(0.4),
++                    )
++                    .border_style(color),
++                )?;
++                start = end;
++            }
++
++            if let Some((low, high)) = self.limits.get() {
++                let end = data_points.len().max(2) as f64 - 1.0;
++                chart.draw_series([low, high].map(|limit| {
++                    PathElement::new([(0.0, limit), (end, limit)], color.mix(0.25))
++                }))?;
++            }
+ 
+             root.present()?;
+             Ok(())
+@@ -170,24 +249,56 @@ impl ResGraph {
+         self.queue_draw_if_not_suspended();
+     }
+ 
++    /// Names the value at the top of the graph in its corner, as `scale` writes it
++    pub fn set_scale(&self, scale: fn(f64) -> String) {
++        self.add_css_class("caption");
++        self.imp().scale.set(Some(scale));
++        self.queue_draw_if_not_suspended();
++    }
++
++    /// Draws dim lines at two values, the lower and the higher limit of what the
++    /// graph shows
++    pub fn set_limits(&self, limits: Option<(f64, f64)>) {
++        if self.imp().limits.replace(limits) != limits {
++            self.queue_draw_if_not_suspended();
++        }
++    }
++
++    pub fn limits(&self) -> Option<(f64, f64)> {
++        self.imp().limits.get()
++    }
++
+     pub fn get_highest_value(&self) -> f64 {
+         let imp = self.imp();
+ 
+-        let start_point = (MAX_DATA_POINTS.saturating_sub(SETTINGS.graph_data_points())) as usize;
+-
+         *imp.data_points
+             .borrow()
+-            .range(start_point..(MAX_DATA_POINTS as usize))
++            .iter()
+             .max_by(|x, y| x.total_cmp(y))
+             .unwrap_or(&0.0)
+     }
+ 
++    /// Shows a battery's level a minute apart, and where it charged, in place of
++    /// the data points that are pushed
++    pub fn set_levels(&self, levels: Vec<f64>, charging: Vec<bool>) {
++        let imp = self.imp();
++        imp.data_points.replace(levels.into());
++        imp.charging.replace(charging);
++        self.queue_draw_if_not_suspended();
++    }
++
++    pub fn copy_levels(&self, other: &Self) {
++        self.set_levels(other.data_points(), other.imp().charging.borrow().clone());
++    }
++
+     pub fn push_data_point(&self, data: f64) {
+         let imp = self.imp();
+-        let mut data_points = imp.data_points.borrow_mut();
+-        if data_points.len() >= MAX_DATA_POINTS as usize {
+-            data_points.pop_front();
++        if !imp.charging.borrow().is_empty() {
++            return;
+         }
++        imp.follow_refresh_speed();
++        let mut data_points = imp.data_points.borrow_mut();
++        data_points.pop_front();
+         data_points.push_back(data);
+         self.queue_draw_if_not_suspended();
+     }
+@@ -196,20 +307,31 @@ impl ResGraph {
+         self.imp().data_points.borrow().iter().copied().collect()
+     }
+ 
+-    pub fn push_data_points(&self, data: &[f64]) {
++    /// Takes over another graph's data points
++    pub fn set_data_points(&self, data: &[f64]) {
+         let imp = self.imp();
+-        let mut data_points = imp.data_points.borrow_mut();
+-        for data_point in data {
+-            if data_points.len() >= MAX_DATA_POINTS as usize {
+-                data_points.pop_front();
+-            }
+-            data_points.push_back(*data_point);
+-        }
++        let interval = imp.interval.get();
++        imp.data_points
++            .replace(resample(data, interval, interval, data_points_shown(interval)).into());
+         self.queue_draw_if_not_suspended();
+     }
+ 
+-    pub fn clear_data_points(&self) {
+-        self.imp().data_points.borrow_mut().clear();
++    /// Puts what the app sampled before this ran in front of the newest data
++    /// point
++    pub fn set_history(&self, history: &[f64]) {
++        let imp = self.imp();
++        imp.follow_refresh_speed();
++        let interval = imp.interval.get();
++        let newest = imp.data_points.borrow().back().copied().unwrap_or_default();
++        let mut data = resample(
++            history,
++            SAMPLE_INTERVAL,
++            interval,
++            data_points_shown(interval) - 1,
++        );
++        data.push(newest);
++        imp.data_points.replace(data.into());
++        self.queue_draw_if_not_suspended();
+     }
+ 
+     pub fn queue_draw_if_not_suspended(&self) {
+@@ -225,3 +347,22 @@ impl ResGraph {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod test {
++    use super::{data_points_shown, resample};
++    use pretty_assertions::assert_eq;
++
++    #[test]
++    fn five_minutes() {
++        assert_eq!(data_points_shown(2.0), 150);
++        assert_eq!(data_points_shown(0.25), 1200);
++    }
++
++    #[test]
++    fn resample_keeps_the_time_span() {
++        assert_eq!(resample(&[1.0, 2.0], 2.0, 1.0, 4), [1.0, 1.0, 2.0, 2.0]);
++        assert_eq!(resample(&[1.0, 2.0, 3.0, 4.0], 1.0, 2.0, 2), [2.0, 4.0]);
++        assert_eq!(resample(&[1.0], 2.0, 2.0, 3), [0.0, 0.0, 1.0]);
++    }
++}
+--- a/src/ui/widgets/graph_box.rs
++++ b/src/ui/widgets/graph_box.rs
+@@ -108,11 +108,11 @@ impl ResGraphBox {
+         imp.info_label.set_tooltip_text(str);
+     }
+ 
+-    fn add_maybe_clamped_point<F: Fn(f64) -> String>(
++    fn add_maybe_clamped_point(
+         &self,
+         value: Option<f64>,
+         max_value: Option<f64>,
+-        stringify_fn: F,
++        stringify_fn: fn(f64) -> String,
+     ) -> String {
+         match (value, max_value) {
+             (Some(value), Some(max_value)) => {
+@@ -131,6 +131,8 @@ impl ResGraphBox {
+                 self.set_subtitle(&subtitle);
+                 self.graph().push_data_point(fraction);
+                 self.graph().set_locked_max_y(Some(1.0));
++                self.graph()
++                    .set_scale(|fraction| convert_fraction(fraction, true));
+ 
+                 subtitle
+             }
+@@ -144,10 +146,10 @@ impl ResGraphBox {
+         }
+     }
+ 
+-    fn add_unclamped_point<F: Fn(f64) -> String>(
++    fn add_unclamped_point(
+         &self,
+         value: Option<f64>,
+-        stringify_fn: F,
++        stringify_fn: fn(f64) -> String,
+     ) -> String {
+         self.graph().set_visible(value.is_some());
+         if let Some(value) = value {
+@@ -165,6 +167,7 @@ impl ResGraphBox {
+             self.set_subtitle(&subtitle);
+             self.graph().push_data_point(value);
+             self.graph().set_locked_max_y(None);
++            self.graph().set_scale(stringify_fn);
+ 
+             value_string
+         } else {
+@@ -182,6 +185,8 @@ impl ResGraphBox {
+             self.set_subtitle(&subtitle);
+             self.graph().push_data_point(fraction);
+             self.graph().set_locked_max_y(Some(1.0));
++            self.graph()
++                .set_scale(|fraction| convert_fraction(fraction, true));
+ 
+             subtitle
+         } else {
+--- a/src/ui/widgets/stack_sidebar.rs
++++ b/src/ui/widgets/stack_sidebar.rs
+@@ -11,7 +11,10 @@ use std::collections::HashMap;
+ 
+ use crate::utils::settings::{SETTINGS, SidebarMeterType};
+ 
+-use super::stack_sidebar_item::{MeterType, ResStackSidebarItem};
++use super::{
++    graph::ResGraph,
++    stack_sidebar_item::{MeterType, ResStackSidebarItem},
++};
+ 
+ mod imp {
+     use std::{
+@@ -224,8 +227,7 @@ impl ResStackSidebar {
+                     .build();
+ 
+                 if let Some(data) = last_data_points.get(&child.property::<String>("tab_id")) {
+-                    sidebar_item.graph().clear_data_points();
+-                    sidebar_item.graph().push_data_points(data);
++                    sidebar_item.graph().set_data_points(data);
+                 }
+             } else {
+                 sidebar_item.set_meter_type(MeterType::NoMeter);
+@@ -273,6 +275,28 @@ impl ResStackSidebar {
+         }
+     }
+ 
++    /// The graph of the page in the sidebar
++    pub fn graph_of<S: AsRef<str>>(&self, id: S) -> Option<ResGraph> {
++        self.imp().rows.borrow().iter().find_map(|(row, page)| {
++            let child = page
++                .child()
++                .downcast::<adw::ToolbarView>()
++                .ok()?
++                .content()?;
++            if child.property::<GString>("tab_id") != id.as_ref() {
++                return None;
++            }
++            Some(row.child().and_downcast::<ResStackSidebarItem>()?.graph())
++        })
++    }
++
++    /// Fills a page's graph with what was sampled before this ran
++    pub fn set_history<S: AsRef<str>>(&self, id: S, history: &[f64]) {
++        if let Some(graph) = self.graph_of(id) {
++            graph.set_history(history);
++        }
++    }
++
+     pub fn set_stack(&self, stack: &gtk::Stack) {
+         let imp = self.imp();
+ 
+--- a/src/ui/window.rs
++++ b/src/ui/window.rs
+@@ -27,6 +27,7 @@ use crate::ui::pages::drive::ResDrive;
+ use crate::ui::pages::processes::ResProcesses;
+ use crate::utils::i18n::{i18n, i18n_f, ni18n_f};
+ use crate::utils::settings::SETTINGS;
++use crate::utils::trixie;
+ 
+ use super::pages::applications;
+ use super::pages::gpu::ResGPU;
+@@ -50,8 +51,8 @@ mod imp {
+         devices::app::AppsContext,
+         ui::{
+             pages::{
+-                applications::ResApplications, cpu::ResCPU, memory::ResMemory,
+-                processes::ResProcesses,
++                applications::ResApplications, cpu::ResCPU, device_info::ResDeviceInfo,
++                memory::ResMemory, processes::ResProcesses,
+             },
+             widgets::stack_sidebar::ResStackSidebar,
+         },
+@@ -82,6 +83,8 @@ mod imp {
+         #[template_child]
+         pub cpu_page: TemplateChild<gtk::StackPage>,
+         #[template_child]
++        pub device_info: TemplateChild<ResDeviceInfo>,
++        #[template_child]
+         pub apps: TemplateChild<ResApplications>,
+         #[template_child]
+         pub apps_page: TemplateChild<gtk::StackPage>,
+@@ -129,6 +132,7 @@ mod imp {
+                 main_menu_button: TemplateChild::default(),
+                 resources_sidebar: TemplateChild::default(),
+                 content_stack: TemplateChild::default(),
++                device_info: TemplateChild::default(),
+                 apps: TemplateChild::default(),
+                 apps_page: TemplateChild::default(),
+                 apps_search_button: TemplateChild::default(),
+@@ -264,6 +268,16 @@ impl MainWindow {
+ 
+         imp.resources_sidebar.set_stack(&imp.content_stack);
+ 
++        MainContext::default().spawn_local(clone!(
++            #[weak(rename_to = page)]
++            imp.device_info,
++            async move {
++                if let Ok(info) = gio::spawn_blocking(trixie::device_info).await {
++                    page.set_info(&info);
++                }
++            }
++        ));
++
+         if ARGS.disable_process_monitoring {
+             self.remove_page(imp.apps_page.child().downcast_ref().unwrap());
+             self.remove_page(imp.processes_page.child().downcast_ref().unwrap());
+@@ -556,7 +570,11 @@ impl MainWindow {
+         let drive_paths = if ARGS.disable_drive_monitoring {
+             Vec::new()
+         } else {
+-            Drive::get_sysfs_paths().unwrap_or_default()
++            Drive::get_sysfs_paths()
++                .unwrap_or_default()
++                .into_iter()
++                .filter(|path| Drive::is_pinned(path))
++                .collect()
+         };
+         let mut drive_data = Vec::with_capacity(drive_paths.len());
+         for path in &drive_paths {
+@@ -566,7 +584,12 @@ impl MainWindow {
+         let network_paths = if ARGS.disable_network_interface_monitoring {
+             Vec::new()
+         } else {
+-            NetworkInterface::get_sysfs_paths().unwrap_or_default()
++            let default_interface = trixie::default_network_interface();
++            NetworkInterface::get_sysfs_paths()
++                .unwrap_or_default()
++                .into_iter()
++                .filter(|path| NetworkInterface::is_pinned(path, default_interface.as_deref()))
++                .collect()
+         };
+         let mut network_data = Vec::with_capacity(network_paths.len());
+ 
+@@ -772,10 +795,6 @@ impl MainWindow {
+ 
+         // Update drive pages
+         for drive_data in drive_data {
+-            if drive_data.is_virtual && !SETTINGS.show_virtual_drives() {
+-                continue;
+-            }
+-
+             let drive_pages = imp.drive_pages.borrow();
+             let page = drive_pages.get(&drive_data.inner.sysfs_path).unwrap();
+             let page = page.content().and_downcast::<ResDrive>().unwrap();
+@@ -791,10 +810,6 @@ impl MainWindow {
+ 
+         // Update network pages
+         for network_data in network_data {
+-            if network_data.is_virtual && !SETTINGS.show_virtual_network_interfaces() {
+-                continue;
+-            }
+-
+             let network_pages = imp.network_pages.borrow();
+             let page = network_pages.get(&network_data.inner.sysfs_path).unwrap();
+             let page = page.content().and_downcast::<ResNetwork>().unwrap();
+@@ -815,6 +830,11 @@ impl MainWindow {
+             let page = page.content().and_downcast::<ResBattery>().unwrap();
+ 
+             page.refresh_page(battery_data);
++
++            if let Some(graph) = imp.resources_sidebar.graph_of(page.tab_id()) {
++                graph.set_limits(page.imp().charge.graph().limits());
++                graph.copy_levels(&page.imp().charge.graph());
++            }
+         }
+ 
+         trace!("UI refresh done in {:.2?}", start.elapsed());
+@@ -868,14 +888,28 @@ impl MainWindow {
+         trace!("Going into refresh loop");
+ 
+         loop {
++            // the app works these out only while something shows them, and once
++            // for the limits in the battery's graphs
++            if first_refresh
++                || !self.is_minimized()
++                    && self
++                        .get_selected_page()
++                        .is_some_and(|page| page.is::<ResBattery>())
++            {
++                trixie::keep_wanted();
++            }
++
+             // gather_refresh_data()
+             let refresh_data = rx_data.recv().unwrap();
++            let start = Instant::now();
+ 
+             self.refresh_ui(refresh_data);
+ 
+             // if this is our first refresh, we want to set the opening view to what it was when the last session was
+             // ended or whatever the user has supplied via CLI arg
+             if first_refresh {
++                self.fill_graphs();
++
+                 let page_to_open = ARGS
+                     .open_tab_id
+                     .clone()
+@@ -904,7 +938,10 @@ impl MainWindow {
+             // Reasonable timespan before total_delay ends to gather all data
+             let gather_time = 0.2;
+ 
+-            timeout_future(Duration::from_secs_f32(total_delay - gather_time)).await;
++            // what the refresh itself took counts, so the graphs keep to their time span
++            let wait = (total_delay - gather_time - start.elapsed().as_secs_f32()).max(0.05);
++
++            timeout_future(Duration::from_secs_f32(wait)).await;
+ 
+             // Tell other threads to start gathering data
+             tx_wait.send(()).unwrap();
+@@ -913,6 +950,59 @@ impl MainWindow {
+         }
+     }
+ 
++    fn is_minimized(&self) -> bool {
++        self.surface()
++            .and_downcast::<gdk::Toplevel>()
++            .is_some_and(|toplevel| toplevel.state().contains(gdk::ToplevelState::MINIMIZED))
++    }
++
++    /// Fills the graphs of what the app sampled in the last five minutes
++    fn fill_graphs(&self) {
++        let imp = self.imp();
++
++        let Some(history) = trixie::history() else {
++            return;
++        };
++        let sidebar = imp.resources_sidebar.get();
++
++        if !ARGS.disable_cpu_monitoring {
++            imp.cpu.imp().total_cpu.graph().set_history(&history.cpu);
++            sidebar.set_history(imp.cpu.tab_id(), &history.cpu);
++        }
++
++        if !ARGS.disable_memory_monitoring {
++            let memory = imp.memory.imp();
++            memory.memory.graph().set_history(&history.memory);
++            memory.swap.graph().set_history(&history.swap);
++            sidebar.set_history(imp.memory.tab_id(), &history.memory);
++        }
++
++        for page in imp.drive_pages.borrow().values() {
++            if let Some(page) = page.content().and_downcast::<ResDrive>()
++                && page.imp().is_root.get()
++            {
++                page.imp().storage.graph().set_history(&history.storage);
++            }
++        }
++
++        let default_interface = trixie::default_network_interface();
++        for (path, page) in imp.network_pages.borrow().iter() {
++            if let Some(page) = page.content().and_downcast::<ResNetwork>()
++                && path.file_name().and_then(|name| name.to_str()) == default_interface.as_deref()
++            {
++                let total: Vec<f64> = history
++                    .received
++                    .iter()
++                    .zip(&history.sent)
++                    .map(|(received, sent)| received + sent)
++                    .collect();
++                page.imp().receiving.graph().set_history(&history.received);
++                page.imp().sending.graph().set_history(&history.sent);
++                sidebar.set_history(page.tab_id(), &total);
++            }
++        }
++    }
++
+     /// Wrapper to remove page, and check if removed page was visible with global default behavior
+     fn remove_page(&self, page: &ToolbarView) {
+         trace!("Removing page {page:?}…");
+@@ -931,7 +1021,7 @@ impl MainWindow {
+     }
+ 
+     /// Create page for every drive that is shown
+-    fn refresh_drive_pages(&self, mut paths: Vec<PathBuf>, drive_data: &[DriveData]) {
++    fn refresh_drive_pages(&self, paths: Vec<PathBuf>, drive_data: &[DriveData]) {
+         trace!("Refreshing drive pages…");
+ 
+         let imp = self.imp();
+@@ -947,17 +1037,6 @@ impl MainWindow {
+ 
+         let old_page_paths: Vec<PathBuf> = drive_pages.keys().map(ToOwned::to_owned).collect();
+ 
+-        // Filter hidden drives
+-        for data in drive_data {
+-            if data.is_virtual && !SETTINGS.show_virtual_drives() {
+-                let idx = paths
+-                    .iter()
+-                    .position(|p| **p == data.inner.sysfs_path)
+-                    .unwrap();
+-                paths.remove(idx);
+-            }
+-        } // paths now contains all the (paths to) drives we want to show
+-
+         // Delete hidden old drive pages
+         for page_path in &old_page_paths {
+             if !paths.contains(page_path) {
+@@ -988,7 +1067,7 @@ impl MainWindow {
+                     .find(|d| d.inner.sysfs_path == path)
+                     .unwrap();
+ 
+-                let display_name = drive.inner.display_name();
++                let display_name = drive.inner.tab_name();
+ 
+                 let page = ResDrive::new();
+                 page.init(drive, highest_secondary_ord);
+@@ -1002,7 +1081,7 @@ impl MainWindow {
+     }
+ 
+     /// Create page for every network interface that is shown
+-    fn refresh_network_pages(&self, mut paths: Vec<PathBuf>, network_data: &[NetworkData]) {
++    fn refresh_network_pages(&self, paths: Vec<PathBuf>, network_data: &[NetworkData]) {
+         trace!("Refreshing network pages…");
+ 
+         let imp = self.imp();
+@@ -1018,17 +1097,6 @@ impl MainWindow {
+ 
+         let old_page_paths: Vec<PathBuf> = network_pages.keys().map(ToOwned::to_owned).collect();
+ 
+-        // Filter hidden networks
+-        for data in network_data {
+-            if data.is_virtual && !SETTINGS.show_virtual_network_interfaces() {
+-                let idx = paths
+-                    .iter()
+-                    .position(|p| **p == data.inner.sysfs_path)
+-                    .unwrap();
+-                paths.remove(idx);
+-            }
+-        } // paths now contains all the (paths to) network interfaces we want to show
+-
+         // Delete hidden old network pages
+         for page_path in &old_page_paths {
+             if !paths.contains(page_path) {
+@@ -1063,11 +1131,19 @@ impl MainWindow {
+                 let page = ResNetwork::new();
+                 page.init(network_interface, highest_secondary_ord);
+ 
+-                self.add_page(
+-                    &page,
+-                    &network_interface.inner.display_name(),
+-                    &network_interface.inner.interface_type.to_string(),
+-                )
++                let toolbar = self.add_page(&page, &page.tab_name(), "");
++                // the address may change while the page is open
++                if let Some(title) = toolbar
++                    .observe_children()
++                    .iter::<glib::Object>()
++                    .flatten()
++                    .find_map(|child| title_in(child.downcast_ref::<Widget>()?))
++                {
++                    page.bind_property("tab_name", &title, "title")
++                        .sync_create()
++                        .build();
++                }
++                toolbar
+             });
+         }
+     }
+@@ -1289,6 +1365,21 @@ impl Default for MainWindow {
+     }
+ }
+ 
++/// The title widget in the widget, an ancestor of it
++fn title_in(widget: &Widget) -> Option<adw::WindowTitle> {
++    if let Some(title) = widget.downcast_ref::<adw::WindowTitle>() {
++        return Some(title.clone());
++    }
++    let mut child = widget.first_child();
++    while let Some(this) = child {
++        if let Some(title) = title_in(&this) {
++            return Some(title);
++        }
++        child = this.next_sibling();
++    }
++    None
++}
++
+ fn get_action_success(action: ProcessAction, name: &str) -> String {
+     match action {
+         ProcessAction::TERM => i18n_f("Successfully ended {}", &[name]),
+--- a/src/utils/mod.rs
++++ b/src/utils/mod.rs
+@@ -10,6 +10,7 @@ pub mod i18n;
+ pub mod os;
+ pub mod settings;
+ pub mod snapd;
++pub mod trixie;
+ pub mod units;
+ 
+ pub const FLATPAK_SPAWN: &str = "/usr/bin/flatpak-spawn";
+--- a/src/utils/settings.rs
++++ b/src/utils/settings.rs
+@@ -324,9 +324,37 @@ impl Settings {
+         })
+     }
+ 
++    /// Whether the drive or network interface is shown: those that are so
++    /// `by_default` unless unpinned, the others if pinned
++    pub fn device_pinned(&self, id: &str, by_default: bool) -> bool {
++        let key = if by_default {
++            "unpinned-devices"
++        } else {
++            "pinned-devices"
++        };
++        self.strv(key).iter().any(|entry| entry == id) != by_default
++    }
++
++    pub fn set_device_pinned(&self, id: &str, pinned: bool) {
++        for (key, listed) in [("pinned-devices", pinned), ("unpinned-devices", !pinned)] {
++            let mut entries: Vec<String> = self
++                .strv(key)
++                .iter()
++                .map(ToString::to_string)
++                .filter(|entry| entry != id)
++                .collect();
++            if listed {
++                entries.push(id.to_string());
++            }
++            let _ = self
++                .set_strv(key, entries)
++                .inspect_err(|e| warn!("error writing setting `{key}`: {e}"));
++        }
++    }
++
+     int_settings!(window_width, window_height);
+ 
+-    uint_settings!(graph_data_points, apps_sort_by, processes_sort_by);
++    uint_settings!(apps_sort_by, processes_sort_by);
+ 
+     bool_settings!(
+         show_virtual_drives,
+--- /dev/null
++++ b/src/utils/trixie.rs
+@@ -0,0 +1,879 @@
++//! What Trixie.apk, the Android app this container runs in, knows of the device.
++//!
++//! While the app runs it writes a sample of the device's figures to
++//! /run/trixie/stats every two seconds, those of the last five minutes, and one
++//! of the battery to /run/trixie/battery-history every minute, those of the last
++//! twelve hours. It also writes,
++//! while a program of the desktop shows them, the battery's state to
++//! /run/trixie/battery. Without these the values come from the kernel alone.
++
++use std::{
++    collections::HashMap,
++    ffi::CStr,
++    net::{IpAddr, Ipv4Addr, Ipv6Addr, UdpSocket},
++    path::{Path, PathBuf},
++    process::Command,
++    sync::{LazyLock, Mutex},
++    time::{Duration, SystemTime},
++};
++
++use glob::glob;
++use gtk::glib;
++use log::{debug, trace};
++use process_data::ProcessData;
++
++use crate::utils::{
++    i18n::{i18n, i18n_f},
++    read_parsed,
++};
++
++const RUN_PATH: &str = "/run/trixie";
++
++/// How far apart the app's samples are, in seconds
++pub const SAMPLE_INTERVAL: f32 = 2.0;
++
++/// What the app's samples and the graphs cover, in seconds
++pub const GRAPH_DURATION: f32 = 300.0;
++
++/// Columns of /run/trixie/stats
++const AT: usize = 0;
++const CPU_TOTAL: usize = 1;
++const CPU_IDLE: usize = 2;
++const MEM_TOTAL: usize = 3;
++const MEM_USED: usize = 4;
++const SWAP_TOTAL: usize = 5;
++const SWAP_USED: usize = 6;
++const RECEIVED: usize = 7;
++const SENT: usize = 8;
++const DISK_TOTAL: usize = 9;
++const DISK_USED: usize = 10;
++const COLUMNS: usize = 11;
++
++type Sample = [i64; COLUMNS];
++
++/// The last five minutes, a value every [`SAMPLE_INTERVAL`], oldest first
++#[derive(Debug, Clone, Default, PartialEq)]
++pub struct History {
++    pub cpu: Vec<f64>,
++    pub memory: Vec<f64>,
++    pub swap: Vec<f64>,
++    pub received: Vec<f64>,
++    pub sent: Vec<f64>,
++    pub storage: Vec<f64>,
++}
++
++fn fraction(part: i64, whole: i64) -> f64 {
++    if whole > 0 {
++        (part as f64 / whole as f64).clamp(0.0, 1.0)
++    } else {
++        0.0
++    }
++}
++
++fn parse_samples(content: &str) -> Vec<Sample> {
++    content
++        .lines()
++        .filter_map(|line| {
++            let mut sample = [0; COLUMNS];
++            let mut words = line.split_whitespace();
++            for value in &mut sample {
++                *value = words.next()?.parse().ok()?;
++            }
++            Some(sample)
++        })
++        .collect()
++}
++
++impl History {
++    fn from_samples(samples: &[Sample]) -> Self {
++        let mut history = Self::default();
++
++        for pair in samples.windows(2) {
++            let (was, now) = (&pair[0], &pair[1]);
++            let delta = |column: usize| now[column].saturating_sub(was[column]).max(0);
++            let seconds = delta(AT).max(1) as f64 / 1000.0;
++
++            history.cpu.push(if delta(CPU_TOTAL) > 0 {
++                1.0 - fraction(delta(CPU_IDLE), delta(CPU_TOTAL))
++            } else {
++                0.0
++            });
++            history.memory.push(fraction(now[MEM_USED], now[MEM_TOTAL]));
++            history.swap.push(fraction(now[SWAP_USED], now[SWAP_TOTAL]));
++            history.received.push(delta(RECEIVED) as f64 / seconds);
++            history.sent.push(delta(SENT) as f64 / seconds);
++            history
++                .storage
++                .push(fraction(now[DISK_USED], now[DISK_TOTAL]));
++        }
++
++        history
++    }
++}
++
++/// The app's samples, if it is still adding to them
++fn samples() -> Vec<Sample> {
++    let samples = std::fs::read_to_string(Path::new(RUN_PATH).join("stats"))
++        .map(|content| parse_samples(&content))
++        .unwrap_or_default();
++
++    // the time since the device started, as the app's samples have it
++    let now = uptime_millis();
++    if samples
++        .last()
++        .is_some_and(|last| now.saturating_sub(last[AT]) <= 15_000)
++    {
++        samples
++    } else {
++        Vec::new()
++    }
++}
++
++/// How far apart the app's samples of the battery are, in milliseconds
++const BATTERY_INTERVAL: i64 = 60_000;
++
++/// How many of them the battery's graph shows: twelve hours
++const BATTERY_POINTS: i64 = 720;
++
++#[derive(Debug, Clone, Copy, PartialEq)]
++struct BatterySample {
++    at: i64,
++    level: f64,
++    charging: bool,
++    watts: Option<f64>,
++}
++
++/// The battery's level, whether it charged and the power the device used, over the last twelve
++/// hours: the app's samples, or this program's own where the app writes none
++#[derive(Debug, Clone, Default)]
++pub struct BatteryHistory {
++    samples: Vec<BatterySample>,
++    /// When the app wrote the ones that were read
++    written: Option<SystemTime>,
++}
++
++impl BatteryHistory {
++    /// Reads the app's newest samples, if it is still adding to them
++    pub fn read_app(&mut self) {
++        let path = Path::new(RUN_PATH).join("battery-history");
++        let written = std::fs::metadata(&path)
++            .and_then(|metadata| metadata.modified())
++            .ok();
++        if written.is_none() || written == self.written {
++            return;
++        }
++        self.written = written;
++
++        let samples = std::fs::read_to_string(&path)
++            .map(|content| Self::parse(&content))
++            .unwrap_or_default();
++        if samples
++            .last()
++            .is_some_and(|last| uptime_millis() - last.at <= 3 * BATTERY_INTERVAL)
++        {
++            self.samples = samples;
++        }
++    }
++
++    fn parse(content: &str) -> Vec<BatterySample> {
++        content
++            .lines()
++            .filter_map(|line| {
++                let mut words = line.split_whitespace();
++                Some(BatterySample {
++                    at: words.next()?.parse().ok()?,
++                    level: fraction(words.next()?.parse().ok()?, 100),
++                    charging: words.next()? == "1",
++                    watts: words
++                        .next()
++                        .and_then(|word| word.parse::<f64>().ok())
++                        .filter(|microwatts| *microwatts >= 0.0)
++                        .map(|microwatts| microwatts / 1e6),
++                })
++            })
++            .collect()
++    }
++
++    /// Whether the battery charged at the last sample
++    pub fn last_charging(&self) -> Option<bool> {
++        self.samples.last().map(|last| last.charging)
++    }
++
++    /// The levels, the power (0 where it was not measured) and whether the
++    /// battery charged, a minute apart, the last being the ones given
++    pub fn add(
++        &mut self,
++        level: f64,
++        watts: Option<f64>,
++        charging: bool,
++    ) -> (Vec<f64>, Vec<f64>, Vec<bool>) {
++        self.add_at(uptime_millis(), level, watts, charging)
++    }
++
++    fn add_at(
++        &mut self,
++        now: i64,
++        level: f64,
++        watts: Option<f64>,
++        charging: bool,
++    ) -> (Vec<f64>, Vec<f64>, Vec<bool>) {
++        let newest = BatterySample {
++            at: now,
++            level,
++            charging,
++            watts,
++        };
++        self.samples
++            .retain(|sample| now - sample.at <= BATTERY_POINTS * BATTERY_INTERVAL);
++        if self
++            .samples
++            .last()
++            .is_none_or(|last| now - last.at >= BATTERY_INTERVAL)
++        {
++            self.samples.push(newest);
++        }
++
++        // what was last known at each minute: a sleeping device is not sampled
++        (0..BATTERY_POINTS)
++            .rev()
++            .map(|minutes| {
++                if minutes == 0 {
++                    return (level, watts.unwrap_or_default(), charging);
++                }
++                let at = now - minutes * BATTERY_INTERVAL;
++                self.samples[..self.samples.partition_point(|sample| sample.at <= at)]
++                    .last()
++                    .map_or((0.0, 0.0, false), |sample| {
++                        (
++                            sample.level,
++                            sample.watts.unwrap_or_default(),
++                            sample.charging,
++                        )
++                    })
++            })
++            .collect()
++    }
++}
++
++fn uptime_millis() -> i64 {
++    std::fs::read_to_string("/proc/uptime")
++        .ok()
++        .and_then(|uptime| uptime.split_whitespace().next()?.parse::<f64>().ok())
++        .map_or(0, |seconds| (seconds * 1000.0) as i64)
++}
++
++pub fn history() -> Option<History> {
++    let samples = samples();
++    (samples.len() > 1).then(|| History::from_samples(&samples))
++}
++
++/// Asks the app for the figures it gives only while something shows them, for
++/// the next 20 seconds
++pub fn keep_wanted() {
++    if !Path::new(RUN_PATH).exists() {
++        return;
++    }
++
++    let path = glib::user_runtime_dir().join("trixie-status-wanted");
++    let _ = std::fs::OpenOptions::new()
++        .write(true)
++        .create(true)
++        .truncate(false)
++        .open(&path)
++        .and_then(|file| file.set_modified(SystemTime::now()))
++        .inspect_err(|e| trace!("Unable to touch {path:?} → {e}"));
++}
++
++/// The name of the block device that has the root file system: the whole drive
++/// when that is on a partition
++pub fn root_block_device() -> Option<&'static str> {
++    static ROOT: LazyLock<Option<String>> = LazyLock::new(|| {
++        use std::os::unix::fs::MetadataExt;
++
++        let dev = std::fs::metadata("/").ok()?.dev();
++        let number = format!("{}:{}", libc::major(dev), libc::minor(dev));
++        let is_root =
++            |path: &PathBuf| read_parsed::<String>(path).is_ok_and(|content| content == number);
++        let name = |path: PathBuf, depth: usize| {
++            Some(
++                path.ancestors()
++                    .nth(depth)?
++                    .file_name()?
++                    .to_string_lossy()
++                    .to_string(),
++            )
++        };
++
++        let root = glob("/sys/block/*/dev")
++            .ok()?
++            .flatten()
++            .find(is_root)
++            .and_then(|path| name(path, 1))
++            .or_else(|| {
++                glob("/sys/block/*/*/dev")
++                    .ok()?
++                    .flatten()
++                    .find(is_root)
++                    .and_then(|path| name(path, 2))
++            });
++        debug!("The root file system ({number}) is on {root:?}");
++        root
++    });
++
++    ROOT.as_deref()
++}
++
++/// The size of the root file system and what is used of it, in bytes
++pub fn root_usage() -> Option<(u64, u64)> {
++    let mut stat = std::mem::MaybeUninit::<libc::statvfs64>::uninit();
++    // SAFETY: the path ends with NUL, and `stat` is read only if it was filled
++    let stat = unsafe {
++        if libc::statvfs64(c"/".as_ptr(), stat.as_mut_ptr()) != 0 {
++            return None;
++        }
++        stat.assume_init()
++    };
++
++    #[allow(clippy::unnecessary_cast)] // narrower on 32-bit
++    let (total, available, block) = (
++        stat.f_blocks as u64,
++        stat.f_bavail as u64,
++        stat.f_frsize as u64,
++    );
++    Some((
++        total.saturating_mul(block),
++        total.saturating_sub(available).saturating_mul(block),
++    ))
++}
++
++/// The address a packet to elsewhere would leave from: connecting the socket
++/// sends nothing
++fn local_address() -> Option<IpAddr> {
++    let from = |local: IpAddr, far: &str| {
++        let socket = UdpSocket::bind((local, 0)).ok()?;
++        socket.connect((far, 9)).ok()?;
++        Some(socket.local_addr().ok()?.ip())
++    };
++
++    from(Ipv4Addr::UNSPECIFIED.into(), "192.0.2.1")
++        .or_else(|| from(Ipv6Addr::UNSPECIFIED.into(), "2001:db8::1"))
++}
++
++/// The network interfaces' names and addresses, a pair for each address
++fn interface_addresses() -> Vec<(String, IpAddr)> {
++    let mut addresses = Vec::new();
++    let mut list = std::ptr::null_mut();
++    // SAFETY: getifaddrs() fills a list that stays valid until freeifaddrs();
++    // each address is read as what its family says it is
++    unsafe {
++        if libc::getifaddrs(&raw mut list) != 0 {
++            return addresses;
++        }
++
++        let mut entry = list;
++        while !entry.is_null() {
++            let sockaddr = (*entry).ifa_addr;
++            if !sockaddr.is_null() {
++                let address = match i32::from((*sockaddr).sa_family) {
++                    libc::AF_INET => {
++                        let v4 = sockaddr.cast::<libc::sockaddr_in>().read_unaligned();
++                        Some(IpAddr::from(v4.sin_addr.s_addr.to_ne_bytes()))
++                    }
++                    libc::AF_INET6 => {
++                        let v6 = sockaddr.cast::<libc::sockaddr_in6>().read_unaligned();
++                        Some(IpAddr::from(v6.sin6_addr.s6_addr))
++                    }
++                    _ => None,
++                };
++                if let Some(address) = address {
++                    let name = CStr::from_ptr((*entry).ifa_name).to_string_lossy();
++                    addresses.push((name.to_string(), address));
++                }
++            }
++            entry = (*entry).ifa_next;
++        }
++
++        libc::freeifaddrs(list);
++    }
++    addresses
++}
++
++fn interface_of(address: IpAddr) -> Option<String> {
++    interface_addresses()
++        .into_iter()
++        .find(|(_, its)| *its == address)
++        .map(|(name, _)| name)
++}
++
++/// The interface's addresses, the one to show first: IPv4, then IPv6, and
++/// those that are only good on its own link last
++pub fn addresses_of(interface: &str) -> Vec<IpAddr> {
++    let mut addresses: Vec<IpAddr> = interface_addresses()
++        .into_iter()
++        .filter(|(name, _)| name == interface)
++        .map(|(_, address)| address)
++        .collect();
++    addresses.sort_by_key(|address| match address {
++        IpAddr::V4(_) => 0,
++        IpAddr::V6(v6) if !v6.is_unicast_link_local() => 1,
++        IpAddr::V6(_) => 2,
++    });
++    addresses
++}
++
++/// The network interface in use, or the last one that was
++pub fn default_network_interface() -> Option<String> {
++    static LAST: Mutex<Option<String>> = Mutex::new(None);
++
++    let mut last = LAST.lock().unwrap();
++    if let Some(interface) = local_address().and_then(interface_of) {
++        *last = Some(interface);
++    }
++    last.clone()
++}
++
++/// What the desktop's Device Info says of the device and its system, as names
++/// and values
++pub fn device_info() -> Vec<(String, String)> {
++    let rows: Vec<(String, String)> = Command::new("trixie-status")
++        .arg("--about")
++        .output()
++        .ok()
++        .filter(|output| output.status.success())
++        .map(|output| parse_device_info(&String::from_utf8_lossy(&output.stdout)))
++        .unwrap_or_default();
++
++    if rows.is_empty() {
++        own_device_info()
++    } else {
++        rows
++    }
++}
++
++fn parse_device_info(content: &str) -> Vec<(String, String)> {
++    content
++        .lines()
++        .filter_map(|line| line.split_once('\t'))
++        .map(|(name, value)| (name.to_string(), value.to_string()))
++        .collect()
++}
++
++fn own_device_info() -> Vec<(String, String)> {
++    [
++        (i18n("OS Name"), glib::os_info("PRETTY_NAME")),
++        (i18n("OS Type"), Some(format!("{}-bit", usize::BITS).into())),
++        (
++            i18n("Kernel Version"),
++            read_parsed::<String>("/proc/sys/kernel/osrelease")
++                .ok()
++                .map(|release| format!("Linux {release}").into()),
++        ),
++    ]
++    .into_iter()
++    .filter_map(|(name, value)| Some((name, value?.to_string())))
++    .collect()
++}
++
++/// What Device Info's battery card shows
++#[derive(Debug, Clone, Default, PartialEq)]
++pub struct BatteryDetails {
++    pub status: Option<String>,
++    pub protection: Option<String>,
++    /// At what percentages charging pauses and resumes
++    pub limits: Option<(i64, i64)>,
++    pub temperature: Option<f64>,
++    pub milliamperes: Option<i64>,
++    pub volts: Option<f64>,
++    pub switches: Vec<String>,
++    /// What Android says the device runs from, where the app says it
++    pub source: Option<String>,
++    /// Whether battery protection has paused charging, where the app says it
++    pub paused: Option<bool>,
++    /// Whether `current_now` is above 0 for a current out of the battery,
++    /// which differs between drivers, once the app has found it out
++    pub plus_is_out: Option<bool>,
++}
++
++/// Kernels give volts in millionths or thousandths
++fn to_volts(value: f64) -> Option<f64> {
++    let volts = if value > 100_000.0 {
++        value / 1_000_000.0
++    } else if value >= 1000.0 {
++        value / 1000.0
++    } else {
++        value
++    };
++    (volts > 0.0).then_some(volts)
++}
++
++/// The first whole number in the text
++fn number_in(text: &str) -> Option<i64> {
++    let start = text.find(|c: char| c.is_ascii_digit())?;
++    let digits = &text[start..];
++    let end = digits
++        .find(|c: char| !c.is_ascii_digit())
++        .unwrap_or(digits.len());
++    digits[..end].parse().ok()
++}
++
++impl BatteryDetails {
++    pub fn new(sysfs_path: &Path) -> Self {
++        // the app's, of the device's own battery
++        let app_path = Path::new(RUN_PATH).join("battery");
++        if sysfs_path.file_name().is_some_and(|name| name == "battery")
++            && std::fs::metadata(&app_path)
++                .and_then(|metadata| metadata.modified())
++                .is_ok_and(|modified| {
++                    modified
++                        .elapsed()
++                        .is_ok_and(|age| age < Duration::from_secs(180))
++                })
++            && let Ok(content) = std::fs::read_to_string(&app_path)
++            && let Some(details) = Self::from_app(&content)
++        {
++            let own = Self::from_sysfs(sysfs_path);
++            return Self {
++                // the kernel's is of now, the app's of the last minute, but
++                // the app knows when battery protection has paused charging
++                status: if details.paused == Some(true) {
++                    details.status.clone()
++                } else {
++                    own.status.or(details.status.clone())
++                },
++                temperature: details.temperature.or(own.temperature),
++                volts: details.volts.or(own.volts),
++                ..details
++            };
++        }
++
++        Self::from_sysfs(sysfs_path)
++    }
++
++    fn from_sysfs(path: &Path) -> Self {
++        Self {
++            status: read_parsed(path.join("status")).ok(),
++            temperature: read_parsed::<f64>(path.join("temp"))
++                .ok()
++                .map(|tenths| tenths / 10.0),
++            milliamperes: read_parsed::<i64>(path.join("current_now")).ok().map(|c| {
++                if c.abs() > 20_000 {
++                    c.abs() / 1000
++                } else {
++                    c.abs()
++                }
++            }),
++            volts: read_parsed::<f64>(path.join("voltage_now"))
++                .or_else(|_| read_parsed::<f64>(path.join("batt_vol")))
++                .ok()
++                .and_then(to_volts),
++            ..Default::default()
++        }
++    }
++
++    /// Reads what "trixie-battery --status" says
++    fn from_app(content: &str) -> Option<Self> {
++        let mut details = Self::default();
++        let mut paused = false;
++        let mut stopped = false;
++        let mut on = false;
++
++        for line in content.lines() {
++            let line = line.trim();
++            let line = line.strip_prefix("* ").unwrap_or(line);
++
++            if let Some(battery) = line.strip_prefix("Battery: ") {
++                let mut parts = battery.split(", ").skip(1);
++                details.status = parts.next().map(str::to_string);
++                details.temperature = parts
++                    .next()
++                    .and_then(|text| text.split_whitespace().next()?.parse().ok());
++                // without its sign, which kernels give either way round for
++                // the same direction: the status says which way it flows
++                details.milliamperes = parts
++                    .next()
++                    .and_then(|text| text.strip_prefix("current "))
++                    .and_then(number_in);
++            } else if let Some(protection) = line.strip_prefix("Protection: ") {
++                on = protection.starts_with("on");
++                let percentage = |name: &str| {
++                    protection
++                        .split_once(name)
++                        .and_then(|(_, rest)| number_in(rest))
++                };
++                details.protection = if !on {
++                    Some(i18n("Off"))
++                } else if let (Some(high), Some(low)) =
++                    (percentage("pauses at "), percentage("resumes at "))
++                {
++                    Some({
++                        details.limits = Some((high, low));
++                        i18n_f(
++                            "Charging pauses at {} % and resumes at {} %",
++                            &[&high.to_string(), &low.to_string()],
++                        )
++                    })
++                } else {
++                    Some(i18n("On"))
++                };
++            } else if let Some(running) = line.strip_prefix("Running: ") {
++                stopped = running == "no";
++            } else if let Some(charging) = line.strip_prefix("Charging: ") {
++                paused = charging.starts_with("paused");
++            } else if let Some(switch) = line.strip_prefix("Switch ") {
++                details.switches.push(switch.to_string());
++            } else if let Some(source) = line.strip_prefix("Source: ") {
++                details.source = Some(i18n(source));
++            } else if let Some(sign) = line.strip_prefix("Out: ") {
++                details.plus_is_out = match sign.trim() {
++                    "plus" => Some(true),
++                    "minus" => Some(false),
++                    _ => None,
++                };
++            } else if let Some(voltage) = line.strip_prefix("Voltage: ") {
++                details.volts = voltage.trim().parse().ok().and_then(to_volts);
++            }
++        }
++
++        // a driver that says 0 while the battery charges or discharges does
++        // not measure the current
++        if !paused
++            && details.milliamperes == Some(0)
++            && matches!(details.status.as_deref(), Some("Charging" | "Discharging"))
++        {
++            details.milliamperes = None;
++        }
++        details.paused = Some(paused);
++        if paused {
++            details.status = Some(i18n("Charging paused"));
++        }
++        if on && stopped {
++            details.protection = Some(i18n("On, but not running"));
++        }
++
++        details.status.is_some().then_some(details)
++    }
++}
++
++/// The processes Android runs, told from the desktop's, which the same kernel
++/// has beside them
++pub struct AndroidProcesses<'a> {
++    processes: HashMap<libc::pid_t, &'a ProcessData>,
++}
++
++impl<'a> AndroidProcesses<'a> {
++    /// `None` if this is no device of Trixie.apk
++    pub fn new(processes: &'a [ProcessData]) -> Option<Self> {
++        Path::new(RUN_PATH).exists().then(|| Self {
++            processes: processes.iter().map(|data| (data.pid, data)).collect(),
++        })
++    }
++
++    pub fn contains(&self, pid: libc::pid_t) -> bool {
++        use std::os::unix::fs::MetadataExt;
++
++        // SAFETY: getuid() always succeeds
++        let own_uid = unsafe { libc::getuid() };
++        self.contains_with(pid, own_uid, |pid| {
++            std::fs::metadata(format!("/proc/{pid}"))
++                .ok()
++                .map(|metadata| metadata.uid())
++        })
++    }
++
++    /// The nearest of the process and those that started it which is clearly of
++    /// one side decides. The kernel's threads are of neither.
++    fn contains_with(
++        &self,
++        pid: libc::pid_t,
++        own_uid: u32,
++        uid: impl Fn(libc::pid_t) -> Option<u32>,
++    ) -> bool {
++        const KTHREADD: libc::pid_t = 2;
++        const ANDROID_PATHS: [&str; 6] = [
++            "/system/",
++            "/vendor/",
++            "/apex/",
++            "/odm/",
++            "/product/",
++            "/data/",
++        ];
++        const LINUX_PATHS: [&str; 3] = ["/usr/", "/bin/", "/opt/"];
++        // Android's own users start at 1000
++        const FIRST_AID: u32 = 1000;
++
++        let mut pid = pid;
++        // a chain is never this long, unless it was read while it changed
++        for _ in 0..64 {
++            if pid == KTHREADD {
++                return false;
++            }
++            let Some(data) = self.processes.get(&pid) else {
++                break;
++            };
++
++            let program = data.commandline.split('\0').next().unwrap_or_default();
++            if ANDROID_PATHS.iter().any(|path| program.starts_with(path)) {
++                return true;
++            }
++            if LINUX_PATHS.iter().any(|path| program.starts_with(path))
++                || matches!(data.comm.as_str(), "initd" | "sudo")
++                || uid(pid).is_some_and(|uid| uid == own_uid || (1..FIRST_AID).contains(&uid))
++            {
++                return false;
++            }
++            pid = data.parent_pid;
++        }
++        true
++    }
++}
++
++/// What the device runs from, as the kernel says it
++pub fn power_source() -> String {
++    for (name, source) in [
++        ("ac", "AC"),
++        ("usb", "USB"),
++        ("wireless", "Wireless"),
++        ("dc", "AC"),
++    ] {
++        if read_parsed::<u8>(format!("/sys/class/power_supply/{name}/online"))
++            .is_ok_and(|online| online == 1)
++        {
++            return i18n(source);
++        }
++    }
++    i18n("Battery")
++}
++
++#[cfg(test)]
++mod test {
++    use super::*;
++    use pretty_assertions::assert_eq;
++
++    #[test]
++    fn history_of_samples() {
++        let samples = parse_samples(
++            "1000 100 50 1000 500 0 0 0 0 200 50\n\
++             3000 200 75 1000 250 100 10 4000 2000 200 100\n\
++             cut off\n",
++        );
++        assert_eq!(samples.len(), 2);
++        assert_eq!(
++            History::from_samples(&samples),
++            History {
++                cpu: vec![0.75],
++                memory: vec![0.25],
++                swap: vec![0.1],
++                received: vec![2000.0],
++                sent: vec![1000.0],
++                storage: vec![0.5],
++            }
++        );
++    }
++
++    #[test]
++    fn battery_history() {
++        let mut history = BatteryHistory {
++            samples: BatteryHistory::parse(
++                "60000 50 0\n120000 51 1 1500000\n300000 54 1 -1\ncut off\n",
++            ),
++            ..Default::default()
++        };
++        assert_eq!(history.samples.len(), 3);
++        let (levels, watts, charging) = history.add_at(330_000, 0.55, Some(2.0), false);
++        assert_eq!(levels.len(), 720);
++        assert_eq!(levels[714..], [0.0, 0.5, 0.51, 0.51, 0.51, 0.55]);
++        assert_eq!(watts[714..], [0.0, 0.0, 1.5, 1.5, 1.5, 2.0]);
++        assert_eq!(charging[714..], [false, false, true, true, true, false]);
++        // less than a minute after the last one
++        assert_eq!(history.samples.len(), 3);
++        history.add_at(360_000, 0.55, None, false);
++        assert_eq!(history.samples.len(), 4);
++        history.add_at(60_000 + 721 * 60_000, 0.6, None, true);
++        assert_eq!(history.samples[0].at, 120_000);
++    }
++
++    #[test]
++    fn battery_current_unknown() {
++        let details = BatteryDetails::from_app(
++            "Battery: 16%, Charging, 32 °C, current 0\nCharging: allowed\n",
++        )
++        .unwrap();
++        assert_eq!(details.milliamperes, None);
++        assert_eq!(details.paused, Some(false));
++    }
++
++    #[test]
++    fn battery_of_app() {
++        let details = BatteryDetails::from_app(
++            "Battery: 79%, Not charging, 38 °C, current -120\n\
++             Voltage: 3811000\n\
++             Out: plus\n\
++             Protection: on, charging pauses at 80% and resumes at 70%\n\
++             Running: yes\n\
++             Charging: paused\n\
++             Switch /sys/a: off\n",
++        )
++        .unwrap();
++        assert_eq!(details.status.as_deref(), Some("Charging paused"));
++        assert_eq!(details.paused, Some(true));
++        assert_eq!(details.temperature, Some(38.0));
++        assert_eq!(details.milliamperes, Some(120));
++        assert_eq!(details.volts, Some(3.811));
++        assert_eq!(details.plus_is_out, Some(true));
++        assert_eq!(
++            details.protection.as_deref(),
++            Some("Charging pauses at 80 % and resumes at 70 %")
++        );
++        assert_eq!(details.limits, Some((80, 70)));
++        assert_eq!(details.switches, vec!["/sys/a: off"]);
++        assert_eq!(BatteryDetails::from_app("No battery"), None);
++    }
++
++    #[test]
++    fn android_processes() {
++        let process = |pid, parent_pid, comm: &str, commandline: &str| ProcessData {
++            pid,
++            parent_pid,
++            comm: comm.to_string(),
++            commandline: commandline.to_string(),
++            ..Default::default()
++        };
++        let processes = [
++            process(1, 0, "init", "/system/bin/init\0second_stage"),
++            process(2, 0, "kthreadd", ""),
++            process(3, 2, "kworker/0:0", ""),
++            process(10, 1, "main", "zygote64\0"),
++            process(11, 10, "ktopecho.trixie", "com.desktopecho.trixie\0"),
++            process(20, 1, "initd", "initd\0"),
++            process(21, 20, "xfwm4", "xfwm4\0"),
++            process(22, 21, "logcat", "/system/bin/logcat\0"),
++            process(30, 1, "aid_inet_sync", "/bin/bash\0"),
++            process(31, 30, "sleep", "sleep\0"),
++            process(40, 1, "dbus-daemon", "dbus-daemon\0"),
++            process(41, 1, "gvfsd-trash", "gvfsd-trash\0"),
++        ];
++        let android = AndroidProcesses {
++            processes: processes.iter().map(|data| (data.pid, data)).collect(),
++        };
++        let uid = |pid| match pid {
++            11 => Some(10213),
++            40 => Some(104),
++            41 => Some(1100),
++            _ => Some(0),
++        };
++        let found: Vec<_> = processes
++            .iter()
++            .map(|data| data.pid)
++            .filter(|pid| android.contains_with(*pid, 1100, uid))
++            .collect();
++        assert_eq!(found, [1, 10, 11, 22]);
++    }
++
++    #[test]
++    fn device_info_rows() {
++        assert_eq!(
++            parse_device_info("Device\tmoto e20\nnoise\n"),
++            vec![("Device".to_string(), "moto e20".to_string())]
++        );
++    }
++}
+--- a/src/utils/units.rs
++++ b/src/utils/units.rs
+@@ -295,7 +295,7 @@ pub fn convert_frequency(hertz: f64) -> String {
+ pub fn convert_power(watts: f64) -> String {
+     let (number, prefix) = to_largest_prefix(watts, Base::Decimal);
+     match prefix {
+-        Prefix::None => i18n_f("{} W", &[&format!("{number:.1}")]),
++        Prefix::None => i18n_f("{} W", &[&format!("{number:.2}")]),
+         Prefix::Kilo => i18n_f("{} kW", &[&format!("{number:.2}")]),
+         Prefix::Mega => i18n_f("{} MW", &[&format!("{number:.2}")]),
+         Prefix::Giga => i18n_f("{} GW", &[&format!("{number:.2}")]),

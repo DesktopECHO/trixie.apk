@@ -4060,6 +4060,7 @@ class Starting:
         self.partial = {}   # sending window: the bytes of its message so far
         self.launches = {}  # startup ID: what is known of the launch
         self.windows = set()
+        self.undrawn = set()
         self.x = front_window.x
         self.dpy = self.x.XOpenDisplay(None)
         if not self.dpy:
@@ -4068,11 +4069,13 @@ class Starting:
         self.x.XChangeProperty.argtypes = [vp, ul, ul, ul, ctypes.c_int, ctypes.c_int, vp,
                                            ctypes.c_int]
         self.x.XDeleteProperty.argtypes = [vp, ul, ul]
+        self.x.XSync.argtypes = [vp, ctypes.c_int]
         atom = lambda name: self.x.XInternAtom(self.dpy, name, 0)
         self.BEGIN = atom(b"_NET_STARTUP_INFO_BEGIN")
         self.MORE = atom(b"_NET_STARTUP_INFO")
         self.CLIENT_LIST = atom(b"_NET_CLIENT_LIST")
         self.STARTING = atom(b"_TRIXIE_STARTING")
+        self.UNDRAWN = atom(b"_TRIXIE_UNDRAWN")
         self.UTF8_STRING = atom(b"UTF8_STRING")
         self.tell_panel()
         self.windows = set(window_fit.longs(window_fit.root, self.CLIENT_LIST))
@@ -4105,6 +4108,8 @@ class Starting:
                                       ctypes.POINTER(FrontWindow.Event)).contents
                 if changed.atom == self.CLIENT_LIST:
                     self.windows_changed()
+                elif changed.atom == self.UNDRAWN:
+                    self.drawn(changed.window)
         if resized:
             # at once, not at their next look: the panel goes back to its
             # place, from which it grew to both sides, and the grey bar
@@ -4157,6 +4162,10 @@ class Starting:
                 not self.launches[launch_id]["said"]:
             launch = self.launches[launch_id]
             launch["said"] = True
+            if any(self.of(launch, window) for window in self.windows):
+                # shown in a window it had, as Thunar's next tab is
+                self.over(launch_id)
+                return
             GLib.source_remove(launch["timer"])
             self.wait(launch_id, self.OVER_MS)
 
@@ -4224,20 +4233,41 @@ class Starting:
                               if pid.isdigit() and self.has_id(pid, launch_id)), 0)
         return bool(launch["pid"])
 
+    @staticmethod
+    def of(launch, window):
+        """Whether WINDOW is of the program that LAUNCH starts."""
+        program = (window_fit.program(window) or "").lower()
+        return bool(program) and (program == launch["class"].lower() or
+                                  launch["bin"].lower().startswith(program))
+
+    def drawn(self, window):
+        """WINDOW, which had drawn nothing as it opened (_TRIXIE_UNDRAWN), has
+        now: the menu, held open over it, closes at once (MenuHome)."""
+        if window in self.undrawn and not window_fit.longs(window, self.UNDRAWN):
+            self.undrawn.discard(window)
+            log("a window has drawn")
+            menu_home.look()
+
     def windows_changed(self):
         fit = window_fit
         windows = set(fit.longs(fit.root, self.CLIENT_LIST))
         new, self.windows = windows - self.windows, windows
+        self.undrawn &= windows
+        for window in new:
+            if fit.longs(window, self.UNDRAWN):
+                self.undrawn.add(window)
+                self.x.XSelectInput(self.dpy, window, self.PROPERTY_CHANGE_MASK)
+                self.x.XSync(self.dpy, 0)
+                # it may have drawn before this asked to hear of it
+                self.drawn(window)
         for window in new if self.launches else ():
             types = set(fit.longs(window, fit.TYPE))
             if types and not types & fit.FITTED_TYPES or \
                     menu_window.name_of(window) == "Whisker Menu":
                 continue
             # the program this window is of, or else the first one started
-            program = (fit.program(window) or "").lower()
             launch_id = next((i for i, launch in self.launches.items()
-                              if program and (program == launch["class"].lower() or
-                                              launch["bin"].lower().startswith(program))),
+                              if self.of(launch, window)),
                              next(iter(self.launches)))
             self.over(launch_id)
             if not self.launches:
@@ -4278,8 +4308,10 @@ class MenuHome:
     def programs():
         """Whether a program's window is shown: a window the window manager
         lists that is not the desktop, a panel or the menu, not minimized
-        and not left out of the taskbar."""
+        and not left out of the taskbar. Nor one that has drawn nothing yet
+        (_TRIXIE_UNDRAWN): it is transparent, with the bare desktop under it."""
         fit = window_fit
+        undrawn = fit.x.XInternAtom(fit.dpy, b"_TRIXIE_UNDRAWN", 0)
         skip = fit.x.XInternAtom(fit.dpy, b"_NET_WM_STATE_SKIP_TASKBAR", 0)
         desktop = fit.x.XInternAtom(fit.dpy, b"_NET_WM_WINDOW_TYPE_DESKTOP", 0)
         for window in fit.longs(fit.root, fit.CLIENT_LIST):
@@ -4290,6 +4322,8 @@ class MenuHome:
             if fit.HIDDEN in state or skip in state:
                 continue
             if menu_window.name_of(window) == "Whisker Menu":
+                continue
+            if fit.longs(window, undrawn):
                 continue
             return True
         return False

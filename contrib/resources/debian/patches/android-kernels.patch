@@ -1,0 +1,129 @@
+Description: know Android devices' kernels
+ The processor's temperature comes from the sensor Android's kernel has for
+ it, whose name differs by the chip's maker. Linux before 3.14, which Android
+ 5 to 7 devices have, gives no available memory: it is worked out from the free
+ memory and the caches. The Memory page asks for a password only where there
+ are DMI tables to read with it.
+Forwarded: not-needed
+
+--- a/src/devices/cpu.rs
++++ b/src/devices/cpu.rs
+@@ -16,6 +16,9 @@
+ 
+ const KNOWN_THERMAL_ZONES: &[&str] = &["cpu-thermal", "x86_pkg_temp", "acpitz"];
+ 
++/// The whole chip's sensor on Android devices that name none after the CPU
++const ANDROID_SOC_THERMAL_ZONES: &[&str] = &["soc_thermal", "soc-thermal", "soc-thmzone"];
++
+ static RE_LSCPU_MODEL_NAME: Lazy<Regex> = lazy_regex!(r"Model name:\s*(.*)");
+ 
+ static RE_LSCPU_ARCHITECTURE: Lazy<Regex> = lazy_regex!(r"Architecture:\s*(.*)");
+@@ -37,6 +40,7 @@
+ static CPU_TEMPERATURE_PATH: LazyLock<Option<PathBuf>> = LazyLock::new(|| {
+     search_for_hwmons(KNOWN_HWMONS)
+         .or_else(|| search_for_thermal_zones(KNOWN_THERMAL_ZONES))
++        .or_else(search_for_android_thermal_zone)
+         .or_else(|| {
+             warn!("No CPU temperature sensor found!");
+             None
+@@ -125,6 +129,34 @@
+     None
+ }
+ 
++/// Android's kernels name the sensors after the chip's maker's habit
++/// ("cpu-0-0-usr", "mtktscpu", "cputop0-tzone0"): the first one with "cpu" in
++/// its name that gives a temperature, else the whole chip's.
++fn search_for_android_thermal_zone() -> Option<PathBuf> {
++    let mut zones: Vec<(String, PathBuf)> = glob("/sys/class/thermal/thermal_zone*")
++        .unwrap()
++        .flatten()
++        .filter_map(|path| {
++            let name = read_parsed::<String>(path.join("type")).ok()?;
++            let temp = path.join("temp");
++            read_sysfs_thermal(&temp)
++                .is_ok_and(|t| t > 0.0)
++                .then(|| (name.trim_end().to_string(), temp))
++        })
++        .collect();
++    zones.sort();
++
++    zones
++        .iter()
++        .find(|(name, _)| name.contains("cpu"))
++        .or_else(|| {
++            zones
++                .iter()
++                .find(|(name, _)| ANDROID_SOC_THERMAL_ZONES.contains(&name.as_str()))
++        })
++        .map(|(_, path)| path.clone())
++}
++
+ #[derive(Debug)]
+ pub struct CpuData {
+     pub new_thread_usages: Vec<Result<(u64, u64)>>,
+@@ -354,7 +386,8 @@
+     let path = path.as_ref();
+ 
+     read_parsed::<f32>(path)
+-        .map(|t| t / 1000f32)
++        // some older Android kernels give whole degrees
++        .map(|t| if t.abs() < 200f32 { t } else { t / 1000f32 })
+         .with_context(|| format!("unable to read {}", path.display()))
+ }
+ 
+--- a/src/devices/memory.rs
++++ b/src/devices/memory.rs
+@@ -46,6 +46,30 @@
+ 
+ static RE_NUM_MEMORY_DEVICES: Lazy<Regex> = lazy_regex!(r"MEMORY_ARRAY_NUM_DEVICES=(\d*)");
+ 
++/// Linux before 3.14 gives no `MemAvailable`: what is free, and the caches it
++/// can drop (shared memory is counted among them, but stays).
++fn estimate_available_mem(proc_mem: &str) -> Result<usize> {
++    let field = |name: &str| {
++        proc_mem.lines().find_map(|line| {
++            line.strip_prefix(name)?
++                .strip_prefix(':')?
++                .trim()
++                .strip_suffix(" kB")?
++                .parse::<usize>()
++                .ok()
++        })
++    };
++
++    let free = field("MemFree").context("unable to parse MemFree")?;
++    let caches = ["Buffers", "Cached", "SReclaimable"]
++        .iter()
++        .filter_map(|name| field(name))
++        .sum::<usize>()
++        .saturating_sub(field("Shmem").unwrap_or_default());
++
++    Ok(free.saturating_add(caches).saturating_mul(1024))
++}
++
+ #[derive(Debug, Clone, Copy)]
+ pub struct MemoryData {
+     pub total_mem: usize,
+@@ -91,7 +115,8 @@
+                             .context("unable to parse MemAvailable")
+                             .map(|int| int.saturating_mul(1024))
+                     })
+-            })?;
++            })
++            .or_else(|_| estimate_available_mem(&proc_mem))?;
+ 
+         let total_swap = RE_SWAP_TOTAL
+             .captures(&proc_mem)
+--- a/src/ui/pages/memory.rs
++++ b/src/ui/pages/memory.rs
+@@ -202,7 +202,9 @@
+             self.setup_properties(memory_devices);
+         } else {
+             imp.properties.set_visible(false);
+-            imp.authentication_banner.set_revealed(true);
++            // only a machine with DMI tables has the properties to ask for
++            imp.authentication_banner
++                .set_revealed(std::path::Path::new("/sys/firmware/dmi").exists());
+         }
+     }
+ 

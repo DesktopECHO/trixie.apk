@@ -161,8 +161,7 @@ init_install()
         /usr/local/share/desktop-directories/trixie-android.directory 644 || return 1
     init_copy "${INIT_FILES}/common/usr/local/share/icons/hicolor/256x256/apps/trixie-android.png" \
         /usr/local/share/icons/hicolor/256x256/apps/trixie-android.png 644 || return 1
-    # The menu's "Device Info" (trixie-status), one of the Whisker menu's
-    # favourites.
+    # The menu's "Device Info" (trixie-status).
     init_copy "${INIT_FILES}/common/usr/local/share/applications/trixie-status.desktop" \
         /usr/local/share/applications/trixie-status.desktop 644 || return 1
     # The session's own helpers start as soon as its bus does, not with

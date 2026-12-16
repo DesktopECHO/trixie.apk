@@ -1,3 +1,7 @@
 # The desktop's user (uid 1100, whatever its name) powers the device off or
 # restarts it from the Whisker menu's two buttons (trixie-power).
 #1100 ALL=(root) NOPASSWD: /usr/local/sbin/trixie-power off, /usr/local/sbin/trixie-power restart
+
+# A GTK program started as root from the desktop, as Synaptic, loads the
+# session's module too (startwm.sh), for menus and dialogs made for a finger.
+Defaults:#1100 env_keep += "GTK_MODULES"

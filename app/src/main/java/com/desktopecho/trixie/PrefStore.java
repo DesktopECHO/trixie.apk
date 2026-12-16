@@ -470,6 +470,27 @@ public class PrefStore {
     }
 
     /**
+     * The delay of automatic start was 30 seconds by default, and kept as if
+     * it had been chosen: a 30 from then is the 0 it is now. Once, so a 30
+     * set from here on stays.
+     *
+     * @param c context
+     */
+    static void migrateAutostartDelay(Context c) {
+        android.content.SharedPreferences done =
+                c.getSharedPreferences("migrated", Context.MODE_PRIVATE);
+        if (done.getBoolean("autostart_delay", false)) return;
+        android.content.SharedPreferences pref =
+                c.getSharedPreferences(getSettingsSharedName(), Context.MODE_PRIVATE);
+        Object delay = pref.getAll().get("autostart_delay");
+        if (delay != null && "30".equals(delay.toString())) {
+            pref.edit().putString("autostart_delay", "0").apply();
+            dumpSettings(c);
+        }
+        done.edit().putBoolean("autostart_delay", true).apply();
+    }
+
+    /**
      * What the start at Android's boot does with the desktop (cli.sh start
      * -d): with Trixie.apk Launcher it opens it, as the launcher shows it;
      * with Desktop it warms its session up; with Server, nothing.

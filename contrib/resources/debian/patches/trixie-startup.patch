@@ -1,0 +1,283 @@
+Description: show the window once it is drawn
+ The first refresh (reading every process, building the lists, filling the
+ graphs) runs in the main loop before the window is drawn for the first
+ time. Upstream shows the window before it, which was black for 1.5 seconds
+ on a OnePlus N200 and 5 on a Fire 7. It is shown after it here; until then
+ the desktop's panel shows that the program is starting. Its first layout and
+ drawing, 0.2 seconds and 1 second more, are done with the window
+ transparent.
+Forwarded: no
+
+--- a/src/application.rs
++++ b/src/application.rs
+@@ -40,7 +40,10 @@
+ 
+             if let Some(window) = self.window.get() {
+                 let window = window.upgrade().unwrap();
+-                window.present();
++                // one still being filled shows itself when it is ready
++                if window.is_visible() {
++                    window.present();
++                }
+                 return;
+             }
+ 
+@@ -49,7 +52,8 @@
+                 .set(window.downgrade())
+                 .expect("Window already set.");
+ 
+-            app.main_window().present();
++            // the window shows itself once it has something to show
++            // (MainWindow::periodic_refresh_all)
+         }
+ 
+         fn startup(&self) {
+--- a/src/ui/window.rs
++++ b/src/ui/window.rs
+@@ -25,6 +25,7 @@
+ use crate::ui::pages::battery::ResBattery;
+ use crate::ui::pages::drive::ResDrive;
+ use crate::ui::pages::processes::ResProcesses;
++use crate::utils::first_frame;
+ use crate::utils::i18n::{i18n, i18n_f, ni18n_f};
+ use crate::utils::settings::SETTINGS;
+ use crate::utils::trixie;
+@@ -45,6 +46,7 @@
+     use std::{
+         cell::{Cell, RefCell},
+         collections::HashMap,
++        rc::Rc,
+     };
+ 
+     use crate::{
+@@ -115,6 +117,9 @@
+ 
+         pub pause_updates: Cell<bool>,
+ 
++        /// Set whenever the window is drawn, for `first_frame`
++        pub drawn: Rc<Cell<bool>>,
++
+         pub sender: Sender<Action>,
+         pub receiver: RefCell<Option<Receiver<Action>>>,
+     }
+@@ -149,6 +154,7 @@
+                 receiver,
+                 processor_window_title: TemplateChild::default(),
+                 gpu_pages: RefCell::default(),
++                drawn: Rc::default(),
+                 npu_pages: RefCell::default(),
+             }
+         }
+@@ -185,7 +191,12 @@
+         }
+     }
+ 
+-    impl WidgetImpl for MainWindow {}
++    impl WidgetImpl for MainWindow {
++        fn snapshot(&self, snapshot: &gtk::Snapshot) {
++            self.parent_snapshot(snapshot);
++            self.drawn.set(true);
++        }
++    }
+ 
+     impl WindowImpl for MainWindow {
+         // Save window state on delete event
+@@ -928,6 +939,11 @@
+                         break;
+                     }
+                 }
++
++                // only now: the first refresh holds up the drawing, and the
++                // window would be black until it was done
++                first_frame::hide_until_drawn(self, &imp.drawn);
++                self.present();
+ 
+                 first_refresh = false;
+             }
+--- /dev/null
++++ b/src/utils/first_frame.rs
+@@ -0,0 +1,174 @@
++//! Keeps a window out of sight until it is drawn.
++//!
++//! X shows a window's background, black, from the moment it is mapped, and
++//! GTK draws a window only once it is mapped: the first layout and drawing
++//! take a second on a slow device. The window is mapped fully transparent
++//! instead, which the window manager's compositor heeds, and is shown after
++//! its first drawing at the size the window manager gave it. Without a
++//! compositor it shows at once, as ever.
++//!
++//! Trixie's panel has every new window transparent too, until the window is
++//! open. `_TRIXIE_UNDRAWN` on the window has it wait until that is gone.
++
++use std::cell::{Cell, RefCell};
++use std::ffi::{c_char, c_int, c_uint, c_ulong, c_void};
++use std::rc::Rc;
++
++use gtk::gdk;
++use gtk::glib::object::ObjectType;
++use gtk::prelude::*;
++
++const XA_CARDINAL: c_ulong = 6;
++const PROP_MODE_REPLACE: c_int = 0;
++
++#[link(name = "X11")]
++unsafe extern "C" {
++    fn XInternAtom(display: *mut c_void, name: *const c_char, only_if_exists: c_int) -> c_ulong;
++    fn XChangeProperty(
++        display: *mut c_void,
++        window: c_ulong,
++        property: c_ulong,
++        kind: c_ulong,
++        format: c_int,
++        mode: c_int,
++        data: *const c_ulong,
++        elements: c_int,
++    ) -> c_int;
++    fn XDeleteProperty(display: *mut c_void, window: c_ulong, property: c_ulong) -> c_int;
++    fn XGetGeometry(
++        display: *mut c_void,
++        drawable: c_ulong,
++        root: *mut c_ulong,
++        x: *mut c_int,
++        y: *mut c_int,
++        width: *mut c_uint,
++        height: *mut c_uint,
++        border: *mut c_uint,
++        depth: *mut c_uint,
++    ) -> c_int;
++}
++
++// GTK's own, in the library the program is linked with
++unsafe extern "C" {
++    fn gdk_x11_surface_get_xid(surface: *mut gdk::ffi::GdkSurface) -> c_ulong;
++    fn gdk_x11_display_get_xdisplay(display: *mut gdk::ffi::GdkDisplay) -> *mut c_void;
++}
++
++struct XWindow {
++    display: *mut c_void,
++    id: c_ulong,
++    opacity: c_ulong,
++    undrawn: c_ulong,
++}
++
++impl XWindow {
++    fn of(surface: &gdk::Surface) -> Option<Self> {
++        if !surface.type_().name().starts_with("GdkX11") {
++            return None;
++        }
++        // SAFETY: the surface is an X11 one, so its display is too
++        unsafe {
++            let display = gdk_x11_display_get_xdisplay(surface.display().as_ptr());
++            Some(Self {
++                display,
++                id: gdk_x11_surface_get_xid(surface.as_ptr()),
++                opacity: XInternAtom(display, c"_NET_WM_WINDOW_OPACITY".as_ptr(), 0),
++                undrawn: XInternAtom(display, c"_TRIXIE_UNDRAWN".as_ptr(), 0),
++            })
++        }
++    }
++
++    fn hide(&self) {
++        self.set(self.undrawn, 1);
++        self.set(self.opacity, 0);
++    }
++
++    fn set(&self, property: c_ulong, value: c_ulong) {
++        // SAFETY: one element of format 32, which Xlib takes as a long
++        unsafe {
++            XChangeProperty(
++                self.display,
++                self.id,
++                property,
++                XA_CARDINAL,
++                32,
++                PROP_MODE_REPLACE,
++                &raw const value,
++                1,
++            );
++        }
++    }
++
++    fn show(&self) {
++        // SAFETY: the window is the surface's, which is still there
++        unsafe {
++            XDeleteProperty(self.display, self.id, self.undrawn);
++            XDeleteProperty(self.display, self.id, self.opacity);
++        }
++    }
++
++    /// The size the X server has for it, the window manager's by now
++    fn size(&self) -> Option<(u32, u32)> {
++        let (mut root, mut x, mut y) = (0, 0, 0);
++        let (mut width, mut height, mut border, mut depth) = (0, 0, 0, 0);
++        // SAFETY: as above, and the pointers are to locals
++        let found = unsafe {
++            XGetGeometry(
++                self.display,
++                self.id,
++                &raw mut root,
++                &raw mut x,
++                &raw mut y,
++                &raw mut width,
++                &raw mut height,
++                &raw mut border,
++                &raw mut depth,
++            )
++        };
++        (found != 0).then_some((width, height))
++    }
++}
++
++/// To be called before `window` is shown for the first time. The window sets
++/// `drawn` in its `snapshot`: the frame clock's "after-paint" comes after
++/// every cycle, also one that only laid the window out, and on a slow device
++/// the first drawing is a second behind that.
++pub fn hide_until_drawn(window: &impl IsA<gtk::Window>, drawn: &Rc<Cell<bool>>) {
++    let drawn = drawn.clone();
++    window.as_ref().connect_realize(move |window| {
++        let Some(surface) = window.surface() else {
++            return;
++        };
++        let Some(x_window) = XWindow::of(&surface) else {
++            return;
++        };
++        x_window.hide();
++
++        let handler = Rc::new(RefCell::new(None));
++        let id = surface.frame_clock().connect_after_paint({
++            let handler = handler.clone();
++            let surface = surface.downgrade();
++            let drawn = drawn.clone();
++            move |clock| {
++                let Some(surface) = surface.upgrade() else {
++                    return;
++                };
++                let scale = surface.scale_factor();
++                let size = (
++                    (surface.width() * scale).unsigned_abs(),
++                    (surface.height() * scale).unsigned_abs(),
++                );
++                // nothing drawn in this cycle, or at a size the window no
++                // longer has: another drawing follows
++                if !drawn.take() || !surface.is_mapped() || x_window.size() != Some(size) {
++                    return;
++                }
++                x_window.show();
++                if let Some(id) = handler.take() {
++                    clock.disconnect(id);
++                }
++            }
++        });
++        handler.replace(Some(id));
++    });
++}
+--- a/src/utils/mod.rs
++++ b/src/utils/mod.rs
+@@ -6,6 +6,7 @@
+ use log::{debug, trace};
+ use process_data::unix_as_millis;
+ 
++pub mod first_frame;
+ pub mod i18n;
+ pub mod os;
+ pub mod settings;

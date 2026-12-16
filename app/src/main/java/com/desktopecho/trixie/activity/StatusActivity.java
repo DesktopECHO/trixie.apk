@@ -19,6 +19,7 @@ import android.widget.TextView;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
+import com.desktopecho.trixie.GpuDriver;
 import com.desktopecho.trixie.StatsHistory;
 import com.desktopecho.trixie.PrefStore;
 import com.desktopecho.trixie.R;
@@ -30,39 +31,38 @@ import java.util.Locale;
 
 /**
  * Status, from the main screen's menu: what "trixie status" prints, laid
- * out as cards (battery protection as a level bar and figures, read again
- * every 5 seconds), and five graphs of the last five minutes of the
- * processor, the memory, the GPU, the network (titled with the device's
- * address) and the storage, a value every 2 seconds. Held upright the battery's card is at the top; on its
- * side the cards are two by two. The samples are StatsHistory's, taken all the while the app's
- * process lives: the graphs are full when this opens.
+ * out as cards, and five graphs, each with the time it covers on it. The
+ * battery's is of its level over twelve hours, yellow where it charged, with
+ * the two levels protection keeps it between; its figures are read again
+ * with each sample, one a minute. The others are of the last five minutes, a value every 2
+ * seconds: the processor, the memory, the network (titled with the device's
+ * address) and the storage. The GPU, the driver in use and the kernel's
+ * modules are core/gpu's state, in the components' card. The battery's card
+ * is across the top, the four others under it, two by two where there is
+ * room. The samples are StatsHistory's, taken all the while the app's process
+ * lives: the graphs are full when this opens.
  *
  * The views are made here, not in a layout:
  * which cards there are is what the command prints.
  */
 public class StatusActivity extends AppCompatActivity {
 
-    private static final int HISTORY = 60;
-    private static final long BATTERY_EVERY_MS = 5000;
-    // The kernel's voltage, for a device whose Android gives none
-    private static final String VOLTAGE = "for f in /sys/class/power_supply/battery/voltage_now"
-            + " /sys/class/power_supply/battery/batt_vol; do"
-            + " [ -r $f ] && { echo \"Voltage: $(cat $f)\"; break; }; done";
+    private static final int HISTORY = StatsHistory.SIZE - 1;
+    // what the battery's graph covers, all that StatsHistory keeps of it
+    private static final long BATTERY_SPAN_MS = 12 * 3600000L;
     private static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private static final Typeface LIGHT = Typeface.create("sans-serif-light", Typeface.NORMAL);
 
     private LinearLayout page;
-    // where the battery's card goes: across the top, or (batteryBeside) one
-    // of four beside the graphs
+    // where the battery's card goes: across the top
     private LinearLayout batterySlot;
-    private boolean batteryBeside;
     private LinearLayout cards;
-    private Graph cpuGraph, memGraph, gpuGraph, netGraph, diskGraph;
-    private TextView gpuTitle, cpuTitle, memTitle, netTitle;
-    private TextView cpuValue, cpuNote, memValue, memNote, gpuValue, gpuNote, netValue, netNote, diskValue, diskNote;
+    private Graph cpuGraph, memGraph, netGraph, diskGraph;
+    private TextView cpuTitle, memTitle, netTitle;
+    private TextView cpuValue, cpuNote, memValue, memNote, netValue, netNote, diskValue, diskNote;
     private float density;
     private volatile boolean shown = false;
-    private Thread sampler;
+    private TextView gpuState;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     @Override
@@ -93,27 +93,20 @@ public class StatusActivity extends AppCompatActivity {
                 ViewGroup.LayoutParams.WRAP_CONTENT));
         setContentView(scroll);
 
-        // Held upright: the battery's card across the top, then the five
-        // graphs, where there is room the processor, the memory and the GPU
-        // in a row and the network and the storage in another, else stacked.
-        // On its side: the battery and the processor, the memory and the
-        // GPU, the storage and the network, two by two, each row as tall as
-        // the first.
-        boolean landscape = getResources().getConfiguration().orientation
-                == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
-        boolean wide = landscape || getResources().getConfiguration().screenWidthDp >= 600;
+        // The battery's card across the top, then the four graphs: the
+        // processor and the memory in a row and the network and the storage
+        // in another, all the same size; one under the other where narrow.
+        boolean wide = getResources().getConfiguration().screenWidthDp >= 600;
         batterySlot = new LinearLayout(this);
         batterySlot.setOrientation(LinearLayout.VERTICAL);
         batterySlot.setVisibility(View.GONE);
-        batteryBeside = landscape;
-        if (!landscape)
-            page.addView(batterySlot, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT));
+        page.addView(batterySlot, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout graphs = new LinearLayout(this);
         graphs.setOrientation(LinearLayout.VERTICAL);
         page.addView(graphs, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));
-        LinearLayout[] rows = new LinearLayout[landscape ? 3 : 2];
+        LinearLayout[] rows = new LinearLayout[2];
         for (int i = 0; i < rows.length; i++) {
             if (!wide) {
                 rows[i] = graphs;
@@ -127,20 +120,11 @@ public class StatusActivity extends AppCompatActivity {
             if (i > 0) p.topMargin = dp(10);
             graphs.addView(rows[i], p);
         }
-        if (landscape) {
-            rows[0].addView(batterySlot, graphParams(true, false));
-            // the other rows as tall as the first, which has the battery
-            final LinearLayout upper = rows[0];
-            final LinearLayout[] lower = {rows[1], rows[2]};
-            upper.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-                for (LinearLayout row : lower)
-                    if (row.getMinimumHeight() != b - t) row.post(() -> row.setMinimumHeight(b - t));
-            });
-        }
 
-        // each graph its own colour: blue, green, orange, purple (with what
-        // is sent in amber) and rose
-        cpuGraph = new Graph(this, ContextCompat.getColor(this, R.color.action), 0);
+        // each graph its own colour, the one Resources has for it
+        String minutes = getString(R.string.status_span_minutes,
+                (int) (HISTORY * StatsHistory.EVERY_MS / 60000));
+        cpuGraph = new Graph(this, minutes, ContextCompat.getColor(this, R.color.graphProcessor), 0);
         cpuGraph.fixedMax = 100;
         cpuValue = new TextView(this);
         cpuNote = new TextView(this);
@@ -148,7 +132,7 @@ public class StatusActivity extends AppCompatActivity {
         // titled with the processor's name where the container found it
         cpuTitle = (TextView) ((ViewGroup) ((ViewGroup) cpuCard).getChildAt(0)).getChildAt(0);
 
-        memGraph = new Graph(this, ContextCompat.getColor(this, R.color.statusRunning), 0);
+        memGraph = new Graph(this, minutes, ContextCompat.getColor(this, R.color.graphMemory), 0);
         memGraph.fixedMax = 100;
         memValue = new TextView(this);
         memNote = new TextView(this);
@@ -156,17 +140,8 @@ public class StatusActivity extends AppCompatActivity {
         // titled with the memory's type where the container found it
         memTitle = (TextView) ((ViewGroup) ((ViewGroup) memCard).getChildAt(0)).getChildAt(0);
 
-        // its load, or where its driver does not say that, its clock
-        gpuGraph = new Graph(this, ContextCompat.getColor(this, R.color.graphGpu), 0);
-        gpuGraph.fixedMax = 100;
-        gpuValue = new TextView(this);
-        gpuNote = new TextView(this);
-        View gpuCard = graphCard(getString(R.string.status_gpu), gpuValue, gpuNote, gpuGraph);
-        // titled with the GPU's name where its driver gives it
-        gpuTitle = (TextView) ((ViewGroup) ((ViewGroup) gpuCard).getChildAt(0)).getChildAt(0);
-
-        netGraph = new Graph(this, ContextCompat.getColor(this, R.color.graphNetwork),
-                ContextCompat.getColor(this, R.color.statusBusy));
+        netGraph = new Graph(this, minutes, ContextCompat.getColor(this, R.color.graphNetwork),
+                ContextCompat.getColor(this, R.color.graphSent));
         netValue = new TextView(this);
         netNote = new TextView(this);
         View netCard = graphCard(getString(R.string.status_network), netValue, netNote, netGraph);
@@ -174,25 +149,16 @@ public class StatusActivity extends AppCompatActivity {
         netTitle = (TextView) ((ViewGroup) ((ViewGroup) netCard).getChildAt(0)).getChildAt(0);
 
         // the storage the container is on
-        diskGraph = new Graph(this, ContextCompat.getColor(this, R.color.graphStorage), 0);
+        diskGraph = new Graph(this, minutes, ContextCompat.getColor(this, R.color.graphStorage), 0);
         diskGraph.fixedMax = 100;
         diskValue = new TextView(this);
         diskNote = new TextView(this);
         View diskCard = graphCard(getString(R.string.status_filesystems), diskValue, diskNote, diskGraph);
 
-        if (landscape) {
-            rows[0].addView(cpuCard, graphParams(true, true));
-            rows[1].addView(memCard, graphParams(true, false));
-            rows[1].addView(gpuCard, graphParams(true, true));
-            rows[2].addView(diskCard, graphParams(true, false));
-            rows[2].addView(netCard, graphParams(true, true));
-        } else {
-            rows[0].addView(cpuCard, graphParams(wide, false));
-            rows[0].addView(memCard, graphParams(wide, true));
-            rows[0].addView(gpuCard, graphParams(wide, true));
-            rows[1].addView(netCard, graphParams(wide, !wide));
-            rows[1].addView(diskCard, graphParams(wide, true));
-        }
+        rows[0].addView(cpuCard, graphParams(wide, false));
+        rows[0].addView(memCard, graphParams(wide, true));
+        rows[1].addView(netCard, graphParams(wide, !wide));
+        rows[1].addView(diskCard, graphParams(wide, true));
 
         cards = new LinearLayout(this);
         cards.setOrientation(LinearLayout.VERTICAL);
@@ -214,43 +180,41 @@ public class StatusActivity extends AppCompatActivity {
         StatsHistory.start(getApplicationContext());
         StatsHistory.setListener(() -> ui.post(this::showHistory));
         showHistory();
-        sampler = new Thread() {
-            @Override
-            public void run() {
-                sample();
-            }
-        };
-        sampler.start();
     }
 
     @Override
     protected void onPause() {
         shown = false;
         StatsHistory.setListener(null);
-        if (sampler != null) sampler.interrupt();
         super.onPause();
     }
 
     // ---- the graphs ----
 
-    /** The battery's card, read again every BATTERY_EVERY_MS while this is shown. */
-    private void sample() {
+    private long batteryAt = 0;
+
+    /** The battery's graph, and with each new sample on it the figures above
+     *  and below, so that they say the same. */
+    private void showBatteryHistory() {
+        if (batteryGraph == null) return;
+        StatsHistory.BatterySample[] all = StatsHistory.batterySnapshot();
+        batteryGraph.set(all);
+        long last = all.length > 0 ? all[all.length - 1].at : 0;
+        if (last == batteryAt) return;
+        batteryAt = last;
         final String bin = PrefStore.getBinDir(this);
-        while (shown) {
-            try {
-                Thread.sleep(BATTERY_EVERY_MS);
-            } catch (InterruptedException e) {
-                return;
+        new Thread() {
+            @Override
+            public void run() {
+                final String battery = RootShell.run("\"" + bin + "/busybox\" sh \"" + bin + "/trixie-battery\" --status; " + StatsHistory.VOLTAGE, 10000);
+                if (battery != null) ui.post(() -> {
+                    if (shown) showBattery(battery);
+                });
             }
-            if (batteryLevel == null) continue;
-            final String battery = RootShell.run("\"" + bin + "/busybox\" sh \"" + bin + "/trixie-battery\" --status; " + VOLTAGE, 10000);
-            if (battery != null) ui.post(() -> {
-                if (shown) showBattery(battery);
-            });
-        }
+        }.start();
     }
 
-    private final float[] cpuA = new float[HISTORY], memA = new float[HISTORY], gpuA = new float[HISTORY],
+    private final float[] cpuA = new float[HISTORY], memA = new float[HISTORY],
             diskA = new float[HISTORY],
             downA = new float[HISTORY], upA = new float[HISTORY], none = new float[HISTORY];
 
@@ -258,6 +222,8 @@ public class StatusActivity extends AppCompatActivity {
      *  for each sample after the first, from it and the one before. */
     private void showHistory() {
         if (!shown) return;
+        showBatteryHistory();
+        showGpu();
         StatsHistory.Sample[] all = StatsHistory.snapshot();
         if (all.length == 0) return;
         int from = Math.max(1, all.length - HISTORY), n = 0;
@@ -277,29 +243,18 @@ public class StatusActivity extends AppCompatActivity {
             upA[n] = up;
             memA[n] = now.memTotalKb > 0 ? 100f * now.memUsedKb / now.memTotalKb : 0;
             diskA[n] = now.diskTotal > 0 ? 100f * now.diskUsed / now.diskTotal : 0;
-            gpuA[n] = gpuPercent(now);
         }
         cpuGraph.set(cpuA, none, n);
         memGraph.set(memA, none, n);
         netGraph.set(downA, upA, n);
         diskGraph.set(diskA, none, n);
-        // where the newest sample has the GPU's load, the graph is of the
-        // load alone, from the first sample of the run that has it: before
-        // a Status opened, a Mali whose load comes from its job trace had
-        // only its clock, which is another measure
-        int k = n;
-        if (n > 0 && all[all.length - 1].gpuLoad >= 0) {
-            k = 0;
-            while (k < n && all[all.length - 1 - k].gpuLoad >= 0) k++;
-            System.arraycopy(gpuA, n - k, gpuA, 0, k);
-        }
-        gpuGraph.set(gpuA, none, k);
         StatsHistory.Sample last = all[all.length - 1];
         if (cpu >= 0) {
             cpuValue.setText(String.format(Locale.US, "%.0f%%", cpu));
             String cores = StatsHistory.cpuCores();
-            cpuNote.setText(cores != null ? cores
-                    : getString(R.string.status_cores, Runtime.getRuntime().availableProcessors()));
+            if (cores == null)
+                cores = getString(R.string.status_cores, Runtime.getRuntime().availableProcessors());
+            cpuNote.setText(cores);
             if (StatsHistory.cpuName() != null) cpuTitle.setText(StatsHistory.cpuName());
         }
         if (StatsHistory.memoryType() != null) memTitle.setText(StatsHistory.memoryType());
@@ -317,24 +272,29 @@ public class StatusActivity extends AppCompatActivity {
             netNote.setText(getString(R.string.status_total) + "  ↓ " + megabytes(last.rx / 1024)
                     + "   ↑ " + megabytes(last.tx / 1024));
         }
-        // the way the container draws, and the GPU: "Turnip · Adreno 619"
-        String path = StatsHistory.gpuPath();
-        String title = path != null && last.gpuName != null ? path + " \u00b7 " + last.gpuName
-                : path != null ? path : last.gpuName;
-        if (title != null) gpuTitle.setText(title);
-        if (last.gpuLoad >= 0) gpuValue.setText(last.gpuLoad + "%");
-        else if (last.gpuClock > 0) gpuValue.setText(megahertz(last.gpuClock));
-        String clock = last.gpuClock <= 0 ? null : last.gpuMax > 0
-                ? megahertz(last.gpuClock) + " / " + megahertz(last.gpuMax) : megahertz(last.gpuClock);
-        // its load as the value, its clock under it; or the clock as the
-        // value, and that it is the clock under it
-        gpuNote.setText(last.gpuLoad >= 0 ? (clock != null ? clock : " ")
-                : last.gpuClock > 0 ? getString(R.string.status_gpu_clock, last.gpuMax > 0 ? megahertz(last.gpuMax) : "\u2013")
-                : getString(R.string.status_gpu_unknown));
         if (last.diskTotal > 0) {
             diskValue.setText(megabytes(last.diskUsed / 1024) + " / " + megabytes(last.diskTotal / 1024));
             diskNote.setText(String.format(Locale.US, "%.0f%%", 100f * last.diskUsed / last.diskTotal));
         }
+    }
+
+    /** core/gpu's state, in place of "in use" or "not used": the GPU, the
+     *  driver in use and the kernel's modules below it, the GPU's, which
+     *  Software has none of, and the display's: "Adreno 619 \u00b7 Turnip
+     *  \u00b7 kgsl-3d, msm_drm". Green where the GPU draws, grey for Software. */
+    private void showGpu() {
+        String path = StatsHistory.gpuPath();
+        if (gpuState == null || path == null) return;
+        boolean software = path.equals(GpuDriver.name(GpuDriver.SOFTWARE));
+        String gpu = StatsHistory.gpuName(), display = StatsHistory.displayModule();
+        String module = software ? null : StatsHistory.gpuModule();
+        if (module == null) module = display;
+        else if (display != null) module += ", " + display;
+        String text = (gpu != null ? gpu : getString(R.string.status_gpu)) + " \u00b7 " + path
+                + (module != null ? " \u00b7 " + module : "");
+        if (text.contentEquals(gpuState.getText())) return;
+        gpuState.setText(text);
+        gpuState.setTextColor(ContextCompat.getColor(this, software ? R.color.statusIdle : R.color.statusRunning));
     }
 
     private static long number(String word) {
@@ -343,18 +303,6 @@ public class StatusActivity extends AppCompatActivity {
         } catch (NumberFormatException e) {
             return 0;
         }
-    }
-
-    /** The GPU's load, or where its driver does not say that, its clock
-     *  as a share of its highest; 0 where neither is said. */
-    private static float gpuPercent(StatsHistory.Sample s) {
-        if (s.gpuLoad >= 0) return s.gpuLoad;
-        if (s.gpuClock > 0 && s.gpuMax > 0) return Math.min(100, 100f * s.gpuClock / s.gpuMax);
-        return 0;
-    }
-
-    private static String megahertz(long hz) {
-        return (hz / 1000000) + " MHz";
     }
 
     private static String megabytes(long kb) {
@@ -369,8 +317,86 @@ public class StatusActivity extends AppCompatActivity {
         return String.format(Locale.US, "%.0f B/s", bytes);
     }
 
-    /** HISTORY of one or two values as lines, the first filled below. */
+    /** What is around a graph's lines, as Resources has it: a ground of its
+     *  colour, dim, and its names, the time it covers among them, small, each on
+     *  an edge of the ground's colour, so that a line below one does not
+     *  make it unreadable. */
+    private static class Names {
+        /** Resources' fill below a line, 40% of its colour; its ground is 10%. */
+        static final int FILL = 0x66000000;
+        private final Paint ground = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path round = new Path();
+        private final android.graphics.RectF box = new android.graphics.RectF();
+        /** From the ground's side to a name. */
+        final float inset;
+        private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        Names(StatusActivity c, int color) {
+            inset = 6 * c.density;
+            for (Paint p : new Paint[]{edge, text})
+                p.setTextSize(12 * c.getResources().getDisplayMetrics().scaledDensity);
+            text.setColor(c.color(android.R.attr.textColorSecondary));
+            int card = c.color(R.attr.color_console);
+            ground.setColor(android.graphics.Color.rgb(
+                    tenth(android.graphics.Color.red(card), android.graphics.Color.red(color)),
+                    tenth(android.graphics.Color.green(card), android.graphics.Color.green(color)),
+                    tenth(android.graphics.Color.blue(card), android.graphics.Color.blue(color))));
+            edge.setColor(ground.getColor());
+            edge.setStyle(Paint.Style.STROKE);
+            edge.setStrokeJoin(Paint.Join.ROUND);
+            edge.setStrokeWidth(3 * c.density);
+        }
+
+        private static int tenth(int below, int color) {
+            return Math.round(0.9f * below + 0.1f * color);
+        }
+
+        /** The ground, with round corners the lines stay within too, until
+         *  the canvas is restored. */
+        void ground(Canvas canvas, float w, float h) {
+            box.set(0, 0, w, h);
+            round.reset();
+            round.addRoundRect(box, inset, inset, Path.Direction.CW);
+            canvas.drawPath(round, ground);
+            canvas.save();
+            canvas.clipPath(round);
+        }
+
+        float height() {
+            return text.descent() - text.ascent();
+        }
+
+        /** How high a digit is. */
+        float digit() {
+            android.graphics.Rect r = new android.graphics.Rect();
+            text.getTextBounds("0", 0, 1, r);
+            return r.height();
+        }
+
+        /** With the middle of its digits at MIDDLE. */
+        void centred(Canvas canvas, String name, float x, float middle) {
+            android.graphics.Rect r = new android.graphics.Rect();
+            text.getTextBounds("0", 0, 1, r);
+            draw(canvas, name, x, middle - r.exactCenterY() + text.ascent());
+        }
+
+        /** The value at the top of a graph that ends at W, in that corner. */
+        void scale(Canvas canvas, String name, float w) {
+            draw(canvas, name, w - inset - text.measureText(name), inset / 2);
+        }
+
+        void draw(Canvas canvas, String name, float x, float top) {
+            canvas.drawText(name, x, top - text.ascent(), edge);
+            canvas.drawText(name, x, top - text.ascent(), text);
+        }
+    }
+
+    /** HISTORY of one or two values as lines, the first filled below, and
+     *  the time from one side to the other, SPAN, where the oldest is. */
     private static class Graph extends View {
+        private final String span;
+        private final Names names;
         private final float[] a = new float[HISTORY];
         private final float[] b = new float[HISTORY];
         private int count = 0;
@@ -382,15 +408,17 @@ public class StatusActivity extends AppCompatActivity {
         private final Paint grid = new Paint();
         private final Path path = new Path();
 
-        Graph(Context c, int color, int secondColor) {
+        Graph(StatusActivity c, String span, int color, int secondColor) {
             super(c);
+            this.span = span;
+            names = new Names(c, color);
             float d = c.getResources().getDisplayMetrics().density;
             two = secondColor != 0;
             line.setStyle(Paint.Style.STROKE);
             line.setStrokeWidth(1.5f * d);
             line.setColor(color);
             fill.setStyle(Paint.Style.FILL);
-            fill.setColor((color & 0x00FFFFFF) | 0x33000000);
+            fill.setColor((color & 0x00FFFFFF) | Names.FILL);
             second.setStyle(Paint.Style.STROKE);
             second.setStrokeWidth(1.5f * d);
             second.setColor(secondColor);
@@ -408,15 +436,27 @@ public class StatusActivity extends AppCompatActivity {
 
         @Override
         protected void onDraw(Canvas canvas) {
+            names.ground(canvas, getWidth(), getHeight());
+            float max = max();
+            lines(canvas, max);
+            canvas.restore();
+            names.draw(canvas, span, names.inset, names.inset / 2);
+            names.scale(canvas, fixedMax > 0 ? (int) fixedMax + "%" : rate(max), getWidth());
+        }
+
+        /** The value at the graph's top. */
+        private float max() {
+            if (fixedMax > 0) return fixedMax;
+            // at least 10 kB/s, so that an idle network draws a flat line
+            float max = 10240;
+            for (int i = 0; i < count; i++) max = Math.max(max, Math.max(a[i], b[i]));
+            return max;
+        }
+
+        private void lines(Canvas canvas, float max) {
             int w = getWidth(), h = getHeight();
             for (int i = 1; i < 4; i++) canvas.drawLine(0, h * i / 4f, w, h * i / 4f, grid);
             if (count < 2) return;
-            float max = fixedMax;
-            if (max <= 0) {
-                // at least 10 kB/s, so that an idle network draws a flat line
-                max = 10240;
-                for (int i = 0; i < count; i++) max = Math.max(max, Math.max(a[i], b[i]));
-            }
             float top = line.getStrokeWidth();
             float step = (float) w / (HISTORY - 1);
             float x0 = w - step * (count - 1);
@@ -450,7 +490,7 @@ public class StatusActivity extends AppCompatActivity {
         new Thread() {
             @Override
             public void run() {
-                final String answer = RootShell.run("cd \"" + env + "\"; PATH=\"" + bin + ":$PATH\"; \"" + bin + "/trixie\" status; " + VOLTAGE, 60000);
+                final String answer = RootShell.run("cd \"" + env + "\"; PATH=\"" + bin + ":$PATH\"; \"" + bin + "/trixie\" status; " + StatsHistory.VOLTAGE, 60000);
                 ui.post(() -> {
                     if (shown && answer != null) show(answer);
                 });
@@ -467,9 +507,11 @@ public class StatusActivity extends AppCompatActivity {
      */
     private void show(String answer) {
         cards.removeAllViews();
+        gpuState = null;
         batterySlot.removeAllViews();
         batterySlot.setVisibility(View.GONE);
         batteryLevel = null;
+        batteryGraph = null;
         String title = getString(R.string.status_system);
         boolean system = true;
         List<String[]> pairs = new ArrayList<>();
@@ -513,6 +555,7 @@ public class StatusActivity extends AppCompatActivity {
                 items.add(line);
             }
         }
+        showHistory();
         // room below the last card
         View end = new View(this);
         cards.addView(end, new LinearLayout.LayoutParams(1, dp(10)));
@@ -526,11 +569,9 @@ public class StatusActivity extends AppCompatActivity {
             TextView heading = heading(title);
             heading.setPadding(0, 0, 0, dp(4));
             box.addView(heading);
-            LinearLayout.LayoutParams p = batteryBeside
-                    ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1)
-                    : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                                                    ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (!batteryBeside) p.bottomMargin = dp(10);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            p.bottomMargin = dp(10);
             batterySlot.addView(box, p);
             batterySlot.setVisibility(View.VISIBLE);
             batteryCard(box);
@@ -552,6 +593,22 @@ public class StatusActivity extends AppCompatActivity {
             name.setText(state[0]);
             name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
             name.setTextColor(color(R.attr.color_console_text));
+            if (state[0].equals("core/gpu")) {
+                // the GPU and its driver, on two lines where they need them
+                name.setSingleLine(true);
+                row.addView(name);
+                gpuState = new TextView(this);
+                gpuState.setText(state[1]);
+                gpuState.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+                gpuState.setTypeface(MEDIUM);
+                gpuState.setTextColor(stateColor(state[1]));
+                gpuState.setGravity(Gravity.END);
+                LinearLayout.LayoutParams g = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+                g.setMarginStart(dp(16));
+                row.addView(gpuState, g);
+                card.addView(row);
+                continue;
+            }
             row.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             row.addView(badge(state[1], stateColor(state[1])));
             card.addView(row);
@@ -737,7 +794,7 @@ public class StatusActivity extends AppCompatActivity {
 
     // ---- battery protection ----
     //
-    // What "trixie-battery --status" prints, read again every 5 seconds:
+    // What "trixie-battery --status" prints, read again with each sample of its level:
     //   Battery: 35%, Charging, 36 °C, current 62
     //   Protection: on, charging pauses at 50% and resumes at 30%  (or "off")
     //   Running: yes
@@ -747,7 +804,7 @@ public class StatusActivity extends AppCompatActivity {
 
     private TextView batteryLevel, batteryState, batteryRule, batterySwitches;
     private TextView batteryTemperature, batteryCurrent, batteryVoltage, batterySource;
-    private BatteryBar batteryBar;
+    private BatteryGraph batteryGraph;
     private View batteryTiles;
     private long kernelMillivolts = 0;
 
@@ -777,10 +834,11 @@ public class StatusActivity extends AppCompatActivity {
         top.addView(words, w);
         card.addView(top);
 
-        batteryBar = new BatteryBar(this, color(android.R.attr.textColorSecondary));
-        LinearLayout.LayoutParams b = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
+        batteryGraph = new BatteryGraph(this);
+        LinearLayout.LayoutParams b = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(88));
         b.topMargin = dp(10);
-        card.addView(batteryBar, b);
+        card.addView(batteryGraph, b);
 
         LinearLayout tiles = new LinearLayout(this);
         tiles.setOrientation(LinearLayout.HORIZONTAL);
@@ -879,13 +937,13 @@ public class StatusActivity extends AppCompatActivity {
         // a device without a battery (a TV box): that said, and nothing else
         boolean none = state.equals("No battery");
         batteryLevel.setVisibility(none ? View.GONE : View.VISIBLE);
-        batteryBar.setVisibility(none ? View.GONE : View.VISIBLE);
+        batteryGraph.setVisibility(none ? View.GONE : View.VISIBLE);
         batteryTiles.setVisibility(none ? View.GONE : View.VISIBLE);
         batteryRule.setVisibility(none ? View.GONE : View.VISIBLE);
         boolean paused = charging.startsWith("paused");
-        int tint = ContextCompat.getColor(this, paused ? R.color.statusBusy
-                : state.equals("Charging") || state.equals("Full") ? R.color.statusRunning
-                : R.color.statusIdle);
+        // the colour the graph has for it
+        int tint = ContextCompat.getColor(this, state.equals("Charging") && !paused
+                ? R.color.graphCharging : R.color.graphBattery);
         batteryLevel.setText(level >= 0 ? level + "%" : "\u2013");
         android.text.SpannableString s = new android.text.SpannableString(
                 "\u25cf  " + (paused ? getString(R.string.status_battery_paused) : state));
@@ -898,7 +956,7 @@ public class StatusActivity extends AppCompatActivity {
         else rule = "";
         if (on && running.equals("no")) rule += "\n" + getString(R.string.status_battery_not_running);
         batteryRule.setText(rule);
-        batteryBar.set(level, on ? resume : -1, on ? pause : -1, tint);
+        batteryGraph.limits(on ? resume : -1, on ? pause : -1);
         batterySwitches.setText(switches);
         batterySwitches.setVisibility(switches.length() > 0 ? View.VISIBLE : View.GONE);
 
@@ -918,88 +976,115 @@ public class StatusActivity extends AppCompatActivity {
     }
 
     /**
-     * The battery's level as a bar in three colours, with the two levels
-     * protection keeps it between (the one charging resumes at and the one
-     * it pauses at) marked on it and named under it.
+     * The battery's level over BATTERY_SPAN_MS, up to now: green,
+     * and yellow where it charged, filled below. The two levels protection
+     * keeps it between (the one charging resumes at and the one it pauses
+     * at) are lines across it, named at the end.
      */
-    private static class BatteryBar extends View {
-        private int level = -1, low = -1, high = -1;
-        private final Paint track = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static class BatteryGraph extends View {
+        private StatsHistory.BatterySample[] samples = {};
+        private int low = -1, high = -1;
+        private final int green, yellow;
+        private final String span;
+        private final Names names;
+        private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private static final int GREEN = 0xFF3DB489, BLUE = 0xFF4F86D9, YELLOW = 0xFFE8C33A;
-        private final Paint zone = new Paint();
-        private final Path round = new Path();
-        private final Paint mark = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint label = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.RectF box = new android.graphics.RectF();
+        private final Paint grid = new Paint(), limit = new Paint();
+        private final Path path = new Path();
         private final float d;
 
-        BatteryBar(Context c, int textColor) {
+        BatteryGraph(StatusActivity c) {
             super(c);
-            d = c.getResources().getDisplayMetrics().density;
-            track.setColor(0x33808080);
-            mark.setColor(textColor);
-            mark.setStrokeWidth(Math.max(1, d));
-            label.setColor(textColor);
-            label.setTextSize(13 * c.getResources().getDisplayMetrics().scaledDensity);
-            label.setTextAlign(Paint.Align.CENTER);
+            d = c.density;
+            span = c.getString(R.string.status_span_hours, (int) (BATTERY_SPAN_MS / 3600000));
+            green = ContextCompat.getColor(c, R.color.graphBattery);
+            names = new Names(c, green);
+            yellow = ContextCompat.getColor(c, R.color.graphCharging);
+            line.setStyle(Paint.Style.STROKE);
+            line.setStrokeWidth(1.5f * d);
+            line.setStrokeJoin(Paint.Join.ROUND);
+            grid.setColor(0x22808080);
+            grid.setStrokeWidth(Math.max(1, d / 2));
+            limit.setColor(c.color(android.R.attr.textColorSecondary));
+            limit.setAlpha(0x80);
+            limit.setStrokeWidth(Math.max(1, d / 2));
         }
 
-        void set(int level, int low, int high, int color) {
-            this.level = level;
-            this.low = low;
-            this.high = high;
-            fill.setColor(color);
+        void set(StatsHistory.BatterySample[] samples) {
+            this.samples = samples;
             invalidate();
         }
 
-        // The bar is three zones: blue up to the level charging resumes
-        // at, green from there to the level it pauses at, yellow above. Each
-        // is strong up to the battery's level and faint beyond it. Without
-        // protection there are no zones: the bar is the state's colour.
-        private void zones(Canvas canvas, float w, float top, float bar, int alpha) {
-            if (low >= 0 && high > low) {
-                float a = w * low / 100f, b = w * high / 100f;
-                zone.setColor(BLUE);
-                zone.setAlpha(alpha);
-                canvas.drawRect(0, top, a, top + bar, zone);
-                zone.setColor(GREEN);
-                zone.setAlpha(alpha);
-                canvas.drawRect(a, top, b, top + bar, zone);
-                zone.setColor(YELLOW);
-                zone.setAlpha(alpha);
-                canvas.drawRect(b, top, w, top + bar, zone);
-            } else {
-                zone.setColor(fill.getColor());
-                zone.setAlpha(alpha);
-                canvas.drawRect(0, top, w, top + bar, zone);
-            }
+        void limits(int low, int high) {
+            this.low = low;
+            this.high = high;
+            invalidate();
+        }
+
+        private float x(int i, long now, float w) {
+            return Math.max(0, w - w * (now - samples[i].at) / BATTERY_SPAN_MS);
+        }
+
+        private float y(int level, float h) {
+            return h - (h - 2 * d) * level / 100f;
         }
 
         @Override
         protected void onDraw(Canvas canvas) {
-            float w = getWidth(), bar = 14 * d, top = 4 * d, r = bar / 2;
-            box.set(0, top, w, top + bar);
-            round.reset();
-            round.addRoundRect(box, r, r, Path.Direction.CW);
-            canvas.save();
-            canvas.clipPath(round);
-            canvas.drawRect(box, track);
-            zones(canvas, w, top, bar, 0x1E);
-            if (level > 0) {
-                canvas.clipRect(0, 0, w * Math.min(100, level) / 100f, getHeight());
-                zones(canvas, w, top, bar, 0xFF);
+            float h = getHeight(), w = getWidth();
+            boolean limits = low >= 0 && high > low;
+            names.ground(canvas, w, h);
+            // the limits' names, and the scale's, have the graph's end to themselves
+            if (limits) w -= names.text.measureText("100%") + 2 * names.inset;
+            for (int i = 1; i < 4; i++) canvas.drawLine(0, h * i / 4f, w, h * i / 4f, grid);
+            long now = android.os.SystemClock.elapsedRealtime();
+            // a stretch for each time it charged or did not, from the last
+            // sample of the one before; the last goes on to the end
+            for (int from = 0; from < samples.length; ) {
+                boolean charging = samples[from].charging;
+                int to = from;
+                while (to + 1 < samples.length && samples[to + 1].charging == charging) to++;
+                int first = Math.max(0, from - 1);
+                path.reset();
+                path.moveTo(x(first, now, w), y(samples[first].level, h));
+                for (int i = first + 1; i <= to; i++) path.lineTo(x(i, now, w), y(samples[i].level, h));
+                float end = x(to, now, w);
+                if (to == samples.length - 1) path.lineTo(end = w, y(samples[to].level, h));
+                int color = charging ? yellow : green;
+                line.setColor(color);
+                canvas.drawPath(path, line);
+                path.lineTo(end, h);
+                path.lineTo(x(first, now, w), h);
+                path.close();
+                fill.setColor((color & 0x00FFFFFF) | Names.FILL);
+                canvas.drawPath(path, fill);
+                from = to + 1;
             }
             canvas.restore();
-            if (low >= 0 && high > low) {
-                for (int at : new int[]{low, high}) {
-                    float x = w * at / 100f;
-                    canvas.drawLine(x, top - 3 * d, x, top + bar + 3 * d, mark);
-                    float half = label.measureText(at + "%") / 2;
-                    canvas.drawText(at + "%", Math.max(half, Math.min(w - half, x)),
-                            top + bar + 5 * d - label.ascent(), label);
-                }
+            if (limits) {
+                // each line ends at the middle of its digits; where the lines
+                // are too close together for both names, or to the graph's
+                // edge, the names are moved and the lines' ends slant to them
+                float lowY = y(low, h), highY = y(high, h);
+                float tall = names.digit() + 4 * d, edge = names.digit() / 2 + 2 * d;
+                // the top of the scale has its name there too
+                float first = high < 100 ? edge + tall : edge;
+                float more = Math.max(0, tall - (lowY - highY)) / 2;
+                float highAt = Math.max(first, highY - more);
+                float lowAt = Math.min(h - edge, Math.max(highAt + tall, lowY + more));
+                highAt = Math.max(first, Math.min(highAt, lowAt - tall));
+                float end = w + names.inset - 2 * d;
+                canvas.drawLine(0, lowY, w, lowY, limit);
+                canvas.drawLine(w, lowY, end, lowAt, limit);
+                canvas.drawLine(0, highY, w, highY, limit);
+                canvas.drawLine(w, highY, end, highAt, limit);
+                names.centred(canvas, low + "%", w + names.inset, lowAt);
+                names.centred(canvas, high + "%", w + names.inset, highAt);
+                if (high < 100) names.centred(canvas, "100%", w + names.inset, edge);
+            } else {
+                names.scale(canvas, "100%", w);
             }
+            names.draw(canvas, span, names.inset, names.inset / 2);
         }
     }
 
@@ -1109,7 +1194,7 @@ public class StatusActivity extends AppCompatActivity {
         top.addView(value);
         box.addView(top);
         // at least so tall, and taller where its card is stretched to its row
-        graph.setMinimumHeight(dp(56));
+        graph.setMinimumHeight(dp(88));
         LinearLayout.LayoutParams g = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1);
         g.topMargin = dp(8);
         box.addView(graph, g);

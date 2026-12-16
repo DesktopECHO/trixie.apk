@@ -15,12 +15,12 @@
     <string name="status_cpu">处理器</string>
     <string name="status_memory">内存</string>
     <string name="status_gpu">GPU</string>
-    <string name="status_gpu_clock">频率,最高 %1$s</string>
-    <string name="status_gpu_unknown">其驱动程序未提供</string>
     <string name="status_network">网络</string>
     <string name="status_swap">交换空间</string>
     <string name="status_system">系统</string>
     <string name="status_cores">%d 核</string>
+    <string name="status_span_minutes">%d 分钟</string>
+    <string name="status_span_hours">%d 小时</string>
     <string name="status_total">总计</string>
     <string name="status_filesystems">文件系统</string>
     <string name="nav_exit">退出</string>

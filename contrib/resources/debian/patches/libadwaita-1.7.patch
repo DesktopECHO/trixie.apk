@@ -1,0 +1,213 @@
+Description: run with Debian trixie's libadwaita 1.7
+ Resources asks for libadwaita 1.8 only for its window of keyboard shortcuts
+ (AdwShortcutsDialog). The window is GTK's own here (GtkShortcutsWindow),
+ which GtkApplication loads from gtk/help-overlay.ui. Meson does not look for
+ a Rust compiler: cargo, which debian/cargo runs, brings the one for ARCH.
+Forwarded: not-needed
+
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -16,7 +16,7 @@
+ opt-level = 3
+ 
+ [dependencies]
+-adw = { version = "0.9.2", features = ["v1_8"], package = "libadwaita" }
++adw = { version = "0.9.2", features = ["v1_7"], package = "libadwaita" }
+ anyhow = { version = "1.0.104", features = ["backtrace"] }
+ async-channel = "2.5.0"
+ clap = { version = "4.6.6", features = ["derive"] }
+--- a/data/resources/resources.gresource.xml
++++ b/data/resources/resources.gresource.xml
+@@ -66,7 +66,7 @@
+     <file compressed="true" preprocess="xml-stripblanks">ui/pages/network.ui</file>
+     <file compressed="true" preprocess="xml-stripblanks">ui/pages/npu.ui</file>
+     <file compressed="true" preprocess="xml-stripblanks">ui/pages/processes.ui</file>
+-    <file compressed="true" preprocess="xml-stripblanks" alias="shortcuts-dialog.ui">ui/shortcuts.ui</file>
++    <file compressed="true" preprocess="xml-stripblanks" alias="gtk/help-overlay.ui">ui/shortcuts.ui</file>
+     <file compressed="true" preprocess="xml-stripblanks">ui/widgets/application_name_cell.ui</file>
+     <file compressed="true" preprocess="xml-stripblanks">ui/widgets/double_graph_box.ui</file>
+     <file compressed="true" preprocess="xml-stripblanks">ui/widgets/graph_box.ui</file>
+--- a/data/resources/ui/shortcuts.ui
++++ b/data/resources/ui/shortcuts.ui
+@@ -1,78 +1,84 @@
+ <?xml version="1.0" encoding="UTF-8"?>
+ <interface>
+-  <object class="AdwShortcutsDialog" id="shortcuts_dialog">
++  <object class="GtkShortcutsWindow" id="help_overlay">
++    <property name="modal">True</property>
+     <child>
+-      <object class="AdwShortcutsSection">
+-        <property name="title" translatable="yes" context="shortcut window">General</property>
++      <object class="GtkShortcutsSection">
++        <property name="section-name">shortcuts</property>
+         <child>
+-          <object class="AdwShortcutsItem">
+-            <property name="title" translatable="yes" context="shortcut window">Preferences</property>
+-            <property name="action-name">app.settings</property>
++          <object class="GtkShortcutsGroup">
++            <property name="title" translatable="yes" context="shortcut window">General</property>
++            <child>
++              <object class="GtkShortcutsShortcut">
++                <property name="title" translatable="yes" context="shortcut window">Preferences</property>
++                <property name="action-name">app.settings</property>
++              </object>
++            </child>
++            <child>
++              <object class="GtkShortcutsShortcut">
++                <property name="title" translatable="yes" context="shortcut window">Show Shortcuts</property>
++                <property name="action-name">win.show-help-overlay</property>
++              </object>
++            </child>
++            <child>
++              <object class="GtkShortcutsShortcut">
++                <property name="title" translatable="yes" context="shortcut window">Quit</property>
++                <property name="action-name">app.quit</property>
++              </object>
++            </child>
++            <child>
++              <object class="GtkShortcutsShortcut">
++                <property name="title" translatable="yes" context="shortcut window">Toggle Sidebar</property>
++                <property name="action-name">app.toggle-sidebar</property>
++              </object>
++            </child>
+           </object>
+         </child>
+         <child>
+-          <object class="AdwShortcutsItem">
+-            <property name="title" translatable="yes" context="shortcut window">Show Shortcuts</property>
+-            <property name="action-name">app.shortcuts</property>
+-          </object>
+-        </child>
+-        <child>
+-          <object class="AdwShortcutsItem">
+-            <property name="title" translatable="yes" context="shortcut window">Quit</property>
+-            <property name="action-name">app.quit</property>
+-          </object>
+-        </child>
+-        <child>
+-          <object class="AdwShortcutsItem">
+-            <property name="title" translatable="yes" context="shortcut window">Toggle Sidebar</property>
+-            <property name="action-name">app.toggle-sidebar</property>
+-          </object>
+-        </child>
+-      </object>
+-    </child>
+-    <child>
+-      <object class="AdwShortcutsSection">
+-        <property name="title" translatable="yes" context="shortcut window">Apps/Processes</property>
+-        <child>
+-          <object class="AdwShortcutsItem">
+-            <property name="title" translatable="yes" context="shortcut window">Toggle Search Field</property>
+-            <property name="action-name">app.toggle-search</property>
+-          </object>
+-        </child>
+-        <child>
+-          <object class="AdwShortcutsItem">
+-            <property name="title" translatable="yes" context="shortcut window">End App/Process</property>
+-            <property name="action-name">app.end-app-process</property>
+-          </object>
+-        </child>
+-        <child>
+-          <object class="AdwShortcutsItem">
+-            <property name="title" translatable="yes" context="shortcut window">Kill App/Process</property>
+-            <property name="action-name">app.kill-app-process</property>
+-          </object>
+-        </child>
+-        <child>
+-          <object class="AdwShortcutsItem">
+-            <property name="title" translatable="yes" context="shortcut window">Halt App/Process</property>
+-            <property name="action-name">app.halt-app-process</property>
+-          </object>
+-        </child>
+-        <child>
+-          <object class="AdwShortcutsItem">
+-            <property name="title" translatable="yes" context="shortcut window">Continue App/Process</property>
+-            <property name="action-name">app.continue-app-process</property>
+-          </object>
+-        </child>
+-        <child>
+-          <object class="AdwShortcutsItem">
+-            <property name="title" translatable="yes" context="shortcut window">Show Information for App/Process</property>
+-            <property name="action-name">app.information-app-process</property>
+-          </object>
+-        </child>
+-        <child>
+-          <object class="AdwShortcutsItem">
+-            <property name="title" translatable="yes" context="shortcut window">Show Process Options</property>
+-            <property name="action-name">app.process-options</property>
++          <object class="GtkShortcutsGroup">
++            <property name="title" translatable="yes" context="shortcut window">Apps/Processes</property>
++            <child>
++              <object class="GtkShortcutsShortcut">
++                <property name="title" translatable="yes" context="shortcut window">Toggle Search Field</property>
++                <property name="action-name">app.toggle-search</property>
++              </object>
++            </child>
++            <child>
++              <object class="GtkShortcutsShortcut">
++                <property name="title" translatable="yes" context="shortcut window">End App/Process</property>
++                <property name="action-name">app.end-app-process</property>
++              </object>
++            </child>
++            <child>
++              <object class="GtkShortcutsShortcut">
++                <property name="title" translatable="yes" context="shortcut window">Kill App/Process</property>
++                <property name="action-name">app.kill-app-process</property>
++              </object>
++            </child>
++            <child>
++              <object class="GtkShortcutsShortcut">
++                <property name="title" translatable="yes" context="shortcut window">Halt App/Process</property>
++                <property name="action-name">app.halt-app-process</property>
++              </object>
++            </child>
++            <child>
++              <object class="GtkShortcutsShortcut">
++                <property name="title" translatable="yes" context="shortcut window">Continue App/Process</property>
++                <property name="action-name">app.continue-app-process</property>
++              </object>
++            </child>
++            <child>
++              <object class="GtkShortcutsShortcut">
++                <property name="title" translatable="yes" context="shortcut window">Show Information for App/Process</property>
++                <property name="action-name">app.information-app-process</property>
++              </object>
++            </child>
++            <child>
++              <object class="GtkShortcutsShortcut">
++                <property name="title" translatable="yes" context="shortcut window">Show Process Options</property>
++                <property name="action-name">app.process-options</property>
++              </object>
++            </child>
+           </object>
+         </child>
+       </object>
+--- a/data/resources/ui/window.ui
++++ b/data/resources/ui/window.ui
+@@ -8,7 +8,7 @@
+       </item>
+       <item>
+         <attribute name="label" translatable="yes">_Keyboard Shortcuts</attribute>
+-        <attribute name="action">app.shortcuts</attribute>
++        <attribute name="action">win.show-help-overlay</attribute>
+       </item>
+       <item>
+         <attribute name="label" translatable="yes">_About Resources</attribute>
+--- a/meson.build
++++ b/meson.build
+@@ -1,6 +1,5 @@
+ project(
+   'resources',
+-  'rust',
+   version: '51.0',
+   meson_version: '>= 0.59',
+ )
+@@ -13,7 +12,7 @@
+ dependency('glib-2.0', version: '>= 2.66')
+ dependency('gio-2.0', version: '>= 2.66')
+ dependency('gtk4', version: '>= 4.12.0')
+-dependency('libadwaita-1', version: '>= 1.8.0')
++dependency('libadwaita-1', version: '>= 1.7.0')
+ 
+ glib_compile_resources = find_program('glib-compile-resources', required: true)
+ glib_compile_schemas = find_program('glib-compile-schemas', required: true)

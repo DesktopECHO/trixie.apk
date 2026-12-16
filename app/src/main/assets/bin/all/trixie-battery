@@ -60,8 +60,8 @@ CONF=${FILES}/cli.conf
 # deci-degrees Celsius: charging pauses at 50 °C and may resume at 40 °C
 HOT=500
 COOL=400
-# below this, the battery always charges (unless hotter than 55 °C)
-LOW=5
+# down to this, the battery always charges (unless hotter than 55 °C)
+LOW=10
 VERYHOT=550
 # seconds a discharging switch has to take the battery down by 1% above the
 # pause level, or it is used as an idle switch
@@ -145,13 +145,39 @@ temperature()
     fi
 }
 
+# Whether the battery may be charging with $1 mA: it charges, with no switch
+# off or being tried, is not nearly full, when little flows, and where the
+# kernel measures what comes in (in µA and µV) that is as much.
+charges_with()
+{
+    [ "$(status)" = Charging ] && [ "$(capacity)" -lt 90 ] || return 1
+    [ ! -f "${STATE}/off" ] && [ ! -f "${STATE}/trying" ] && [ ! -f "${STATE}/testing" ] || return 1
+    for d in "${PS}"/*; do
+        case "$(cat "${d}/type" 2>/dev/null)" in
+        Battery|BMS|Unknown|'') continue ;;
+        esac
+        case "$(cat "${d}/online" 2>/dev/null)" in
+        ''|0|-*) continue ;;
+        esac
+        i=$(cat "${d}/input_current_now" 2>/dev/null) || i=$(cat "${d}/current_now" 2>/dev/null) || continue
+        u=$(cat "${d}/voltage_now" 2>/dev/null)
+        case "${i#-}${u}" in
+        ''|*[!0-9]*) continue ;;
+        esac
+        # in mW, the battery at no less than 3 V
+        [ $((${i#-} / 1000 * (${u:-0} / 1000) / 1000)) -ge $(($1 * 3)) ] || return 1
+    done
+    return 0
+}
+
 # The battery current in mA, its sign the driver's (which differs between
 # drivers); empty when the device has none. current_now is in µA, as Linux
 # says, or in mA (OnePlus/Oplus, some MediaTek), whatever unit the voltage is
 # in. The unit is learnt and kept in ${STATE}/unit: 16000 or more is µA (16
 # A is more than any phone draws), 50 to 15999 while the battery discharges
-# is mA (a device on its battery draws more than 50 µA). Until then it is
-# taken from the voltage's unit.
+# is mA (a device on its battery draws more than 50 µA), and so is 100 to 15999
+# while a battery below 90% charges, if the charger gives that much. Until then
+# it is taken from the voltage's unit.
 current()
 {
     for f in "${PS}"/rt*-charger/current_now "${BAT}/current_now" "${PS}/bms/current_now" \
@@ -170,6 +196,9 @@ current()
             elif [ -z "${unit}" ] && [ "${a}" -ge 50 ] && [ "$(status)" = Discharging ]; then
                 echo mA >"${STATE}/unit"
                 unit=mA
+            elif [ -z "${unit}" ] && [ "${a}" -ge 100 ] && charges_with "${a}"; then
+                echo mA >"${STATE}/unit"
+                unit=mA
             fi
             if [ -z "${unit}" ]; then
                 mv=$(cat "${BAT}/voltage_now" 2>/dev/null)
@@ -184,6 +213,26 @@ current()
         echo "${v}"
         return
     done
+}
+
+# The same from the fuel gauge of MediaTek's older kernels, which have no
+# current_now (current() gets an average of 0 there): in mA, above 0 into the
+# battery and below 0 out of it. Their file is in 0.1 mA, above 0 out of it,
+# with what is below 0 as an unsigned number. For --status; the switches are
+# tried by the battery's status on these devices.
+gauge()
+{
+    [ ! -f "${BAT}/current_now" ] || return 1
+    for f in /sys/devices/platform/battery /sys/devices/platform/mt-battery; do
+        v=$(cat "${f}/FG_Battery_CurrentConsumption" 2>/dev/null) || continue
+        case "${v}" in
+        ''|*[!0-9-]*) continue ;;
+        esac
+        [ "${v}" -le 2147483647 ] || v=$((v - 4294967296))
+        echo $((v / -10))
+        return 0
+    done
+    return 1
 }
 
 abs()
@@ -222,25 +271,26 @@ plugged()
 
 # --- settings --------------------------------------------------------------
 
-# The app's "Maximum charge" (BATTERY_MAX in its cli.conf), 30 to 100%:
-# charging pauses there; 100 is no limit. Battery protection is off when its
-# checkbox is unchecked (BATTERY_ON false).
-# Its "Minimum charge" (BATTERY_MIN), 5% to 1% below the maximum: charging
-# resumes there; SPREAD below the maximum when it is not set.
+# The app's "Minimum charge" (BATTERY_MIN in its cli.conf), 10 to 95%:
+# charging resumes there; SPREAD below the maximum when it is not set. Its
+# "Maximum charge" (BATTERY_MAX), the minimum plus GAP to 100%: charging
+# pauses there; at 100 a full battery is not topped up until it is down to the
+# minimum. Battery protection is off when its checkbox is unchecked
+# (BATTERY_ON false).
 SPREAD=20
+GAP=5
 read_settings()
 {
     conf=$(cat "${CONF}" 2>/dev/null)
     PAUSE=$(conf_value BATTERY_MAX 50)
     case "${PAUSE}" in ''|*[!0-9]*) PAUSE=50 ;; esac
-    [ "${PAUSE}" -ge 30 ] || PAUSE=30
-    [ "${PAUSE}" -le 100 ] || PAUSE=100
     RESUME=$(conf_value BATTERY_MIN $((PAUSE - SPREAD)))
     case "${RESUME}" in ''|*[!0-9]*) RESUME=$((PAUSE - SPREAD)) ;; esac
-    [ "${RESUME}" -lt "${PAUSE}" ] || RESUME=$((PAUSE - 1))
     [ "${RESUME}" -ge "${LOW}" ] || RESUME=${LOW}
+    [ "${RESUME}" -le $((100 - GAP)) ] || RESUME=$((100 - GAP))
+    [ "${PAUSE}" -ge $((RESUME + GAP)) ] || PAUSE=$((RESUME + GAP))
+    [ "${PAUSE}" -le 100 ] || PAUSE=100
     LIMIT=true
-    [ "${PAUSE}" -lt 100 ] || LIMIT=false
     [ "$(conf_value BATTERY_ON true)" != false ] || LIMIT=false
 }
 
@@ -701,7 +751,51 @@ wait_charging()
         sleep 1
         n=$((n + 1))
     done
+    cut_off && restart_charger
+}
+
+# Whether a charger is in that the device takes nothing from: its supply is
+# present, no supply is online and the battery discharges. A Razer Phone 2's
+# charger chip stays so after the switches were tried on a full battery, with
+# every file at its own value, and the battery ran down to empty.
+cut_off()
+{
+    case "$(status)" in
+    *ischarging) ;;
+    *) return 1 ;;
+    esac
+    ! plugged || return 1
+    for d in "${PS}"/*; do
+        [ -f "${d}/online" ] && [ "$(cat "${d}/present" 2>/dev/null)" = 1 ] || continue
+        case "$(cat "${d}/type" 2>/dev/null)" in
+        Battery|BMS|Unknown) continue ;;
+        esac
+        return 0
+    done
     return 1
+}
+
+# Turns the charger's input off and on, which has the chip take it up again.
+# Whether the battery charges then. Kept as a switch in use is, so that the
+# input is turned on again should this be stopped half way.
+restart_charger()
+{
+    f=${BAT}/input_suspend
+    [ -f "${f}" ] && [ "$(read_value "${f}")" = 0 ] && [ ! -f "${STATE}/off" ] || return 1
+    switch_off "${f} 0 1" off
+    sleep 2
+    switch_restore off
+    n=0
+    while [ ${n} -lt 10 ] && cut_off; do
+        sleep 1
+        n=$((n + 1))
+    done
+    if cut_off; then
+        log "a charger is in, but the device takes nothing from it"
+        return 1
+    fi
+    log "the charger had stopped with nothing turned off: its input was turned off and on"
+    [ "$(status)" = Charging ]
 }
 
 # try SWITCH: turns it off and says what it does to the battery, "I" (idle),
@@ -796,6 +890,14 @@ try_switch()
         esac
         [ -z "${kind}" ] || break
     done
+    # A battery that takes nothing (full) cannot show that an idle switch
+    # works: one known to is used all the same.
+    if [ -z "${kind}" ] && [ "$(cat "${STATE}/switch-I" 2>/dev/null)" = "${sw}" ]; then
+        case "${st0}" in
+        Full) kind=I ;;
+        Charging) [ -z "${cur0}" ] || [ "$(abs "${cur0}")" -ge 50 ] || kind=I ;;
+        esac
+    fi
     # One that said the battery discharges, and did not take it down: idle.
     if [ "${kind}" = D ] && grep -qxF "${sw}" "${STATE}/idle" 2>/dev/null; then
         kind=I
@@ -924,6 +1026,14 @@ pause()
 # times running, as the status lags behind a switch put back by 10 seconds.
 unstick()
 {
+    # A charger chip that stopped by itself: once for each time it did, as
+    # one that will not start again would be tried for ever.
+    if [ -z "$(paused_kind)" ] && cut_off; then
+        idle=$((${idle:-0} + 1))
+        [ "${idle}" -ne 3 ] || restart_charger
+    else
+        idle=0
+    fi
     case "$(paused_kind) $(status)" in
     " Cmd"*ischarging) stuck=$((${stuck:-0} + 1)) ;;
     *) stuck=0; return 0 ;;
@@ -1109,7 +1219,15 @@ do_status()
 {
     find_battery || { echo "No battery"; return 0; }
     read_settings
-    echo "Battery: $(capacity)%, $(status), $(($(temperature) / 10)) °C, current $(current)"
+    now=$(status)
+    if amount=$(gauge); then
+        # A charger weaker than what the device uses: the battery goes down,
+        # while the kernel says it charges.
+        [ "${now}" != Charging ] || [ "${amount}" -gt -5 ] || now=Discharging
+    else
+        amount=$(current)
+    fi
+    echo "Battery: $(capacity)%, ${now}, $(($(temperature) / 10)) °C, current ${amount}"
     # Turned off (its checkbox unchecked): so said, and nothing more, but
     # that the script still runs until it notices (within a minute).
     if [ "${LIMIT}" != true ]; then

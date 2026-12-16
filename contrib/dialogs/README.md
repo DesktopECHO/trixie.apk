@@ -75,6 +75,18 @@ for 10 letters and grow into what there is: the one for a folder's name
 asked for more, and made the dialog wider than an upright phone as it
 showed, which took away its being maximized.
 
+In the panel (`xfce4-panel`) the module has a program's new window
+transparent too, until it is open. A program that is slow to draw its first
+picture puts `_TRIXIE_UNDRAWN` (a cardinal) on its window before it shows
+it, and deletes it once it has drawn: the window is transparent until then,
+and the menu, which is open while no program's window is, stays
+(`trixie-text-focus`). Resources does.
+
+In the menu (the panel's `wrapper-2.0`) it keeps a program from starting twice: an entry
+chosen while what it started has no window yet does nothing. A start that
+is announced (`StartupNotify=true`) is over as `trixie-text-focus` says so;
+one that is not, as any window opens, or after 6 seconds.
+
 ## Building
 
 It links no C library: what it calls comes from the GLib, GObject, GTK and

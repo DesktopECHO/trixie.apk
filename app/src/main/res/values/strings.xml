@@ -16,8 +16,6 @@
     <string name="status_cpu">Processor</string>
     <string name="status_memory">Memory</string>
     <string name="status_gpu">GPU</string>
-    <string name="status_gpu_clock">Clock, of %1$s</string>
-    <string name="status_gpu_unknown">Its driver does not say</string>
     <string name="status_network">Network</string>
     <string name="status_swap">Swap</string>
     <string name="status_system">System</string>
@@ -32,6 +30,8 @@
     <string name="status_battery_on">Protection on: charges to %1$d%%, resumes at %2$d%%</string>
     <string name="status_battery_not_running">Protection is not running</string>
     <string name="status_cores">%d cores</string>
+    <string name="status_span_minutes">%d min</string>
+    <string name="status_span_hours">%d hours</string>
     <string name="status_total">Total</string>
     <string name="status_filesystems">File systems</string>
     <string name="nav_exit">Exit</string>
@@ -136,6 +136,10 @@
     <string name="summary_autostart_off">Off</string>
     <string name="summary_autostart_delay">%1$s, after %2$d s</string>
     <string name="dialog_title_autostart_delay_preference">Startup delay (seconds)</string>
+    <string name="title_gpu_preference">GPU</string>
+    <string name="gpu_automatic">Automatic</string>
+    <string name="gpu_automatic_takes">Automatic: %1$s</string>
+    <string name="toast_gpu_next_start">Used the next time Trixie starts</string>
     <!-- Volume down held as the app starts -->
     <string name="title_choose_home">Choose a home screen</string>
     <string name="message_choose_home">Volume down was held, so automatic start is now off. Choose the app Android shows as its home screen:</string>
@@ -168,8 +172,9 @@
     <string name="message_removeenv_confirm_dialog">Remove the operating environment?</string>
 
     <string name="title_battery_max_preference">Battery protection</string>
-    <string name="dialog_message_battery_preference">Charging pauses at the maximum, 30 to 100%, and resumes at the minimum, at least 5% lower.</string>
+    <string name="dialog_message_battery_preference">Charging starts at the minimum and stops at the maximum percentage charge, with a distance of at least 5% apart.</string>
     <string name="dialog_battery_max">Maximum charge (%)</string>
+    <string name="dialog_battery_to">to</string>
     <string name="dialog_battery_min">Minimum charge (%)</string>
     <string name="summary_battery_max">%1$s%%, charging resumes at %2$s%%</string>
     <string name="summary_battery_max_off">Off</string>

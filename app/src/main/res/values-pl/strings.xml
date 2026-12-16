@@ -15,12 +15,12 @@
     <string name="status_cpu">Procesor</string>
     <string name="status_memory">Pamięć</string>
     <string name="status_gpu">GPU</string>
-    <string name="status_gpu_clock">Taktowanie, z %1$s</string>
-    <string name="status_gpu_unknown">Jego sterownik tego nie podaje</string>
     <string name="status_network">Sieć</string>
     <string name="status_swap">Swap</string>
     <string name="status_system">System</string>
     <string name="status_cores">Rdzenie: %d</string>
+    <string name="status_span_minutes">%d min</string>
+    <string name="status_span_hours">%d godzin</string>
     <string name="status_total">Razem</string>
     <string name="status_filesystems">Systemy plików</string>
     <string name="nav_exit">Wyjdź</string>

@@ -84,6 +84,7 @@
 #define TICKING "trixie-dialogs-ticking" /* pane_tick called each frame */
 #define MEETING "trixie-dialogs-meeting" /* the Whisker menu's icon view, whose icons meet for a finger */
 #define HELD "trixie-dialogs-held" /* a button at the Whisker menu's foot, once it takes the right button only */
+#define REFUSED "trixie-dialogs-refused" /* the Whisker menu's view, while a tap does nothing: the signal */
 #define FAVORED "trixie-dialogs-favored" /* the Whisker menu, its keys watched */
 #define FADING_OUT "trixie-dialogs-fading-out" /* the Whisker menu fading as it closes (1), or faded (2) */
 #define ITEM_GAP 18  /* pixels added between the places of Thunar's side pane, half above each, half below (its rows have no separator of their own, which would be painted with the lines between groups) */
@@ -311,6 +312,7 @@ extern void g_signal_emit_by_name(void *instance, const char *signal, ...);
 extern void *gtk_widget_get_toplevel(void *widget);
 extern int gtk_icon_view_get_cell_rect(void *icon_view, void *path, void *cell, void *rectangle);
 extern void gtk_tree_path_free(void *path);
+extern unsigned long gtk_icon_view_get_type(void);
 extern void *gtk_icon_view_get_path_at_pos(void *icon_view, int x, int y);
 extern void gtk_icon_view_convert_widget_to_bin_window_coords(void *icon_view, int x, int y,
                                                               int *bin_x, int *bin_y);
@@ -454,6 +456,7 @@ extern unsigned long gtk_toggle_button_get_type(void);
 extern int gtk_toggle_button_get_active(void *button);
 extern void g_signal_override_class_handler(const char *name, unsigned long type, void *handler);
 extern void g_signal_chain_from_overridden_handler(void *instance, ...);
+extern void g_signal_stop_emission_by_name(void *instance, const char *signal);
 extern void gtk_grid_set_column_spacing(void *grid, unsigned int spacing);
 extern void gtk_cell_layout_set_cell_data_func(void *layout, void *cell, void *function, void *data, void *destroy);
 extern void gtk_tree_model_get(void *model, void *iter, ...);
@@ -484,6 +487,13 @@ extern void *gtk_tree_view_column_get_button(void *column);
 extern void gtk_tree_view_column_set_sizing(void *column, int sizing);
 extern int gtk_tree_model_get_iter_first(void *model, struct iter *iter);
 extern int gtk_tree_model_iter_next(void *model, struct iter *iter);
+extern unsigned long g_icon_get_type(void);
+extern int g_type_is_a(unsigned long type, unsigned long is);
+extern char *g_strstr_len(const char *text, long length, const char *needle);
+extern char *g_icon_to_string(void *icon);
+extern int gtk_tree_model_get_iter(void *model, struct iter *iter, void *path);
+extern int gtk_tree_model_get_n_columns(void *model);
+extern unsigned long gtk_tree_model_get_column_type(void *model, int column);
 extern void gtk_tree_view_column_cell_set_cell_data(void *column, void *model, struct iter *iter,
                                                     int is_expander, int is_expanded);
 extern void gtk_tree_view_column_cell_get_size(void *column, const void *cell_area, int *x_offset,
@@ -2594,8 +2604,223 @@ static int button_to_divider(void *window)
     return 0;
 }
 
+struct gvalue {
+    unsigned long type;
+    union { long long i; double d; void *p; } data[2];
+};
+
+/* The menu stays open until a program started from it has its window, and a
+ * slow device takes seconds to show one: a second tap on the same entry
+ * would start it twice. One that is starting is not started again
+ * (menu_activated). Once its window is there, or it put what it was asked
+ * for in a window it had (a tab of Thunar's), it is started as ever.
+ *
+ * The menu is a process of its own (the panel's wrapper-2.0), without the
+ * taskbar's libwnck. A start that is announced is over as its icon leaves
+ * _TRIXIE_STARTING; one that is not, as a window opens that was not there,
+ * or after LAUNCHED_US. */
+#define LAUNCHED 8
+#define LAUNCHED_US 6000000
+#define LAUNCHED_WINDOWS 64
+#define ANNOUNCED_MS 250 /* looked for this often whether it is announced */
+
+static struct {
+    char *text; /* the menu's name for it; none: no start */
+    char *icon; /* as g_icon_to_string has it */
+    long long at;
+    int announced; /* its icon was in _TRIXIE_STARTING */
+    unsigned long windows[LAUNCHED_WINDOWS]; /* as it was started */
+    int count;
+} launched[LAUNCHED];
+
+/* The root window's PROPERTY: how many elements it has, 0 for none. */
+static unsigned long root_property(const char *property, int format, unsigned char **data)
+{
+    void *display = gdk_x11_get_default_xdisplay();
+    unsigned long type = 0, items = 0, left;
+    int is = 0;
+
+    *data = (void *)0;
+    if (XGetWindowProperty(display, XDefaultRootWindow(display), XInternAtom(display, property, 0),
+                           0, 1024, 0, 0, &type, &is, &items, &left, data) != 0 ||
+        *data == (void *)0)
+        return 0;
+    return is == format ? items : 0;
+}
+
+/* Whether the icon of start N is in _TRIXIE_STARTING (names or files, a
+ * line each). One of a theme's can have others to fall back on. */
+static int launch_shown(int n)
+{
+    unsigned char *data;
+    unsigned long items = root_property("_TRIXIE_STARTING", 8, &data), at, from = 0;
+    int found = 0;
+
+    for (at = 0; at < items && !found && launched[n].icon != (void *)0; at++) {
+        if (data[at] != '\n')
+            continue;
+        data[at] = 0;
+        found = at > from && g_strstr_len(launched[n].icon, -1, (const char *)data + from) != (void *)0;
+        from = at + 1;
+    }
+    if (data != (void *)0)
+        XFree(data);
+    return found;
+}
+
+/* The windows there are: kept for start N (KEEP), or whether one is new. */
+static int launch_windows(int n, int keep)
+{
+    unsigned char *data;
+    unsigned long items = root_property("_NET_CLIENT_LIST", 32, &data), at;
+    const unsigned long *windows = (const void *)data;
+    int i, new = 0;
+
+    if (keep)
+        launched[n].count = 0;
+    for (at = 0; at < items && !new; at++) {
+        if (keep) {
+            if (launched[n].count < LAUNCHED_WINDOWS)
+                launched[n].windows[launched[n].count++] = windows[at];
+            continue;
+        }
+        for (i = 0; i < launched[n].count && launched[n].windows[i] != windows[at]; i++)
+            ;
+        new = i == launched[n].count;
+    }
+    if (data != (void *)0)
+        XFree(data);
+    return new;
+}
+
+/* Whether start N is under way. */
+static int launch_on(int n)
+{
+    if (launch_shown(n)) {
+        launched[n].announced = 1;
+        return 1;
+    }
+    return !launched[n].announced && !launch_windows(n, 0) &&
+           g_get_monotonic_time() - launched[n].at < LAUNCHED_US;
+}
+
+/* Looks at each start until it is known to be announced, or over. */
+static int launch_look(void *data)
+{
+    int n, left = 0;
+
+    (void)data;
+    for (n = 0; n < LAUNCHED; n++)
+        if (launched[n].text != (void *)0 && !launched[n].announced && launch_on(n) &&
+            !launched[n].announced)
+            left = 1;
+    return left;
+}
+
+/* Whether the entry TEXT is starting already; from now on it is. */
+static int launching(const char *text, const char *icon)
+{
+    int n, at = 0;
+
+    for (n = 0; n < LAUNCHED; n++) {
+        if (launched[n].text == (void *)0)
+            continue;
+        if (!launch_on(n)) {
+            g_free(launched[n].text);
+            g_free(launched[n].icon);
+            launched[n].text = launched[n].icon = (void *)0;
+        } else if (g_strcmp0(launched[n].text, text) == 0) {
+            return 1;
+        }
+    }
+    for (n = 1; n < LAUNCHED; n++) /* a free place, or the oldest */
+        if (launched[at].text != (void *)0 &&
+            (launched[n].text == (void *)0 || launched[n].at < launched[at].at))
+            at = n;
+    g_free(launched[at].text);
+    g_free(launched[at].icon);
+    launched[at].text = g_strdup(text);
+    launched[at].icon = g_strdup(icon);
+    launched[at].at = g_get_monotonic_time();
+    launched[at].announced = 0;
+    launch_windows(at, 1);
+    g_timeout_add(ANNOUNCED_MS, launch_look, (void *)0);
+    return 0;
+}
+
+/* VIEW's handlers of the signal it was not to get work again. */
+static int menu_unblocked(void *view)
+{
+    g_signal_handlers_unblock_matched(view, 1 /* by signal */,
+                                      (unsigned int)(unsigned long)g_object_get_data(view, REFUSED),
+                                      0, (void *)0, (void *)0, (void *)0);
+    g_object_set_data(view, REFUSED, (void *)0);
+    g_object_unref(view);
+    return 0;
+}
+
+/* An entry of the Whisker menu is tapped or chosen: DATA is the signal. The
+ * menu starts it in its handler, which comes after this, and which is kept
+ * from it when the program is starting already. */
+static int menu_activated(void *hint, unsigned int count, const void *values, void *data)
+{
+    const struct gvalue *given = values;
+    void *view = g_value_get_object(values), *model = (void *)0, *path, *icon = (void *)0;
+    struct iter row;
+    char *text = (void *)0, *drawn = (void *)0;
+
+    (void)hint;
+    if (view == (void *)0 || !whisker_menu(gtk_widget_get_toplevel(view)))
+        return 1;
+    path = count > 1 ? g_value_get_boxed(&given[1]) : (void *)0;
+    g_object_get(view, "model", &model, (void *)0);
+    if (model == (void *)0)
+        return 1;
+    /* icon, name, tooltip, entry */
+    if (path != (void *)0 && gtk_tree_model_get_n_columns(model) > 1 &&
+        g_type_is_a(gtk_tree_model_get_column_type(model, 0), g_icon_get_type()) &&
+        gtk_tree_model_get_column_type(model, 1) == 64 /* G_TYPE_STRING */ &&
+        gtk_tree_model_get_iter(model, &row, path))
+        gtk_tree_model_get(model, &row, 0, &icon, 1, &text, -1);
+    if (icon != (void *)0)
+        drawn = g_icon_to_string(icon);
+    if (text != (void *)0 && launching(text, drawn)) {
+        TR("launch-refused", 0, 0);
+        if (g_object_get_data(view, REFUSED) == (void *)0) {
+            g_object_set_data(view, REFUSED, data);
+            g_signal_handlers_block_matched(view, 1, (unsigned int)(unsigned long)data, 0,
+                                            (void *)0, (void *)0, (void *)0);
+            g_timeout_add(0, menu_unblocked, g_object_ref(view));
+        }
+    }
+    g_free(drawn);
+    g_free(text);
+    if (icon != (void *)0)
+        g_object_unref(icon);
+    g_object_unref(model);
+    return 1;
+}
+
+/* Once, as the menu first opens. */
+static void watch_menu(void)
+{
+    static int watching;
+    unsigned int chosen;
+
+    if (watching)
+        return;
+    watching = 1;
+    g_type_class_ref(gtk_icon_view_get_type());
+    chosen = g_signal_lookup("item-activated", gtk_icon_view_get_type());
+    g_signal_add_emission_hook(chosen, 0, menu_activated, (void *)(unsigned long)chosen, (void *)0);
+    g_type_class_ref(gtk_tree_view_get_type());
+    chosen = g_signal_lookup("row-activated", gtk_tree_view_get_type());
+    g_signal_add_emission_hook(chosen, 0, menu_activated, (void *)(unsigned long)chosen, (void *)0);
+}
+
 static void whisker_opens(void *window)
 {
+    watch_menu();
     if (g_object_get_data(window, FAVORED) == (void *)0) {
         g_object_set_data(window, FAVORED, (void *)1L);
         g_signal_connect_data(window, "event", (void *)whisker_key, (void *)0, (void *)0, 0);
@@ -2751,6 +2976,11 @@ static void hide_slowly(void *window)
 
     if (fading == 0 && !foot_going && whisker_menu(window) && menu_held()) {
         TR("menu-held", 0, 0);
+        /* nor does the menu's own handler hear of it: it would take the menu
+         * for hidden just now, and pass over trixie-text-focus's closing it
+         * in the next quarter of a second (a minimized window's icon tapped
+         * in the panel came back under the menu) */
+        g_signal_stop_emission_by_name(window, "hide");
         return;
     }
     if (whisker_menu(window) && fading != 2) {
@@ -2908,10 +3138,6 @@ static int picked(void *hint, unsigned int count, const void *values, void *data
  * activated. The hooks see the event before the list does, so the right
  * side is copied as it was. A stack's own sidebar (GtkStackSidebar) has the
  * stack crossfade instead. */
-struct gvalue {
-    unsigned long type;
-    union { long long i; double d; void *p; } data[2];
-};
 struct key_event {
     int type;
     void *window;
@@ -3073,6 +3299,8 @@ static struct {
      * keyboard is open, and writes the second when it has fitted the
      * window in front above it */
     unsigned long room_atom, fit_atom;
+    /* a window that has drawn nothing yet has it, until it has */
+    unsigned long undrawn_atom;
     int keyboard;
     long long closed; /* when Android's keyboard last closed */
     /* XDamage */
@@ -4039,6 +4267,27 @@ static void starting_taskbar(void *widget)
                           CONNECT_AFTER);
 }
 
+/* Whether WINDOW says that it has drawn nothing yet (_TRIXIE_UNDRAWN, which
+ * Resources has on its window: a slow device takes a second or more from
+ * there to the first drawing, and would show a black window meanwhile). */
+static int undrawn(unsigned long window)
+{
+    unsigned long type = 0, items = 0, left;
+    unsigned char *data = (void *)0;
+    int format, failed;
+
+    gdk_x11_display_error_trap_push(gdk_display_get_default());
+    failed = XGetWindowProperty(gdk_x11_get_default_xdisplay(), window, wnck.undrawn_atom, 0, 1, 0,
+                                XA_CARDINAL, &type, &format, &items, &left, &data);
+    if (gdk_x11_display_error_trap_pop(gdk_display_get_default()) != 0)
+        failed = 1;
+    if (data != (void *)0)
+        XFree(data);
+    return !failed && items > 0;
+}
+
+static void window_shows(void *window, int made);
+
 static void window_opened(void *screen, void *window, void *data)
 {
     unsigned long xid = wnck.xid(window);
@@ -4047,6 +4296,18 @@ static void window_opened(void *screen, void *window, void *data)
     (void)screen; (void)data;
     TR("opened", xid, made);
     follow(window);
+    /* transparent until it has drawn (x_event); libwnck has asked for the
+     * window's properties by now, so that is heard of */
+    if (made && undrawn(xid))
+        return;
+    window_shows(window, made);
+}
+
+/* WINDOW, transparent since it was MADE, is seen from here on. */
+static void window_shows(void *window, int made)
+{
+    unsigned long xid = wnck.xid(window);
+
     if (made && wnck.type(window) == WINDOW_NORMAL && !wnck.skips(window) &&
         !wnck.minimized(window)) {
         cover_up(FOR_SWITCH, xid);
@@ -4181,6 +4442,18 @@ static int x_event(void *xevent, void *event, void *data)
 
     (void)event; (void)data;
     if (property->type == PROPERTY_NOTIFY && property->atom != 0 &&
+        property->atom == wnck.undrawn_atom) {
+        struct list *window;
+
+        /* it has drawn; one not open yet is shown as it opens */
+        if (property->state != 0 /* PropertyDelete */)
+            for (window = wnck.windows(wnck.screen); window != (void *)0; window = window->next)
+                if (wnck.xid(window->data) == property->window) {
+                    TR("drawn", property->window, 0);
+                    window_shows(window->data, 1);
+                    break;
+                }
+    } else if (property->type == PROPERTY_NOTIFY && property->atom != 0 &&
         property->atom == starting.atom) {
         starting_read(property->display, property->window);
     } else if (property->type == PROPERTY_NOTIFY && property->atom != 0 &&
@@ -4348,6 +4621,7 @@ static void watch_switches(void)
     wnck.atom = XInternAtom(display, "_NET_WM_WINDOW_OPACITY", 0);
     wnck.room_atom = XInternAtom(display, "_TRIXIE_KEYBOARD_ROOM", 0);
     wnck.fit_atom = XInternAtom(display, "_TRIXIE_KEYBOARD_FIT", 0);
+    wnck.undrawn_atom = XInternAtom(display, "_TRIXIE_UNDRAWN", 0);
     wnck.shown_atom = XInternAtom(display, "_TRIXIE_FB_SHOWN", 0);
     wnck.cycle_atom = XInternAtom(display, "_TRIXIE_FB_CYCLE", 0);
     wnck.up_atom = XInternAtom(display, "_TRIXIE_COVER_UP", 0);

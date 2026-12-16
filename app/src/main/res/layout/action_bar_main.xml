@@ -20,7 +20,8 @@
         android:ellipsize="end"
         android:singleLine="true"
         android:textAppearance="@style/TextAppearance.AppCompat.Widget.ActionBar.Title"
-        android:textSize="23sp" />
+        android:textSize="23sp"
+        android:textStyle="bold" />
 
     <!-- a dot in the state's colour, between the host name and the address,
          its middle at the middle of their lines -->
@@ -39,6 +40,7 @@
         android:layout_marginEnd="16dp"
         android:singleLine="true"
         android:textAppearance="@style/TextAppearance.AppCompat.Medium"
-        android:textSize="23sp" />
+        android:textSize="23sp"
+        android:textStyle="bold" />
 
 </LinearLayout>

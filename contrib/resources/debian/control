@@ -1,0 +1,28 @@
+Source: gnome-resources
+Section: gnome
+Priority: optional
+Maintainer: Trixie.apk <root@localhost>
+Build-Depends: debhelper-compat (= 13),
+               desktop-file-utils,
+               gettext,
+               libadwaita-1-dev (>= 1.7),
+               libglib2.0-dev,
+               libglib2.0-dev-bin,
+               libgtk-4-dev (>= 4.12),
+               libsoup-3.0-dev,
+               libxml2-utils,
+               meson,
+               ninja-build,
+               pkgconf
+Standards-Version: 4.7.0
+Homepage: https://gitlab.gnome.org/GNOME/Incubator/resources
+Rules-Requires-Root: no
+
+Package: gnome-resources
+Architecture: arm64 armhf
+Depends: ${shlibs:Depends}, ${misc:Depends}
+Description: system monitor for the GNOME desktop
+ Resources shows the use of the processor, memory, GPU, network, drives and
+ batteries, and the running apps and processes, which it can also end.
+ .
+ Built for Trixie.apk's Debian container, with libadwaita 1.7.

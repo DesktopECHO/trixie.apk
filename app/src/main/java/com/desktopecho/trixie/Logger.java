@@ -19,7 +19,9 @@ import com.desktopecho.trixie.activity.MainActivity;
 
 public class Logger {
 
-    private static volatile List<String> protocol = new ArrayList<>();
+    // under the class's lock: the main thread joins it while the commands'
+    // threads add to it
+    private static final List<String> protocol = new ArrayList<>();
     private static char lastChar = '\n';
     // the app's, for the console's colours
     private static volatile Context context;
@@ -72,7 +74,9 @@ public class Logger {
      * @return true if success
      */
     public static boolean clear(Context c) {
-        protocol.clear();
+        synchronized (Logger.class) {
+            protocol.clear();
+        }
         com.freerdp.freerdpcore.presentation.Tricerasplash.setConsole("");
         File logFile = new File(PrefStore.getLogFile(c));
         return logFile.delete();
@@ -83,7 +87,7 @@ public class Logger {
      *
      * @return size
      */
-    public static int size() {
+    public static synchronized int size() {
         return protocol.size();
     }
 
@@ -105,7 +109,7 @@ public class Logger {
      *
      * @return protocol as text
      */
-    private static String get() {
+    private static synchronized String get() {
         return android.text.TextUtils.join("\n", protocol);
     }
 

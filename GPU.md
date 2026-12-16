@@ -1,19 +1,23 @@
 # GPU compatibility
 
-Trixie gives Linux programs the device's GPU in one of four ways. The container picks the first one that works on the device each time it starts:
+Trixie gives Linux programs the device's GPU in one of four ways. The container picks the first one that works on the device each time it starts, or the one chosen in the app:
 
 1. **Turnip**: Mesa's own Vulkan driver for Adreno GPUs, running in the container. Zink adds desktop OpenGL on top of it. It drives the Adreno 6xx, 7xx and 8xx; an older Adreno takes the next way.
 2. **libhybris**: Android's own GLES driver loaded into the container. The desktop's programs draw OpenGL ES with it, and OpenGL up to 2.1 through gl4es, into their windows or off-screen.
 3. **virgl**: Android's GLES driver runs in a renderer outside the container, and the container's Mesa sends it OpenGL. The **Venus** part of that renderer sends Vulkan the same way, on devices whose Android has a suitable Vulkan driver.
 4. **Software**: llvmpipe on the CPU.
 
+**GPU**, the first of the app's settings, chooses: Automatic (the order above, with what it takes on this device), Turnip, Hybris, VirGL or Software. It lists only the ones whose test passed on the device, which the container's first start finds out, and the first one after an update of the app, the drivers or Android; before that it has only Automatic and Software. A choice is used from the next start of the container on. Where its test no longer passes, the container takes the first that works, as with Automatic. `/etc/novirgl` in the container goes before the setting and keeps everything in software.
+
 Every image has the drivers built for its architecture, so a device compiles nothing: install the app and it picks its way at the first start. `trixie-turnip-build` and `trixie-hybris-build` build them again by hand, and [contrib/image/README.md](contrib/image/README.md) says how the prebuilt ones are made.
 
-`/run/gpu/mode` in the container names the first of Turnip and libhybris that passed its test; it is missing when neither did. Where the mode is `hybris`, the desktop session's programs draw with the phone's driver (see below), and a program started with `trixie-gles --mesa` uses virgl when `/run/virgl/ok` is there, and software when it isn't. Where there is no mode, the desktop uses virgl or software the same way. To see what the desktop uses:
+`/run/gpu/mode` in the container names the first of Turnip and libhybris that passed its test, or what the setting chose (`turnip`, `hybris`, `virgl` or `software`); it is missing when neither did. Where the mode is `hybris`, the desktop session's programs draw with the phone's driver (see below), and a program started with `trixie-gles --mesa` uses virgl when `/run/virgl/ok` is there, and software when it isn't. Where there is no mode, the desktop uses virgl or software the same way. To see what the desktop uses:
 
-- Device Info's GPU card names the path, such as "Hybris · Mali-G57" or "Turnip · Adreno 619".
+- Device Info names the GPU, the driver in use and the kernel's modules for the GPU and the display, such as "Mali-G57 · Hybris · mali_kbase, sprd-drm-drv" or "Adreno 619 · Turnip · kgsl-3d, msm_drm"; so does the app's Status, under the processor's cores.
 - The desktop session's `GALLIUM_DRIVER` is `zink` on Turnip and `virpipe` on virgl, and is not set in software; on libhybris the session also has `HYBRIS_EGLPLATFORM=x11`: `tr '\0' '\n' < /proc/$(pgrep -u "$USER" xfce4-session)/environ | grep -e GALLIUM -e HYBRIS_EGL`.
 - In a desktop terminal, `glxinfo -B` shows the renderer, such as `GL4ES using Mali-G57` or `zink Vulkan 1.3(Turnip Adreno (TM) 619 (MESA_TURNIP))`.
+
+To draw one program in software, for a comparison: `GALLIUM_DRIVER=llvmpipe PROGRAM` on virgl, and `env -u MESA_LOADER_DRIVER_OVERRIDE -u LIBGL_KOPPER_DRI2 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe PROGRAM` on Turnip, whose variables would keep Zink.
 
 `/run/gpu/gles` holds the OpenGL ES version of the driver libhybris loaded, such as `3.2`. `/run/gpu/test.log` holds what each test said, and `/run/virgl/vulkaninfo` the result of the Vulkan test.
 
@@ -31,17 +35,19 @@ Every image has the drivers built for its architecture, so a device compiles not
 
 ### Speed
 
-glmark2-es2, 800x600:
+glmark2-es2 in an 800x600 window, four scenes (build, texture, shading=phong, jellyfish):
 
-| Device | Path | Score | Software (llvmpipe) |
-|---|---|---|---|
-| Razer Phone 2 | Zink on Turnip | 414 | 51 |
-| OnePlus Nord N200 | Zink on Turnip | 235 | 50 |
-| moto e20 | virgl | 71 | 53 |
-| Fire HD 8 (douglas) | virgl | 15 | 20 |
-| RK3288 box | virgl | 6 | 23 |
-| Fire 7 (austin) | software only | – | 7 |
-| Matricom G-Box Q3 Rel | software only | – | 16 to 23 (two runs) |
+| Device | Path | Score | virgl | Software (llvmpipe) |
+|---|---|---|---|---|
+| moto e20 | libhybris | 224 | 86 | 73 |
+| Razer Phone 2 | Zink on Turnip | 217 | 115 | 65 |
+| OnePlus Nord N200 | Zink on Turnip | 172 | 79 | 70 |
+| Fire HD 8 (douglas) | libhybris | 125 | 19 | 25 |
+| Fire 7 (austin) | libhybris | 102 | – | 18 |
+| Matricom G-Box Q3 Rel | libhybris | 84 | – | 24 |
+| RK3288 box | libhybris | 46 | 7 | 19 |
+
+Most of a frame's time goes into copying it to the window, not into drawing it: off-screen the same GPUs score two to five times as much.
 
 vkmark, off-screen at 800x600:
 
@@ -58,7 +64,7 @@ Where `/run/gpu/mode` says `hybris`, the desktop session's programs draw with th
 |---|---|---|
 | moto e20, Mali-G57 | 148 to 154 fps | 52 to 58 (virgl) |
 | Fire HD 8, Mali-T720 | 93 to 96 fps | 11 to 12 (virgl) |
-| RK3288 box, Mali-T760, 1920x1080 | 13 fps | 2 (virgl) |
+| RK3288 box, Mali-T760, 1920x1080 | about 23 fps | 2 (virgl) |
 | Fire 7, Mali-450 | 90 to 140 fps | 5 (software) |
 | G-Box Q3, Mali-450, 1920x1080 | 41 to 48 fps | 2 (software) |
 
@@ -102,6 +108,7 @@ gl4es refuses a context of OpenGL 3 or newer, so a program that can do without o
 
 - The driver draws into buffers of Android's, and libhybris copies each frame into the window through shared memory. The X server's screen is plain memory that xrdp reads, and Android's buffers are in each vendor's own layout, so the server can't show one directly: a frame is copied twice, by libhybris and by the X server.
 - A full-screen frame on the Fire HD 8 (1280x749) costs the driver 3.4 ms, libhybris's copy 3.9 ms and the X server's 4 ms. libhybris swaps red and blue as it copies, with NEON where the processor has it: without NEON the copy took 7.3 ms, and es2gears ran at 83 fps where it now runs at about 100. On the Fire 7 the X server is the limit (12.5 ms a frame), so it gains nothing there.
+- The RK3288's driver gives only buffers the processor does not cache, whatever usage is asked for, and a full-screen frame at 1920x1080 took 46 to 63 ms to copy, where the same copy from ordinary memory takes 9. libhybris copies such a frame on four threads: full-screen es2gears runs at about 23 fps there, where it ran at 13.6. A window's first large frames are copied both ways, and again every 600 frames, and the threads are used only where they take less than three quarters of the time.
 - On Android 8 and newer the buffers come from Android's allocator, through `libui_compat_layer.so` ([contrib/hybris-ui](contrib/hybris-ui/README.md)). On an older Android libhybris loads the device's gralloc module itself. A 32-bit container on a 64-bit Android gets the library's 32-bit build.
 - The driver has OpenGL ES only: a program that uses GLX or desktop OpenGL reaches it through gl4es, up to OpenGL 2.1.
 - GTK 4 programs draw with the driver on a Mali-G57. On a Mali-T720, a Mali-T760 and a Mali-450 GTK finds no OpenGL it can use and draws them on the processor, with Cairo.
@@ -133,10 +140,12 @@ Venus also runs vkcube in a window on the desktop: about 90 fps on the moto e20,
 
 ## Limits
 
+- **An Android driver that worked and stops working** is said in the log of the container's start ("hybris worked before and fails now"), as programs would only be slower. `contrib/device-check.sh`, run as root on the device, looks for what can cause it: folders mounted more than once or shared with Android's own mount namespaces, parts of Android's `/apex` missing where Trixie runs.
 - **virgl needs OpenGL ES 3.0 on the Android side.** GPUs with OpenGL ES 2.0 only, such as the Mali-400 and Mali-450, can't run the renderer ("Unable to create GLES context >= 3.0"), so their desktop renders in software.
 - **Mali desktops have OpenGL up to 2.1.** The session's programs draw with the phone's driver through libhybris and gl4es. A program that needs OpenGL 3 or newer is started with `trixie-gles --mesa`, and then draws with virgl or in software.
+- **virgl on an Adreno 619 (OnePlus N200) has OpenGL up to 2.1 and is slower than software**: glxgears at about 30 fps, where software gives 50 and Turnip 70. Choose it there only to compare.
 - **virgl on Midgard Malis (T7xx) is slower than software.** Every frame virgl shows is read back from the GPU. The T720's and T760's drivers read their tiled textures back at about 21 MB/s, so the desktop is faster on the CPU there.
-- **Zink on Turnip shows its windows through a CPU copy.** The desktop's X server has no DRI3, so the session sets `LIBGL_KOPPER_DRI2=1` (Zink keeps its Vulkan swapchain) and `MESA_VK_WSI_DEBUG=sw` (Turnip copies each frame into the window). A full-screen glxgears window runs at about 80 fps on the N200. Trixie.apk's Turnip and Venus have two patches for it (in `trixie-turnip-build`). Mesa reads the frame back through cached memory, where stock Mesa reads uncached memory. And it puts the frame into the window from a shared memory segment (MIT-SHM), where stock Mesa sends it through the X server's socket: the server reads a socket a buffer at a time, and the N200's kernel gives a socket 224 KB. Stock Mesa reaches 30 fps there, and 50 with the first patch alone.
+- **Zink on Turnip shows its windows through a CPU copy.** The desktop's X server has no DRI3, so the session sets `LIBGL_KOPPER_DRI2=1` and `MESA_LOADER_DRIVER_OVERRIDE=zink` (Zink keeps its Vulkan swapchain, in GLX and in EGL; without it a window is drawn and stays black) and `MESA_VK_WSI_DEBUG=sw` (Turnip copies each frame into the window). A full-screen glxgears window runs at about 80 fps on the N200. Trixie.apk's Turnip and Venus have two patches for it (in `trixie-turnip-build`). Mesa reads the frame back through cached memory, where stock Mesa reads uncached memory. And it puts the frame into the window from a shared memory segment (MIT-SHM), where stock Mesa sends it through the X server's socket: the server reads a socket a buffer at a time, and the N200's kernel gives a socket 224 KB. Stock Mesa reaches 30 fps there, and 50 with the first patch alone.
 - **Turnip lists the GPU for a program that enables `VK_KHR_display`**, as vkcube does with every driver that offers it. Stock Turnip on KGSL offers the extension and then lists no GPU for such a program; the third patch in `trixie-turnip-build` removes that, and the program finds the GPU and no display. vkcube runs at about 85 fps on Turnip on the N200.
 - **Zink on Venus doesn't work on the Mali-G57.** Mesa's Zink needs `VK_EXT_robustness2` (nullDescriptor), and the G57's r28 driver lacks it. Newer Malis and Adrenos with it should get desktop OpenGL that way; this hasn't been tried.
 - **32-bit containers on kernels older than 5.1** need `libtrixie-time64.so`, or Vulkan windows stay black. The container adds it by itself.

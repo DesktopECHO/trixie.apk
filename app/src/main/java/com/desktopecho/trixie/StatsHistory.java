@@ -5,31 +5,18 @@ import android.os.StatFs;
 import android.os.SystemClock;
 
 /**
- * The last five minutes of the device's processor, memory, GPU, network and
- * storage, for the Status screen's graphs: a sample every EVERY_MS, kept
- * here for as long as the app's process lives, so the graphs are full when
- * the screen opens.
- *
- * The GPU's load is what its kernel driver says for the last moment
- * (KGSL's gpu_busy_percentage, a devfreq's load, /proc/mali/utilization),
- * and its clock what its devfreq or Mali driver says; either is left out
- * where the driver does not say it. A Mali whose driver has no such file
- * but traces its jobs (kbase's mali:sysgraph_gpu event: a job given to a
- * slot, a job done) has its load worked out from the trace, the share of
- * the time any slot had a job, while a Status screen is open, the app's or
- * the desktop's: reading the trace takes the processor a tenth of a second
- * or more every sample while the GPU is busy, which a phone should not pay
- * when no one looks. The trace is a tracefs instance of its own,
- * trixie-gpu, which leaves the system's trace alone, and is turned off
- * again when no Status is open.
+ * The last five minutes of the device's processor, memory, network and
+ * storage, for the Status screen's graphs and those of the desktop's
+ * programs: a sample every EVERY_MS, kept here for as long as the app's
+ * process lives, so the graphs are full when they open.
  *
  * While the container runs, each sample is also written to its
  * /run/trixie/stats (a tmpfs: memory, not storage), all of them, a line
  * each, for the desktop's Status (trixie-status): it opens with the same
  * five minutes. While that is open (it touches trixie-status-wanted in its
- * /run/user folder every few seconds), "trixie-battery --status" goes to
- * /run/trixie/battery with every sample, and "trixie status" to
- * /run/trixie/status once a minute.
+ * /run/user folder every few seconds), "trixie-battery --status", the voltage
+ * and the source of the power go to /run/trixie/battery and "trixie status" to
+ * /run/trixie/status, at once and then once a minute.
  *
  * A sample is what the kernel counts (/proc/stat's first line,
  * /proc/meminfo, /proc/net/dev), not a percentage: the screen works out the
@@ -39,6 +26,12 @@ import android.os.SystemClock;
  * "read" and one "cat": no process of its own, nothing written to storage.
  * The thread only sleeps between samples and holds no wake lock, so a
  * sleeping device takes none, and the graphs have a gap for that time.
+ *
+ * The battery changes slowly: its level, whether it charges and the power the
+ * device uses are sampled once a minute, for twelve hours, for the Status screen and the desktop's
+ * Resources. They are in memory too, here and in the container's
+ * /run/trixie/battery-history, from which the app's next process takes them
+ * over when Android ends this.
  */
 public final class StatsHistory {
 
@@ -56,62 +49,200 @@ public final class StatsHistory {
         public long memTotalKb, memUsedKb, swapTotalKb, swapUsedKb;
         public long rx, tx;
         public long diskTotal, diskUsed;
-        /** The GPU's load in percent, -1 where its driver does not say;
-         *  its clock and highest clock in Hz, 0 where not said. */
-        public int gpuLoad = -1;
-        public long gpuClock, gpuMax;
-        /** The GPU's name as its driver gives it ("Adreno 619",
-         *  "Mali-G57"), null where it gives none. */
-        public String gpuName;
     }
 
-    // The GPU's figures, after "==gpu": "load N", "clock CUR MAX", or a
-    // Mali's "mali gpu/gp/pp=N/.." (out of 256) and "maliclock ..."; L is
-    // set where the driver said a load
-    private static final String GPU = "echo ==gpu; g=/sys/class/kgsl/kgsl-3d0; d=; L=; "
-            + "if [ -r $g/gpu_busy_percentage ]; then read b x < $g/gpu_busy_percentage; echo \"load $b\"; L=1; d=$g/devfreq; "
-            + "else for x in /sys/class/devfreq/*; do case \"${x##*/}\" in *gpu*|*mali*|*kgsl*) d=$x; break;; esac; done; fi; "
-            + "if [ -n \"$d\" ] && [ -r $d/cur_freq ]; then read c < $d/cur_freq; read m < $d/max_freq; echo \"clock $c $m\"; "
-            + "[ -r $d/load ] && { read l < $d/load; echo \"load ${l%%@*}\"; L=1; }; fi; "
-            + "[ -r /proc/mali/utilization ] && { read u < /proc/mali/utilization; echo \"mali $u\"; L=1; }; "
-            // not quoted: where the driver says its clock and its possible
-            // clocks on two lines (a Mali-T760's r6p0), echo makes them one
-            + "m=/sys/class/misc/mali0/device/clock; [ -r $m ] && echo maliclock $(cat $m); "
-            + "[ -r $g/gpu_model ] && echo \"model $(cat $g/gpu_model)\"; "
-            + "[ -r /sys/class/misc/mali0/device/gpuinfo ] && echo \"model $(cat /sys/class/misc/mali0/device/gpuinfo)\"; "
-            + "ls -d /sys/devices/platform/mali-utgard* >/dev/null 2>&1 && echo \"model Mali-400\"; "
-            + "[ -r /proc/gpufreq/gpufreq_var_dump ] && echo \"mtkclock $(head -1 /proc/gpufreq/gpufreq_var_dump) $(cat /proc/gpufreq/gpufreq_opp_dump 2>/dev/null | tr '\\n' ' ')\"; "
-            + "true";
+    /** A command for the kernel's voltage, "Voltage: N": for the desktop, and
+     *  for a device whose Android gives none. */
+    public static final String VOLTAGE = "for f in /sys/class/power_supply/battery/voltage_now"
+            + " /sys/class/power_supply/battery/batt_vol; do"
+            + " [ -r $f ] && { echo \"Voltage: $(cat $f)\"; break; }; done";
 
-    // A Mali's load from kbase's job trace, where its driver said none (L)
-    // and its trace has the event: with W=1 (a Status is open) the trace's
-    // instance is turned on, and at each sample the time between the last
-    // sample's mark and this one's is read from it, the share of it any
-    // slot had a job given and not yet done ("msg=2 ... param2=SLOT", "msg=3
-    // ... param2=SLOT"), and it is emptied for the next; without, it is
-    // turned off. What comes before the first mark is left out; a window
-    // whose first mark the trace lost (it ran full) has only its last, and
-    // gives nothing.
-    private static final String MALI_TRACE = "t=/sys/kernel/tracing; [ -d $t/instances ] || t=/sys/kernel/debug/tracing; "
-            + "e=$t/instances/trixie-gpu; if [ -z \"$L\" ] && [ -d $t/events/mali/sysgraph_gpu ]; then "
-            + "if [ \"$W\" = 1 ]; then "
-            + "[ -d $e ] || { mkdir $e && echo 256 > $e/buffer_size_kb; }; "
-            + "read on < $e/events/mali/sysgraph_gpu/enable; "
-            + "if [ \"$on\" = 1 ]; then echo trixie-gpu > $e/trace_marker; "
-            + "\"$B/busybox\" grep -E 'tracing_mark_write: trixie-gpu$|sysgraph_gpu: msg=[23] ' $e/trace | \"$B/busybox\" awk '"
-            + "$NF == \"trixie-gpu\" { t = $(NF - 2) + 0; if (s == \"\") { s = t; l = t } else { if (n > 0) u += t - l; e = t; l = t } next } "
-            + "s == \"\" { next } "
-            + "{ t = $(NF - 5) + 0; if (n > 0) u += t - l; l = t; j = $NF } "
-            + "$(NF - 3) == \"msg=2\" { c[j]++; n++; next } "
-            + "c[j] > 0 { c[j]--; n-- } "
-            + "END { if (e > s) printf \"load %d\\n\", 100 * u / (e - s) + 0.5 }'; "
-            + "else echo 1 > $e/events/mali/sysgraph_gpu/enable; fi; "
-            + "echo > $e/trace; echo trixie-gpu > $e/trace_marker; "
-            + "elif [ -d $e ]; then read on < $e/events/mali/sysgraph_gpu/enable; "
-            + "[ \"$on\" = 1 ] && { echo 0 > $e/events/mali/sysgraph_gpu/enable; echo > $e/trace; }; fi; fi; true";
+    /** Once a minute, for twelve hours: 16 KB as text. */
+    private static final long BATTERY_EVERY_MS = 60000;
+    private static final int BATTERY_SIZE = 721;
 
-    /** Whether the desktop's Status is open, as the last publish found. */
-    private static volatile boolean desktopWanted;
+    public static final class BatterySample {
+        /** SystemClock.elapsedRealtime() when it was taken. */
+        public long at;
+        public int level;
+        public boolean charging;
+        /** What the device uses, or with a charger in whose kernel does not
+         *  measure what comes in, the power into or out of the battery; -1
+         *  where neither is measured. */
+        public long microwatts = -1;
+
+        @Override
+        public String toString() {
+            return at + " " + level + " " + (charging ? 1 : 0) + " " + microwatts;
+        }
+    }
+
+    // oldest first
+    private static final java.util.ArrayDeque<BatterySample> battery = new java.util.ArrayDeque<>();
+    private static long batteryAt = 0;
+    private static boolean batteryRead = false, batteryNew = false;
+    private static final String OUT = "/battery/out";
+    private static String outSeen = "";
+
+    // "battery LEVEL STATUS CURRENT VOLTAGE UNIT OUT", if the device has a battery: not a made-up one
+    // ("test" in its name, or full at 0 V, as TV boxes have), one that is not
+    // in, or a mouse's. Resources (contrib/resources) lists the same ones.
+    // The status is "paused" while battery protection has charging off
+    // (trixie-battery's "off" file), where some kernels still say "Charging";
+    // UNIT is current_now's, "uA" or "mA", as trixie-battery found it out, or
+    // "gauge" for MediaTek's (see trixie-battery's gauge()), OUT is "plus" or
+    // "minus", current_now's sign for a current out of the battery (see
+    // learnOut()), and what is not known is "-". Then "input CURRENT VOLTAGE" for each charger
+    // or computer in whose kernel measures it. All of it is the shell's own.
+    private static String batteryCommand() {
+        return "for b in /sys/class/power_supply/*; do "
+                + "case \"${b##*/}\" in *[Tt][Ee][Ss][Tt]*) continue;; esac; "
+                + "[ -r $b/type ] && [ -r $b/capacity ] || continue; "
+                + "t=; read t < $b/type; [ \"$t\" = Battery ] || continue; "
+                + "t=; [ -r $b/scope ] && read t < $b/scope; [ \"$t\" = Device ] && continue; "
+                + "p=1; [ -r $b/present ] && read p < $b/present; [ \"$p\" = 0 ] && continue; "
+                + "v=1; [ -r $b/voltage_now ] && read v < $b/voltage_now; "
+                + "l=; read l < $b/capacity; [ \"$l\" = 100 ] && [ \"$v\" = 0 ] && continue; "
+                + "s=; [ -r $b/status ] && read s < $b/status; case \"$s\" in *' '*|'') s=-;; esac; [ -f \"" + disk + "/battery/off\" ] && s=paused; "
+                + "c=; [ -r $b/current_now ] && read c < $b/current_now; "
+                + "[ -r $b/voltage_now ] || { v=; [ -r $b/batt_vol ] && read v < $b/batt_vol; }; "
+                + "u=; [ -r \"" + disk + "/battery/unit\" ] && read u < \"" + disk + "/battery/unit\"; "
+                + "[ -r $b/current_now ] || for f in battery mt-battery; do f=/sys/devices/platform/$f/FG_Battery_CurrentConsumption; "
+                + "[ -r $f ] && { read c < $f; u=gauge; break; }; done; "
+                + "g=; [ -r \"" + disk + OUT + "\" ] && read g < \"" + disk + OUT + "\"; "
+                + "echo \"battery $l $s ${c:--} ${v:--} ${u:--} ${g:--}\"; "
+                + "for b in /sys/class/power_supply/*; do "
+                + "t=; [ -r $b/type ] && read t < $b/type; [ \"$t\" = Battery ] && continue; "
+                + "o=; [ -r $b/online ] && read o < $b/online; case \"$o\" in ''|0|-*) continue;; esac; "
+                + "c=; for f in input_current_now current_now; do [ -z \"$c\" ] && [ -r $b/$f ] && read c < $b/$f; done; "
+                + "v=; [ -r $b/voltage_now ] && read v < $b/voltage_now; "
+                + "[ -n \"$c\" ] && [ -n \"$v\" ] && echo \"input $c $v\"; done; break; done 2>/dev/null; true";
+    }
+
+    /** A sample of the battery, if a minute has passed since the last. */
+    private static void sampleBattery(long now) {
+        if (batteryAt > 0 && now - batteryAt < BATTERY_EVERY_MS) return;
+        batteryAt = now;
+        String answer = RootShell.run(batteryCommand(), 5000);
+        if (answer == null) return;
+        String[] lines = answer.trim().split("\n"), w = lines[0].trim().split("\\s+");
+        if (w.length < 2 || !w[0].equals("battery") || !w[1].matches("[0-9]+")) return;
+        BatterySample s = new BatterySample();
+        s.at = now;
+        s.level = (int) Math.min(100, number(w[1]));
+        // not where the battery goes down, as the charger gives less than the
+        // device uses: the kernel says "Charging" all the same
+        s.charging = w.length > 2 && w[2].equals("Charging")
+                && !(w.length > 5 && w[5].equals("gauge") && gauge(w[3]) <= -5);
+        s.microwatts = microwatts(lines, w, flowsIn(w, s.charging));
+        learnOut(w);
+        synchronized (StatsHistory.class) {
+            battery.add(s);
+            trimBattery(now);
+        }
+        batteryNew = true;
+    }
+
+    /** MediaTek's gauge, in 0.1 mA out of the battery, as mA into it. */
+    private static long gauge(String value) {
+        return -(int) number(value) / 10;
+    }
+
+    /** Keeps which sign of current_now is a current out of the battery, as
+     *  drivers differ: the one it has in two samples in a row of 100 mA or more
+     *  on battery power. One is not enough, as just after the charger was taken
+     *  out the current may still be the one before. */
+    private static void learnOut(String[] w) {
+        String sign = "";
+        if (w.length > 6 && w[2].equals("Discharging") && w[3].matches("-?[0-9]+")
+                && (w[5].equals("uA") || w[5].equals("mA"))
+                && Math.abs(number(w[3])) >= (w[5].equals("uA") ? 100000 : 100))
+            sign = w[3].startsWith("-") ? "minus" : "plus";
+        if (!sign.isEmpty() && sign.equals(outSeen) && !sign.equals(w[6]))
+            RootShell.run("echo " + sign + " > \"" + disk + OUT + "\" 2>/dev/null; true", 5000);
+        outSeen = sign;
+    }
+
+    /** Whether the battery takes current: what its sign says once it is known
+     *  what that means, and until then that it is CHARGING. A charger that gives
+     *  about what the device uses has the current go to and fro, and the kernel
+     *  says "Charging" all the while. */
+    private static boolean flowsIn(String[] w, boolean charging) {
+        if (w.length < 7 || !(w[6].equals("plus") || w[6].equals("minus"))
+                || !(w[5].equals("uA") || w[5].equals("mA"))
+                || !w[3].matches("-?[0-9]+") || number(w[3]) == 0) return charging;
+        return w[3].startsWith("-") != w[6].equals("minus");
+    }
+
+    /** What the device uses, worked out as Resources does (device_power in
+     *  contrib/resources): what comes in less what the battery takes of it, or
+     *  with what the battery adds to it. */
+    private static long microwatts(String[] lines, String[] w, boolean flowsIn) {
+        double battery = -1, input = input(lines);
+        if (w.length > 5 && w[3].matches("-?[0-9]+") && w[4].matches("[0-9]+")) {
+            // in \u00b5A, or mA on some phones; 16 A is more than any device takes
+            double current = Math.abs(number(w[3])), volts = number(w[4]);
+            volts /= volts > 100000 ? 1e6 : 1e3;
+            if (w[5].equals("gauge")) current = Math.abs(gauge(w[3]));
+            boolean charging = w[2].equals("Charging"), flows = charging || w[2].equals("Discharging");
+            // a driver that says 0 then does not measure it
+            if (volts > 0 && !(flows && current == 0)) {
+                if (w[5].equals("uA") || (current >= 16000 && !w[5].equals("gauge"))) battery = current * volts;
+                else if (w[5].equals("mA") || w[5].equals("gauge")) battery = current * 1000 * volts;
+                // not known yet: in mA if that is no more than comes in, as
+                // trixie-battery's charges_with()
+                else if (charging && number(w[1]) < 90 && current >= 100
+                        && (input < 0 || current * 1000 * volts <= input)) battery = current * 1000 * volts;
+            }
+        }
+        double watts = input < 0 ? battery : battery < 0 ? input
+                : flowsIn ? input - battery : input + battery;
+        // less is no measurement of a running device
+        return watts >= 50000 ? Math.round(watts) : -1;
+    }
+
+    /** What comes in from a charger or a computer, in microwatts; -1 where the
+     *  kernel does not measure it. */
+    private static double input(String[] lines) {
+        for (String line : lines) {
+            String[] i = line.trim().split("\\s+");
+            if (i.length == 3 && i[0].equals("input") && i[1].matches("-?[0-9]+")
+                    && i[2].matches("[0-9]+") && number(i[2]) > 0)
+                return Math.abs(number(i[1])) * (number(i[2]) / 1e6);
+        }
+        return -1;
+    }
+
+    /** The battery's samples so far, oldest first: none without a battery. */
+    public static synchronized BatterySample[] batterySnapshot() {
+        return battery.toArray(new BatterySample[0]);
+    }
+
+    private static void trimBattery(long now) {
+        while (battery.size() > BATTERY_SIZE
+                || (!battery.isEmpty() && now - battery.peek().at > BATTERY_SIZE * BATTERY_EVERY_MS))
+            battery.remove();
+    }
+
+    /** The samples the app's last process left in the container, before this
+     *  one's. */
+    private static synchronized void readBattery(java.util.List<String> lines, long now) {
+        long before = battery.isEmpty() ? now : battery.peek().at;
+        for (int i = lines.size() - 1; i >= 0; i--) {
+            String[] w = lines.get(i).split(" ");
+            if (w.length < 3) continue;
+            BatterySample s = new BatterySample();
+            s.at = number(w[0]);
+            s.level = (int) number(w[1]);
+            s.charging = w[2].equals("1");
+            if (w.length > 3 && w[3].matches("[0-9]+")) s.microwatts = number(w[3]);
+            if (s.at <= 0 || s.at >= before) continue;
+            battery.addFirst(s);
+            before = s.at;
+        }
+        trimBattery(now);
+        batteryNew = true;
+    }
 
     private static final Sample[] ring = new Sample[SIZE];
     private static int count = 0;
@@ -123,8 +254,24 @@ public final class StatsHistory {
     private StatsHistory() {
     }
 
+    private static Context app;
+
+    /** Where the device's power comes from, as Android and the Status screen
+     *  have it, for the desktop's: the kernel can call a charger USB. */
+    private static String powerSource() {
+        android.content.Intent now = app.registerReceiver(null,
+                new android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+        switch (now == null ? 0 : now.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0)) {
+            case 0: return "Battery";
+            case android.os.BatteryManager.BATTERY_PLUGGED_USB: return "USB";
+            case android.os.BatteryManager.BATTERY_PLUGGED_WIRELESS: return "Wireless";
+            default: return "AC";
+        }
+    }
+
     /** Starts sampling, once in the process. */
     public static synchronized void start(Context context) {
+        app = context.getApplicationContext();
         if (thread != null) return;
         disk = context.getApplicationContext().getFilesDir().getPath();
         bin = PrefStore.getBinDir(context);
@@ -152,8 +299,7 @@ public final class StatsHistory {
             long began = SystemClock.elapsedRealtime();
             try {
                 String answer = RootShell.run(
-                        "read l < /proc/stat; echo \"$l\"; cat /proc/meminfo; echo ==; cat /proc/net/dev; " + GPU
-                        + "; W=" + (listener != null || desktopWanted ? 1 : 0) + "; B=" + bin + "; " + MALI_TRACE, 5000);
+                        "read l < /proc/stat; echo \"$l\"; cat /proc/meminfo; echo ==; cat /proc/net/dev", 5000);
                 if (answer != null) {
                     Sample s = parse(answer);
                     s.at = began;
@@ -165,6 +311,7 @@ public final class StatsHistory {
                         // no such path: no storage figures
                     }
                     add(s);
+                    sampleBattery(began);
                     publish();
                     Runnable r = listener;
                     if (r != null) r.run();
@@ -181,7 +328,7 @@ public final class StatsHistory {
     }
 
     private static String initd = "";
-    private static volatile String gpuPath, cpuName, cpuCores, memoryType;
+    private static volatile String gpuPath, gpuName, gpuModule, displayModule, cpuName, cpuCores, memoryType;
 
     /** The memory's type ("LPDDR4X"), where the container found it; null
      *  elsewhere. */
@@ -202,24 +349,43 @@ public final class StatsHistory {
 
     /**
      * The way the container's programs draw, as its desktop session picks
-     * it (etc/xrdp/startwm.sh): "Turnip", "VirGL" or "LLVMpipe" (Mesa
-     * drawing on the processor), "Hybris" where the session's programs
-     * have the vendor's driver, and "Hybris + VirGL" or "Hybris + LLVMpipe"
-     * where only programs that ask for it do (/etc/novirgl); null where
-     * the container is not running.
+     * it (etc/xrdp/startwm.sh), by the names of the GPU setting: "Turnip",
+     * "Hybris", "VirGL" or "Software"; null where the
+     * container is not running.
      */
     public static String gpuPath() {
         return gpuPath;
     }
+
+    /** The GPU's name as its driver gives it ("Adreno 619", "Mali-G57");
+     *  null where none does, or the container is not running. */
+    public static String gpuName() {
+        return gpuName;
+    }
+
+    /** The kernel's module for the GPU ("mali_kbase", "mali"), or its driver
+     *  by the kernel's name where it is built in ("kgsl-3d"); null as above. */
+    public static String gpuModule() {
+        return gpuModule;
+    }
+
+    /** The same for the display, which shows what the GPU drew ("msm_drm",
+     *  "mtkfb"). */
+    public static String displayModule() {
+        return displayModule;
+    }
+
     private static long statusAt = 0;
 
     /**
      * Every sample so far into the container's /run/trixie/stats, a line
      * each: "AT CPU-TOTAL CPU-IDLE MEM-TOTAL MEM-USED SWAP-TOTAL SWAP-USED RX
-     * TX DISK-TOTAL DISK-USED GPU-LOAD GPU-CLOCK GPU-MAX", AT being
+     * TX DISK-TOTAL DISK-USED", AT being
      * elapsedRealtime (the container's CLOCK_BOOTTIME). Through the mounts
      * of the container's init, whose /run it is; nothing where it is not
-     * running.
+     * running. The battery's, after a new one, go to battery-history, a line
+     * each: "AT LEVEL CHARGING MICROWATTS", charging
+     * as 1 or 0.
      */
     private static void publish() {
         StringBuilder lines = new StringBuilder();
@@ -228,8 +394,16 @@ public final class StatsHistory {
                     .append(s.memTotalKb).append(' ').append(s.memUsedKb).append(' ')
                     .append(s.swapTotalKb).append(' ').append(s.swapUsedKb).append(' ')
                     .append(s.rx).append(' ').append(s.tx).append(' ')
-                    .append(s.diskTotal).append(' ').append(s.diskUsed).append(' ')
-                    .append(s.gpuLoad).append(' ').append(s.gpuClock).append(' ').append(s.gpuMax).append('\n');
+                    .append(s.diskTotal).append(' ').append(s.diskUsed).append('\n');
+        // what the app's last process left is read before any is written
+        StringBuilder batteryLines = new StringBuilder();
+        if (!batteryRead) {
+            batteryLines.append("echo batteryread; [ -r $r/battery-history ] && sed 's/^/batterywas /' $r/battery-history; ");
+        } else if (batteryNew) {
+            batteryLines.append("cat > $r/battery-history.new <<'TRIXIE_STATS'\n");
+            for (BatterySample s : battery) batteryLines.append(s).append('\n');
+            batteryLines.append("TRIXIE_STATS\nchmod 644 $r/battery-history.new; mv -f $r/battery-history.new $r/battery-history; echo batterywritten; ");
+        }
         // "trixie status" once a minute while the desktop's Status is open
         long now = SystemClock.elapsedRealtime();
         boolean status = now - statusAt >= 60000;
@@ -245,20 +419,36 @@ public final class StatsHistory {
                 // the session's programs on the vendor's driver
                 + "[ ! -e $c/etc/novirgl ] && [ -e $c/usr/lib/hybris/libhybris/eglplatform_x11.so ] && v=\"$v driver\"; "
                 + "echo \"gpupath $m $v\"; "
+                // its name: the kernel driver's, else what Android's own
+                // driver said in core/gpu's test
+                + "g=/sys/class/kgsl/kgsl-3d0/gpu_model; [ -r $g ] || g=/sys/class/misc/mali0/device/gpuinfo; "
+                + "if [ -r $g ]; then read n k < $g; echo \"gpuname $n\"; "
+                + "else echo \"gpuname $(sed -n 's/^OpenGL ES profile renderer: //p' $c/run/gpu/test.log 2>/dev/null | head -n 1)\"; fi; "
+                // its kernel module: the driver's, or the driver itself where
+                // it is built in, by the module's name where /sys/module has it
+                + "mod() { for d in \"$@\"; do d=/sys/class/$d/device/driver; [ -e $d ] || continue; "
+                + "(cd -P $d/module 2>/dev/null || cd -P $d && echo ${PWD##*/}); break; done; }; "
+                + "m=$(mod kgsl/kgsl-3d0 misc/mali0 misc/mali); "
+                + "[ \"$m\" = mali ] && [ -e /sys/module/mali_kbase ] && m=mali_kbase; "
+                + "[ \"$m\" = mali-utgard ] && [ -e /sys/module/mali ] && m=mali; echo \"gpumodule $m\"; "
+                + "echo \"displaymodule $(mod drm/card0 graphics/fb0)\"; "
                 + "[ -r $c/run/trixie/cpu ] && { { read n; read k; read t; } < $c/run/trixie/cpu; echo \"cpuname $n\"; echo \"cpucores $k\"; echo \"memtype $t\"; }; "
                 + "r=$c/run/trixie; [ -d $r ] || exit 0; "
                 + "cat > $r/stats.new <<'TRIXIE_STATS'\n" + lines + "TRIXIE_STATS\n"
                 + "chmod 644 $r/stats.new; mv -f $r/stats.new $r/stats; "
+                + batteryLines
                 // wanted: touched in the last 20 seconds
                 + "w=$(stat -c %Y /proc/$i/root/run/user/*/trixie-status-wanted 2>/dev/null | sort -n | tail -1); "
                 + "[ -n \"$w\" ] && [ $(( $(date +%s) - w )) -lt 20 ] || exit 0; echo wanted; "
-                + "b=" + bin + "; \"$b/busybox\" sh \"$b/trixie-battery\" --status > $r/battery.new 2>/dev/null; "
-                + "chmod 644 $r/battery.new; mv -f $r/battery.new $r/battery; "
-                + (status ? "(cd \"" + env + "\"; PATH=\"$b:$PATH\" \"$b/trixie\" status) > $r/status.new 2>/dev/null; "
+                + (status ? "b=" + bin + "; { \"$b/busybox\" sh \"$b/trixie-battery\" --status; " + VOLTAGE + "; echo \"Source: " + powerSource() + "\"; "
+                        + "[ -r \"" + disk + OUT + "\" ] && echo \"Out: $(cat \"" + disk + OUT + "\")\"; } > $r/battery.new 2>/dev/null; "
+                        + "chmod 644 $r/battery.new; mv -f $r/battery.new $r/battery; "
+                        + "(cd \"" + env + "\"; PATH=\"$b:$PATH\" \"$b/trixie\" status) > $r/status.new 2>/dev/null; "
                         + "chmod 644 $r/status.new; mv -f $r/status.new $r/status; echo status; " : ""),
                 status ? 60000 : 10000);
         if (answer == null) return;
-        String found = "", path = null;
+        java.util.List<String> batteryWas = new java.util.ArrayList<>();
+        String found = "", path = null, gpu = null, module = null, display = null;
         for (String line : answer.split("\n")) {
             if (line.startsWith("initd ")) found = line.substring(6).trim();
             else if (line.startsWith("cpuname ")) cpuName = line.substring(8).trim().isEmpty() ? null : line.substring(8).trim();
@@ -266,18 +456,26 @@ public final class StatsHistory {
             else if (line.startsWith("memtype")) memoryType = line.substring(7).trim().isEmpty() ? null : line.substring(7).trim();
             else if (line.startsWith("gpupath")) {
                 String words = " " + line.substring(7).trim() + " ";
-                String desktop = words.contains(" virgl ") ? "VirGL" : "LLVMpipe";
-                path = words.contains(" turnip ") ? "Turnip"
-                        : words.contains(" hybris ") ? (words.contains(" driver ") ? "Hybris" : "Hybris + " + desktop)
-                        : desktop;
+                path = GpuDriver.name(words.contains(" turnip ") ? GpuDriver.TURNIP
+                        : words.contains(" hybris ") && words.contains(" driver ") ? GpuDriver.HYBRIS
+                        : words.contains(" virgl ") ? GpuDriver.VIRGL : GpuDriver.SOFTWARE);
             }
+            else if (line.startsWith("gpuname ")) gpu = line.substring(8).trim().isEmpty() ? null : gpuName(line.substring(8).trim());
+            else if (line.startsWith("gpumodule ")) module = line.substring(10).trim().isEmpty() ? null : line.substring(10).trim();
+            else if (line.startsWith("displaymodule ")) display = line.substring(14).trim().isEmpty() ? null : line.substring(14).trim();
+            else if (line.startsWith("batterywas ")) batteryWas.add(line.substring(11));
+            else if (line.equals("batteryread")) batteryRead = true;
+            else if (line.equals("batterywritten")) batteryNew = false;
             else if (line.equals("status")) statusAt = now;
         }
+        if (!batteryWas.isEmpty()) readBattery(batteryWas, now);
         initd = found.matches("[0-9]+") ? found : "";
         gpuPath = path;
+        gpuName = gpu;
+        gpuModule = module;
+        displayModule = display;
         // not wanted: "trixie status" again as soon as it is
-        desktopWanted = answer.contains("wanted");
-        if (!desktopWanted) statusAt = 0;
+        if (!answer.contains("wanted")) statusAt = 0;
     }
 
     private static synchronized void add(Sample s) {
@@ -296,78 +494,27 @@ public final class StatsHistory {
         }
     }
 
-    private static void gpuLine(Sample s, String line, String[] w) {
-        java.util.regex.Matcher m;
-        switch (w[0]) {
-            case "model":
-                if (s.gpuName == null && w.length > 1) s.gpuName = gpuName(w[1]);
-                break;
-            case "load":
-                if (w.length > 1 && s.gpuLoad < 0) s.gpuLoad = (int) Math.min(100, number(w[1].replaceAll("[^0-9]", "")));
-                break;
-            case "clock":
-                if (w.length > 2) {
-                    s.gpuClock = number(w[1]);
-                    s.gpuMax = number(w[2]);
-                }
-                break;
-            case "mali":
-                // a Mali-400's "gpu/gp/pp=G/GP/PP", each out of 256; a
-                // MediaTek kernel's "gpu=N [Freq : F]", in percent
-                m = java.util.regex.Pattern.compile("=\\s*(\\d+)").matcher(line);
-                if (m.find() && s.gpuLoad < 0)
-                    s.gpuLoad = line.contains("gpu/gp/pp") ? Math.round(100f * number(m.group(1)) / 256)
-                            : (int) Math.min(100, number(m.group(1)));
-                break;
-            case "maliclock":
-                // "current_gpu_clk_freq : 198000 KHz possible_freqs : 198000, 297000 (KHz)"
-                m = java.util.regex.Pattern.compile("current_gpu_clk_freq\\s*:\\s*(\\d+)").matcher(line);
-                if (m.find() && s.gpuClock == 0) {
-                    s.gpuClock = number(m.group(1)) * 1000;
-                    int at = line.indexOf("possible_freqs");
-                    if (at > 0) for (String f : line.substring(at).split("[^0-9]+"))
-                        if (!f.isEmpty()) s.gpuMax = Math.max(s.gpuMax, number(f) * 1000);
-                }
-                break;
-            case "mtkclock":
-                // a MediaTek kernel: "GPU current frequency = 299000KHz", then "[0] freq = 520000, ..."
-                m = java.util.regex.Pattern.compile("frequency\\s*=\\s*(\\d+)").matcher(line);
-                if (m.find() && s.gpuClock == 0) {
-                    s.gpuClock = number(m.group(1)) * 1000;
-                    java.util.regex.Matcher f = java.util.regex.Pattern.compile("freq\\s*=\\s*(\\d+)").matcher(line);
-                    while (f.find()) s.gpuMax = Math.max(s.gpuMax, number(f.group(1)) * 1000);
-                }
-                break;
-        }
-    }
-
     /** "Adreno619v1" (KGSL) is "Adreno 619"; "Mali-T76x" (a Mali's gpuinfo,
-     *  its family) is "Mali-T760". */
+     *  its family) is "Mali-T760"; "Mali-450 MP" is "Mali-450". */
     static String gpuName(String model) {
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)adreno\\s*(\\d+)").matcher(model);
         if (m.find()) return "Adreno " + m.group(1);
         if (model.matches("Mali-[A-Z]\\d+x")) return model.substring(0, model.length() - 1) + "0";
-        return model;
+        return model.replaceFirst("(?i)\\s+MP\\d*$", "");
     }
 
     private static Sample parse(String answer) {
         Sample s = new Sample();
         long memFree = 0, memAvailable = -1, buffers = 0, cached = 0, swapFree = 0;
-        boolean net = false, gpu = false;
+        boolean net = false;
         for (String line : answer.split("\n")) {
             line = line.trim();
             if (line.equals("==")) {
                 net = true;
                 continue;
             }
-            if (line.equals("==gpu")) {
-                gpu = true;
-                continue;
-            }
             String[] w = line.split("\\s+");
-            if (gpu) {
-                gpuLine(s, line, w);
-            } else if (net) {
+            if (net) {
                 // "wlan0: rx-bytes 7 more, tx-bytes ..."; some kernels print
                 // "wlan0:123" with no space
                 int colon = line.indexOf(':');

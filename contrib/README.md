@@ -25,6 +25,11 @@ QEMU: https://packages.debian.org/stretch/qemu-user-static
 
 mke2fs and e2fsck (e2fsprogs): https://e2fsprogs.sourceforge.net (built by contrib/e2fsprogs/build.sh)
 
+device-check.sh, run as root on a device after an install or a restart,
+looks for what a running Trixie should not have: a second container,
+folders mounted more than once or shared with Android, parts of Android's /apex missing, a GPU
+path other than the one chosen. It only reads.
+
 libtrixie-uname.so: Trixie.apk's own, in the app (built by contrib/image/tools/build-libs.sh)
 libtrixie-statx.so: Trixie.apk's own, in the app (built by contrib/image/tools/build-libs.sh)
 libtrixie-settings.so: Trixie.apk's own, in the app (built by contrib/image/tools/build-libs.sh)
@@ -36,6 +41,7 @@ libtrixie-shm.so: Trixie.apk's own, in the image (built by contrib/shm/build.sh)
 libtrixie-fb.so: Trixie.apk's own (built by contrib/fb/build.sh)
 libui_compat_layer.so: Trixie.apk's own, for libhybris in the container (built by contrib/hybris-ui/build.sh)
 trixie-scrcpy: Ika's scrcpy, https://github.com/DesktopECHO/ika (from https://github.com/Genymobile/scrcpy), with Trixie.apk's changes, in the image (built by contrib/scrcpy/build.sh)
+gnome-resources: Resources, https://gitlab.gnome.org/GNOME/Incubator/resources (GPL-3.0-or-later), in the image (built by contrib/resources/build.sh)
 xrdpmouse_drv.so: xorgxrdp's mouse driver, https://github.com/neutrinolabs/xorgxrdp, with Trixie.apk's patch, in the image (built in the container by trixie-xrdp-build)
 
 initd: https://github.com/EdwardLab/initd (built by tools/initd/build.sh with tools/initd/initd-trixie.patch)

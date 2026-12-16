@@ -20,6 +20,7 @@ public class App extends Application {
 
         // automatic start as earlier versions kept it
         PrefStore.migrateAutostart(this);
+        PrefStore.migrateAutostartDelay(this);
 
         // the tricerasplash is shown only with Trixie.apk Launcher
         com.freerdp.freerdpcore.presentation.Tricerasplash.setWanted(PrefStore.isTrixieLauncher(this));

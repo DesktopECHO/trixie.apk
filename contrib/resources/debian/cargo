@@ -1,0 +1,15 @@
+#!/bin/sh
+# cargo for debian/rules: meson runs it as "cargo build --target-dir DIR ..."
+# and takes the programs from DIR/release. With a target cargo leaves them in
+# DIR/TARGET/release, so they are copied from there.
+set -e
+"${REAL_CARGO}" "$@" --locked --target "${RUST_TARGET}"
+while [ $# -gt 0 ]; do
+	if [ "$1" = --target-dir ]; then
+		mkdir -p "$2/release"
+		for name in resources resources-kill resources-processes resources-adjust; do
+			cp "$2/${RUST_TARGET}/release/${name}" "$2/release/"
+		done
+	fi
+	shift
+done

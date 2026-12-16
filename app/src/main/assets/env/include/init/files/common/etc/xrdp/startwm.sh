@@ -99,8 +99,11 @@ export XDG_DATA_HOME=$HOME/.local/share
 #   with Mesa, on virgl or in software as set here, for a program that
 #   needs OpenGL 3 or newer. The shim libraries its driver may need are
 #   exported below.
-# "touch /etc/novirgl" turns all of it off; "GALLIUM_DRIVER=llvmpipe
-# PROGRAM" does for one program.
+# The app's GPU setting can name one of these, or:
+# - virgl: as above, with Vulkan through it as well, also on an Adreno.
+# - software: Mesa draws on the processor, Vulkan too.
+# "touch /etc/novirgl" turns all of it off. GPU.md says how to do it for
+# one program.
 GPU_MODE=
 [ -e /run/gpu/mode ] && GPU_MODE="$(cat /run/gpu/mode)"
 GPU_SHIMS=
@@ -114,6 +117,10 @@ turnip)
         # windows. LIBGL_KOPPER_DRI2 keeps Kopper, and Mesa's software
         # presentation lets Turnip put the frames in the window without DRI3.
         export LIBGL_KOPPER_DRI2=1
+        # Mesa's EGL does the same to a window of an OpenGL ES program, and
+        # LIBGL_KOPPER_DRI2 is only GLX's: named as the driver, Zink has
+        # Kopper there too.
+        export MESA_LOADER_DRIVER_OVERRIDE=zink
         export MESA_VK_WSI_DEBUG=sw
         ;;
 *)
@@ -150,6 +157,21 @@ turnip)
         # prints nothing where the driver is not in use (/etc/novirgl).
         [ "${GPU_MODE}" = hybris ] && [ -x /usr/local/bin/trixie-gles ] &&
                 eval "$(/usr/local/bin/trixie-gles --env)"
+        # Chosen in the app: Vulkan goes the same way, where Turnip would
+        # answer too on an Adreno.
+        case "${GPU_MODE}" in
+        virgl) icd=/usr/local/share/vulkan/icd.d/virtio_icd.*.json; [ -e /run/virgl/vulkan ] || icd= ;;
+        software)
+                # Mesa's lavapipe, where the user installed it; the file's
+                # name alone leaves a program without Vulkan, not with Turnip.
+                icd=/usr/share/vulkan/icd.d/lvp_icd.*json
+                export VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json
+                ;;
+        *) icd= ;;
+        esac
+        for v in ${icd}; do
+                [ -e "${v}" ] && export VK_DRIVER_FILES="${v}"
+        done
         ;;
 esac
 

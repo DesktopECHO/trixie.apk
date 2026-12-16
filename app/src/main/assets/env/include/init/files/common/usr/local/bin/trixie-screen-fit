@@ -369,10 +369,15 @@ do
 	done
 done
 
-# "Device Info" (trixie-status) is one of the Whisker menu's favourites,
-# after Htop. A user made before it gets it here, once: afterwards the
-# favourites are the user's, and one taken out stays out.
-if [ "$(xfconf-query -c trixie -p /status-favorite 2>/dev/null)" != true ]; then
+# "Resource/Device Info" (GNOME's Resources) is one of the Whisker menu's
+# favourites, where "Device Info" (trixie-status) was. A user made before it
+# gets it here, once, in Device Info's place, or after Htop where Device Info
+# never was one: afterwards the favourites are the user's, and one taken out
+# stays out. An older image has no Resources and keeps what it has.
+if [ -e /usr/share/applications/org.gnome.Resources.desktop ] &&
+	[ "$(xfconf-query -c trixie -p /resources-favorite 2>/dev/null)" != true ]
+then
+	had=$(xfconf-query -c trixie -p /status-favorite 2>/dev/null)
 	xfconf-query -c xfce4-panel -p /plugins -l -v 2>/dev/null |
 	while read -r plugin type rest
 	do
@@ -380,20 +385,25 @@ if [ "$(xfconf-query -c trixie -p /status-favorite 2>/dev/null)" != true ]; then
 		favorites=$(xfconf-query -c xfce4-panel -p "${plugin}/favorites" 2>/dev/null |
 		            grep -E '\.desktop$')
 		[ -n "${favorites}" ] || continue
-		echo "${favorites}" | grep -qx 'trixie-status.desktop' && continue
+		echo "${favorites}" | grep -qx 'org.gnome.Resources.desktop' && continue
+		after=
+		if ! echo "${favorites}" | grep -qx 'trixie-status.desktop'; then
+			# the user took it out
+			[ "${had}" != true ] || continue
+			after=htop.desktop
+			echo "${favorites}" | grep -qx "${after}" ||
+				after=$(echo "${favorites}" | tail -n 1)
+		fi
 		set --
-		added=
 		for one in ${favorites}; do
+			[ "${one}" != trixie-status.desktop ] || one=org.gnome.Resources.desktop
 			set -- "$@" -t string -s "${one}"
-			if [ "${one}" = htop.desktop ]; then
-				set -- "$@" -t string -s trixie-status.desktop
-				added=1
-			fi
+			[ "${one}" != "${after}" ] ||
+				set -- "$@" -t string -s org.gnome.Resources.desktop
 		done
-		[ -n "${added}" ] || set -- "$@" -t string -s trixie-status.desktop
 		xfconf-query -c xfce4-panel -p "${plugin}/favorites" -a "$@"
 	done
-	xfconf-query -c trixie -p /status-favorite -n -t bool -s true
+	xfconf-query -c trixie -p /resources-favorite -n -t bool -s true
 fi
 
 # Super+Space opens the Whisker menu, and closes an open one: the client's

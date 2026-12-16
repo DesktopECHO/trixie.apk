@@ -2,6 +2,12 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">
 
     <PreferenceCategory android:title="@string/app_preferences">
+        <!-- Its entries are what works on the device (GpuDriver) -->
+        <ListPreference
+            android:defaultValue="@string/gpu_driver"
+            android:dialogTitle="@string/title_gpu_preference"
+            android:key="gpu_driver"
+            android:title="@string/title_gpu_preference" />
         <!-- Its checkbox turns it on; its window says what starts and when -->
         <com.desktopecho.trixie.fragment.AutostartPreference
             android:defaultValue="@string/autostart_on"

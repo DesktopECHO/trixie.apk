@@ -6,11 +6,13 @@ import android.content.Intent;
 
 import com.desktopecho.trixie.Battery;
 import com.desktopecho.trixie.EnvUtils;
+import com.desktopecho.trixie.TrixieLauncher;
 
 /**
  * The app was updated: its operating environment (cli.sh, the container's
  * scripts) is this version's at once, and battery protection runs this
- * version's script, without waiting for the app to be opened. The running
+ * version's script, without waiting for the app to be opened. It is the home
+ * screen still, where Android forgot that (TrixieLauncher). The running
  * container takes its new files at its next start.
  */
 public class UpdateReceiver extends BroadcastReceiver {
@@ -22,5 +24,8 @@ public class UpdateReceiver extends BroadcastReceiver {
         // an update can take longer than a broadcast may
         EnvUtils.execService(context, "update", null);
         Battery.update(context);
+        // kept running until it is done
+        PendingResult wait = goAsync();
+        TrixieLauncher.updated(context, wait::finish);
     }
 }

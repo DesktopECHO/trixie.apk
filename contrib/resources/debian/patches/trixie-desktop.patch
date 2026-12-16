@@ -1,0 +1,170 @@
+Description: fit Trixie.apk's desktop
+ GTK draws in software unless GSK_RENDERER says otherwise: its OpenGL shows
+ nothing on the container's X server, and it takes 40 MB more. The buttons
+ for the menu, the sidebar and the search are at the right end of each page's
+ header bar, as the desktop's panel covers the left end of a maximized
+ window's.
+Forwarded: not-needed
+
+--- a/data/resources/ui/window.ui
++++ b/data/resources/ui/window.ui
+@@ -37,16 +37,7 @@
+                   <class name="undershoot-top"/>
+                 </style>
+                 <child type="top">
+-                  <object class="AdwHeaderBar">
+-                    <child type="end">
+-                      <object class="GtkMenuButton">
+-                        <property name="menu-model">primary_menu</property>
+-                        <property name="tooltip-text" translatable="yes">Main Menu</property>
+-                        <property name="icon-name">open-menu-symbolic</property>
+-                        <property name="primary">True</property>
+-                      </object>
+-                    </child>
+-                  </object>
++                  <object class="AdwHeaderBar"/>
+                 </child>
+                 <property name="content">
+                   <object class="ResStackSidebar" id="resources_sidebar">
+@@ -74,14 +65,22 @@
+                             <style>
+                               <class name="flat"/>
+                             </style>
+-                            <child>
++                            <child type="end">
++                              <object class="GtkMenuButton" id="main_menu_button">
++                                <property name="menu-model">primary_menu</property>
++                                <property name="tooltip-text" translatable="yes">Main Menu</property>
++                                <property name="icon-name">open-menu-symbolic</property>
++                                <property name="primary">True</property>
++                              </object>
++                            </child>
++                            <child type="end">
+                               <object class="GtkToggleButton">
+                                 <property name="icon-name">sidebar-show-symbolic</property>
+                                 <property name="visible" bind-source="split_view" bind-property="collapsed" bind-flags="sync-create"/>
+                                 <property name="active" bind-source="split_view" bind-property="show-sidebar" bind-flags="sync-create|bidirectional"/>
+                               </object>
+                             </child>
+-                            <child>
++                            <child type="end">
+                               <object class="GtkToggleButton" id="apps_search_button">
+                                 <property name="icon-name">search-symbolic</property>
+                                 <property name="tooltip-text" translatable="yes">Search</property>
+@@ -114,14 +113,22 @@
+                             <style>
+                               <class name="flat"/>
+                             </style>
+-                            <child>
++                            <child type="end">
++                              <object class="GtkMenuButton">
++                                <property name="menu-model">primary_menu</property>
++                                <property name="tooltip-text" translatable="yes">Main Menu</property>
++                                <property name="icon-name">open-menu-symbolic</property>
++                                <property name="primary">True</property>
++                              </object>
++                            </child>
++                            <child type="end">
+                               <object class="GtkToggleButton">
+                                 <property name="icon-name">sidebar-show-symbolic</property>
+                                 <property name="visible" bind-source="split_view" bind-property="collapsed" bind-flags="sync-create"/>
+                                 <property name="active" bind-source="split_view" bind-property="show-sidebar" bind-flags="sync-create|bidirectional"/>
+                               </object>
+                             </child>
+-                            <child>
++                            <child type="end">
+                               <object class="GtkToggleButton" id="processes_search_button">
+                                 <property name="icon-name">search-symbolic</property>
+                                 <property name="tooltip-text" translatable="yes">Search</property>
+@@ -154,7 +161,15 @@
+                             <style>
+                               <class name="flat"/>
+                             </style>
+-                            <child>
++                            <child type="end">
++                              <object class="GtkMenuButton">
++                                <property name="menu-model">primary_menu</property>
++                                <property name="tooltip-text" translatable="yes">Main Menu</property>
++                                <property name="icon-name">open-menu-symbolic</property>
++                                <property name="primary">True</property>
++                              </object>
++                            </child>
++                            <child type="end">
+                               <object class="GtkToggleButton">
+                                 <property name="icon-name">sidebar-show-symbolic</property>
+                                 <property name="visible" bind-source="split_view" bind-property="collapsed" bind-flags="sync-create"/>
+@@ -185,7 +200,15 @@
+                             <style>
+                               <class name="flat"/>
+                             </style>
+-                            <child>
++                            <child type="end">
++                              <object class="GtkMenuButton">
++                                <property name="menu-model">primary_menu</property>
++                                <property name="tooltip-text" translatable="yes">Main Menu</property>
++                                <property name="icon-name">open-menu-symbolic</property>
++                                <property name="primary">True</property>
++                              </object>
++                            </child>
++                            <child type="end">
+                               <object class="GtkToggleButton">
+                                 <property name="icon-name">sidebar-show-symbolic</property>
+                                 <property name="visible" bind-source="split_view" bind-property="collapsed" bind-flags="sync-create"/>
+--- a/src/gui.rs
++++ b/src/gui.rs
+@@ -87,6 +87,16 @@
+         }
+     }
+ 
++    // Draw in software unless the user chose a renderer: GTK's OpenGL shows
++    // nothing on Trixie.apk's X server. GTK would load the OpenGL driver all
++    // the same without GDK_DISABLE.
++    if std::env::var_os("GSK_RENDERER").is_none() {
++        unsafe {
++            std::env::set_var("GSK_RENDERER", "cairo");
++            std::env::set_var("GDK_DISABLE", "gl,vulkan");
++        }
++    }
++
+     // Prepare i18n
+     gettextrs::setlocale(LocaleCategory::LcAll, "");
+ 
+--- a/src/ui/window.rs
++++ b/src/ui/window.rs
+@@ -70,6 +70,8 @@
+         #[template_child]
+         pub split_view: TemplateChild<adw::OverlaySplitView>,
+         #[template_child]
++        pub main_menu_button: TemplateChild<gtk::MenuButton>,
++        #[template_child]
+         pub processor_window_title: TemplateChild<adw::WindowTitle>,
+         #[template_child]
+         pub resources_sidebar: TemplateChild<ResStackSidebar>,
+@@ -124,6 +126,7 @@
+                 network_pages: RefCell::default(),
+                 battery_pages: RefCell::default(),
+                 split_view: TemplateChild::default(),
++                main_menu_button: TemplateChild::default(),
+                 resources_sidebar: TemplateChild::default(),
+                 content_stack: TemplateChild::default(),
+                 apps: TemplateChild::default(),
+@@ -1253,10 +1256,18 @@
+             .bidirectional()
+             .build();
+ 
++        let menu_button = gtk::MenuButton::builder()
++            .icon_name("open-menu-symbolic")
++            .tooltip_text(i18n("Main Menu"))
++            .primary(true)
++            .build();
++        menu_button.set_menu_model(imp.main_menu_button.menu_model().as_ref());
++
+         let header_bar = adw::HeaderBar::new();
+         header_bar.add_css_class("flat");
+         header_bar.set_title_widget(Some(&title_widget));
+-        header_bar.pack_start(&sidebar_button);
++        header_bar.pack_end(&menu_button);
++        header_bar.pack_end(&sidebar_button);
+ 
+         let toolbar = adw::ToolbarView::new();
+         toolbar.add_top_bar(&header_bar);

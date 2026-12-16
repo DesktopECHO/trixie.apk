@@ -147,6 +147,26 @@ if ! cmp -s "${scrcpysrc}" "/${scrcpy}" || ! dpkg-query -W -f '${Status}' trixie
             exit 1
         }
 fi
+# Resources, GNOME's system monitor, which Debian does not package: built for
+# the image's architecture by contrib/resources/build.sh, and kept as
+# trixie-scrcpy is. apt brings what it needs from Debian (libadwaita).
+resources=usr/local/share/trixie/gnome-resources.deb
+resourcessrc="${SRC}/$(dpkg --print-architecture)/${resources}"
+[ -f "${resourcessrc}" ] || { echo "${resourcessrc} is missing" >&2; exit 1; }
+if ! cmp -s "${resourcessrc}" "/${resources}" || ! dpkg-query -W -f '${Status}' gnome-resources 2>/dev/null | grep -q "ok installed"; then
+    say "Resources"
+    new=usr/local/share/trixie/gnome-resources-new.deb
+    mkdir -p /usr/local/share/trixie &&
+        cp "${resourcessrc}" "/${new}" && chown 0:0 "/${new}" &&
+        chmod 644 "/${new}" || exit 1
+    apt-get -q update &&
+        apt-get install -y -q --reinstall --no-install-recommends "/${new}" &&
+        mv -f "/${new}" "/${resources}" || {
+            rm -f "/${new}"
+            echo "gnome-resources could not be installed" >&2
+            exit 1
+        }
+fi
 # No SSH login as root, by password or key.
 sed -i -e 's/^#*PermitRootLogin .*/PermitRootLogin no/' /etc/ssh/sshd_config
 put etc/chromium.d/default-flags 644

@@ -16,7 +16,8 @@
 # SHA-256 sums. The README of each part in contrib/ says what it builds.
 #
 # What the Debian image carries is built apart, when the image is made:
-# contrib/shm/build.sh and contrib/scrcpy/build.sh (see contrib/image).
+# contrib/shm/build.sh, contrib/scrcpy/build.sh and contrib/resources/build.sh
+# (see contrib/image).
 
 set -e
 

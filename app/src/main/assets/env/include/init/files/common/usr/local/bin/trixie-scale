@@ -680,7 +680,10 @@ def touch_rules(gtk):
     easy to tap (it was as narrow as its icon), and 10% of the way from the
     window's colour to white, so that where to tap shows; the buttons to
     restart and to power off, beside it, are the same, and the three stand
-    8 pixels apart."""
+    8 pixels apart. In GTK 4 a menu, as what a right-click (a long press)
+    opens, is as the GTK 3 programs' (trixie-dialogs): its names larger, all
+    the same size (a submenu is inside the name it opens from, and starts
+    from the theme's font), and further apart, on the same colours."""
     bars = ["scrollbar", "scrollbar *"]
     if gtk == 3:
         whisker = ".whiskermenu.whiskermenu grid > scrolledwindow > scrollbar"
@@ -690,6 +693,16 @@ def touch_rules(gtk):
     if gtk == 3:
         out.append(".whiskermenu .command-button { min-width: 5em; margin-left: 8px;"
                    " background-color: mix(@window_bg_color, white, 0.1); }\n")
+    else:
+        out.append("popover.menu { font-size: initial; }\n"
+                   "popover.menu > contents, popover.menu > arrow {"
+                   " background-color: mix(@popover_bg_color, black, 0.148); }\n"
+                   "popover.menu modelbutton { font-size: 144%;"
+                   " padding-top: 8px; padding-bottom: 8px; }\n"
+                   "popover.menu modelbutton:hover, popover.menu modelbutton:selected {"
+                   " background-color: alpha(currentColor, 0.07); }\n"
+                   "popover.menu separator {"
+                   " background-color: alpha(currentColor, 0.1); }\n")
     return "".join(out)
 
 

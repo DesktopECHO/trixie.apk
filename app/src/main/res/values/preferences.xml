@@ -15,6 +15,7 @@
     <string name="autostart_on" translatable="false">false</string>
     <string name="autostart_mode" translatable="false">server</string>
     <string name="autostart_delay" translatable="false">0</string>
+    <string name="gpu_driver" translatable="false">auto</string>
     <string name="nettrack" translatable="false">false</string>
     <string name="powertrack" translatable="false">false</string>
     <string name="env_dir" translatable="false"></string>

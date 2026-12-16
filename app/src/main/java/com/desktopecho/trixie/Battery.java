@@ -54,20 +54,6 @@ public class Battery {
     }
 
     /**
-     * The maximum charge, 30 to 100%; 100 is no limit, as is battery
-     * protection's checkbox unchecked (off).
-     */
-    public static int maximum(Context c) {
-        if (!PrefStore.isBatteryOn(c)) return 100;
-        try {
-            return Math.max(30, Math.min(100,
-                    Integer.parseInt(PrefStore.getBatteryMax(c).trim())));
-        } catch (NumberFormatException e) {
-            return 50;
-        }
-    }
-
-    /**
      * Starts battery protection when it is on and not running yet; the script
      * itself leaves when one runs.
      */
@@ -86,7 +72,7 @@ public class Battery {
 
     private static void start(Context c, final boolean update) {
         final Context app = c.getApplicationContext();
-        if (!present(app) || maximum(app) >= 100) return;
+        if (!present(app) || !PrefStore.isBatteryOn(app)) return;
         final String bin = PrefStore.getBinDir(app);
         new Thread(() -> {
             String script = bin + "/trixie-battery";

@@ -140,6 +140,40 @@ public class TrixieLauncher {
         });
     }
 
+    /**
+     * The app was updated. Older Androids forget the default home app when
+     * they look for it while it is being replaced, and ask which to use:
+     * this app is it again, where it is the launcher and there is no
+     * default. One chosen in Android meanwhile stays.
+     *
+     * @param done run at the end, in another thread
+     */
+    public static void updated(final Context context, final Runnable done) {
+        final Context c = context.getApplicationContext();
+        changes.execute(() -> {
+            try {
+                if (!PrefStore.isTrixieLauncher(c)) return;
+                android.content.Intent home = new android.content.Intent(android.content.Intent.ACTION_MAIN)
+                        .addCategory(android.content.Intent.CATEGORY_HOME);
+                android.content.pm.ResolveInfo now = c.getPackageManager().resolveActivity(home,
+                        PackageManager.MATCH_DEFAULT_ONLY);
+                // Android's own chooser: no default
+                if (now == null || now.activityInfo == null
+                        || !"android".equals(now.activityInfo.packageName)) return;
+                String set = RootShell.run(setter(c) + "set " + c.getPackageName() + "/" + ALIAS
+                        + " >/dev/null 2>&1 && echo set; true", 10000);
+                // in place of the question, which may be on the screen
+                if (set != null && set.contains("set"))
+                    RootShell.run("case \"$(dumpsys window windows 2>/dev/null | grep mCurrentFocus)\" in "
+                            + "*ResolverActivity*) input keyevent 3 ;; esac; true", 10000);
+            } catch (RuntimeException e) {
+                // the question stays
+            } finally {
+                done.run();
+            }
+        });
+    }
+
     private static void apply(final Context c, final boolean on) {
         final String pkg = c.getPackageName();
         final String ours = pkg + "/" + ALIAS;

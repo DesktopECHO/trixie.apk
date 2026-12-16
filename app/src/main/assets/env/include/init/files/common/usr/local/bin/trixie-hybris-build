@@ -23,7 +23,10 @@
 # (a Mali-450 lost its current context there and crashed in its first
 # eglSwapBuffers); the image a frame is copied to the window through
 # follows the window's size, has X's order of red and blue (swapped with
-# NEON where the processor has it: it is most of a frame's cost), and is sent to
+# NEON where the processor has it: it is most of a frame's cost, and on
+# several cores where the driver's buffers are so slow to read that it helps,
+# as an RK3288's are); a window that gets its size as its program starts
+# is drawn at that size, where it could stay at the first; and a frame is sent to
 # the X server at once (a menu, which draws once, stayed empty); and an EGL
 # config goes with the screen's own visual, not a 32-bit one, which made
 # a window see-through. A config with alpha is also listed once for each
@@ -969,7 +972,40 @@ diff --git a/hybris/egl/platforms/x11/eglplatform_x11.cpp b/hybris/egl/platforms
 diff --git a/hybris/egl/platforms/x11/x11_window.cpp b/hybris/egl/platforms/x11/x11_window.cpp
 --- a/hybris/egl/platforms/x11/x11_window.cpp
 +++ b/hybris/egl/platforms/x11/x11_window.cpp
-@@ -144,6 +144,26 @@ X11NativeWindow::~X11NativeWindow()
+@@ -24,6 +24,7 @@
+  **
+  ****************************************************************************************/
+ 
++#include <time.h>
+ #include <android-config.h>
+ #include <hardware/gralloc.h>
+ #include "x11_window.h"
+@@ -79,6 +80,12 @@
+     // This is the default as per the EGL documentation
+     this->m_swap_interval = 1;
+     
++    // Before the window's size is read: a size it takes in between, as when
++    // the window manager maximizes it as it is mapped, would never be heard
++    // of, and the program would draw at the old one until the next.
++    m_specialEvent = 0;
++    registerForPresentEvents();
++
+     TRACE("getting X11 window information");
+ 
+     XWindowAttributes window_attributes;
+@@ -125,9 +132,8 @@
+     m_xcb_gc = xcb_generate_id(m_connection);
+     xcb_create_gc(m_connection, m_xcb_gc, m_window, 0, 0);
+ 
+-    m_specialEvent = 0;
+-    registerForPresentEvents();
+-
++    m_copyFrames = 0;
++    m_copyBest[0] = m_copyBest[1] = 0;
+     m_usage=GRALLOC_USAGE_HW_RENDER | GRALLOC_USAGE_HW_TEXTURE | GRALLOC_USAGE_SW_READ_OFTEN;
+     pthread_mutex_init(&mutex, NULL);
+     pthread_cond_init(&cond, NULL);
+@@ -144,6 +150,26 @@
  {
      std::list<X11NativeWindowBuffer *>::iterator it = m_bufList.begin();
      destroyBuffers();
@@ -996,10 +1032,12 @@ diff --git a/hybris/egl/platforms/x11/x11_window.cpp b/hybris/egl/platforms/x11/
  }
  
  // overloads from BaseNativeWindow
-@@ -601,6 +621,81 @@ int X11NativeWindow::setUsage(uint64_t usage) {
+@@ -599,8 +625,161 @@
+ //         TRACE("usage:x%x", usage);
+ //     }
      return NO_ERROR;
- }
- 
++}
++
 +// A buffer's pixels to the X image's. Android's RGBA_8888 and RGBX_8888 are
 +// red, green, blue, alpha in memory and X's 32-bit pixels blue, green, red,
 +// alpha, so the two are swapped; RGBX has no alpha, which a window with one
@@ -1020,12 +1058,12 @@ diff --git a/hybris/egl/platforms/x11/x11_window.cpp b/hybris/egl/platforms/x11/
 +    if (have < 0)
 +        have = (getauxval(AT_HWCAP) & HWCAP_NEON) ? 1 : 0;
 +    return have == 1;
-+}
+ }
 +#else
 +#define NEON_TARGET
 +static bool haveNeon() { return true; }
 +#endif
-+
+ 
 +NEON_TARGET
 +static size_t swapRedBlueNeon(uint32_t *dst, const uint32_t *src, size_t count, bool opaque)
 +{
@@ -1075,10 +1113,88 @@ diff --git a/hybris/egl/platforms/x11/x11_window.cpp b/hybris/egl/platforms/x11/
 +    }
 +}
 +
++// Some drivers' buffers are not cached for the processor (a Rockchip RK3288's
++// never are, whatever usage is asked for): reading a frame then waits for
++// memory at every step, at a fifth of the memory's speed, and several cores
++// that wait at once get it out faster. Where the buffers are cached, one core
++// is as fast, and the others are the program's. So a window's first large
++// frames are copied both ways in turn, and the next ones with several only
++// where the best of those took less than three quarters of the time. That is
++// tried again now and then, as another program may have had the cores.
++enum { COPY_THREADS = 4, COPY_TRIES = 8, COPY_ROUND = 600, COPY_LARGE = 256 * 1024 };
++
++struct CopyPart
++{
++    uint32_t *dst;
++    const uint32_t *src;
++    size_t count;
++    int format;
++};
++
++static void *copyPart(void *arg)
++{
++    CopyPart *part = (CopyPart *)arg;
++    copyPixels(part->dst, part->src, part->count, part->format);
++    return NULL;
++}
++
++static void copyPixelsThreaded(uint32_t *dst, const uint32_t *src, size_t count, int format)
++{
++    CopyPart part[COPY_THREADS];
++    pthread_t thread[COPY_THREADS];
++    bool started[COPY_THREADS];
++    size_t each = (count / COPY_THREADS) & ~(size_t)15;
++
++    for (int i = 0; i < COPY_THREADS; i++)
++    {
++        part[i].dst = dst + each * i;
++        part[i].src = src + each * i;
++        part[i].count = i == COPY_THREADS - 1 ? count - each * i : each;
++        part[i].format = format;
++        started[i] = i && pthread_create(&thread[i], NULL, copyPart, &part[i]) == 0;
++    }
++    for (int i = 0; i < COPY_THREADS; i++)
++        if (!started[i])
++            copyPart(&part[i]);
++    for (int i = 1; i < COPY_THREADS; i++)
++        if (started[i])
++            pthread_join(thread[i], NULL);
++}
++
++void X11NativeWindow::copyFrame(uint32_t *dst, const uint32_t *src, size_t count, int format)
++{
++    struct timespec begin, end;
++    bool threaded, trying;
++    double ns;
++
++    if (count < COPY_LARGE)
++    {
++        copyPixels(dst, src, count, format);
++        return;
++    }
++    trying = m_copyFrames < COPY_TRIES;
++    threaded = trying ? m_copyFrames % 2 : m_copyBest[1] < m_copyBest[0] * 0.75;
++    if (trying)
++        clock_gettime(CLOCK_MONOTONIC, &begin);
++    if (threaded)
++        copyPixelsThreaded(dst, src, count, format);
++    else
++        copyPixels(dst, src, count, format);
++    if (trying)
++    {
++        clock_gettime(CLOCK_MONOTONIC, &end);
++        // A pixel's time, as the window may change its size meanwhile.
++        ns = ((end.tv_sec - begin.tv_sec) * 1e9 + (end.tv_nsec - begin.tv_nsec)) / count;
++        if (m_copyFrames < 2 || ns < m_copyBest[threaded])
++            m_copyBest[threaded] = ns;
++    }
++    m_copyFrames = (m_copyFrames + 1) % COPY_ROUND;
++}
++
  void X11NativeWindow::copyToX11(X11NativeWindowBuffer *wnb) {
      int ret;
      void *vaddr;
-@@ -611,6 +706,9 @@ void X11NativeWindow::copyToX11(X11NativeWindowBuffer *wnb) {
+@@ -611,6 +790,9 @@
      TRACE("wnb:%p lock to vaddr %p", wnb, vaddr);
      TRACE("wnb:%p width=%d stride=%d height=%d format=%d", wnb, wnb->width, wnb->stride, wnb->height, wnb->format);
  
@@ -1088,7 +1204,7 @@ diff --git a/hybris/egl/platforms/x11/x11_window.cpp b/hybris/egl/platforms/x11/
      if (!m_image)
      {
          if (m_useShm)
-@@ -636,23 +734,32 @@ void X11NativeWindow::copyToX11(X11NativeWindowBuffer *wnb) {
+@@ -636,23 +818,32 @@
              m_image = XCreateImage(m_display,
                                  CopyFromParent,
                                  m_depth,
@@ -1105,8 +1221,8 @@ diff --git a/hybris/egl/platforms/x11/x11_window.cpp b/hybris/egl/platforms/x11/
      if (m_useShm)
      {
 -        memcpy(m_image->data, vaddr, m_image->bytes_per_line * m_image->height);
-+        copyPixels((uint32_t *)m_image->data, (const uint32_t *)vaddr,
-+                   (size_t)wnb->stride * wnb->height, wnb->format);
++        copyFrame((uint32_t *)m_image->data, (const uint32_t *)vaddr,
++                  (size_t)wnb->stride * wnb->height, wnb->format);
          hybris_gralloc_unlock(wnb->handle);
 -        XShmPutImage(m_display, m_window, m_gc, m_image, 0, 0, 0, 0, m_width, m_height, 0);
 +        XShmPutImage(m_display, m_window, m_gc, m_image, 0, 0, 0, 0, width, height, 0);
@@ -1115,8 +1231,8 @@ diff --git a/hybris/egl/platforms/x11/x11_window.cpp b/hybris/egl/platforms/x11/
      {
 -        m_image->data = (char *)vaddr;
 -        XPutImage(m_display, m_window, m_gc, m_image, 0, 0, 0, 0, m_width, m_height);
-+        copyPixels((uint32_t *)m_image->data, (const uint32_t *)vaddr,
-+                   (size_t)wnb->stride * wnb->height, wnb->format);
++        copyFrame((uint32_t *)m_image->data, (const uint32_t *)vaddr,
++                  (size_t)wnb->stride * wnb->height, wnb->format);
          hybris_gralloc_unlock(wnb->handle);
 +        XPutImage(m_display, m_window, m_gc, m_image, 0, 0, 0, 0, width, height);
      }
@@ -1137,14 +1253,24 @@ diff --git a/hybris/egl/platforms/x11/x11_window.h b/hybris/egl/platforms/x11/x1
  #include <xcb/present.h>
  #include <sys/shm.h>
  #include <X11/extensions/XShm.h>
-@@ -156,6 +157,7 @@ private:
+@@ -156,6 +157,8 @@
      int readQueue(bool block);
  
      void copyToX11(X11NativeWindowBuffer *wnb);
++    void copyFrame(uint32_t *dst, const uint32_t *src, size_t count, int format);
 +    void destroyImage();
      void tryEnableDRIHybris();
      void registerForPresentEvents();
      void handlePresentEvent(xcb_present_generic_event_t *ge);
+@@ -188,6 +191,8 @@
+     unsigned int m_defaultWidth;
+     unsigned int m_defaultHeight;
+     unsigned int m_usage;
++    int m_copyFrames;
++    double m_copyBest[2];
+ 
+     pthread_mutex_t mutex;
+     pthread_cond_t cond;
 diff --git a/hybris/egl/ws.c b/hybris/egl/ws.c
 --- a/hybris/egl/ws.c
 +++ b/hybris/egl/ws.c

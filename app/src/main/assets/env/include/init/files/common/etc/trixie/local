@@ -44,6 +44,11 @@ do_start() {
         if [ -x /usr/local/bin/trixie-chromium-defaults ] && [ -f /etc/chromium/master_preferences ]; then
           /usr/local/bin/trixie-chromium-defaults --system >/dev/null 2>&1 </dev/null
         fi
+        # Debian's 32-bit Chromium, made to start faster, once per version
+        # (trixie-chromium-link), while the start goes on.
+        if [ -x /usr/local/bin/trixie-chromium-link ]; then
+          nice -n 10 /usr/local/bin/trixie-chromium-link >/dev/null 2>&1 </dev/null &
+        fi
         wait_ftl
         echo " " ; /usr/local/bin/pihole status ; echo " "
 

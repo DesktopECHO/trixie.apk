@@ -178,6 +178,14 @@ init_install()
     if [ -d "${CHROOT_DIR}/etc/chromium.d" ]; then
         init_copy "${INIT_FILES}/common/etc/chromium.d/trixie-defaults" /etc/chromium.d/trixie-defaults 644 || return 1
     fi
+    # Debian's 32-bit Chromium starts in a fraction of the time once its
+    # references are settled (trixie-chromium-link): at the container's next
+    # start (/etc/trixie/local), and after each update, as apt ends.
+    if [ "${arch}" = "armv7" ]; then
+        init_copy "${INIT_FILES}/armv7/usr/local/bin/trixie-chromium-link" /usr/local/bin/trixie-chromium-link 755 || return 1
+        init_copy "${INIT_FILES}/common/etc/apt/apt.conf.d/90trixie-chromium-link" \
+            /etc/apt/apt.conf.d/90trixie-chromium-link 644 || return 1
+    fi
     # QTerminal, qt6ct and the terminal start through trixie-qt, at the
     # desktop's scale.
     for dst in qterminal qt6ct x-terminal-emulator; do

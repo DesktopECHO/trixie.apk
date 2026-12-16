@@ -85,6 +85,7 @@ put etc/dpkg/dpkg.cfg.d/01-trixie-nodoc 644
 put etc/shairport-sync.conf 644
 put etc/apt/sources.list.d/backports.sources 644
 put etc/apt/preferences.d/android 644
+put etc/apt/preferences.d/trixie-chromium 644
 put etc/apt/apt.conf.d/90trixie-keep-settings 644
 # Only on an armhf image: a library that gives every program getentropy(),
 # listed first in /etc/ld.so.preload. (Trixie.apk adds its libtrixie-uname.so
@@ -147,6 +148,42 @@ if ! cmp -s "${scrcpysrc}" "/${scrcpy}" || ! dpkg-query -W -f '${Status}' trixie
             exit 1
         }
 fi
+# Chromium 150, the last version whose full screen stays (README.md, "Chromium
+# stays at 150"): etc/apt/preferences.d/trixie-chromium holds it. Debian's
+# mirrors have only the newest, so its packages come from Debian's archive of
+# every version, by their SHA-1 (the name they have there), and are checked
+# by SHA-256.
+chromiumver=$(sed -n 's/^Pin: version //p' /etc/apt/preferences.d/trixie-chromium)
+case "$(dpkg --print-architecture)" in
+arm64) chromiumdebs="
+chromium 8625237183afbca9ebe42cb8f21e23d7f9bb38ba 3d47f0d4d043a73d6ad410dcb4b5a5ac42a6217ea3ca2bd18f2d7ad2f2f0c867
+chromium-common 95811219f30d4202f85a34efdab98b45577e570b 295771412ad06034a7b4ea2de24b5a49ab0642c1d12dd72f0855b8a1a06d7a4f
+chromium-sandbox 5213ab9ca08cea6b9e0433abae0065f1d08ce8d9 906b2354d05e0d73c73fd6410f8dfe7048ce1625f076e8956ea77f913f7d5316" ;;
+armhf) chromiumdebs="
+chromium 487d31c9a95976d2e57cc795ce029479c2f4711e 20917f59cecdb7227839b9fe40e8d5127328f48e6a11bc44ace9e306cc94316f
+chromium-common b44ab0db847b8035f145781a038954cdd655d3a0 33f49540a61e65ddca79e468da9752efcd2ed0ecf27cc5c7baf767e2016ad5af
+chromium-sandbox 9604e87d7e69e80884cab8ed2c81d30adfe4fa05 ce2bc9efd2ff5cf3f8663530e90e7ba22ba5959ba5f13a925ffd7c97a9bac5ad" ;;
+*) chromiumdebs= ;;
+esac
+if [ -n "${chromiumdebs}" ] &&
+   [ "$(dpkg-query -W -f '${Version} ${Status}' chromium 2>/dev/null)" != "${chromiumver} install ok installed" ]; then
+    say "Chromium ${chromiumver}"
+    # apt reads a package file as its sandbox user
+    ctmp=$(mktemp -d /var/tmp/trixie-chromium.XXXXXX) && chmod 755 "${ctmp}" || exit 1
+    echo "${chromiumdebs}" | while read -r name sha1 sha256; do
+        [ -n "${name}" ] || continue
+        curl -fsSL -o "${ctmp}/${name}.deb" "https://snapshot.debian.org/file/${sha1}" &&
+            echo "${sha256}  ${ctmp}/${name}.deb" | sha256sum -c --quiet &&
+            chmod 644 "${ctmp}/${name}.deb" || exit 1
+    done &&
+        apt-get -q update &&
+        apt-get install -y -q --allow-downgrades --no-install-recommends "${ctmp}"/*.deb || {
+            rm -rf "${ctmp}"
+            echo "Chromium ${chromiumver} could not be installed" >&2
+            exit 1
+        }
+    rm -rf "${ctmp}"
+fi
 # Resources, GNOME's system monitor, which Debian does not package: built for
 # the image's architecture by contrib/resources/build.sh, and kept as
 # trixie-scrcpy is. apt brings what it needs from Debian (libadwaita).
@@ -166,6 +203,23 @@ if ! cmp -s "${resourcessrc}" "/${resources}" || ! dpkg-query -W -f '${Status}' 
             echo "gnome-resources could not be installed" >&2
             exit 1
         }
+fi
+# Its launcher has an icon of its own in an image that has one,
+# trixie-resources (the image has the file, this folder does not): a copy of
+# the package's entry in /usr/local/share, which comes first in
+# XDG_DATA_DIRS, as the icon theme has an icon under the package's name.
+entry=share/applications/org.gnome.Resources.desktop
+if [ -f /usr/local/share/icons/hicolor/64x64/apps/trixie-resources.png ]; then
+    mkdir -p /usr/local/share/applications &&
+        sed 's/^Icon=.*/Icon=trixie-resources/' "/usr/${entry}" > "/usr/local/${entry}.new" &&
+        grep -q '^Icon=trixie-resources$' "/usr/local/${entry}.new" || exit 1
+    if cmp -s "/usr/local/${entry}.new" "/usr/local/${entry}"; then
+        rm -f "/usr/local/${entry}.new"
+    else
+        chmod 644 "/usr/local/${entry}.new" && chown 0:0 "/usr/local/${entry}.new" &&
+            mv -f "/usr/local/${entry}.new" "/usr/local/${entry}" || exit 1
+        echo "   /usr/local/${entry}"
+    fi
 fi
 # No SSH login as root, by password or key.
 sed -i -e 's/^#*PermitRootLogin .*/PermitRootLogin no/' /etc/ssh/sshd_config
@@ -289,6 +343,16 @@ rm -f /usr/bin/qemu-arm-static /usr/share/backgrounds/AndroidInit.sh \
       /etc/chromium/master_preferences.dpkg-dist /etc/ca-certificates.conf.dpkg-old \
       /root/*.pre-* /root/.lesshst /root/.wget-hsts /root/.bash_history /.bash_history /bash_history
 rm -rf /etc/adjtime /root/.gconf /etc/pihole/versions.??????
+# Packages that are installed or were only for a build, a second copy of
+# xorgxrdp's, files nothing uses, and root's copies of two session entries
+# that /etc/skel no longer has.
+rm -rf /deb /var/local/trixie-xrdp
+rm -f /opt/adw-gtk3_*.deb /opt/rdp.service /etc/xrdp/pulse/default.pa.dpkg-dist \
+      /usr/local/bin/xfce4-settings-manager.disabled \
+      "/root/.config/autostart/RDC Exit.desktop" "/root/.config/autostart/Shairport Exit.desktop"
+# PulseAudio's secret: in /etc/skel every user of every install had the same
+# one. PulseAudio makes a user's own.
+rm -f /etc/skel/.config/pulse/cookie
 # Style rules an earlier Trixie.apk put in a container at every start, which
 # are the image's own now (gtk.css, below). The folder stays: it keeps the
 # trixie-scrcpy package installed above.
@@ -938,8 +1002,12 @@ for home in /etc/skel /root /home/*; do
 done
 # What is left: a file of a package that differs from the package's and is
 # not a settings file, which the next upgrade of that package would replace.
-# (synaptic is the image's own build, and no source has an upgrade for it.)
+# (synaptic is the image's own build, and no source has an upgrade for it.
+# In a 32-bit container trixie-chromium-link changes Chromium's files, and
+# does it again after an upgrade.)
 changed="$(dpkg -V 2>/dev/null | awk '$1 != "missing" && $2 != "c" && $2 != "/usr/share/applications/synaptic.desktop"')"
+[ ! -e /var/lib/trixie/chromium-link ] ||
+    changed="$(echo "${changed}" | grep -v ' /usr/lib/chromium/\(chromium\|lib[^/]*\.so\)$')"
 if [ -n "${changed}" ]; then
     echo "   A package upgrade would replace these changed files:"
     echo "${changed}" | sed -e 's/^/   /'

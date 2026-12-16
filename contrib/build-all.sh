@@ -33,6 +33,8 @@ step() {
 
 step "initd and systemctl (tools/initd)"
 "${HERE}/../tools/initd/build.sh"
+step "trixie-chromium-link (tools/chromium-link)"
+"${HERE}/../tools/chromium-link/build.sh"
 step "BusyBox (contrib/busybox)"
 "${HERE}/busybox/build.sh" "${NDK}" "${WORK}/busybox"
 step "curl (contrib/curl)"

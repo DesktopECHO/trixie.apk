@@ -49,6 +49,8 @@ The app brings these files at every start (its `init` component, from
     /usr/lib/systemd/system/pihole-FTL.service.d/trixie-unbound.conf
     /usr/lib/systemd/system/ssh.service.d/trixie-early.conf
     /etc/chromium/policies/recommended/trixie.json (Memory Saver, below)
+    /usr/local/bin/trixie-chromium-link, /etc/apt/apt.conf.d/90trixie-chromium-link
+                                      (32-bit: Chromium's faster start, below)
     /usr/local/bin/trixie-chromium-defaults, /etc/chromium.d/trixie-defaults
                                       (Chromium's page zoom, font size and
                                        theme, for every user; below)
@@ -113,7 +115,15 @@ the app had no prebuilt one of it), and installs the GPU drivers from the
 prebuilt ones in `arm64/` or `armhf/` (below). It needs a container the
 app has started once, which brought the scripts and libraries; it needs
 the network only where something has to be built, and a second run
-changes nothing. Run the
+changes nothing.
+
+uBlock Origin Lite comes in `/etc/skel/.config/chromium` (Chromium, below),
+which is not in this repository. Make it as a user in a running container
+with a network, and put the same folder, owned by root, in both images:
+
+    python3 /tmp/image/tools/chromium-profile.py /tmp/chromium
+
+Run the
 image's `sysprep` afterwards, with the container stopped, to make the image
 ready for its first start.
 
@@ -178,20 +188,26 @@ with a capital first letter, the full name of the app's user, which the menu sho
 full name set with `chfn` stays, until Configure.
 
 `usr/local/sbin/sysprep` is the image's script that makes it ready to be
-archived: it stops the services when the container runs, removes the user
-with uid 1100, its home and its lines in `/etc/subuid` and `/etc/subgid`,
+archived: it stops the services when the container runs, ends what a
+stopped one left running, removes the user
+with uid 1100, its home, its lines in `/etc/subuid` and `/etc/subgid` and
+the copies of the password files that still name it (`/etc/shadow-` and the
+like), Debian's copies of its package lists in `/var/backups`,
 the host keys, certificates, machine id, logs and apt's files, Pi-hole's
 query log (with its `-wal` and `-shm`), its command-line password `cli_pw`
+the password's hash in `pihole.toml` (the first start sets a new one),
 and its copies (`gravity_old.db`, `gravity_backups`, `config_backups`), the
 device's name in `/etc/hostname` (it becomes `Trixie` until the next start),
 root's PulseAudio cookie (a secret made for each install) and
 what programs run as root left in `/root/.dbus` and `/root/.gvfs`, and the
 mark of the first start, and what the app wrote for the device
-(`/etc/trixie/app-uid`, `/etc/trixie/display-scale`), and the Android menu's
+(`/etc/trixie/app-uid`, `/etc/trixie/display-scale`, `/var/lib/trixie/soc`,
+`/usr/local/lib/hybris-android`), and the Android menu's
 entries and icons, which are the device's own apps
 (`/usr/local/share/applications/android-*.desktop`,
 `/usr/local/share/trixie-android`; `trixie-android-apps` writes them again
-on the next device). The user comes back with
+on the next device). Export right after it: `trixie shell` writes
+the device's name and address into the container again. The user comes back with
 Install or Configure in Trixie.apk, so a start on the same device needs one
 of the two first.
 
@@ -482,6 +498,21 @@ works: through virgl, Chromium took more of the processor for the same
 video and pages. The file gives the figures. Video is decoded on the CPU
 either way.
 
+On the GPU, `trixie-gpu` also keeps Chromium from timing its frames with the
+GPU's own clock (`--disable-gl-extensions=GL_EXT_disjoint_timer_query,...`).
+Chromium takes a frame whose time is a hair before its draw, or after now, for
+one never shown, and with Turnip's clock that is about every second frame.
+Full screen needs to hear that its "To exit full screen" box was shown: 150
+left the box on the video for good, and 151 and newer leave full screen by
+themselves after 1.5 seconds. On an Adreno 619 Chromium 156 fell out of full
+screen 10 times in 20 with the GPU's clock, and never in 20 without it.
+
+Chromium stays at 150 (`etc/apt/preferences.d/trixie-chromium`), the last
+version that does not leave full screen by itself. Debian's mirrors have the
+newest version only, so `to-initd.sh` takes 150's packages from
+snapshot.debian.org. The pin also holds back Chromium's security updates: to
+have them, delete the file and run `apt update && apt install chromium`.
+
 `etc/chromium.d/trixie-keyboard` adds `--force-renderer-accessibility=form-controls`:
 Chromium then reports which form field in a page has the focus to the
 desktop's accessibility bus, so Android's keyboard opens and closes by itself
@@ -509,9 +540,16 @@ page's tab crashes. Chromium warns about the flag at each start.
 longer shows "You are using an unsupported command-line flag" at each start
 for `--disable-gpu-sandbox`, and installs uBlock Origin Lite (the content
 blocker, `ddkjiahejlhfcafbddmgiahcphecmpfh`) for every user
-(`ExtensionSettings`, `normal_installed`): Chromium fetches it from the
-Chrome Web Store at its first start with a network, and keeps it up to date
-from there. A user can turn it off, but not remove it. Debian's
+(`ExtensionSettings`, `normal_installed`): Chromium keeps it up to date from
+the Chrome Web Store, and fetches it from there for a profile that does not
+have it. A user can turn it off, but not remove it. A new user's profile has
+it already, in `/etc/skel/.config/chromium`, as a new profile otherwise
+shows pages for 10 to 25 seconds before anything is blocked. That folder
+(42 MB) is made by `tools/chromium-profile.py`, which has Chromium install
+the extension in a new profile and keeps only what belongs to it: its files,
+rules and content scripts, its entry in `Preferences` beside the settings of
+`/etc/chromium/master_preferences`, and the `First Run` file, without which
+Chromium would make the profile anew at its first start. Debian's
 `webext-ublock-origin-chromium` is uBlock Origin itself, a Manifest V2
 extension, which Chromium no longer runs. With a policy set, Chromium's menu
 says it is managed by an organization.
@@ -1131,6 +1169,25 @@ start of the container, sets the font size and the theme there too, as
 `to-initd.sh` does in a new image. An entry opened while Chromium already
 runs opens a window in the running Chromium, with the settings it started
 with.
+
+Debian's newer 32-bit Chromium is a program and some 480 libraries of its own (a
+"component build"), and the dynamic linker looks up 460,000 names at each
+start, 15 to 21 seconds of a phone's processor before Chromium does
+anything. `/usr/local/bin/trixie-chromium-link`, which the app brings to a
+32-bit container, does the part that always has the same result once: it
+writes the places of what only one library defines into that library, and
+sorts the program's list of libraries so that those most names are found in
+come first. Each name is still found in the library it was found in before,
+no code and no file's size changes, and a file is replaced in one step.
+`/etc/trixie/local` runs it at the container's start, and
+`/etc/apt/apt.conf.d/90trixie-chromium-link` as apt ends, so after an update
+of Chromium too; it does nothing where it has done this version
+(`/var/lib/trixie/chromium-link`). `dpkg --verify chromium chromium-common`
+lists the files it changed; `apt reinstall chromium chromium-common` brings
+Debian's back, until the tool runs again as apt ends. The arm64 Chromium is
+one program, and so is the 32-bit 150 the image has: they need none of this, and
+the tool leaves them alone. `tools/chromium-link/main.go` is its
+source.
 
 Android's keyboard opens by itself when text is to be typed. Started with
 the session (`etc/xdg/autostart/trixie-text-focus.desktop`),

@@ -1,0 +1,4 @@
+// After an update of Debian's 32-bit Chromium, have it start as fast as
+// before the update (trixie-chromium-link, from Trixie.apk). It does nothing
+// where Chromium is the one it has done.
+DPkg::Post-Invoke { "if [ -x /usr/local/bin/trixie-chromium-link ]; then /usr/local/bin/trixie-chromium-link --hook || true; fi"; };

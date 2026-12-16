@@ -84,6 +84,8 @@
 ### Changed
 - Programs that draw through libhybris are faster where the driver's buffers are slow to read: on an RK3288 (Mali-T760) a full-screen es2gears at 1920x1080 runs at about 23 fps where it ran at 13.6. libhybris copies a frame to the window on four threads there.
 - Over a window in full screen, such as a video, the triceratops that opens the menu is an outline, with no dark background around him. The open menu fills him in. He is one over every such window, also one opened after another was closed, where the new window got the old one's number and was not noticed, and also where the menu stayed open behind it.
+- The image has Chromium 150 and keeps it there (`/etc/apt/preferences.d/trixie-chromium`), the last version that does not leave full screen by itself. It gets no security updates; `contrib/image/README.md` says how to have Debian's newest instead.
+- Chromium in a 32-bit container starts in half the time: its window is there after about 20 seconds on a G-Box Q3, where it took 34, and its first page after 28 at most, where it took 65. Debian's 32-bit Chromium is a program and some 480 libraries, with 460,000 references by name between them, which the dynamic linker looked up at every start, passing 180 libraries on average for each. `trixie-chromium-link` (tools/chromium-link) does once, for each version of Chromium, what always has the same result: a library's references to what only it defines, and the order of the libraries. Loading the program takes 3 to 8 seconds on the RK3288, moto e20, Fire 7 and G-Box, where it took 15 to 21. It runs as the container starts and after each update of Chromium, for under a minute.
 - The menu shows the host name, with a capital first letter, under its search box, where it showed the Android version. It follows **Host name** in Container setup from the next start, and a container installed before gets it with the app update.
 - The tricerasplash (the triceratops over the console, at a start, as the desktop opens, at a power-off or restart) shows only with Trixie.apk Launcher ticked; without it the app's screen and the desktop show as they are.
 - Chromium shows pages at 100% with its font size "Large" and its theme "Classic" (Settings, Appearance), for every user and however it is started; Chromium (Mobile) no longer zooms pages to 150%, which made a page laid out for a phone wider than the screen. Chromium's start script runs the new `trixie-chromium-defaults` (`/etc/chromium.d/trixie-defaults`), which sets the font size once in a profile where none was chosen and the theme once, and takes the page zoom back to 100% where it is still that 150%; a new profile has them from `/etc/chromium/master_preferences`, set at every start of the container. A zoom, font size or theme the user chooses later is kept.
@@ -112,6 +114,7 @@
 - A click or drag just after a touch lands where the finger is, not where the touch before it ended.
 
 ### Fixed
+- Full screen in Chromium on an Adreno: the "To exit full screen" box goes away after a few seconds, where it stayed on the video, and Chromium 151 and newer no longer leave full screen after 1.5 seconds about every second time.
 - A window drawn through libhybris has its picture at its full size when the desktop maximizes it as its program starts: the picture could stay at the size the window was made with, in a corner (3 of 5 starts of es2gears on an RK3288). libhybris read the window's size before it asked the X server for changes of it.
 - A program that draws OpenGL ES through EGL shows its picture in its window on an Adreno with Turnip, where the window stayed black: the desktop session names Zink as Mesa's driver (`MESA_LOADER_DRIVER_OVERRIDE=zink`), as LIBGL_KOPPER_DRI2 is only for programs that use GLX.
 - The desktop no longer stays too low, with black above it and its lower part under the keyboard, when the keyboard closes and opens again quickly.
@@ -227,7 +230,7 @@
 - Trixie.apk keeps running in the background, for a device that serves around the clock.
 
 ### Changed
-- Free fonts and one theme for GTK, Qt and the window manager, and Chromium comes with uBlock Origin Lite.
+- Free fonts and one theme for GTK, Qt and the window manager, and Chromium comes with uBlock Origin Lite, which is in the image: it blocks from the first page of a new user's Chromium, without waiting for the Chrome Web Store, and keeps itself up to date from there.
 
 ### Fixed
 - Trixie.apk runs on Android 5 and on kernels as old as Linux 3.10, and Chromium no longer crashes on 32-bit ARM devices.

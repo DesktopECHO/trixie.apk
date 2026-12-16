@@ -20,11 +20,20 @@ CHROMIUM_FLAGS=$(echo " $CHROMIUM_FLAGS " | sed \
 	-e 's/ --gpu-rasterization-msaa-sample-count=[^ ]* / /g' \
 	-e 's/ --webgl-msaa-sample-count=[^ ]* / /g' \
 	-e 's/ --webgl-antialiasing-mode=[^ ]* / /g' \
+	-e 's/ --disable-gl-extensions=[^ ]* / /g' \
 	-e 's/ --use-gl=[^ ]* / /g' \
 	-e 's/ --use-angle=[^ ]* / /g')
 
 GPU_MODE=
 [ -e /run/gpu/mode ] && GPU_MODE="$(cat /run/gpu/mode)"
+
+# Chromium asks the GPU's own clock when a frame was drawn, and takes a time
+# that is a hair before the draw or after now for a frame never shown. With
+# Turnip's clock that is about every second frame. Full screen then goes
+# wrong: Chromium's "To exit full screen" box stays on the video (150), or
+# Chromium leaves full screen after 1.5 seconds (151 and newer). Without this
+# extension it takes the time itself as the GPU is done.
+NO_GPU_TIMER=--disable-gl-extensions=GL_EXT_disjoint_timer_query,GL_EXT_disjoint_timer_query_webgl2,GL_ARB_timer_query,GL_EXT_timer_query
 
 if [ "${GPU_MODE}" = turnip ] && [ ! -e /etc/novirgl ]; then
 	# The phone's Adreno through Turnip, Mesa's Vulkan driver, with Zink
@@ -35,7 +44,7 @@ if [ "${GPU_MODE}" = turnip ] && [ ! -e /etc/novirgl ]; then
 	# 1.6 processor cores for H.264 and 1.95 for VP9, with no frame dropped,
 	# where software took 2.4 and 2.8 and dropped up to a quarter of them.
 	export GALLIUM_DRIVER=zink
-	CHROMIUM_FLAGS="$CHROMIUM_FLAGS --ignore-gpu-blocklist --enable-gpu-rasterization"
+	CHROMIUM_FLAGS="$CHROMIUM_FLAGS --ignore-gpu-blocklist --enable-gpu-rasterization ${NO_GPU_TIMER}"
 elif [ "${GPU_MODE}" = hybris ] && [ ! -e /etc/novirgl ] &&
 	[ -e /usr/lib/hybris/libhybris/eglplatform_x11.so ] &&
 	case "$(cat /run/gpu/gles 2>/dev/null)" in [3-9].*) true ;; *) false ;; esac; then
@@ -57,7 +66,7 @@ elif [ "${GPU_MODE}" = hybris ] && [ ! -e /etc/novirgl ] &&
 		HYBRIS_LD_SHIM_LIBS="$(cat /run/gpu/shims)"
 		export HYBRIS_LD_SHIM_LIBS
 	fi
-	CHROMIUM_FLAGS="$CHROMIUM_FLAGS --use-gl=angle --use-angle=gles-egl --ignore-gpu-blocklist --enable-gpu-rasterization --disable-gpu-sandbox"
+	CHROMIUM_FLAGS="$CHROMIUM_FLAGS --use-gl=angle --use-angle=gles-egl --ignore-gpu-blocklist --enable-gpu-rasterization --disable-gpu-sandbox ${NO_GPU_TIMER}"
 else
 	# In software, also where Trixie.apk's virgl renderer works: through
 	# it Chromium took more of the processor for the same video and pages

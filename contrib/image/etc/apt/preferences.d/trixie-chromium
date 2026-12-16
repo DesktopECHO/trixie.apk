@@ -1,0 +1,6 @@
+Explanation: Chromium 151 and newer leave full screen by themselves after
+Explanation: 1.5 seconds where they do not hear that a frame was shown; 150 is
+Explanation: the last version that does not (contrib/image/README.md).
+Package: chromium chromium-common chromium-sandbox chromium-driver chromium-l10n chromium-shell chromium-headless-shell
+Pin: version 150.0.7871.181-1~deb13u1
+Pin-Priority: 1001

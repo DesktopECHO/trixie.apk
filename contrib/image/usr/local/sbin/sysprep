@@ -13,6 +13,21 @@ sed -i '/NOPASSWD/d' /etc/sudoers
 if [ -S /run/initd.sock ]; then
   systemd-services stop
 fi
+# What a stopped container left running (the watcher of aid_inet, Pi-hole's
+# check for a new version) would write its files again after this: end every
+# program in this container but this script and those it was started from.
+if ! pgrep -x initd >/dev/null; then
+  keep=" "
+  p=$$
+  while [ "${p:-0}" -gt 1 ]; do
+    keep="$keep$p "
+    p=$(awk '/^PPid:/ { print $2 }' "/proc/$p/status" 2>/dev/null)
+  done
+  for p in /proc/[0-9]*; do
+    [ "$p/root" -ef / ] || continue
+    case "$keep" in *" ${p#/proc/} "*) ;; *) kill -KILL "${p#/proc/}" 2>/dev/null ;; esac
+  done
+fi
 # Without the user there is nothing to remove, and "rm -rf /home/" with an
 # empty name would take the whole folder.
 if [ -n "$PRI_USER" ]; then
@@ -33,12 +48,17 @@ if [ -n "$PRI_USER" ]; then
   sed -i "/^${PRI_USER}:/d" /etc/subuid /etc/subgid
   rm -rf "/home/$PRI_USER"
 fi
+# The copies adduser and deluser keep of the files they change: the user is
+# still in them, with the password's hash.
+rm -f /etc/passwd- /etc/shadow- /etc/group- /etc/gshadow- /etc/subuid- /etc/subgid-
 # Pi-hole's query log with its write-ahead log and shared memory, the
 # command-line password FTL makes for each install, and its copies of the
 # block lists and settings, which it makes again as it needs them.
 rm -f /etc/pihole/pihole-FTL.db*
-rm -f /etc/pihole/cli_pw
+rm -f /etc/pihole/cli_pw /etc/pihole/install.log /etc/pihole/versions.??????
 rm -rf /etc/pihole/gravity_old.db /etc/pihole/gravity_backups /etc/pihole/config_backups
+# Its password, which a device's first start sets.
+sed -i -e 's/^\( *pwhash = \)".*/\1""/' /etc/pihole/pihole.toml
 rm -rf /etc/ssl/private/ssl-cert-snakeoil.key
 rm -rf /etc/ssl/certs/ssl-cert-snakeoil.pem
 # The link c_rehash made to that certificate, named after its hash.
@@ -54,6 +74,8 @@ rm -rf /var/lib/dbus/machine-id
 rm -rf /etc/machine-id
 rm -rf /var/cache/apt/*
 rm -rf /var/lib/apt/*
+# The copies Debian keeps of the package lists, made again each day.
+rm -rf /var/backups/*
 rm -rf /var/swap
 # OpenSSH's host keys: the first start on a device makes new ones.
 rm -rf /etc/ssh/ssh_host_*
@@ -66,6 +88,10 @@ rm -f /etc/trixie/app-uid /etc/trixie/display-scale
 rm -f /usr/local/share/applications/android-*.desktop
 rm -rf /usr/local/share/trixie-android
 rm -rf /var/lib/trixie/airplay
+# The device's model, and the library a driver of Android's needs, which the
+# app puts in as it starts the container.
+rm -f /var/lib/trixie/soc
+rm -rf /usr/local/lib/hybris-android
 rm -rf /var/lib/pulse/*
 rm -rf /etc/xrdp/*.pem
 # The X server's lock (.X10-lock) too: on another device the process

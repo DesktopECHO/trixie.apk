@@ -1,6 +1,8 @@
-- Restart and Power Off in the Whisker menu, with a question first; a splash screen while the container starts and stops
-- Android apps open from the Android menu on Android 5 to 9 too
-- One Settings window, with larger buttons
-- A window too large to maximize snaps back to the top of the desktop
-- The device's folders are in ~/Android
-- Fixes: a container without a host name did not start; no splash at boot with SuperSU
+- Starts and stops up to four times as fast
+- Programs draw with the device's own GPU on many more devices; choose how under App settings, GPU
+- Android apps in windows of the desktop
+- Resources, a system monitor; graphs in Status
+- Battery protection keeps the charge between two levels
+- Restart and Power Off in the Whisker menu; hold STOP to restart
+- A splash screen while the container starts and stops
+- Fixes: taps lost in Android apps; dbus and OpenSSH updates on old kernels

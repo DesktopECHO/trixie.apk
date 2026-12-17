@@ -5,12 +5,14 @@ Trixie runs Debian 13 (Trixie) on a rooted Android device, beside Android, as a 
 <ul>
 <li>A full Debian 13 system, with apt and the Debian archive</li>
 <li>An Xfce desktop on the device through Remote Desktop with H.264, sized for the screen, with sound and the microphone; or reach it from another computer</li>
-<li>OpenGL in the desktop through the device's own GPU, where its driver has OpenGL ES 3</li>
+<li>OpenGL in the desktop through the device's own GPU, and Vulkan where its driver has it</li>
+<li>Android apps in windows of the desktop, from its own Android menu (on Android 10 and newer)</li>
 <li>Touch: scroll with one finger or two, move a window by its title bar, hold a moment to drag or right-click</li>
 <li>Services managed with systemctl, started with the container, optionally at boot</li>
 <li>Pi-hole with Unbound, a DNS ad blocker for the whole network</li>
 <li>AirPlay 2 (shairport-sync): any speaker attached to the device can play music from Apple devices</li>
-<li>SSH, and a web terminal</li>
+<li>SSH</li>
+<li>A system monitor, and battery protection that keeps the charge between two levels you choose</li>
 </ul>
 
 <b>Requirements</b>
@@ -19,4 +21,4 @@ The device must be rooted. Install downloads the Debian system from the project'
 
 <b>Open source</b>
 
-Every program Trixie runs on the Android side is built from source in the project: BusyBox, curl (with its own certificate list, kept current), e2fsprogs, the virgl renderer and the FreeRDP desktop client.
+Every program and library in the app is built from source: BusyBox, curl (with its own certificate list, kept current), e2fsprogs, the virgl renderer, the FreeRDP desktop client and Trixie's own.

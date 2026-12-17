@@ -1,15 +1,18 @@
 Sources
 =======
 
-`build-all.sh` builds every program and library the app carries for the
-Android side, from the sources below, into the places the app's build takes
-them from; the repository carries none of them:
+`build-all.sh` builds every program and library the app carries, from the
+sources below, into the places the app's build takes them from; the
+repository carries none of them:
 
     contrib/build-all.sh /path/to/android-ndk-r28c /path/to/FreeRDP [work folder]
 
 It needs curl, ar, git, make, a C compiler, perl, bzip2, xz, patch, cmake, meson,
 ninja, pkg-config, Python 3 and Go 1.24.3 or newer; FreeRDP is a git
-checkout at the tag contrib/freerdp/build.sh names.
+checkout at the tag contrib/freerdp/build.sh names. Trixie's libraries for
+the container's programs take Debian 13's gcc-aarch64-linux-gnu and
+gcc-arm-linux-gnueabihf; contrib/libs/build.sh says how to build them in a
+container on another system.
 
 BusyBox: https://busybox.net (built by contrib/busybox/build.sh)
 
@@ -30,14 +33,14 @@ looks for what a running Trixie should not have: a second container,
 folders mounted more than once or shared with Android, parts of Android's /apex missing, a GPU
 path other than the one chosen. It only reads.
 
-libtrixie-uname.so: Trixie.apk's own, in the app (built by contrib/image/tools/build-libs.sh)
-libtrixie-statx.so: Trixie.apk's own, in the app (built by contrib/image/tools/build-libs.sh)
-libtrixie-settings.so: Trixie.apk's own, in the app (built by contrib/image/tools/build-libs.sh)
-libtrixie-dialogs.so: Trixie.apk's own, in the app (built by contrib/image/tools/build-libs.sh)
-libtrixie-pidfd.so: Trixie.apk's own, in the app (built by contrib/image/tools/build-libs.sh)
-libtrixie-random.so: Trixie.apk's own, in the app (built by contrib/image/tools/build-libs.sh)
-libtrixie-lock.so: Trixie.apk's own, in the app (built by contrib/image/tools/build-libs.sh)
-libtrixie-time64.so: Trixie.apk's own, in the app, for armhf (built by contrib/image/tools/build-libs.sh)
+libtrixie-uname.so: Trixie.apk's own, in the app (built by contrib/libs/build.sh)
+libtrixie-statx.so: Trixie.apk's own, in the app (built by contrib/libs/build.sh)
+libtrixie-settings.so: Trixie.apk's own, in the app (built by contrib/libs/build.sh)
+libtrixie-dialogs.so: Trixie.apk's own, in the app (built by contrib/libs/build.sh)
+libtrixie-pidfd.so: Trixie.apk's own, in the app (built by contrib/libs/build.sh)
+libtrixie-random.so: Trixie.apk's own, in the app (built by contrib/libs/build.sh)
+libtrixie-lock.so: Trixie.apk's own, in the app (built by contrib/libs/build.sh)
+libtrixie-time64.so: Trixie.apk's own, in the app, for armhf (built by contrib/libs/build.sh)
 libtrixie-shm.so: Trixie.apk's own, in the image (built by contrib/shm/build.sh)
 libtrixie-fb.so: Trixie.apk's own (built by contrib/fb/build.sh)
 libui_compat_layer.so: Trixie.apk's own, for libhybris in the container (built by contrib/hybris-ui/build.sh)

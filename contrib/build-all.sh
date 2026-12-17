@@ -1,8 +1,8 @@
 #!/bin/sh
-# Builds every program and library Trixie.apk carries for the Android side,
-# from source, into the places the app's build takes them from. The
-# repository carries none of them: run this once after cloning, and again
-# after changing one of the builds, before building the APK.
+# Builds every program and library Trixie.apk carries, from source, into the
+# places the app's build takes them from. The repository carries none of them:
+# run this once after cloning, and again after changing one of the builds,
+# before building the APK.
 #
 #   contrib/build-all.sh NDK FREERDP_SOURCE [WORK]
 #
@@ -14,6 +14,9 @@
 # perl, bzip2, xz, patch, cmake, meson, ninja, pkg-config, Python 3, and Go
 # 1.24.3 or newer for initd. Each build checks its sources against fixed
 # SHA-256 sums. The README of each part in contrib/ says what it builds.
+# The libraries for the container's programs, built last, need Debian 13's
+# gcc-aarch64-linux-gnu and gcc-arm-linux-gnueabihf (contrib/libs/build.sh
+# says how to build them in a container on another system).
 #
 # What the Debian image carries is built apart, when the image is made:
 # contrib/shm/build.sh, contrib/scrcpy/build.sh and contrib/resources/build.sh
@@ -49,6 +52,8 @@ step "The desktop's picture through shared memory (contrib/fb)"
 "${HERE}/fb/build.sh" "${NDK}"
 step "libhybris's window buffers (contrib/hybris-ui)"
 "${HERE}/hybris-ui/build.sh" "${NDK}"
+step "Trixie's libraries for the container (contrib/libs)"
+"${HERE}/libs/build.sh"
 
 echo
 echo "All built. Now build the APK, for example: ./gradlew assembleRelease"

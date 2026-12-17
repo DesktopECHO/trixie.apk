@@ -84,7 +84,7 @@ init_preload()
 }
 
 # init_libs ARCH: Trixie's small libraries (libtrixie-*.so), which the app
-# brings prebuilt for each architecture (contrib/image/tools/build-libs.sh),
+# brings built for each architecture (contrib/libs/build.sh),
 # into the container's /usr/local/lib. Each one's LIB.source is the SHA-256
 # of the sources it was built from (trixie-NAME.c, .needs, .gives); one is
 # copied only when it was built from the sources this app brings, and the
@@ -101,7 +101,7 @@ init_libs()
         src="${src%.so}"
         want=$(cat "${src}.c" "${src}.needs" "${src}.gives" 2>/dev/null | sha256sum | cut -d' ' -f1)
         if [ "$(cat "${pre}.source" 2>/dev/null)" != "${want}" ]; then
-            msg "${lib}: the app's prebuilt one is not built from its sources; not copied."
+            msg "${lib}: the app's is not built from its sources; not copied."
             continue
         fi
         have=$(cat "${CHROOT_DIR}/usr/local/lib/${lib}.source" 2>/dev/null)

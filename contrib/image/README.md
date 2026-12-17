@@ -59,8 +59,8 @@ No device compiles anything: what the build scripts make comes prebuilt.
 The image has xorgxrdp's mouse driver with the change, with
 `/etc/apt/preferences.d/trixie-xrdp` holding xrdp and xorgxrdp at the
 versions built, and the GPU drivers (below). The app brings, built for
-each of its architectures by `tools/build-libs.sh` in Debian trixie
-containers (`init/files/arm64` and `init/files/armv7`, `usr/local/lib`),
+each of its architectures by `contrib/libs/build.sh` with Debian's cross
+compilers (`init/files/arm64` and `init/files/armv7`, `usr/local/lib`),
 `/usr/local/lib/libtrixie-dialogs.so`,
 `libtrixie-settings.so`, `libtrixie-statx.so`, `libtrixie-pidfd.so`,
 `libtrixie-random.so`, `libtrixie-lock.so` and, in the armhf image, `libtrixie-uname.so` and
@@ -68,11 +68,10 @@ containers (`init/files/arm64` and `init/files/armv7`, `usr/local/lib`),
 its sources (`trixie-NAME.c`, `.needs`, `.gives`, in that order); at a
 start the app copies one into the container where the container's was not
 built from the sources it brings, and leaves the one alone that was
-(`trixie-lib-build` writes the same stamp). A prebuilt library whose stamp
+(`trixie-lib-build` writes the same stamp). A library whose stamp
 does not match its sources is not copied: after changing a source, run
-`tools/build-libs.sh` (podman, and qemu-user's binfmt handlers for arm and
-aarch64) before building the app. The app lists in `/etc/ld.so.preload`, at every
-start, `libtrixie-uname.so` in a 32-bit container, `libtrixie-time64.so` in
+`contrib/libs/build.sh` before building the app. The app lists in
+`/etc/ld.so.preload`, at every start, `libtrixie-uname.so` in a 32-bit container, `libtrixie-time64.so` in
 one on a kernel older than 5.1 (waits with no end, which glibc fails there),
 `libtrixie-statx.so` on a kernel older than 5.8 (the mount IDs forky's
 systemd needs), `libtrixie-pidfd.so` on one older than 5.3 (the pidfds and

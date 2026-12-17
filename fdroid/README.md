@@ -9,8 +9,8 @@ listing (descriptions, screenshots, the changes of each version) is in
 `fastlane/metadata/android` at the top of this repository, where F-Droid
 reads it from each release's commit.
 
-F-Droid builds the app from the release's tag. The repository carries no
-programs or libraries for the Android side (`.gitignore` keeps them out):
+F-Droid builds the app from the release's tag. The repository carries none
+of the programs and libraries in the app (`.gitignore` keeps them out):
 the recipe builds them all from source with `contrib/build-all.sh`, which
 runs the scripts that make them (`contrib/*/build.sh`,
 `tools/initd/build.sh`), with NDK r28c, and then builds the APK with Gradle.
@@ -19,9 +19,10 @@ checked the source for binaries: in `prebuild:` the scanner would find the
 programs they make. `scandelete:` removes `contrib/image` before the scan:
 it holds what goes into the Debian image, not the APK. F-Droid's build image
 has no C compiler and no xz: the recipe's `sudo:` step installs them, with
-the other tools the scripts use. Each script downloads its sources at fixed
-versions and checks them against their SHA-256; Go, for initd, is
-go.dev's 1.27.3, checked the same way.
+the other tools the scripts use, and Debian's cross compilers, which build
+the libraries for the container's programs (`contrib/libs/build.sh`). Each
+script downloads its sources at fixed versions and checks them against
+their SHA-256; Go, for initd, is go.dev's 1.27.3, checked the same way.
 
 A new version needs its tag, `versionCode` and `versionName` in
 `app/build.gradle`, `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`,

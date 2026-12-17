@@ -4,6 +4,11 @@
 # with Debian's gcc, and installs them in /usr/local/lib.
 #
 #   sudo trixie-lib-build [--keep] [NAME...]
+#   trixie-lib-build --to FOLDER --arch arm64|armhf [NAME...]
+#
+# The second builds them for the app, on any Debian computer, with Debian's
+# cross compiler (gcc-aarch64-linux-gnu, gcc-arm-linux-gnueabihf), and puts
+# them in FOLDER: contrib/libs/build.sh runs it.
 #
 # NAME is one of
 #   dialogs   libtrixie-dialogs.so, the GTK module that keeps a dialog from
@@ -25,8 +30,8 @@
 #             kernel older than 5.1 (contrib/time64); armhf only
 # and with none, every one the container's architecture takes.
 #
-# The app brings each library prebuilt (contrib/image/tools/build-libs.sh)
-# and puts it in the container when it was built from the sources it brings;
+# The app brings each library built (contrib/libs/build.sh) and puts it in
+# the container when it was built from the sources it brings; in a container
 # this script is for building one by hand, or where the app has none. Each
 # library's LIB.source holds the SHA-256 of what it was built from.
 #
@@ -45,30 +50,45 @@ SRC=/usr/local/src/trixie
 LIB=/usr/local/lib
 KEEP=
 NAMES=
+TO=
+ARCH=
+CROSS=
 
-for arg in "$@"; do
-	case "${arg}" in
+while [ $# -gt 0 ]; do
+	case "$1" in
 	--keep) KEEP=1 ;;
-	dialogs | settings | statx | pidfd | uname | random | lock | time64) NAMES="${NAMES} ${arg}" ;;
+	--to) TO="${2:?a folder}" ; shift ;;
+	--arch) ARCH="${2:?arm64 or armhf}" ; shift ;;
+	dialogs | settings | statx | pidfd | uname | random | lock | time64) NAMES="${NAMES} $1" ;;
 	*) sed -n '2,/^$/s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 	esac
+	shift
 done
 
-if [ "$(id -u)" != 0 ]; then
+if [ -n "${TO}" ]; then
+	# For the app: the sources are the ones beside this script.
+	[ -n "${ARCH}" ] || { echo "trixie-lib-build: --to needs --arch." >&2; exit 2; }
+	SRC=$(cd "$(dirname "$0")/../src/trixie" && pwd)
+	LIB=$(mkdir -p "${TO}" && cd "${TO}" && pwd)
+elif [ -n "${ARCH}" ]; then
+	echo "trixie-lib-build: --arch needs --to." >&2
+	exit 2
+elif [ "$(id -u)" != 0 ]; then
 	echo "trixie-lib-build: run it as root (sudo trixie-lib-build)." >&2
 	exit 1
 fi
 
-ARCH=$(dpkg --print-architecture)
+[ -n "${ARCH}" ] || ARCH=$(dpkg --print-architecture)
 case "${ARCH}" in
 # Atomic operations in the code itself: gcc calls libgcc's helpers for them
 # by default, which a library linked with nothing does not have.
-arm64) FLAGS=-mno-outline-atomics ; ALL="dialogs settings statx pidfd random lock" ;;
+arm64) FLAGS=-mno-outline-atomics ; TARGET=aarch64-linux-gnu- ; ALL="dialogs settings statx pidfd random lock" ;;
 # Trixie.apk's own builds are ARM code, not Thumb, as Debian's gcc makes by
 # default.
-armhf) FLAGS=-marm ; ALL="dialogs settings statx pidfd uname random lock time64" ;;
-*) echo "trixie-lib-build: the container is ${ARCH}; the libraries are for arm64 and armhf." >&2; exit 1 ;;
+armhf) FLAGS=-marm ; TARGET=arm-linux-gnueabihf- ; ALL="dialogs settings statx pidfd uname random lock time64" ;;
+*) echo "trixie-lib-build: this is ${ARCH}; the libraries are for arm64 and armhf." >&2; exit 1 ;;
 esac
+[ -z "${TO}" ] || CROSS="${TARGET}"
 [ -n "${NAMES}" ] || NAMES="${ALL}"
 for name in ${NAMES}; do
 	case " ${ALL} " in
@@ -96,7 +116,10 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' INT TERM
 
-if ! command -v gcc >/dev/null || ! command -v nm >/dev/null || ! command -v readelf >/dev/null; then
+if [ -n "${CROSS}" ]; then
+	command -v "${CROSS}gcc" >/dev/null ||
+		{ echo "trixie-lib-build: no ${CROSS}gcc; on Debian: apt-get install gcc-${CROSS%-}" >&2; exit 1; }
+elif ! command -v gcc >/dev/null || ! command -v nm >/dev/null || ! command -v readelf >/dev/null; then
 	echo "== Installing gcc"
 	dpkg-query -W -f '${Package}\n' | sort > "${WORK}/before"
 	apt-get update -q
@@ -111,9 +134,9 @@ fi
 # SYMBOLS KIND LIBRARY: what LIBRARY takes (U) or gives (D), sorted, one a line.
 symbols() {
 	if [ "$1" = U ]; then
-		nm -D --undefined-only "$2"
+		"${CROSS}nm" -D --undefined-only "$2"
 	else
-		nm -D --defined-only "$2"
+		"${CROSS}nm" -D --defined-only "$2"
 	fi | awk '{ print $NF }' | LC_ALL=C sort
 }
 
@@ -122,7 +145,7 @@ for name in ${NAMES}; do
 	out="${WORK}/${lib}"
 	echo "== ${lib}"
 	# shellcheck disable=SC2086
-	gcc ${FLAGS} -O2 -fPIC -shared -nostdlib -ffreestanding -fno-builtin \
+	"${CROSS}gcc" ${FLAGS} -O2 -fPIC -shared -nostdlib -ffreestanding -fno-builtin \
 		-fno-stack-protector -fvisibility=hidden -Wall -Wextra \
 		-Wl,--hash-style=both -Wl,-z,noexecstack -Wl,-soname,"${lib}" \
 		-s -o "${out}" "${SRC}/trixie-${name}.c"
@@ -132,7 +155,7 @@ for name in ${NAMES}; do
 	LC_ALL=C sort "${SRC}/trixie-${name}.gives" | sed '/^$/d' > "${WORK}/gives"
 	symbols U "${out}" > "${WORK}/takes"
 	symbols D "${out}" > "${WORK}/makes"
-	if readelf -d "${out}" | grep -q NEEDED; then
+	if "${CROSS}readelf" -d "${out}" | grep -q NEEDED; then
 		echo "trixie-lib-build: ${lib} needs another library; not installed." >&2
 		exit 1
 	fi
@@ -149,8 +172,8 @@ done
 mkdir -p "${LIB}"
 for name in ${NAMES}; do
 	lib="libtrixie-${name}.so"
-	install -m 644 -o 0 -g 0 "${WORK}/${lib}" "${LIB}/${lib}.new"
-	# What it was built from, as the app's prebuilt libraries say it: the
+	install -m 644 "${WORK}/${lib}" "${LIB}/${lib}.new"
+	# What it was built from, as the app's libraries say it: the
 	# app leaves a library alone that was built from the sources it brings.
 	cat "${SRC}/trixie-${name}.c" "${SRC}/trixie-${name}.needs" "${SRC}/trixie-${name}.gives" |
 		sha256sum | cut -d' ' -f1 > "${LIB}/${lib}.source.new"

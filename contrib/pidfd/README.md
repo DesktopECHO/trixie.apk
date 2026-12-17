@@ -59,7 +59,7 @@ with the lists of what the library takes (`trixie-pidfd.needs`) and gives
 (`trixie-pidfd.gives`). The app brings them to `/usr/local/src/trixie` in
 the container at every start. The app brings the library
 itself too, built for both of its architectures by
-`contrib/image/tools/build-libs.sh` in Debian trixie containers, and puts
+`contrib/libs/build.sh` with Debian's cross compilers, and puts
 it in `/usr/local/lib` at a start when the container's was not built from
 the sources it brings (`libtrixie-pidfd.so.source` holds the SHA-256 of
 them), so no device compiles it. `sudo trixie-lib-build pidfd` builds it

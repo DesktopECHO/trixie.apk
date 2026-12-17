@@ -54,7 +54,7 @@
 
 - Everything else is in the menu (**≡**), at the top left: **App settings** and **Container setup**, **Android settings** (the device's own), and under **Maintenance** **Install**, **Configure**, **Export** and **Status**.
 
-- **Status** shows graphs of the last five minutes of the processor, the memory, the storage and the network, and battery protection: a graph of the level over the last 12 hours (yellow where it charged) with the two levels charging is kept between, and the temperature, current, voltage and power source. Each graph says how long a time it covers. Below are the system, the components (the GPU, the driver in use and the kernel's modules for it at core/gpu) and what is mounted.
+- **Status** shows graphs of the last five minutes of the processor, the memory, the storage and the network, and battery protection: a graph of the level over the last 12 hours (yellow where it charged) with the two levels charging is kept between, and the temperature, current, voltage and power source. Each graph says how long a time it covers. Below are the system (with the screen and how long the device has run), the components (the GPU, the driver in use and the kernel's modules for it at core/gpu) and what is mounted.
 
 - **Export** writes the container as an archive, by default `/sdcard/Documents/trixie.tar.gz` (`/data/local/tmp/` where Documents cannot be written); the name's ending (`.tar.gz`, `.tar.bz2` or `.tar.xz`) says how it is packed.
 

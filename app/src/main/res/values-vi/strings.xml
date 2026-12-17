@@ -23,6 +23,14 @@
     <string name="status_span_hours">%d giờ</string>
     <string name="status_total">Tổng</string>
     <string name="status_filesystems">Hệ thống tệp</string>
+    <string name="status_screen">Màn hình</string>
+    <string name="status_uptime">Thời gian hoạt động</string>
+    <plurals name="status_days">
+        <item quantity="other">%d ngày</item>
+    </plurals>
+    <plurals name="status_hours">
+        <item quantity="other">%d giờ</item>
+    </plurals>
     <string name="nav_exit">Thoát</string>
     <string name="navigation_drawer_open">Mở ngăn điều hướng</string>
     <string name="navigation_drawer_close">Đóng ngăn điều hướng</string>

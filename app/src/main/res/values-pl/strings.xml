@@ -23,6 +23,20 @@
     <string name="status_span_hours">%d godzin</string>
     <string name="status_total">Razem</string>
     <string name="status_filesystems">Systemy plików</string>
+    <string name="status_screen">Ekran</string>
+    <string name="status_uptime">Czas działania</string>
+    <plurals name="status_days">
+        <item quantity="one">%d dzień</item>
+        <item quantity="few">%d dni</item>
+        <item quantity="many">%d dni</item>
+        <item quantity="other">%d dnia</item>
+    </plurals>
+    <plurals name="status_hours">
+        <item quantity="one">%d godzina</item>
+        <item quantity="few">%d godziny</item>
+        <item quantity="many">%d godzin</item>
+        <item quantity="other">%d godziny</item>
+    </plurals>
     <string name="nav_exit">Wyjdź</string>
     <string name="navigation_drawer_open">Otwórz menu nawigacji</string>
     <string name="navigation_drawer_close">Zamknij menu nawigacji</string>

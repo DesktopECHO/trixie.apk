@@ -14,7 +14,9 @@ and the graphs under it, all the same size, two by two where there is room.
 The Network card names the device's address, and at the bottom are
 the figures of the desktop's own system that Xfce's About shows: the device,
 Debian and its kind, Xfce's and GTK's versions, the kernel, the windowing
-system, the processor, the memory, the GPU and the disk.
+system, the processor, the memory, the GPU and the disk; with the device's
+screen, which the app writes to /run/trixie/screen, and since when the device
+runs.
 
 The figures are the app's own. While the app runs it writes its samples to
 /run/trixie/stats, all of the last five minutes, so the graphs are full when
@@ -345,6 +347,15 @@ def address():
     return None
 
 
+def screen():
+    """The device's screen ("1080 \u00d7 2400, 90 Hz"), as the app writes it:
+    "WIDTH HEIGHT HZ", as the device is held upright; None where it has not."""
+    words = (read("/run/trixie/screen") or "").split()
+    if len(words) != 3 or not all(word.isdigit() for word in words):
+        return None
+    return "%s \u00d7 %s" % (words[0], words[1]) + (", %s Hz" % words[2] if words[2] != "0" else "")
+
+
 def package_version(name):
     """An installed package's version, from dpkg's own list."""
     found = False
@@ -358,8 +369,8 @@ def package_version(name):
 
 # the hardware, the system and the desktop, as Resources' Device Info has them
 # in groups
-ABOUT = ("Device", "CPU", "GPU", "Memory", "Disk",
-         "OS Name", "OS Type", "Distributor", "Kernel Version",
+ABOUT = ("Device", "CPU", "GPU", "Memory", "Disk", "Screen",
+         "OS Name", "OS Type", "Distributor", "Kernel Version", "Running Since",
          "Xfce Version", "GTK Version", "Windowing System")
 
 
@@ -394,6 +405,10 @@ def about(device):
     rows.append(("GTK Version", "%d.%d.%d" % (Gtk.get_major_version(), Gtk.get_minor_version(),
                                               Gtk.get_micro_version())))
     rows.append(("Kernel Version", "Linux " + os.uname().release))
+    # a time, not for how long: Resources reads this once, as it opens
+    rows.append(("Running Since", time.strftime("%-d %B %Y, %H:%M", time.localtime(
+        time.time() - boottime_ms() / 1000))))
+    rows.append(("Screen", screen()))
     rows.append(("Windowing System", "Wayland" if os.environ.get("WAYLAND_DISPLAY") else
                  "X11" if os.environ.get("DISPLAY") else None))
     rows.append(("CPU", " \u00b7 ".join(x for x in (CPU_NAME, CPU_CORES) if x)))
@@ -623,9 +638,24 @@ def soc():
 
 
 def cores():
-    """The cores by kind, as "2× Cortex-A76 + 6× Cortex-A55"; a core the
-    kernel has taken offline counted as the online ones are where they are
-    all one kind."""
+    """The cores by kind and the fastest one's clock, as "2× Cortex-A76 + 6×
+    Cortex-A55 \u00b7 2.0 GHz"; a core the kernel has taken offline counted as
+    the online ones are where they are all one kind."""
+    return core_kinds() + clock()
+
+
+def clock():
+    """" \u00b7 2.0 GHz", the highest clock of any core; empty where the kernel
+    does not say it. One that is offline has none."""
+    highest = 0
+    base = "/sys/devices/system/cpu"
+    for name in os.listdir(base) if os.path.isdir(base) else ():
+        if re.fullmatch(r"cpu\d+", name):
+            highest = max(highest, number(read("%s/%s/cpufreq/cpuinfo_max_freq" % (base, name))))
+    return " \u00b7 %.1f GHz" % (highest / 1e6) if highest else ""
+
+
+def core_kinds():
     kinds = []
     implementer = None
     for line in (read("/proc/cpuinfo") or "").splitlines():
@@ -1050,6 +1080,10 @@ class StatusWindow(Gtk.Window):
         box.pack_start(graph, True, True, 0)
         note = label(" ", "note")
         note.set_ellipsize(3)
+        if key == "cpu":
+            # the cores of two kinds, with the clock
+            note.set_line_wrap(True)
+            note.set_lines(2)
         note.set_margin_top(dp(6))
         box.pack_start(note, False, False, 0)
         self.w[key] = (graph, value, note)

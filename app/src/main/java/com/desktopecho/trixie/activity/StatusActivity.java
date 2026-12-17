@@ -8,6 +8,7 @@ import android.graphics.Typeface;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -37,7 +38,8 @@ import java.util.Locale;
  * with each sample, one a minute. The others are of the last five minutes, a value every 2
  * seconds: the processor, the memory, the network (titled with the device's
  * address) and the storage. The GPU, the driver in use and the kernel's
- * modules are core/gpu's state, in the components' card. The battery's card
+ * modules are core/gpu's state, in the components' card; the screen and how
+ * long the device has run, in the system's, are Android's. The battery's card
  * is across the top, the four others under it, two by two where there is
  * room. The samples are StatsHistory's, taken all the while the app's process
  * lives: the graphs are full when this opens.
@@ -63,6 +65,8 @@ public class StatusActivity extends AppCompatActivity {
     private float density;
     private volatile boolean shown = false;
     private TextView gpuState;
+    // how long the device has run, in the system's card
+    private TextView uptime;
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     @Override
@@ -129,6 +133,9 @@ public class StatusActivity extends AppCompatActivity {
         cpuValue = new TextView(this);
         cpuNote = new TextView(this);
         View cpuCard = graphCard(getString(R.string.status_cpu), cpuValue, cpuNote, cpuGraph);
+        // the cores of two kinds, with the clock, take two lines on a phone
+        cpuNote.setSingleLine(false);
+        cpuNote.setMaxLines(2);
         // titled with the processor's name where the container found it
         cpuTitle = (TextView) ((ViewGroup) ((ViewGroup) cpuCard).getChildAt(0)).getChildAt(0);
 
@@ -221,6 +228,7 @@ public class StatusActivity extends AppCompatActivity {
     /** The graphs and their figures from StatsHistory's samples: a value
      *  for each sample after the first, from it and the one before. */
     private void showHistory() {
+        if (uptime != null) uptime.setText(uptime());
         if (!shown) return;
         showBatteryHistory();
         showGpu();
@@ -508,6 +516,7 @@ public class StatusActivity extends AppCompatActivity {
     private void show(String answer) {
         cards.removeAllViews();
         gpuState = null;
+        uptime = null;
         batterySlot.removeAllViews();
         batterySlot.setVisibility(View.GONE);
         batteryLevel = null;
@@ -624,6 +633,15 @@ public class StatusActivity extends AppCompatActivity {
         }
     }
 
+    /** How long the device has run, asleep or not: "4 days, 2 hours, 37 min". */
+    private String uptime() {
+        long minutes = SystemClock.elapsedRealtime() / 60000;
+        int days = (int) (minutes / 1440), hours = (int) (minutes / 60 % 24);
+        return (days > 0 ? getResources().getQuantityString(R.plurals.status_days, days, days) + ", " : "")
+                + (days > 0 || hours > 0 ? getResources().getQuantityString(R.plurals.status_hours, hours, hours) + ", " : "")
+                + getString(R.string.status_span_minutes, (int) (minutes % 60));
+    }
+
     // The device as a headline with its Android and architecture under it,
     // the installed system and the kernel each under its name, SELinux and
     // loop devices as badges, the file systems as chips.
@@ -659,8 +677,17 @@ public class StatusActivity extends AppCompatActivity {
         for (String[] pair : rest) {
             switch (pair[0]) {
                 case "Installed system":
+                    card.addView(stacked(pair[0], pair[1]));
+                    break;
                 case "Kernel":
                     card.addView(stacked(pair[0], pair[1]));
+                    int[] screen = StatsHistory.screen();
+                    if (screen != null)
+                        card.addView(stacked(getString(R.string.status_screen), screen[0] + " \u00d7 " + screen[1]
+                                + (screen[2] > 0 ? ", " + screen[2] + " Hz" : "")));
+                    LinearLayout up = stacked(getString(R.string.status_uptime), uptime());
+                    uptime = (TextView) up.getChildAt(1);
+                    card.addView(up);
                     break;
                 case "SELinux":
                     badges.addView(badge(pair[0] + " " + pair[1],
@@ -697,7 +724,7 @@ public class StatusActivity extends AppCompatActivity {
     }
 
     // A small name with its value under it
-    private View stacked(String name, String value) {
+    private LinearLayout stacked(String name, String value) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         TextView n = small(name);

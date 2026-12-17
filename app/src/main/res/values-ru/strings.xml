@@ -23,6 +23,20 @@
     <string name="status_span_hours">%d часов</string>
     <string name="status_total">Всего</string>
     <string name="status_filesystems">Файловые системы</string>
+    <string name="status_screen">Экран</string>
+    <string name="status_uptime">Время работы</string>
+    <plurals name="status_days">
+        <item quantity="one">%d день</item>
+        <item quantity="few">%d дня</item>
+        <item quantity="many">%d дней</item>
+        <item quantity="other">%d дня</item>
+    </plurals>
+    <plurals name="status_hours">
+        <item quantity="one">%d час</item>
+        <item quantity="few">%d часа</item>
+        <item quantity="many">%d часов</item>
+        <item quantity="other">%d часа</item>
+    </plurals>
     <string name="nav_exit">Выход</string>
     <string name="navigation_drawer_open">Открыть панель навигации</string>
     <string name="navigation_drawer_close">Закрыть панель навигации</string>

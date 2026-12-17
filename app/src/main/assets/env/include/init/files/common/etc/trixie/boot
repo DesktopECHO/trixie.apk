@@ -111,23 +111,6 @@ clock_set() {
         /usr/local/bin/sntp -S -M 128 216.128.178.20 142.4.192.253 66.59.198.178 >> /var/log/timesync.log 2>&1
 }
 
-# The system's banner, gathered while the start goes on, which it is shown
-# after (system_show), or before a new container's set-up, which takes long.
-system_gather() {
-        exec 2>/dev/null </dev/null
-        # Without the blank lines neofetch ends with (where its colour blocks
-        # were).
-        /usr/local/bin/neofetch --disable title | sed -r 's/\x1b\[[^@-~]*[@-~]//g' | sed -e 's/^/  /' | grep -v Shell | grep -v Terminal | awk '{ line[NR] = $0 } /[^[:space:]]/ { last = NR } END { for (i = 1; i <= last; i++) print line[i] }' > /run/trixie/system
-}
-
-system_show() {
-        [ -n "$system_pid" ] || return 0
-        wait $system_pid ; system_pid=
-        echo '_______________________________________________' ; echo
-        cat /run/trixie/system ; rm -f /run/trixie/system
-        echo '_______________________________________________' ; echo
-}
-
 do_start() {
         # What was learned at the last start, then Android, while the rest
         # goes on. Each in a folder of this start's own or written whole.
@@ -143,7 +126,6 @@ do_start() {
         pkill -f "while true; do tail -n1 /tmp/shairport-sync.log|/bin/sh -c while true; do pgrep -x pulseaudio|/usr/local/sbin/aid_inet_sync|/usr/bin/shairport-sync"
         pkill 'xrdp|nqptp|cron|unbound|dbus-daemon|pihole-FTL|pulseaudio|avahi-daemon' ; rm -f /run/avahi-daemon/pid ; rm -f /home/$PRI_USER/.x*
         /usr/local/sbin/aid_inet_sync >/dev/null 2>&1 &
-        system_gather & system_pid=$!
         # /tmp starts empty, but for PHP's opcache file cache, which
         # NextcloudPi makes once (opcache.file_cache=/tmp/.opcache):
         # php-fpm does not start without it.
@@ -171,7 +153,6 @@ do_start() {
         # below is through, and "sysprep" takes it away again. (It used to
         # be a missing SSH host key, which a package upgrade can make.)
         if [ ! -f /etc/trixie/first-run-done ]; then
-          system_show
           unchroot sh -c '[ "$(getprop ro.build.version.sdk)" -ge 31 ] && echo "Disabling phantom process killer ..." && /system/bin/device_config set_sync_disabled_for_tests persistent && /system/bin/device_config put activity_manager max_phantom_processes 2147483647 && settings put global settings_enable_monitor_phantom_procs false'
           dbus-uuidgen --ensure
           export DEBIAN_FRONTEND=noninteractive
@@ -223,7 +204,6 @@ do_start() {
         # (Android 5 and 6 devices), so give the same to the program's file,
         # which every kernel honours.
         [ -x /usr/bin/pihole-FTL ] && /sbin/setcap 'cap_net_bind_service,cap_net_raw,cap_net_admin,cap_sys_nice,cap_chown,cap_sys_time+eip' /usr/bin/pihole-FTL
-        system_show
         rm -f /sbin/runlevel ; echo "echo N 3" > /sbin/runlevel
         chmod +x /sbin/runlevel
         ES=$?

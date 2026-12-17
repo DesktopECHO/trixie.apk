@@ -16,7 +16,8 @@ import android.os.SystemClock;
  * five minutes. While that is open (it touches trixie-status-wanted in its
  * /run/user folder every few seconds), "trixie-battery --status", the voltage
  * and the source of the power go to /run/trixie/battery and "trixie status" to
- * /run/trixie/status, at once and then once a minute.
+ * /run/trixie/status, at once and then once a minute. The device's screen
+ * goes to /run/trixie/screen, which Android alone knows.
  *
  * A sample is what the kernel counts (/proc/stat's first line,
  * /proc/meminfo, /proc/net/dev), not a percentage: the screen works out the
@@ -256,6 +257,33 @@ public final class StatsHistory {
 
     private static Context app;
 
+    /** The device's screen, held upright as it is made, at the fastest it
+     *  draws at that size: width, height and Hz, 0 where that is not known;
+     *  null before the app has started. */
+    public static int[] screen() {
+        if (app == null) return null;
+        android.view.Display display = ((android.hardware.display.DisplayManager)
+                app.getSystemService(Context.DISPLAY_SERVICE)).getDisplay(android.view.Display.DEFAULT_DISPLAY);
+        if (display == null) return null;
+        int width, height;
+        float hz = display.getRefreshRate();
+        if (android.os.Build.VERSION.SDK_INT >= 23) {
+            android.view.Display.Mode now = display.getMode();
+            width = now.getPhysicalWidth();
+            height = now.getPhysicalHeight();
+            for (android.view.Display.Mode mode : display.getSupportedModes())
+                if (mode.getPhysicalWidth() == width && mode.getPhysicalHeight() == height)
+                    hz = Math.max(hz, mode.getRefreshRate());
+        } else {
+            android.util.DisplayMetrics metrics = new android.util.DisplayMetrics();
+            display.getRealMetrics(metrics);
+            boolean turned = display.getRotation() % 2 == 1;
+            width = turned ? metrics.heightPixels : metrics.widthPixels;
+            height = turned ? metrics.widthPixels : metrics.heightPixels;
+        }
+        return width > 0 && height > 0 ? new int[]{width, height, Math.round(hz)} : null;
+    }
+
     /** Where the device's power comes from, as Android and the Status screen
      *  have it, for the desktop's: the kernel can call a charger USB. */
     private static String powerSource() {
@@ -407,6 +435,8 @@ public final class StatsHistory {
         // "trixie status" once a minute while the desktop's Status is open
         long now = SystemClock.elapsedRealtime();
         boolean status = now - statusAt >= 60000;
+        int[] size = screen();
+        String screen = size == null ? "" : size[0] + " " + size[1] + " " + size[2];
         String answer = RootShell.run(
                 // the container's init: the one found last time, else looked for
                 "i=" + initd + "; n=; [ -n \"$i\" ] && n=$(cat /proc/$i/comm 2>/dev/null); "
@@ -435,6 +465,8 @@ public final class StatsHistory {
                 + "r=$c/run/trixie; [ -d $r ] || exit 0; "
                 + "cat > $r/stats.new <<'TRIXIE_STATS'\n" + lines + "TRIXIE_STATS\n"
                 + "chmod 644 $r/stats.new; mv -f $r/stats.new $r/stats; "
+                + (screen.isEmpty() ? "" : "s=; [ -r $r/screen ] && read s < $r/screen; [ \"$s\" = \"" + screen
+                        + "\" ] || { echo \"" + screen + "\" > $r/screen.new; chmod 644 $r/screen.new; mv -f $r/screen.new $r/screen; }; ")
                 + batteryLines
                 // wanted: touched in the last 20 seconds
                 + "w=$(stat -c %Y /proc/$i/root/run/user/*/trixie-status-wanted 2>/dev/null | sort -n | tail -1); "

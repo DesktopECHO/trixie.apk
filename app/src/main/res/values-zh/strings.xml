@@ -23,6 +23,14 @@
     <string name="status_span_hours">%d 小时</string>
     <string name="status_total">总计</string>
     <string name="status_filesystems">文件系统</string>
+    <string name="status_screen">屏幕</string>
+    <string name="status_uptime">运行时间</string>
+    <plurals name="status_days">
+        <item quantity="other">%d 天</item>
+    </plurals>
+    <plurals name="status_hours">
+        <item quantity="other">%d 小时</item>
+    </plurals>
     <string name="nav_exit">退出</string>
     <string name="navigation_drawer_open">打开导航栏</string>
     <string name="navigation_drawer_close">关闭导航栏</string>

@@ -34,6 +34,16 @@
     <string name="status_span_hours">%d hours</string>
     <string name="status_total">Total</string>
     <string name="status_filesystems">File systems</string>
+    <string name="status_screen">Screen</string>
+    <string name="status_uptime">Uptime</string>
+    <plurals name="status_days">
+        <item quantity="one">%d day</item>
+        <item quantity="other">%d days</item>
+    </plurals>
+    <plurals name="status_hours">
+        <item quantity="one">%d hour</item>
+        <item quantity="other">%d hours</item>
+    </plurals>
     <string name="nav_exit">Exit</string>
     <string name="navigation_drawer_open">Open navigation drawer</string>
     <string name="navigation_drawer_close">Close navigation drawer</string>

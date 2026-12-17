@@ -23,6 +23,14 @@
     <string name="status_span_hours">%d시간</string>
     <string name="status_total">합계</string>
     <string name="status_filesystems">파일 시스템</string>
+    <string name="status_screen">화면</string>
+    <string name="status_uptime">가동 시간</string>
+    <plurals name="status_days">
+        <item quantity="other">%d일</item>
+    </plurals>
+    <plurals name="status_hours">
+        <item quantity="other">%d시간</item>
+    </plurals>
     <string name="nav_exit">나가기</string>
     <string name="navigation_drawer_open">네비게이션 바 열기</string>
     <string name="navigation_drawer_close">네비게이션 바 닫기</string>

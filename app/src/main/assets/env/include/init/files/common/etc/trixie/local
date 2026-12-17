@@ -125,9 +125,9 @@ do_start() {
 do_stop() {
 	# A stop runs this first, before the services stop, so the banner comes
 	# right after the app's ">>> stop".
-	echo '_______________________________________________'
+	echo '———————————————————————————————————————————————'
 	echo '    *** Container shutdown in progress ***'
-	echo '_______________________________________________'
+	echo '———————————————————————————————————————————————'
 	echo
 	if [ -x /etc/rc.shutdown ]; then
 	        [ "$VERBOSE" != no ] && log_begin_msg "Running local shutdown scripts (/etc/rc.shutdown)"

@@ -32,7 +32,8 @@
 # script unpacks that package by itself first, with the folder set aside
 # only while dpkg unpacks it. forky's journald and logind run there, and
 # on any kernel before 5.3, with Trixie.apk's libtrixie-pidfd.so
-# (contrib/pidfd).
+# (contrib/pidfd). On a kernel before 3.17 its GTK reads pictures, the icons
+# too, with libtrixie-memfd.so (contrib/memfd).
 
 set -e
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

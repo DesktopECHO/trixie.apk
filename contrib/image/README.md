@@ -63,7 +63,8 @@ each of its architectures by `contrib/libs/build.sh` with Debian's cross
 compilers (`init/files/arm64` and `init/files/armv7`, `usr/local/lib`),
 `/usr/local/lib/libtrixie-dialogs.so`,
 `libtrixie-settings.so`, `libtrixie-statx.so`, `libtrixie-pidfd.so`,
-`libtrixie-random.so`, `libtrixie-lock.so` and, in the armhf image, `libtrixie-uname.so` and
+`libtrixie-random.so`, `libtrixie-lock.so`, `libtrixie-memfd.so` and, in
+the armhf image, `libtrixie-uname.so` and
 `libtrixie-time64.so`. Each has `LIB.source` beside it, the SHA-256 of
 its sources (`trixie-NAME.c`, `.needs`, `.gives`, in that order); at a
 start the app copies one into the container where the container's was not
@@ -76,8 +77,10 @@ one on a kernel older than 5.1 (waits with no end, which glibc fails there),
 `libtrixie-statx.so` on a kernel older than 5.8 (the mount IDs forky's
 systemd needs), `libtrixie-pidfd.so` on one older than 5.3 (the pidfds and
 cgroup v2 lines it needs), `libtrixie-random.so` on one older than 3.17
-(the `arc4random()` sshd needs in its sandbox) and `libtrixie-lock.so` on one
-older than 3.15 (the lock systemd takes of `/etc/passwd`).
+(the `arc4random()` sshd needs in its sandbox), `libtrixie-memfd.so` there
+too (the memory forky's GTK reads pictures into, through glycin) and
+`libtrixie-lock.so` on one older than 3.15 (the lock systemd takes of
+`/etc/passwd`).
 
 Everything else is the image's. This folder holds what Trixie's Debian image
 adds, at the paths it has in the image.

@@ -1,0 +1,5 @@
+__fcntl_time64
+fcntl
+fcntl64
+memfd_create
+setrlimit64

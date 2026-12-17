@@ -26,6 +26,8 @@
 #             sandbox on a kernel older than 3.17 (contrib/random)
 #   lock      libtrixie-lock.so, the file lock systemd takes of /etc/passwd
 #             on a kernel older than 3.15 (contrib/lock)
+#   memfd     libtrixie-memfd.so, the memory forky's picture library (glycin)
+#             needs on a kernel older than 3.17 (contrib/memfd)
 #   time64    libtrixie-time64.so, waits with no end that glibc fails on a
 #             kernel older than 5.1 (contrib/time64); armhf only
 # and with none, every one the container's architecture takes.
@@ -59,7 +61,7 @@ while [ $# -gt 0 ]; do
 	--keep) KEEP=1 ;;
 	--to) TO="${2:?a folder}" ; shift ;;
 	--arch) ARCH="${2:?arm64 or armhf}" ; shift ;;
-	dialogs | settings | statx | pidfd | uname | random | lock | time64) NAMES="${NAMES} $1" ;;
+	dialogs | settings | statx | pidfd | uname | random | lock | memfd | time64) NAMES="${NAMES} $1" ;;
 	*) sed -n '2,/^$/s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 	esac
 	shift
@@ -82,10 +84,10 @@ fi
 case "${ARCH}" in
 # Atomic operations in the code itself: gcc calls libgcc's helpers for them
 # by default, which a library linked with nothing does not have.
-arm64) FLAGS=-mno-outline-atomics ; TARGET=aarch64-linux-gnu- ; ALL="dialogs settings statx pidfd random lock" ;;
+arm64) FLAGS=-mno-outline-atomics ; TARGET=aarch64-linux-gnu- ; ALL="dialogs settings statx pidfd random lock memfd" ;;
 # Trixie.apk's own builds are ARM code, not Thumb, as Debian's gcc makes by
 # default.
-armhf) FLAGS=-marm ; TARGET=arm-linux-gnueabihf- ; ALL="dialogs settings statx pidfd uname random lock time64" ;;
+armhf) FLAGS=-marm ; TARGET=arm-linux-gnueabihf- ; ALL="dialogs settings statx pidfd uname random lock memfd time64" ;;
 *) echo "trixie-lib-build: this is ${ARCH}; the libraries are for arm64 and armhf." >&2; exit 1 ;;
 esac
 [ -z "${TO}" ] || CROSS="${TARGET}"

@@ -848,8 +848,8 @@ if [ ! -x /usr/local/bin/trixie-lib-build ]; then
 else
     names=
     case "$(dpkg --print-architecture)" in
-    arm64) all="dialogs settings statx pidfd random lock" ;;
-    *) all="dialogs settings statx pidfd uname random lock time64" ;;
+    arm64) all="dialogs settings statx pidfd random lock memfd" ;;
+    *) all="dialogs settings statx pidfd uname random lock memfd time64" ;;
     esac
     # The app puts its prebuilt libraries in at each start (init_libs in its
     # init component), each with LIB.source, the SHA-256 of the sources it

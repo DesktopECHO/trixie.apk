@@ -263,6 +263,14 @@ init_install()
     else
         init_preload /usr/local/lib/libtrixie-lock.so off
     fi
+    # The memory glycin, which reads pictures for GTK in Debian forky, puts
+    # them in, of a kind the kernel has from 3.17 on: without it no icon
+    # loads there, and Xfce ends as it starts (contrib/memfd).
+    if init_kernel_older 3 17; then
+        init_preload /usr/local/lib/libtrixie-memfd.so on
+    else
+        init_preload /usr/local/lib/libtrixie-memfd.so off
+    fi
     # A wait with no end, which glibc in a 32-bit container fails at once on
     # a kernel older than 5.1 (no futex_time64): Mesa's Vulkan windows gave
     # up before their first picture (contrib/time64).

@@ -36,6 +36,7 @@ libtrixie-settings.so: Trixie.apk's own, in the app (built by contrib/image/tool
 libtrixie-dialogs.so: Trixie.apk's own, in the app (built by contrib/image/tools/build-libs.sh)
 libtrixie-pidfd.so: Trixie.apk's own, in the app (built by contrib/image/tools/build-libs.sh)
 libtrixie-random.so: Trixie.apk's own, in the app (built by contrib/image/tools/build-libs.sh)
+libtrixie-lock.so: Trixie.apk's own, in the app (built by contrib/image/tools/build-libs.sh)
 libtrixie-time64.so: Trixie.apk's own, in the app, for armhf (built by contrib/image/tools/build-libs.sh)
 libtrixie-shm.so: Trixie.apk's own, in the image (built by contrib/shm/build.sh)
 libtrixie-fb.so: Trixie.apk's own (built by contrib/fb/build.sh)

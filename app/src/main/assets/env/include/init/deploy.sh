@@ -255,6 +255,14 @@ init_install()
     else
         init_preload /usr/local/lib/libtrixie-random.so off
     fi
+    # systemd's file locks, of a kind the kernel has from 3.15 on: without
+    # them systemd-sysusers cannot lock /etc/passwd, and an upgrade of dbus
+    # or openssh-server fails (contrib/lock).
+    if init_kernel_older 3 15; then
+        init_preload /usr/local/lib/libtrixie-lock.so on
+    else
+        init_preload /usr/local/lib/libtrixie-lock.so off
+    fi
     # A wait with no end, which glibc in a 32-bit container fails at once on
     # a kernel older than 5.1 (no futex_time64): Mesa's Vulkan windows gave
     # up before their first picture (contrib/time64).

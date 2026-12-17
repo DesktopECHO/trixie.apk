@@ -119,6 +119,7 @@
 - A click or drag just after a touch lands where the finger is, not where the touch before it ended.
 
 ### Fixed
+- Updates of dbus and OpenSSH install on devices with a kernel older than 3.15 (a Fire 7, a G-Box Q3 and an RK3288 box), where apt stopped with "Failed to take /etc/passwd lock: Invalid argument" and left the package half configured: systemd asks for a kind of file lock those kernels do not have. `libtrixie-lock.so` takes the older kind for it.
 - Trixie always has all of the processor. Started while the app was not on the screen, the whole container stayed in Android's "background" group on a device whose root tool leaves commands in the app's place, as the moto e20's does: four of its eight cores, and programs that draw in software at half their speed. `contrib/device-check.sh` reports a container in such a group.
 - The app no longer stands still with grey buttons and a yellow light, and a restart that stopped Trixie now starts it again, on Android 6: Android's shell read for ever when a process ended as its name was read, and the app's time limit did not end that where Magisk gives root. One busybox grep reads the names now, and a root shell that does not answer in time is left for a new one.
 - Full screen in Chromium on an Adreno: the "To exit full screen" box goes away after a few seconds, where it stayed on the video, and Chromium 151 and newer no longer leave full screen after 1.5 seconds about every second time.

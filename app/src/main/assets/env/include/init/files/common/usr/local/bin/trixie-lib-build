@@ -34,8 +34,10 @@
 #
 # The app brings each library built (contrib/libs/build.sh) and puts it in
 # the container when it was built from the sources it brings; in a container
-# this script is for building one by hand, or where the app has none. Each
-# library's LIB.source holds the SHA-256 of what it was built from.
+# this script is for building one by hand, or where the app has none. The
+# SHA-256 of what a library was built from is in trixie-NAME.built beside its
+# source, or with --to in LIB.source beside the library: in /usr/local/lib,
+# ldconfig would take that for a broken library.
 #
 # Each links no library: it is compiled freestanding, and what it takes from
 # the program's libraries (SOURCE.needs) and what it gives (SOURCE.gives) are
@@ -177,10 +179,12 @@ for name in ${NAMES}; do
 	install -m 644 "${WORK}/${lib}" "${LIB}/${lib}.new"
 	# What it was built from, as the app's libraries say it: the
 	# app leaves a library alone that was built from the sources it brings.
+	built="${SRC}/trixie-${name}.built"
+	[ -z "${TO}" ] || built="${LIB}/${lib}.source"
 	cat "${SRC}/trixie-${name}.c" "${SRC}/trixie-${name}.needs" "${SRC}/trixie-${name}.gives" |
-		sha256sum | cut -d' ' -f1 > "${LIB}/${lib}.source.new"
-	chmod 644 "${LIB}/${lib}.source.new"
+		sha256sum | cut -d' ' -f1 > "${built}.new"
+	chmod 644 "${built}.new"
 	mv -f "${LIB}/${lib}.new" "${LIB}/${lib}"
-	mv -f "${LIB}/${lib}.source.new" "${LIB}/${lib}.source"
+	mv -f "${built}.new" "${built}"
 	echo "== ${LIB}/${lib}"
 done

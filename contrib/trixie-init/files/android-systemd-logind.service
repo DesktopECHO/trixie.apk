@@ -5,7 +5,7 @@ Description=User Login Management
 # distribution's systemd-logind.service, which the image masks and whose
 # sandboxing initd does not do. What it asks of systemd, android-systemd-dbus
 # answers; its settings for a container on a phone are in
-# /etc/systemd/logind.conf.d/trixie.conf.
+# /usr/lib/systemd/logind.conf.d/50-trixie-init.conf.
 Requires=dbus.service android-systemd-dbus.service
 
 [Service]

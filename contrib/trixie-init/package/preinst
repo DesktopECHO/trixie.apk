@@ -1,0 +1,24 @@
+#!/bin/sh
+set -e
+
+# systemd's systemctl makes way for initd's, and stays beside it under the
+# name systemctl.distrib, also as the systemd package is upgraded.
+LINK=/usr/bin/systemctl
+case "$1" in
+install|upgrade)
+	if [ "$(dpkg-divert --listpackage "${LINK}")" != trixie-init ]; then
+		# An image made before this package has its own diversion, over
+		# which the app put a link to its systemctl in /usr/local/bin.
+		if [ -n "$(dpkg-divert --list "${LINK}")" ]; then
+			dpkg-divert --local --quiet --no-rename --remove "${LINK}"
+		fi
+		if [ "$(readlink "${LINK}")" = /usr/local/bin/systemctl ]; then
+			rm -f /usr/bin/systemctl
+		fi
+		how=--rename
+		[ ! -e "${LINK}.distrib" ] || how=--no-rename
+		dpkg-divert --package trixie-init --quiet "${how}" \
+			--divert "${LINK}.distrib" --add "${LINK}"
+	fi
+	;;
+esac

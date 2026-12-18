@@ -49,6 +49,6 @@ with the lists of what the library takes (`trixie-memfd.needs`) and gives
 container at every start, and the library itself, built for both of its
 architectures by `contrib/libs/build.sh` with Debian's cross
 compilers. It puts it in `/usr/local/lib` at a start when the container's
-was not built from the sources it brings (`libtrixie-memfd.so.source` holds
+was not built from the sources it brings (`trixie-memfd.built` beside them holds
 the SHA-256 of them), so no device compiles it. `sudo trixie-lib-build memfd`
 builds it by hand in a container, with Debian's gcc.

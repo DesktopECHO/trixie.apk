@@ -50,6 +50,6 @@ gnome-resources: Resources, https://gitlab.gnome.org/GNOME/Incubator/resources (
 xrdpmouse_drv.so: xorgxrdp's mouse driver, https://github.com/neutrinolabs/xorgxrdp, with Trixie.apk's patch, in the image (built in the container by trixie-xrdp-build)
 
 trixie-chromium-link: Trixie.apk's own, for a 32-bit container (built by tools/chromium-link/build.sh)
-initd: https://github.com/EdwardLab/initd (built by tools/initd/build.sh with tools/initd/initd-trixie.patch)
+initd: https://github.com/EdwardLab/initd (built by tools/initd/build.sh with tools/initd/initd-trixie.patch), in trixie-init, the Debian package of the container's init system, which the app installs in the container (built by contrib/trixie-init/build.sh)
 
 virglrenderer and libepoxy: https://gitlab.freedesktop.org/virgl/virglrenderer, https://github.com/anholt/libepoxy (built by contrib/virglrenderer/build.sh, with Termux's patches)

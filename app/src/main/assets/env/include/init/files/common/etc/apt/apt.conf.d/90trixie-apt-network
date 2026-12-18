@@ -1,0 +1,6 @@
+// Trixie.apk: apt downloads as the user _apt, with its main group alone, and
+// Android gives the network only to aid_inet. Debian's base-passwd sets that
+// group back to nogroup when it is updated, after which apt finds no server
+// ("Temporary failure resolving"), so it is put right as apt ends. The app
+// does the same at every start.
+DPkg::Post-Invoke { "if getent passwd _apt >/dev/null && getent group aid_inet >/dev/null && ! id -gn _apt | grep -qx aid_inet; then usermod -g aid_inet _apt || true; fi"; };

@@ -1,0 +1,24 @@
+#!/bin/sh
+set -e
+
+# Leaves the container to the init system that comes after.
+case "$1" in
+remove|abort-install|disappear)
+	if [ "$(dpkg-divert --listpackage /usr/bin/systemctl)" = trixie-init ]; then
+		dpkg-divert --package trixie-init --quiet --rename --remove /usr/bin/systemctl
+	fi
+	;;
+esac
+case "$1" in
+remove|disappear)
+	for name in android-systemd-dbus android-systemd-logind systemd-journald; do
+		rm -f "/etc/systemd/system/multi-user.target.wants/${name:?}.service"
+	done
+	for name in systemd-journald systemd-logind; do
+		if [ -L "/etc/systemd/system/${name}.service" ]; then
+			rm -f "/etc/systemd/system/${name:?}.service"
+		fi
+	done
+	rm -rf /var/lib/trixie-init
+	;;
+esac

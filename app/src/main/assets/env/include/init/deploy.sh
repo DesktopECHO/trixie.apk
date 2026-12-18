@@ -2,15 +2,20 @@
 # Trixie.apk (Linux Deploy) Component
 # (c) Anton Skshidlevsky <meefik@gmail.com>, GPLv3
 #
-# initd (https://github.com/EdwardLab/initd, built by tools/initd/build.sh)
-# is the container's init system. It runs systemd unit files, and its
-# systemctl is the container's systemctl. The units belong to the
-# container's image; this component brings initd, the two hooks it runs
-# around them, /etc/trixie/boot and /etc/trixie/local, and Trixie's own
+# initd (https://github.com/EdwardLab/initd) is the container's init system.
+# It runs systemd unit files, and its systemctl is the container's systemctl.
+# It is in the container as a Debian package, trixie-init, which this
+# component installs (contrib/trixie-init builds it). The services' units
+# belong to the container's image; this component also brings the two hooks
+# run around them, /etc/trixie/boot and /etc/trixie/local, and Trixie's own
 # scripts (files/common), and starts and stops them.
 
 INIT_FILES="${INCLUDE_DIR}/init/files"
-INIT_CTL="/usr/local/sbin/trixie-init"
+INIT_CTL="/usr/sbin/trixie-init"
+# Where a container had it before trixie-init was a package
+INIT_CTL_OLD="/usr/local/sbin/trixie-init"
+# The version and sum of the trixie-init package a container has
+INIT_STAMP="/usr/share/trixie-init/build"
 
 # Which build of initd the container runs. The container's own programs
 # say: byte 5 of an ELF file is 1 for 32-bit and 2 for 64-bit. A profile's
@@ -85,36 +90,93 @@ init_preload()
 
 # init_libs ARCH: Trixie's small libraries (libtrixie-*.so), which the app
 # brings built for each architecture (contrib/libs/build.sh),
-# into the container's /usr/local/lib. Each one's LIB.source is the SHA-256
-# of the sources it was built from (trixie-NAME.c, .needs, .gives); one is
+# into the container's /usr/local/lib. Each one's LIB.source here, and
+# trixie-NAME.built beside its sources in the container, is the SHA-256 of
+# the sources it was built from (trixie-NAME.c, .needs, .gives); one is
 # copied only when it was built from the sources this app brings, and the
 # container's was not, so a container has a new library with no compiler,
 # and a library built in the container from the same sources
-# (trixie-lib-build) stays as it is.
+# (trixie-lib-build) stays as it is. The first 2.0 kept LIB.source in the
+# container's /usr/local/lib too, where ldconfig took it for a broken library
+# and said so whenever apt ran it: it moves.
 init_libs()
 {
-    local pre src lib want have
+    local pre src lib want have built old
     for pre in "${INIT_FILES}/$1"/usr/local/lib/libtrixie-*.so; do
         [ -f "${pre}" ] || continue
         lib="${pre##*/}"
         src="${INIT_FILES}/common/usr/local/src/trixie/${lib#lib}"
         src="${src%.so}"
+        built="/usr/local/src/trixie/${src##*/}.built"
+        old="${CHROOT_DIR}/usr/local/lib/${lib}.source"
+        [ ! -f "${old}" ] || mv -f "${old}" "${CHROOT_DIR}${built}"
         want=$(cat "${src}.c" "${src}.needs" "${src}.gives" 2>/dev/null | sha256sum | cut -d' ' -f1)
         if [ "$(cat "${pre}.source" 2>/dev/null)" != "${want}" ]; then
             msg "${lib}: the app's is not built from its sources; not copied."
             continue
         fi
-        have=$(cat "${CHROOT_DIR}/usr/local/lib/${lib}.source" 2>/dev/null)
+        have=$(cat "${CHROOT_DIR}${built}" 2>/dev/null)
         [ "${have}" = "${want}" ] && [ -f "${CHROOT_DIR}/usr/local/lib/${lib}" ] && continue
         init_copy "${pre}" "/usr/local/lib/${lib}" 644 || return 1
-        init_copy "${pre}.source" "/usr/local/lib/${lib}.source" 644 || return 1
+        init_copy "${pre}.source" "${built}" 644 || return 1
     done
     return 0
 }
 
-# Puts initd, its systemctl and Trixie's own scripts in the container, at
-# every start, so the container always has the init system and the scripts
-# of the Trixie.apk that starts it.
+# init_package ARCH: the trixie-init package (contrib/trixie-init), which has
+# initd, its systemctl and what goes with them, installed in the container
+# with its own dpkg, where the container's is another than the one the app
+# brings. A package of a higher version stays: it was installed by hand, or
+# by a newer app. Where dpkg fails (an apt that is running has it locked), a
+# container that has a working one starts with that, and the next start tries
+# again (INIT_AGAIN).
+init_package()
+{
+    local deb="${INIT_FILES}/$1/trixie-init.deb" want have tmp works=""
+    local env="/usr/bin/env -i HOME=/root LC_ALL=C DEBIAN_FRONTEND=noninteractive \
+        PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    want=$(cat "${INIT_FILES}/$1/trixie-init.build" 2>/dev/null)
+    if [ ! -f "${deb}" ] || [ -z "${want}" ]; then
+        msg "${deb} is missing."
+        return 1
+    fi
+    have=$(cat "${CHROOT_DIR}${INIT_STAMP}" 2>/dev/null)
+    # (a link at systemctl is an older app's, to a program that is gone)
+    if [ -x "${CHROOT_DIR}/usr/sbin/initd" ] && [ -x "${CHROOT_DIR}${INIT_CTL}" ] &&
+        [ -f "${CHROOT_DIR}/usr/bin/systemctl" ] && [ ! -L "${CHROOT_DIR}/usr/bin/systemctl" ]; then
+        works=1
+        [ "${have}" = "${want}" ] && return 0
+        if [ -n "${have}" ] &&
+            chroot_exec ${env} dpkg --compare-versions "${have%% *}" gt "${want%% *}"; then
+            msg "trixie-init ${have%% *} in the container is newer than the app's ${want%% *}: it stays."
+            return 0
+        fi
+    fi
+    tmp="/var/cache/trixie-init.deb"
+    (umask 022 && mkdir -p "${CHROOT_DIR}/var/cache") &&
+        cp "${deb}" "${CHROOT_DIR}${tmp}" || return 1
+    msg "Installing trixie-init ${want%% *} in the container ..."
+    # A package it needs that is gone, or half upgraded, does not keep the
+    # container from starting (--force-depends). systemd-sysv, or an older
+    # trixie-init, makes way for it.
+    if ! chroot_exec ${env} dpkg --force-depends --force-downgrade --force-unsafe-io \
+        -i "${tmp}" > "${ENV_DIR}/trixie-init.log" 2>&1; then
+        cat "${ENV_DIR}/trixie-init.log"
+        rm -f "${CHROOT_DIR}${tmp}"
+        msg "trixie-init could not be installed in the container."
+        [ -n "${works}" ] && [ -x "${CHROOT_DIR}/usr/sbin/initd" ] &&
+            [ -x "${CHROOT_DIR}${INIT_CTL}" ] || return 1
+        msg "It starts with the one it has."
+        INIT_AGAIN=1
+        return 0
+    fi
+    rm -f "${CHROOT_DIR}${tmp}" "${ENV_DIR}/trixie-init.log"
+    return 0
+}
+
+# Puts the init system (init_package) and Trixie's own scripts in the
+# container, at every start, so the container always has those of the
+# Trixie.apk that starts it.
 init_install()
 {
     local arch dst src
@@ -124,13 +186,10 @@ init_install()
     [ "$(cat "${ENV_DIR}/userspace" 2>/dev/null)" = "${arch}" ] ||
         echo "${arch}" > "${ENV_DIR}/userspace"
 
-    init_copy "${INIT_FILES}/${arch}/usr/local/bin/initd" /usr/local/bin/initd 755 || return 1
-    init_copy "${INIT_FILES}/${arch}/usr/local/bin/systemctl" /usr/local/bin/systemctl 755 || return 1
-    # Trixie's own programs: the scripts that drive initd (trixie-init,
-    # systemd-services), the desktop session's (startwm.sh, the scaling,
+    # Trixie's own programs: the desktop session's (startwm.sh, the scaling,
     # the keyboard, the windows, Chromium, the sound), the glue to Android
-    # (mDNS, logind, the network groups, power, the journal, the PAM helper
-    # that lets the app's client log in) and NextcloudPi's installer, here
+    # (mDNS, the network groups, power, the PAM helper that lets the app's
+    # client log in) and NextcloudPi's installer, here
     # rather than in the image, so a new app brings new ones without a new
     # image. A program the user puts in /usr/local is left alone.
     for src in "${INIT_FILES}"/common/usr/local/bin/* "${INIT_FILES}"/common/usr/local/sbin/*; do
@@ -186,6 +245,10 @@ init_install()
         init_copy "${INIT_FILES}/common/etc/apt/apt.conf.d/90trixie-chromium-link" \
             /etc/apt/apt.conf.d/90trixie-chromium-link 644 || return 1
     fi
+    # apt keeps its network after an update of Debian's base-passwd
+    # (init_apt_group does it at a start).
+    init_copy "${INIT_FILES}/common/etc/apt/apt.conf.d/90trixie-apt-network" \
+        /etc/apt/apt.conf.d/90trixie-apt-network 644 || return 1
     # QTerminal, qt6ct and the terminal start through trixie-qt, at the
     # desktop's scale.
     for dst in qterminal qt6ct x-terminal-emulator; do
@@ -216,8 +279,6 @@ init_install()
     # xrdp.service runs a second xrdp for the app's own client, on
     # 127.0.0.1 without encryption (trixie-xrdp).
     init_copy "${INIT_FILES}/common/usr/lib/systemd/system/xrdp.service.d/trixie-local.conf" /usr/lib/systemd/system/xrdp.service.d/trixie-local.conf 644 || return 1
-    init_copy "${INIT_FILES}/common/usr/local/share/licenses/initd/LICENSE" /usr/local/share/licenses/initd/LICENSE 644
-    init_copy "${INIT_FILES}/common/usr/local/share/licenses/initd/VERSION" /usr/local/share/licenses/initd/VERSION 644
 
     # Trixie's libraries are the image's, built in it from their source
     # (trixie-lib-build, contrib/image/tools/to-initd.sh). Which of them
@@ -280,18 +341,9 @@ init_install()
         init_preload /usr/local/lib/libtrixie-time64.so off
     fi
 
-    # One systemctl. The distribution's own would talk to a systemd that is
-    # not running, and a package upgrade can put it back.
-    for dst in /usr/bin/systemctl /usr/sbin/systemctl; do
-        [ -d "${CHROOT_DIR}${dst%/*}" ] || continue
-        [ "$(readlink "${CHROOT_DIR}${dst}" 2>/dev/null)" = "/usr/local/bin/systemctl" ] && continue
-        if [ "${dst}" = "/usr/sbin/systemctl" ] && [ ! -e "${CHROOT_DIR}${dst}" ]; then
-            continue
-        fi
-        rm -f "${CHROOT_DIR}${dst}"
-        ln -s /usr/local/bin/systemctl "${CHROOT_DIR}${dst}"
-    done
-    return 0
+    # The init system, last: dpkg, as every program, loads the libraries
+    # listed above, and forky's needs them on an old kernel.
+    init_package "${arch}"
 }
 
 do_install()
@@ -354,6 +406,20 @@ init_root_groups()
     [ -z "${missing}" ] || chroot_exec /usr/sbin/usermod -a -G "${missing}" root
 }
 
+# aid_inet as the main group of _apt, the user apt downloads as: apt gives up
+# every other group, and Android gives the network to aid_inet alone. Debian's
+# base-passwd sets the group back to nogroup when it is updated; the hook
+# 90trixie-apt-network puts it right as apt ends, and this does where that
+# happened without the hook.
+init_apt_group()
+{
+    local want have
+    want=$(sed -n 's/^aid_inet:[^:]*:\([0-9]*\):.*/\1/p' "${CHROOT_DIR}/etc/group" 2>/dev/null)
+    have=$(sed -n 's/^_apt:[^:]*:[^:]*:\([0-9]*\):.*/\1/p' "${CHROOT_DIR}/etc/passwd" 2>/dev/null)
+    [ -n "${want}" ] && [ -n "${have}" ] && [ "${have}" != "${want}" ] || return 0
+    chroot_exec /usr/sbin/usermod -g aid_inet _apt
+}
+
 # init_state: what init_install puts in the container and the app's own it
 # comes from, each with its size and the times it was written and changed,
 # and what else init_install goes by. The same list at a start as after the
@@ -368,7 +434,7 @@ init_state()
     } | sed -e p -e "s|^${INIT_FILES}/[^/]*/|${CHROOT_DIR}/|" | {
         cat
         printf "${CHROOT_DIR}%s\n" /etc/ld.so.preload /etc/trixie/app-uid /etc/chromium.d \
-            /usr/bin/systemctl /usr/sbin/systemctl /usr/local/bin/qterminal \
+            /usr/bin/systemctl /usr/sbin/initd "${INIT_CTL}" "${INIT_STAMP}" /usr/local/bin/qterminal \
             /usr/local/bin/qt6ct /usr/local/bin/x-terminal-emulator
     } | tr '\n' '\0' | xargs -0 stat -c '%n %s %Y %Z' 2>/dev/null
 }
@@ -378,16 +444,22 @@ do_start()
     local state="${ENV_DIR}/init-state"
     if [ ! -s "${state}" ] || [ "$(cat "${state}" 2>/dev/null)" != "$(init_state)" ]; then
         rm -f "${state}"
+        INIT_AGAIN=""
         init_install || return 1
-        init_state > "${state}"
+        [ -n "${INIT_AGAIN}" ] || init_state > "${state}"
     fi
     init_soc
     init_root_groups
+    init_apt_group
     init_ctl start
 }
 
 do_stop()
 {
+    local ctl="${INIT_CTL}"
+    # started by an app from before the package, and not yet by this one
+    [ -x "${CHROOT_DIR}${ctl}" ] || ctl="${INIT_CTL_OLD}"
+    local INIT_CTL="${ctl}"
     [ -x "${CHROOT_DIR}${INIT_CTL}" ] || return 0
     init_ctl stop
 }

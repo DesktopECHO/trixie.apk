@@ -1,0 +1,67 @@
+#!/bin/sh
+# halt, poweroff, reboot, shutdown, telinit and runlevel, which systemd-sysv
+# has on a system with systemd. The power is Android's: trixie-power, the
+# app's, has Trixie.apk stop the container, and then Android powers the
+# device off or restarts it. For root, and for the desktop's user through
+# sudo, as the menu's buttons.
+NAME="${0##*/}"
+POWER=/usr/local/sbin/trixie-power
+
+power()
+{
+	if [ ! -x "${POWER}" ]; then
+		echo "${NAME}: ${POWER}, which Trixie.apk brings, is missing" >&2
+		exit 1
+	fi
+	[ "$(id -u)" = 0 ] && exec "${POWER}" "$1"
+	exec sudo -n "${POWER}" "$1"
+}
+
+unknown()
+{
+	echo "${NAME}: $1 is not supported in Trixie.apk's container" >&2
+	exit 1
+}
+
+case "${NAME}" in
+runlevel)
+	echo "N 3"
+	exit 0
+	;;
+telinit)
+	case "$1" in
+	0) power off ;;
+	6) power restart ;;
+	q|Q|u|U) exec systemctl daemon-reload ;;
+	*) unknown "\"${1:-no runlevel}\"" ;;
+	esac
+	;;
+reboot) how=restart ;;
+*) how=off ;;
+esac
+
+time=""
+for arg in "$@"; do
+	case "${arg}" in
+	--help)
+		echo "${NAME}: powers the device off, or restarts it, through Trixie.apk, at once"
+		exit 0
+		;;
+	-r|--reboot) how=restart ;;
+	-h|-H|-P|-p|--halt|--poweroff) how=off ;;
+	-f|--force|-d|--no-wtmp|--no-wall) ;;
+	# only a record or a warning of it, not the thing itself
+	-w|--wtmp-only|-k) exit 0 ;;
+	-c) echo "${NAME}: nothing is scheduled" >&2; exit 0 ;;
+	-*) unknown "${arg}" ;;
+	*)
+		# shutdown's time, then its message to the users
+		[ "${NAME}" = shutdown ] || unknown "${arg}"
+		[ -n "${time}" ] || time="${arg}"
+		;;
+	esac
+done
+case "${time}" in
+''|now|+0) power "${how}" ;;
+*) unknown "a time other than now (${time})" ;;
+esac

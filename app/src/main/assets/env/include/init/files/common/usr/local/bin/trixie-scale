@@ -706,6 +706,16 @@ def touch_rules(gtk):
     return "".join(out)
 
 
+def overlay_pane():
+    """A sidebar open over a narrow window's page (Resources) in the window's
+    colour. libadwaita 1.10, forky's, calls it overlay-pane and paints it in
+    a style sheet of its own, which Trixie's theme stands in for; the theme
+    knows it by trixie's name, background, so on forky the page showed
+    through. Nothing has the new name on trixie."""
+    return (".overlay-pane { color: var(--window-fg-color);"
+            " background-color: var(--window-bg-color); }\n")
+
+
 # GTK pixels between the panel and the Whisker menu's first icons
 WHISKER_TOP = 10
 
@@ -782,7 +792,7 @@ def write_headerbar(factor, gtk_scale):
                 " square corners, no scrollbars. */\n"
                 "headerbar { min-height: %dpx; }\n" % max(minimum, height - border)
                 + "\n" + title_buttons(gtk, height) + "\n" + touch_rules(gtk)
-                + (whisker_categories() + notices(height) if gtk == 3 else ""))
+                + (whisker_categories() + notices(height) if gtk == 3 else overlay_pane()))
         try:
             with open(path) as f:
                 if f.read() == text:

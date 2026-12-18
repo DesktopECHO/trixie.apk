@@ -386,7 +386,10 @@ public class EnvUtils {
         // update would stop there, keeping the old files)
         reclaimEnv(c);
 
-        // extract env assets
+        // extract env assets. The scripts' folder is emptied first: the
+        // container gets every program in it (include/init/files), so one a
+        // version drops must not stay behind
+        clearDir(new File(PrefStore.getEnvDir(c), "include"));
         if (!extractDir(c, PrefStore.getEnvDir(c), "env", "")) return false;
 
         // extract bin assets, into an empty bin: it holds only what this

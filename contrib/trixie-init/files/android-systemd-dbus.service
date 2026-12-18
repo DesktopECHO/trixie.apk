@@ -10,7 +10,7 @@ Requires=dbus.service
 
 [Service]
 Type=notify
-ExecStart=/usr/local/sbin/android-systemd-dbus
+ExecStart=/usr/libexec/trixie-init/android-systemd-dbus
 Restart=always
 RestartSec=1
 

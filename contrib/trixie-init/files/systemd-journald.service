@@ -8,7 +8,7 @@ Description=Journal Service
 
 [Service]
 Type=notify
-ExecStartPre=/usr/local/sbin/trixie-journal-setup
+ExecStartPre=/usr/libexec/trixie-init/trixie-journal-setup
 # Without the capability to read the kernel's audit messages: on Android
 # those are SELinux's, hundreds an hour, which would fill the journal.
 # It is taken from all three sets a new program gets its capabilities from:

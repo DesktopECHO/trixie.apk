@@ -12,8 +12,10 @@ reads it from each release's commit.
 F-Droid builds the app from the release's tag. The repository carries none
 of the programs and libraries in the app (`.gitignore` keeps them out):
 the recipe builds them all from source with `contrib/build-all.sh`, which
-runs the scripts that make them (`contrib/*/build.sh`,
-`tools/initd/build.sh`), with NDK r28c, and then builds the APK with Gradle.
+runs the scripts that make them (`contrib/*/build.sh`), with NDK r28c, and
+then builds the APK with Gradle. `contrib/trixie-init/build.sh` makes the
+container's init system as a Debian package without Debian's tools, and the
+same package each time.
 The scripts run in the recipe's `build:` step, after F-Droid's scanner has
 checked the source for binaries: in `prebuild:` the scanner would find the
 programs they make. `scandelete:` removes `contrib/image` before the scan:

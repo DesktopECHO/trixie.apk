@@ -36,6 +36,6 @@ with the lists of what the library takes (`trixie-lock.needs`) and gives
 container at every start, and the library itself, built for both of its
 architectures by `contrib/libs/build.sh` with Debian's cross
 compilers. It puts it in `/usr/local/lib` at a start when the container's
-was not built from the sources it brings (`libtrixie-lock.so.source` holds
+was not built from the sources it brings (`trixie-lock.built` beside them holds
 the SHA-256 of them), so no device compiles it. `sudo trixie-lib-build lock`
 builds it by hand in a container, with Debian's gcc.

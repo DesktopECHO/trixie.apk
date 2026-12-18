@@ -516,11 +516,15 @@ static int alive(struct slot *s)
 static void *watch(void *arg)
 {
 	struct slot *s = arg;
-	struct { long sec, nsec; } quarter = { 0, 250000000 };
+	struct { long sec, nsec; } quarter;
 	struct { int fd; short events, revents; } pfd;
 	int signalled = 0;
 
 	for (;;) {
+		/* Set each time: ppoll() itself, unlike glibc's, writes the time
+		 * that was left here, which is 0 once it has run out. */
+		quarter.sec = 0;
+		quarter.nsec = 250000000;
 		pfd.fd = s->wfd;
 		pfd.events = 0;
 		pfd.revents = 0;

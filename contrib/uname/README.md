@@ -35,7 +35,7 @@ the container at every start. The app brings the library
 itself too, built for both of its architectures by
 `contrib/libs/build.sh` with Debian's cross compilers, and puts
 it in `/usr/local/lib` at a start when the container's was not built from
-the sources it brings (`libtrixie-uname.so.source` holds the SHA-256 of
+the sources it brings (`trixie-uname.built` beside them holds the SHA-256 of
 them), so no device compiles it. `sudo trixie-lib-build uname` builds it
 by hand in a container, with Debian's gcc: it checks that it links no
 library and takes and gives what the lists say, installs it in

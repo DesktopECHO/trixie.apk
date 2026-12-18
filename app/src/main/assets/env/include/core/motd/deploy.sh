@@ -2,9 +2,10 @@
 # Trixie.apk (Linux Deploy) Component
 # (c) Anton Skshidlevsky <meefik@gmail.com>, GPLv3
 
-do_configure()
+# motd_text: the line a shell opens with, "Debian GNU/Linux 13.8 [Trixie.apk
+# on Android 10, Fire HD 8]".
+motd_text()
 {
-    msg ":: Configuring ${COMPONENT} ... "
     # Build the Debian string from the chroot: the release number, or on
     # testing, whose debian_version is "forky/sid", the release's name.
     local version codename
@@ -33,8 +34,31 @@ do_configure()
         [ -n "$android_version" ] && android_info="${android_info} ${android_version}"
         [ -n "$android_device" ] && android_info="${android_info}, ${android_device}"
     fi
-    local motd="${linux_version} [Trixie.apk${android_info}]"
+    printf '%s\n' "${linux_version} [Trixie.apk${android_info}]"
+}
+
+do_configure()
+{
+    msg ":: Configuring ${COMPONENT} ... "
+    local motd
+    motd=$(motd_text)
     rm -f "${CHROOT_DIR}/etc/motd"
     printf '%s\n' "$motd" > "${CHROOT_DIR}/etc/motd"
+}
+
+# At every start, and before "trixie shell" shows it, the line follows an
+# upgrade of Debian (apt-forky-upgrade, a point release) or of Android. A motd
+# the user wrote stays.
+do_start()
+{
+    local motd have
+    have=$(cat "${CHROOT_DIR}/etc/motd" 2>/dev/null)
+    case "${have}" in
+    "Debian GNU/Linux "*" [Trixie.apk"*"]") ;;
+    *) return 0 ;;
+    esac
+    motd=$(motd_text)
+    [ "${motd}" = "${have}" ] || printf '%s\n' "${motd}" > "${CHROOT_DIR}/etc/motd"
+    return 0
 }
 return 0

@@ -143,11 +143,6 @@ do_start() {
         grep -q '^default_airplay_volume = -\{0,1\}[0-9][0-9.]*;$' /var/lib/trixie/airplay/volume.conf 2>/dev/null || echo 'default_airplay_volume = -24.0;' > /var/lib/trixie/airplay/volume.conf
         chown -R shairport-sync /var/lib/trixie/airplay
         chmod 755 /var/lib/trixie /var/lib/trixie/airplay ; chmod 644 /var/lib/trixie/airplay/volume.conf
-        rm -f /usr/sbin/halt /usr/sbin/poweroff /usr/sbin/shutdown /usr/sbin/telinit
-        # reboot and poweroff are Trixie's (/usr/local/sbin): the app stops
-        # the container, then Android restarts or powers off
-        rm -f /usr/sbin/reboot ; ln -s /usr/local/sbin/reboot /usr/sbin/reboot
-        ln -s /usr/local/sbin/poweroff /usr/sbin/poweroff
 
         # The first start of an image: the mark is written when the set-up
         # below is through, and "sysprep" takes it away again. (It used to
@@ -204,8 +199,6 @@ do_start() {
         # (Android 5 and 6 devices), so give the same to the program's file,
         # which every kernel honours.
         [ -x /usr/bin/pihole-FTL ] && /sbin/setcap 'cap_net_bind_service,cap_net_raw,cap_net_admin,cap_sys_nice,cap_chown,cap_sys_time+eip' /usr/bin/pihole-FTL
-        rm -f /sbin/runlevel ; echo "echo N 3" > /sbin/runlevel
-        chmod +x /sbin/runlevel
         ES=$?
         [ "$VERBOSE" != no ] && log_end_msg $ES
         return $ES

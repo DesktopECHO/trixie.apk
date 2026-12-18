@@ -5,10 +5,10 @@ Trixie.apk starts a container with initd, which runs systemd unit files.
 The app brings these files at every start (its `init` component, from
 `app/src/main/assets/env/include/init/files`), and nothing else:
 
-    /usr/local/bin/initd
-    /usr/local/bin/systemctl          (/usr/bin/systemctl links to it)
-    /usr/local/sbin/trixie-init       (start, stop)
-    /usr/local/bin/systemd-services   (start, stop, list the enabled units)
+    the trixie-init package           (initd, its systemctl, the journal's
+                                       and the logins' units and settings,
+                                       and the programs that start and stop
+                                       it all: contrib/trixie-init)
     /usr/local/sbin/android-default-route
     /usr/local/bin/nextcloudpi-install
     /usr/local/sbin/android-local     (no password for the app's client)
@@ -19,8 +19,8 @@ The app brings these files at every start (its `init` component, from
                                        port 3389 keeps TLS for other
                                        computers)
     /usr/local/sbin/apt-forky-upgrade (moves the container to Debian forky, run by hand)
-    /usr/local/sbin/android-mdns, android-systemd-dbus, aid_inet_sync,
-        anpower, trixie-journal-setup (the glue to Android)
+    /usr/local/sbin/android-mdns, aid_inet_sync, anpower, trixie-power
+                                      (the glue to Android)
     /usr/local/bin/ps                 (answers "systemd" for process 1)
     /usr/local/bin/coverart, trixie-airplay-volume (AirPlay)
     /etc/xrdp/startwm.sh              (the desktop session)
@@ -33,7 +33,7 @@ The app brings these files at every start (its `init` component, from
     /usr/local/bin/trixie-xrdp-build  (builds and installs the newest
                                        xorgxrdp with its mouse driver
                                        scrolling in small parts)
-    /usr/local/lib/libtrixie-*.so, with LIB.source
+    /usr/local/lib/libtrixie-*.so
                                       (Trixie's libraries, prebuilt for
                                        the container's architecture;
                                        below)
@@ -49,6 +49,9 @@ The app brings these files at every start (its `init` component, from
     /usr/lib/systemd/system/pihole-FTL.service.d/trixie-unbound.conf
     /usr/lib/systemd/system/ssh.service.d/trixie-early.conf
     /etc/chromium/policies/recommended/trixie.json (Memory Saver, below)
+    /etc/apt/apt.conf.d/90trixie-apt-network
+                                      (keeps _apt, the user apt downloads
+                                       as, in Android's network group)
     /usr/local/bin/trixie-chromium-link, /etc/apt/apt.conf.d/90trixie-chromium-link
                                       (32-bit: Chromium's faster start, below)
     /usr/local/bin/trixie-chromium-defaults, /etc/chromium.d/trixie-defaults
@@ -63,10 +66,12 @@ each of its architectures by `contrib/libs/build.sh` with Debian's cross
 compilers (`init/files/arm64` and `init/files/armv7`, `usr/local/lib`),
 `/usr/local/lib/libtrixie-dialogs.so`,
 `libtrixie-settings.so`, `libtrixie-statx.so`, `libtrixie-pidfd.so`,
-`libtrixie-random.so`, `libtrixie-lock.so`, `libtrixie-memfd.so` and, in
+`libtrixie-random.so`, `libtrixie-lock.so`, `libtrixie-memfd.so`,
+and, in
 the armhf image, `libtrixie-uname.so` and
-`libtrixie-time64.so`. Each has `LIB.source` beside it, the SHA-256 of
-its sources (`trixie-NAME.c`, `.needs`, `.gives`, in that order); at a
+`libtrixie-time64.so`. Each has `LIB.source` beside it in the app, the SHA-256 of
+its sources (`trixie-NAME.c`, `.needs`, `.gives`, in that order), and
+`trixie-NAME.built` beside those sources in the container; at a
 start the app copies one into the container where the container's was not
 built from the sources it brings, and leaves the one alone that was
 (`trixie-lib-build` writes the same stamp). A library whose stamp
@@ -305,11 +310,11 @@ runs `trixie-session-sound --move` for the streams playing when the session
 moves to another screen. It ends with the session's X server, as PulseAudio
 outlives it.
 
-`etc/systemd/system/systemd-journald.service` here runs systemd's journal,
+The trixie-init package's `systemd-journald.service` runs systemd's journal,
 so `journalctl` works in the container: `journalctl -f`, `-t NAME`, `-p err`,
-`--since`. It takes the place of systemd's own unit, which the image masks
-and which waits for sockets only systemd as process 1 hands over. Before
-journald starts, `/usr/local/sbin/trixie-journal-setup` makes what
+`--since`. A link in `/etc/systemd/system` puts it in the place of systemd's
+own unit, which waits for sockets only systemd as process 1 hands over. Before
+journald starts, `/usr/libexec/trixie-init/trixie-journal-setup` makes what
 it needs: `/etc/machine-id`, the link `/dev/log`, the mark that has it write
 to `/var/log/journal` at once, and a mount on `/sys/fs/cgroup`, without which
 journald exits; on a kernel without cgroup v2 (before 4.5) that is the
@@ -323,7 +328,7 @@ piped into `systemd-cat -t NAME`, and what each service prints, which initd
 passes on with the unit's name: `journalctl -u xrdp`. Trixie.apk starts the
 journal before the other services and stops it last. A line shows initd's
 process number, as initd is the sender.
-`etc/systemd/journald.conf.d/trixie.conf` keeps the journal on the device's
+`/usr/lib/systemd/journald.conf.d/50-trixie-init.conf` keeps the journal on the device's
 storage, at most 48 MB, and leaves out the kernel's messages, which on
 Android are several megabytes an hour (`dmesg` has them); the unit takes
 away the capability to read the kernel's audit messages for the same reason.
@@ -331,14 +336,15 @@ away the capability to read the kernel's audit messages for the same reason.
 auditing on or off. `sysprep` empties `/var/log`, the journal with it, and
 leaves its folders, which packages such as Samba do not make again.
 
-`etc/systemd/system/android-systemd-logind.service` runs systemd's login
+`android-systemd-logind.service`, also the package's, runs systemd's login
 manager in place of the distribution's `systemd-logind.service`, which the
-image masks, so that each login (the desktop session, `su -l`) is a session:
+package masks, so that each login (the desktop session, `su -l`) is a session:
 `XDG_SESSION_ID` is set, `loginctl` lists it, and `loginctl session-status`
 finds a process's session.
 logind asks systemd, as `org.freedesktop.systemd1` on the system bus, to start
-a scope for each login and the user's units; `/usr/local/sbin/android-systemd-dbus`
-(run by `etc/systemd/system/android-systemd-dbus.service`) answers in
+a scope for each login and the user's units;
+`/usr/libexec/trixie-init/android-systemd-dbus`
+(run by `android-systemd-dbus.service`) answers in
 its place:
 
 - A session's scope is a control group of its own,
@@ -369,7 +375,7 @@ restart it takes back the scopes that still hold processes, so open sessions
 stay.
 On a kernel older than 5.3 forky's logind and `pam_systemd` get the pidfds
 they need from `libtrixie-pidfd.so` (`contrib/pidfd`).
-`etc/systemd/logind.conf.d/trixie.conf` leaves the screen, keys, lid, virtual
+`/usr/lib/systemd/logind.conf.d/50-trixie-init.conf` leaves the screen, keys, lid, virtual
 terminals and idling to Android, and keeps a user's processes and shared
 memory when their last session closes (`KillUserProcesses=no`,
 `RemoveIPC=no`), as services of that user run on.
@@ -388,7 +394,7 @@ Never `chmod` or `chown` `/etc/systemd/system/*`: the masks are links to
 D-Bus
 -----
 
-`etc/dbus-1/system-local.conf` cuts the time D-Bus waits for a bus service
+`/usr/share/dbus-1/system.d/trixie-init.conf` (the trixie-init package's) cuts the time D-Bus waits for a bus service
 to start from 25 seconds to a tenth of a second. Debian's `dbus.service` passes such
 requests to systemd, and with no systemd nobody answers: without this file
 the X server waits the full 25 seconds for the login service every time a
@@ -1402,9 +1408,10 @@ installs it) leaves the image's changes in place:
 - `etc/apt/apt.conf.d/90trixie-keep-settings` has dpkg keep every settings
   file the image changed (`xrdp.ini`, `sshd_config`, the PAM files and the
   others) without asking.
-- Three files of packages that the image replaces are diverted
-  (`dpkg-divert --list`): `/usr/bin/systemctl`, `/usr/bin/deb-systemd-helper`
-  and `/usr/share/icons/Adwaita/cursor.theme`. dpkg unpacks the package's
+- Two files of packages that the image replaces are diverted
+  (`dpkg-divert --list`): `/usr/bin/deb-systemd-helper` and
+  `/usr/share/icons/Adwaita/cursor.theme`; the trixie-init package diverts a
+  third, `/usr/bin/systemctl`. dpkg unpacks the package's
   own copy beside each, as `NAME.distrib`. `systemd-sysusers` is systemd's
   own: `to-initd.sh` takes away the diversion that put opensysusers, a
   shell version, in its place.

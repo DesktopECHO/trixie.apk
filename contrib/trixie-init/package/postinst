@@ -1,0 +1,61 @@
+#!/bin/sh
+set -e
+
+UNITS=/etc/systemd/system
+WANTS="${UNITS}/multi-user.target.wants"
+SETTLED=/var/lib/trixie-init/settled
+
+# Enables a unit of the package, unless the container has it, from before
+# there was a package, and does not start it: then someone disabled it.
+# By hand, and not with deb-systemd-helper: that asks systemctl, and initd's
+# enables a unit only while initd runs.
+enable()
+{
+	if [ -f "${UNITS}/$1.service" ] && [ ! -L "${WANTS}/$1.service" ]; then
+		return 0
+	fi
+	ln -sfn "$2" "${WANTS}/$1.service"
+}
+
+# old FILE PACKAGE'S: a settings file the image had, where nobody changed it
+old()
+{
+	if cmp -s "$1" "$2"; then rm -f "${1:?}"; fi
+}
+
+if [ "$1" = configure ] && [ ! -e "${SETTLED}" ]; then
+	mkdir -p "${WANTS}" "${SETTLED%/*}"
+	enable systemd-journald "${UNITS}/systemd-journald.service"
+	enable android-systemd-dbus /usr/lib/systemd/system/android-systemd-dbus.service
+	enable android-systemd-logind /usr/lib/systemd/system/android-systemd-logind.service
+	ln -sfn /usr/share/trixie-init/systemd-journald.service "${UNITS}/systemd-journald.service"
+	# android-systemd-logind.service runs logind instead
+	ln -sfn /dev/null "${UNITS}/systemd-logind.service"
+
+	# What the app and the image put in these places before there was a
+	# package: it would stand before the package's.
+	rm -f /etc/systemd/system/android-systemd-dbus.service \
+		/etc/systemd/system/android-systemd-logind.service
+	old /etc/systemd/journald.conf.d/trixie.conf /usr/lib/systemd/journald.conf.d/50-trixie-init.conf
+	old /etc/systemd/logind.conf.d/trixie.conf /usr/lib/systemd/logind.conf.d/50-trixie-init.conf
+	old /etc/dbus-1/system-local.conf /usr/share/dbus-1/system.d/trixie-init.conf
+	rmdir --ignore-fail-on-non-empty /etc/systemd/journald.conf.d /etc/systemd/logind.conf.d 2>/dev/null || true
+	touch "${SETTLED}"
+fi
+if [ "$1" = configure ]; then
+	# An app from before the package puts these back.
+	rm -f /usr/local/bin/initd /usr/local/bin/systemctl /usr/local/bin/systemd-services \
+		/usr/local/sbin/trixie-init /usr/local/sbin/trixie-journal-setup \
+		/usr/local/sbin/android-systemd-dbus \
+		/usr/local/share/licenses/initd/LICENSE /usr/local/share/licenses/initd/VERSION
+	rmdir /usr/local/share/licenses/initd /usr/local/share/licenses 2>/dev/null || true
+	for name in poweroff reboot; do
+		if grep -qs trixie-power "/usr/local/sbin/${name}"; then
+			rm -f "/usr/local/sbin/${name:?}"
+		fi
+	done
+
+	if [ -S /run/initd.sock ]; then
+		/usr/bin/systemctl daemon-reload || true
+	fi
+fi

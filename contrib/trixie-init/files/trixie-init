@@ -18,7 +18,7 @@
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
-INITD=/usr/local/bin/initd
+INITD=/usr/sbin/initd
 SOCKET=/run/initd.sock
 # The folder that tells programs systemd is the init system: Debian's package
 # scripts, "service" and "invoke-rc.d" look for it, and then start and stop

@@ -37,6 +37,13 @@ if [ -S /run/initd.sock ]; then
     echo "The container is running: stop it first." >&2
     exit 1
 fi
+# initd, the journal, the logins and their settings are the trixie-init
+# package's (contrib/trixie-init), which the app installs as it starts the
+# container.
+if ! dpkg-query -W -f '${Status}' trixie-init 2>/dev/null | grep -q "ok installed"; then
+    echo "trixie-init is not installed: start the container once with the app, and stop it." >&2
+    exit 1
+fi
 
 # 1. The image's files.
 say "Files"
@@ -50,26 +57,12 @@ put() { # PATH MODE
 }
 put etc/X11/xrdp/xorg.conf 644
 put etc/chromium.d/trixie-gpu 644
-put etc/dbus-1/system-local.conf 644
 put etc/systemd/system/android-pulseaudio.service 644
 # The host name on mDNS, which avahi-daemon does not publish itself (see
 # android-mdns, which the app brings, and publish-addresses below).
 put etc/systemd/system/android-mdns.service 644
 # shairport-sync's unit, which starts it once PulseAudio is up.
 put etc/systemd/system/shairport-sync.service 644
-# The journal (journalctl). The image masked systemd's unit for journald;
-# this one takes its place.
-rm -f "${UNITS}/systemd-journald.service"
-put etc/systemd/system/systemd-journald.service 644
-put etc/systemd/journald.conf.d/trixie.conf 644
-# Logins (loginctl, XDG_SESSION_ID): systemd's logind, with android-systemd-dbus
-# answering what logind asks of systemd. android-systemd-logind.service runs
-# it in place of the distribution's unit, which stays masked, as the image
-# had it.
-ln -sfn /dev/null "${UNITS}/systemd-logind.service"
-put etc/systemd/system/android-systemd-logind.service 644
-put etc/systemd/system/android-systemd-dbus.service 644
-put etc/systemd/logind.conf.d/trixie.conf 644
 put etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-session.xml 644
 # Thunar's defaults for a user who has not set them: the order of the
 # detailed list's columns.
@@ -852,15 +845,15 @@ else
     *) all="dialogs settings statx pidfd uname random lock memfd time64" ;;
     esac
     # The app puts its prebuilt libraries in at each start (init_libs in its
-    # init component), each with LIB.source, the SHA-256 of the sources it
-    # was built from. A library is built here only when the image lacks it
-    # or it was not built from the sources the app brings now: where the
-    # app had no prebuilt one of them.
+    # init component), each with trixie-NAME.built beside its sources, the
+    # SHA-256 of the ones it was built from. A library is built here only
+    # when the image lacks it or it was not built from the sources the app
+    # brings now: where the app had no prebuilt one of them.
     for name in ${all}; do
         lib="/usr/local/lib/libtrixie-${name}.so"
         src="/usr/local/src/trixie/trixie-${name}"
         want=$(cat "${src}.c" "${src}.needs" "${src}.gives" 2>/dev/null | sha256sum | cut -d' ' -f1)
-        if [ ! -f "${lib}" ] || [ "$(cat "${lib}.source" 2>/dev/null)" != "${want}" ]; then
+        if [ ! -f "${lib}" ] || [ "$(cat "${src}.built" 2>/dev/null)" != "${want}" ]; then
             names="${names} ${name}"
         fi
     done
@@ -941,10 +934,10 @@ gpubuild hybris /usr/lib/hybris/trixie-hybris-build usr/lib/hybris
 # would put its own file back, so each is the image's in a way dpkg knows.
 say "Package files"
 # A diverted file stays: dpkg unpacks the package's copy beside it, as
-# NAME.distrib. /usr/bin/systemctl is Trixie.apk's link to initd's systemctl,
+# NAME.distrib. (/usr/bin/systemctl is diverted by the trixie-init package.)
 # deb-systemd-helper goes on when "systemctl preset" fails, and Adwaita's
 # cursors come from the image's icon theme.
-for file in /usr/bin/systemctl /usr/bin/deb-systemd-helper \
+for file in /usr/bin/deb-systemd-helper \
             /usr/share/icons/Adwaita/cursor.theme; do
     [ -n "$(dpkg-divert --list "${file}")" ] && continue
     dpkg-divert --local --no-rename --divert "${file}.distrib" --add "${file}" >/dev/null &&

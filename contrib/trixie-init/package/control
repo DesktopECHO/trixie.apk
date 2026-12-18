@@ -1,0 +1,26 @@
+Package: trixie-init
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: Trixie.apk <root@localhost>
+Installed-Size: @SIZE@
+Depends: systemd, default-dbus-system-bus | dbus-system-bus, python3-gi, procps
+Recommends: libpam-systemd, cron | cron-daemon, iproute2, sudo
+Provides: systemd-sysv
+Conflicts: systemd-sysv, sysvinit-core, runit-init, finit-sysv, openrc-init
+Replaces: systemd-sysv, sysvinit-core
+Section: admin
+Priority: important
+Protected: yes
+Homepage: https://github.com/DesktopECHO/trixie.apk
+Description: init system of Trixie.apk's container (initd, in place of systemd)
+ Takes the place of systemd-sysv, the package that makes systemd the init
+ system, where systemd cannot be process 1: in a Debian container on
+ Android. initd runs the packages' systemd units, and the systemctl here,
+ in place of systemd's, talks to it.
+ .
+ Debian's systemd package stays: its journal, its login manager, its
+ systemd-sysusers, systemd-tmpfiles and systemd-run are the ones in use.
+ android-systemd-dbus answers on D-Bus what the login manager asks of
+ systemd as process 1.
+ .
+ Trixie.apk brings this package and installs it as it starts the container.

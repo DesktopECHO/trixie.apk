@@ -3,7 +3,7 @@
 restarted, then has it done (sudo trixie-power). The Whisker menu's two
 buttons at its foot run it.
 
-The question fills the screen, 80% opaque, so the desktop shows through
+The question fills the screen, 90% opaque, so the desktop shows through
 it: a tap beside the menu's button cannot power the device off, and there
 is no small dialog to hit. It counts 30 seconds down and then goes ahead,
 as its one button does at once (the screen's width when the device is
@@ -49,7 +49,7 @@ ASK = {
 HINT = "Tap anywhere else to cancel"
 SECONDS = 30
 CSS = b"""
-window.trixie-power { background-color: rgba(0, 0, 0, 0.8); }
+window.trixie-power { background-color: rgba(0, 0, 0, 0.9); }
 window.trixie-power label.question { font-size: 208%; color: white; }
 window.trixie-power label.hint { font-size: 130%; color: alpha(white, 0.6); }
 window.trixie-power button { font-size: 169%; padding: 0.8em 1.6em; min-width: 12em; }
@@ -77,7 +77,7 @@ def main():
 
     window = Gtk.Window(type=Gtk.WindowType.POPUP, title=yes)
     window.get_style_context().add_class("trixie-power")
-    # the black is 80% opaque (CSS), on a window with an alpha channel, which
+    # the black is 90% opaque (CSS), on a window with an alpha channel, which
     # Xfce's compositor blends with the desktop; the text and the buttons
     # are solid
     visual = window.get_screen().get_rgba_visual()

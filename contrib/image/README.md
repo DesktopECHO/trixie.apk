@@ -760,7 +760,9 @@ thin glyphs and a red close button under the pointer.
   have no underlined letters (the Alt key's shortcuts), as GTK's until Alt
   is held. A dialog's buttons have no icons, and OK is as wide as Cancel. They have
   no scrollbars (as GTK's, below): a finger drags the view itself. QTerminal draws no frame
-  around the terminal that has the focus. `to-initd.sh` sets these in
+  around the terminal that has the focus, and has no menu bar (a right-click's
+  "Toggle Menu" brings it back); the app sets that for a new user of an older
+  image too (`core/profile`). `to-initd.sh` sets these in
   qt6ct's settings in `/etc/skel` (`underline_shortcut=0` for the letters).
 - The panel is in the title bars' grey, at the top left of the screen and
   locked there (`etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-panel.xml`).
@@ -903,7 +905,10 @@ for GTK 4 programs), keeps the search field of a
 file dialog from making it wider than the screen, and marks the panel's
 pressed buttons (the window in front's in the window list, the menu's while
 it is open) with a square with slightly rounded corners, where the theme's
-24-pixel rounding made a circle on the panel's square buttons. The Whisker
+24-pixel rounding made a circle on the panel's square buttons. While the
+app's client shows its own button, the triceratops, the menu's button has no
+icon and is not marked (`libtrixie-dialogs.so`): at the screen's right edge it
+would be an empty square beside the triceratops. The Whisker
 menu shows its categories as icons without names, with 10 pixels of room
 above and below them, not a button's 4. The menu is opaque (`menu-opacity`
 100 in the panel's settings in `/etc/skel`), and the pane with its
@@ -946,7 +951,7 @@ next session.
 
 Beside it at the menu's foot are a restart and a power-off button, for the
 device itself. Each runs `trixie-power-ask` (`restart`, `off`), which asks
-on the whole screen, 80% opaque so that the desktop shows through, and
+on the whole screen, 90% opaque so that the desktop shows through, and
 counts 30 seconds down before it goes ahead; its one button goes ahead at
 once, and a tap anywhere else cancels, which goes back to the Whisker menu,
 opened again. The three buttons at the menu's foot stand 8 pixels apart

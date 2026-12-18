@@ -487,9 +487,11 @@ for cfg in /etc/skel/.config; do
     sed -i -e 's/^fixed="Consolas,/fixed="Cascadia Mono,/' \
            -e 's/^general="Segoe UI,/general="Selawik,/' "${cfg}/qt6ct/qt6ct.conf"
     # and no frame in the accent colour around the terminal that has the
-    # focus: one terminal fills the window
+    # focus: one terminal fills the window. No menu bar either: a
+    # right-click has "Toggle Menu" to bring it back.
     sed -i -e 's/^fontFamily=Consolas$/fontFamily=Cascadia Mono/' \
            -e 's/^highlightCurrentTerminal=.*/highlightCurrentTerminal=false/' \
+           -e 's/^MenuVisible=.*/MenuVisible=false/' \
         "${cfg}/qterminal.org/qterminal.ini"
 done
 # A new user's text is at 12, not 11: GTK's and Qt's general font. The GNOME

@@ -28,8 +28,10 @@
 - Trixie.apk is one of Android's home apps from its first start, and an update of the app updates its environment at once, before the next start.
 - GTK 4 programs, as Resource/Device Info and Ptyxis, show no tooltips for a new user, as GTK 3 ones already did not.
 - Chromium shows no tooltips, neither its buttons' nor a page's.
+- QTerminal has no menu bar for a new user. A right-click has "Toggle Menu" to bring it back.
 
 ### Fixed
+- The row above the open Whisker menu is filled from side to side wherever the triceratops has been moved to; what was behind the menu showed beside it. With the triceratops at the right edge, no empty square shows beside the programs' icons.
 - Logins have a session again on kernels without pidfds (before 5.3): `libtrixie-pidfd.so` answered only forky's systemd, and trixie's refused each login with "Inappropriate ioctl for device". `loginctl` lists them, and Ptyxis opens a shell where it showed "Failed to connect to user scope bus".
 - `systemd-logind` no longer keeps a processor core busy after `apt-forky-upgrade` on kernels older than 5.3: `libtrixie-pidfd.so`, which tells it when a session's process ends, looked at the process without a pause instead of four times a second.
 - `apt` keeps its network after an update of Debian's `base-passwd`, as `apt-forky-upgrade` brings: the update took the user `apt` downloads as out of Android's network group, and every download failed with "Temporary failure resolving". A container this has happened to is put right at its next start.
@@ -43,6 +45,8 @@
 - The keyboard stays open as a space is typed in Chromium's address bar. Chromium highlights a suggestion then and says that it has the focus, for which the keyboard closed.
 - A tap on Chromium's address bar selects the address and no more: Chromium's bar of Cut, Copy and Paste opened over the tabs each time, with a handle below the address. A finger held there opens the right-click menu. On a device where Chromium is drawn smaller, as a Fire 7, the desktop knows where the address bar is.
 - Copy and paste work every time, and so does the right-click menu of Chromium's address bar, which could stop opening until Chromium was started again: when two programs asked for the clipboard at once, xrdp answered only one, and Chromium waits for the answer with that menu (`libtrixie-clip.so`).
+- A tap in a page's text field opens the keyboard where the page had put the focus in it as it loaded and moved it since, as Pi-hole Admin's password field.
+- The keyboard stays open after a paste in a page's text field, and while a right-click menu is open or as something is picked from it, as in the text editor and the terminal.
 - The right-click menu of Chromium's address bar is a third narrower: "Manage search engines and site search" is "Search engines" there, in each of Chromium's languages. It stays so after an update of Chromium.
 - A tap on a video on YouTube's mobile site shows its controls and leaves them up: they went away again at once. The desktop told Chromium of a mouse move with each touch.
 - Back in full screen in Chromium, as for a video, leaves full screen; it minimized Chromium. Back closes the desktop's own dialogs and menus, for which the app sent the wrong key.

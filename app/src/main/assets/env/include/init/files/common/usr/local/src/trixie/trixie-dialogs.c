@@ -108,7 +108,9 @@
  * pane (to its edges: shorten). Thunar's
  * side pane without the room of a tree's expander: GTK makes no row lower
  * than it, which kept a row of the hidden headings between the groups. */
+#define UNMARKED "trixie-unmarked"
 #define STYLE \
+    "button." UNMARKED ", button." UNMARKED ":checked, button." UNMARKED ":active, button." UNMARKED ":hover { background-image: none; background-color: transparent; border-color: transparent; box-shadow: none; }" \
     "statusbar { font-size: 120%; padding: 0 10px; background-color: mix(@theme_bg_color, white, 0.05); }" \
     "menubar > menuitem { font-size: 120%; padding: 0.48em 0.8em; }" \
     "menu, .menu, .context-menu { font-size: initial; }" \
@@ -2519,6 +2521,32 @@ static void whisker_closes(void *window, void *data)
  * covers the panel's exactly. */
 static unsigned long frame_of(void *display, unsigned long window);
 
+/* While the app's client has its own button over the panel's menu button,
+ * that one has no icon (trixie-text-focus), and is not marked as pressed
+ * while the menu is open either: at the screen's right edge, where the
+ * client's button is past the panel's end, the mark was an empty square.
+ * _TRIXIE_MENU_BLANK on the root window says so; the class goes with the
+ * button, which Whisker makes anew as it has its icon again. */
+static void unmark_button(void)
+{
+    void *button = home.plugin != (void *)0 ? gtk_bin_get_child(home.plugin) : (void *)0;
+    void *display = gdk_x11_get_default_xdisplay();
+    unsigned long type = 0, items = 0, left = 0;
+    unsigned char *data = (void *)0;
+    int format = 0;
+
+    if (button == (void *)0 || display == (void *)0)
+        return;
+    if (XGetWindowProperty(display, XDefaultRootWindow(display),
+                           XInternAtom(display, "_TRIXIE_MENU_BLANK", 0), 0, 1, 0,
+                           6 /* XA_CARDINAL */, &type, &format, &items, &left, &data) != 0)
+        return;
+    if (data != (void *)0 && format == 32 && items == 1)
+        gtk_style_context_add_class(gtk_widget_get_style_context(button), UNMARKED);
+    if (data != (void *)0)
+        XFree(data);
+}
+
 /* Whisker makes its panel button anew when its icon is set, as
  * trixie-text-focus does each time the app's client joins or leaves, and the
  * new button is of the panel's own width again: the width it was given is
@@ -2532,6 +2560,7 @@ static int divider_again(void *nothing)
 
     (void)nothing;
     divider_pending = 0;
+    unmark_button();
     if (button != (void *)0 && divider_width > 0) {
         gtk_widget_get_size_request(button, &width, &height);
         if (width != divider_width)
@@ -2827,6 +2856,7 @@ static void whisker_opens(void *window)
         g_signal_connect_data(window, "unmap", (void *)whisker_closes, (void *)0, (void *)0, 1 /* after */);
     }
     home_ungrab();
+    unmark_button();
     whisker_favorites(window);
     if (g_object_get_data(window, "trixie-divider-tries") == (void *)0) {
         g_object_set_data(window, "trixie-divider-tries", (void *)5L);

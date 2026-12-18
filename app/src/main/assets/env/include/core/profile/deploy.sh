@@ -24,6 +24,13 @@ do_configure()
         GECOS_STRING="${GECOS_NAME} · ${GECOS_HOST}"
     fi
 
+    # A new user's QTerminal has no menu bar, which older images' settings
+    # show: a right-click has "Toggle Menu" to bring it back.
+    QTERMINAL_INI="${CHROOT_DIR}/etc/skel/.config/qterminal.org/qterminal.ini"
+    if [ -f "${QTERMINAL_INI}" ]; then
+        sed -i 's/^MenuVisible=true/MenuVisible=false/' "${QTERMINAL_INI}"
+    fi
+
     if [ "${USER_NAME}" != "root" ]; then
         chroot_exec -u root groupadd "${USER_NAME}" -g 1100
         chroot_exec -u root useradd -c "'${GECOS_STRING}'" -g "${USER_NAME}" -m -s /bin/bash -u 1100 "${USER_NAME}"

@@ -364,6 +364,7 @@ class Taps:
         self.down = None    # the one finger down: its number and place
         self.at = None      # the last tap that has met no focus yet
         self.field = None   # the field with the focus: x, y, width, height
+        self.obj = None     # what is at that place
         self.page = None    # the page that has the focus
 
     def touch(self, words):
@@ -383,6 +384,10 @@ class Taps:
 
     def tap(self, x, y):
         global last_sent
+        if self.field:
+            # where it is now: a page that puts the focus in a field as it
+            # loads moves it as its pictures come, and one is scrolled
+            self.field = extents(self.obj) or self.field
         if self.inside((x, y), self.field):
             # again, though "show" was the last line: the keyboard may have
             # been closed on the client since
@@ -397,7 +402,8 @@ class Taps:
         at, self.at = self.at, None
         page, was = page_of(obj), self.page
         self.page = page
-        self.field = extents(pill_of(obj)) if text else None
+        self.obj = pill_of(obj) if text else None
+        self.field = extents(self.obj) if text else None
         if not at or not text:
             return False
         return self.inside(at, self.field) or \
@@ -670,6 +676,24 @@ def blank_png():
                 chunk(b"IDAT", zlib.compress(b"\0\0\0\0\0")) + chunk(b"IEND", b""))
 
 
+def menu_blank(blank):
+    """Says on the root window (_TRIXIE_MENU_BLANK) whether the panel's menu
+    button has no icon: libtrixie-dialogs.so, in the panel, does not mark it
+    as pressed then."""
+    menu = globals().get("menu_window")
+    if menu is None:
+        return
+    atom = menu.x.XInternAtom(menu.dpy, b"_TRIXIE_MENU_BLANK", 0)
+    if blank:
+        value = ctypes.c_ulong(1)
+        menu.x.XChangeProperty(menu.dpy, menu.root, atom, menu.XA_CARDINAL, 32, 0,
+                               ctypes.byref(value), 1)
+    else:
+        menu.x.XDeleteProperty(menu.dpy, menu.root, atom)
+    # there before the button is made anew for its icon
+    menu.x.XSync(menu.dpy, 0)
+
+
 def menu_icon(blank):
     """While the app's own client shows the desktop, its button is the menu's
     button: the panel's has no icon. With any other client, or none, the
@@ -677,6 +701,7 @@ def menu_icon(blank):
     global icon_blank
     if blank == icon_blank:
         return
+    menu_blank(blank)
     try:
         plugins = xfconf("GetAllProperties", GLib.Variant("(ss)", ("xfce4-panel", "/plugins")),
                          "(a{sv})")[0]
@@ -761,8 +786,9 @@ HIDE_AFTER, HIDE_SHOWN, HIDE_SHOWN_MOST = 30, 50, 90
 hide_timer = 0
 
 
-def hide_soon(hide=True):
-    """Closes the keyboard, or (not HIDE) leaves it open after all."""
+def hide_soon(hide=True, least=0):
+    """Closes the keyboard, LEAST ms from now or later, or (not HIDE) leaves
+    it open after all."""
     global hide_timer
     if hide_timer:
         GLib.source_remove(hide_timer)
@@ -774,6 +800,7 @@ def hide_soon(hide=True):
     if keyboard_room > 0 and up is not None:
         since = ((int(time.monotonic() * 1000000) - up) & 0xffffffff) // 1000
         wait = HIDE_AFTER + min(HIDE_SHOWN if took is None else took, HIDE_SHOWN_MOST) - since
+    wait = max(wait, least)
     fit = globals().get("window_fit")
     if fit is not None and fit.button_down():
         # A finger is down, as one that drags a window by its title bar,
@@ -789,6 +816,11 @@ def hide_soon(hide=True):
 
 
 HIDE_LIFTED = 250
+# ms: how long the keyboard stays as the focus goes from a field of Chromium's
+# to the page around it. Once a right-click menu's Paste is picked, the page
+# has the focus for a moment and then the field again: closed at once, the
+# keyboard was gone after every paste.
+HIDE_PAGE = 300
 
 
 def hide_lifted(wait):
@@ -1339,7 +1371,7 @@ def panel_line():
     """What the client is told of the panel: its height and, once
     trixie-dialogs.c has made the menu button as wide as the menu's column
     of categories (_TRIXIE_MENU_BUTTON on the root window), that width and where
-    the button starts from the screen's left, in the screen's pixels. None without a panel."""
+    the button starts in the panel, in the screen's pixels. None without a panel."""
     height = panel_height()
     if not height:
         return None
@@ -1348,7 +1380,7 @@ def panel_line():
 
 
 def menu_button_width():
-    """The menu button's width and where it starts from the screen's left."""
+    """The menu button's width and where it starts from the panel's left."""
     fit = globals().get("window_fit")
     if fit is None:
         return 0, 0
@@ -1822,6 +1854,10 @@ class MenuWindow:
         x.XMoveResizeWindow.argtypes = [vp, ul, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
                                         ctypes.c_uint]
         x.XMapRaised.argtypes = [vp, ul]
+        x.XMapWindow.argtypes = [vp, ul]
+        x.XRaiseWindow.argtypes = [vp, ul]
+        x.XClearArea.argtypes = [vp, ul, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+                                 ctypes.c_uint, ctypes.c_int]
         x.XUnmapWindow.argtypes = [vp, ul]
         x.XDefaultDepth.argtypes = [vp, ctypes.c_int]
         x.XCreatePixmap.restype = ul
@@ -1841,6 +1877,9 @@ class MenuWindow:
                                          ul, vp, vp, vp, vp, vp]
         x.XRestackWindows.argtypes = [vp, vp, ctypes.c_int]
         self.bar_window = 0
+        self.bar_panel = 0
+        self.bar_place = None
+        self.bar_paints = 0
         self.bar_shown = False
         self.bar_height = 0
         self.bar_timer = 0
@@ -2196,20 +2235,27 @@ class MenuWindow:
         focus_waited()
         return False
 
-    def under_menu(self):
-        """Puts the cover, the picture on the black, just under the menu,
-        which the window manager keeps in a frame of its own."""
-        window, root, parent = self.window, ctypes.c_ulong(), ctypes.c_ulong()
+    def frame_of(self, window):
+        """The window on the root that WINDOW is in: the window manager's
+        frame around it, or itself. 0 once it is gone."""
+        root, parent = ctypes.c_ulong(), ctypes.c_ulong()
         children, n = ctypes.c_void_p(), ctypes.c_uint()
         while True:
             if not self.x.XQueryTree(self.dpy, window, ctypes.byref(root), ctypes.byref(parent),
                                      ctypes.byref(children), ctypes.byref(n)):
-                return
+                return 0
             if children.value:
                 self.x.XFree(children)
             if not parent.value or parent.value == self.root:
-                break
+                return window
             window = parent.value
+
+    def under_menu(self):
+        """Puts the cover, the picture on the black, just under the menu,
+        which the window manager keeps in a frame of its own."""
+        window = self.frame_of(self.window)
+        if not window:
+            return
         order = (ctypes.c_ulong * 3)(window, self.picture_window, self.cover_window)
         self.x.XRestackWindows(self.dpy, order, 3)
         self.x.XFlush(self.dpy)
@@ -2302,26 +2348,19 @@ class MenuWindow:
     ROW_GREY = 0x2e2e32
 
     def row_bar(self, on):
-        """While the menu is open, a grey bar takes the rest of the top row,
-        from the panel's end (after the icons of its open windows; the
-        panel is of the same grey; from the menu button's end when the panel
-        ends just after it) to the screen's right edge: the window behind the menu is not the active
-        one meanwhile, and its title bar would show there in the darker grey
-        of an inactive window, beside the panel. Placed again a few times,
-        as the panel may still be growing or shrinking."""
+        """While the menu is open, a grey bar takes the row above it, from
+        one side of the screen to the other, just under the panel, which is
+        of the same grey, wherever the button has been moved to: the window
+        behind the menu is not the active one meanwhile, and its title bar
+        would show there in the darker grey of an inactive window. Looked at
+        again a few times, as the panel may not be there yet and the screen
+        may turn."""
         if self.bar_timer:
             GLib.source_remove(self.bar_timer)
             self.bar_timer = 0
         if not on:
             if self.bar_window and self.bar_shown:
-                self.bar_shown = False
-                self.x.XUnmapWindow(self.dpy, self.bar_window)
-                self.x.XFlush(self.dpy)
-            return False
-        if "menu_home" in globals() and MenuHome.asking():
-            # trixie-power-ask's question keeps itself over everything: the
-            # bar raised again each time would show through it, on and off
-            self.bar_timer = GLib.timeout_add(1000, self.row_bar, True)
+                self.hide_bar()
             return False
         follow = globals().get("panel_follow")
         size = self.root_size()
@@ -2329,45 +2368,70 @@ class MenuWindow:
         if at is None and follow is not None:
             follow.find()
             at = follow.place()
-        left = at[0] + at[2] if at is not None else 0
-        if at is not None:
-            # A panel that ends a little after the menu button (its own
-            # edge, with no window's icon after the button) showed as a
-            # sliver past the menu's column of categories, which the button
-            # is as wide as: the bar starts at the button's end then, over
-            # it. Less than half the panel's height is no icon.
-            width, start = menu_button_width()
-            if width and 0 < left - (start + width) < at[3] // 2:
-                left = start + width
-        if not size or at is None or at[1] > at[3]:
-            # no panel at the top of the screen, or not found yet (as the
-            # session starts): no row to fill for now
+        row = menu_top()
+        if not size or at is None or row <= 0:
+            # no panel, or not found yet (as the session starts): no row to
+            # fill for now
             if self.bar_shown:
-                self.bar_shown = False
-                self.x.XUnmapWindow(self.dpy, self.bar_window)
-                self.x.XFlush(self.dpy)
-        elif left < size[0]:
-            if not self.bar_window:
-                self.bar_window = self.override_window(1, 1, self.ROW_GREY)
-                self.x.XStoreName(self.dpy, self.bar_window, b"trixie-menu-row")
-            if self.bar_height != at[3]:
-                self.bar_height = at[3]
-                self.no_shadow(self.bar_window, at[3])
-            self.x.XMoveResizeWindow(self.dpy, self.bar_window, left, at[1], size[0] - left, at[3])
-            if not self.bar_shown:
-                self.x.XMapRaised(self.dpy, self.bar_window)
+                self.hide_bar()
+        else:
+            self.make_bar(size[0], row)
+            if self.bar_panel != follow.window:
+                # once for each panel: over the bar from then on
+                self.bar_panel = follow.window
+                self.x.XRaiseWindow(self.dpy, follow.window)
+            self.x.XMoveResizeWindow(self.dpy, self.bar_window, 0, 0, size[0], row)
+            if not self.bar_shown or self.bar_place != (size[0], row):
+                self.bar_place = (size[0], row)
+                self.bar_paints = 5
+            if self.bar_paints:
+                # painted again a few times: as the screen turns, the window
+                # manager can keep the picture of the bar it took before the
+                # bar had its colour at the new size, and the row stays black
+                self.bar_paints -= 1
+                self.x.XClearArea(self.dpy, self.bar_window, 0, 0, 0, 0, 0)
             self.bar_shown = True
-            self.x.XFlush(self.dpy)
-        elif self.bar_shown:
-            self.bar_shown = False
-            self.x.XUnmapWindow(self.dpy, self.bar_window)
             self.x.XFlush(self.dpy)
         # often at first, then now and again for as long as the menu is
         # open: held open, it stays while the panel changes and the screen
         # turns, and the panel may not be there yet as the session starts
         self.bar_looks += 1
-        self.bar_timer = GLib.timeout_add(250 if self.bar_looks < 8 else 1000, self.row_bar, True)
+        soon = self.bar_looks < 8 or self.bar_paints
+        self.bar_timer = GLib.timeout_add(250 if soon else 1000, self.row_bar, True)
         return False
+
+    def make_bar(self, width, height):
+        """The bar's window, made once and never taken off the screen: past
+        its top while the menu is closed. It is the window manager's, of the
+        panel's kind (a dock), so that it keeps its place just under the
+        panel and over every program's window and the desktop, whatever
+        opens. One of this program's own was put back there after the window
+        manager, which as a window opens puts all of its windows just under
+        the panel: the row was black meanwhile. One over all windows, open
+        where the panel is, covered the button of a program that starts for
+        as long as it took to hear of the panel's new size."""
+        if not self.bar_window:
+            fit = window_fit
+            self.bar_window = self.x.XCreateSimpleWindow(self.dpy, self.root, 0, -height, width,
+                                                         height, 0, 0, self.ROW_GREY)
+            self.x.XStoreName(self.dpy, self.bar_window, b"trixie-menu-row")
+            dock = (ctypes.c_ulong * 1)(fit.DOCK)
+            self.x.XChangeProperty(self.dpy, self.bar_window, fit.TYPE, 4, 32, 0, dock, 1)
+            # in no list of windows, and never with the keyboard's focus
+            # (WM_HINTS: InputHint, no input)
+            skip = (ctypes.c_ulong * 2)(fit.SKIP_TASKBAR, fit.SKIP_PAGER)
+            self.x.XChangeProperty(self.dpy, self.bar_window, fit.STATE, 4, 32, 0, skip, 2)
+            hints = (ctypes.c_ulong * 9)(1)
+            self.x.XChangeProperty(self.dpy, self.bar_window, 35, 35, 32, 0, hints, 9)
+            self.x.XMapWindow(self.dpy, self.bar_window)
+        if self.bar_height != height:
+            self.bar_height = height
+            self.no_shadow(self.bar_window, height)
+
+    def hide_bar(self):
+        self.bar_shown = False
+        self.x.XMoveWindow(self.dpy, self.bar_window, 0, -max(self.bar_height, 1))
+        self.x.XFlush(self.dpy)
 
     def override_window(self, width, height, pixel=None):
         """A window the window manager leaves alone, black or of the colour
@@ -3918,6 +3982,36 @@ def extents(obj):
     return r.x * k, r.y * k, r.width * k, r.height * k
 
 
+def is_page(obj):
+    """Whether OBJ is a page itself, not something on it."""
+    try:
+        return obj.get_role() == Atspi.Role.DOCUMENT_WEB
+    except GLib.Error:
+        return False
+
+
+MENU_ROLES = {Atspi.Role.MENU, Atspi.Role.MENU_ITEM, Atspi.Role.POPUP_MENU,
+              Atspi.Role.CHECK_MENU_ITEM, Atspi.Role.RADIO_MENU_ITEM,
+              Atspi.Role.TEAROFF_MENU_ITEM}
+
+
+def is_menu(obj):
+    """Whether OBJ is a program's menu, or a line of one."""
+    try:
+        return obj.get_role() in MENU_ROLES
+    except GLib.Error:
+        return False
+
+
+def is_gone(obj):
+    """Whether OBJ is there no more: its program does not know it."""
+    try:
+        obj.get_role_name()
+        return False
+    except GLib.Error:
+        return True
+
+
 def on_focused(obj):
     global focused, menu_search, closing_until, text_focus_at
     text = takes_text(obj)
@@ -3925,6 +4019,19 @@ def on_focused(obj):
     if chromium and not text and taps.suggestion(obj):
         log("focus %s, a suggestion: the field keeps it" % describe(obj))
         return
+    if not text and is_gone(obj):
+        # Qt says so of a line of a right-click menu as it is picked, when
+        # the menu has gone already, as QTerminal's: the text has the focus
+        # still. A window that has gone is FrontWindow's to see.
+        log("focus %s, gone already: nothing changes" % describe(obj))
+        return
+    if not text and not ignored(obj) and is_menu(obj):
+        # A GTK program's right-click menu says it has the focus, as gedit's,
+        # where Qt's and Chromium's do not. The text has it again as the menu
+        # closes, and the keyboard stays as it is meanwhile.
+        log("focus %s, a menu: nothing changes" % describe(obj))
+        return
+    left_field = chromium and not text and taps.field is not None and is_page(obj)
     if chromium:
         tapped = taps.focus(obj, text)
     else:
@@ -3954,6 +4061,9 @@ def on_focused(obj):
         send("kind " + kind_of(obj))
         field(obj, still=True)
         if chromium:
+            # back from the page around it, as after a menu: nothing closes
+            if hide_timer:
+                hide_soon(False)
             # a keyboard that is up already stays, as the focus goes from one
             # field of a page to the next
             if tapped or keyboard_room > 0:
@@ -3968,7 +4078,7 @@ def on_focused(obj):
         # back when it has, not when the one in front is fitted
         if last_text == "show" and told_room > 0:
             closing_until = time.monotonic() + 1
-        hide_soon()
+        hide_soon(least=HIDE_PAGE if left_field else 0)
         # the menu, which kept the desktop in place, is gone
         if not window_fit.window:
             tell_fitted(False)
@@ -4502,12 +4612,9 @@ class Starting:
                 elif changed.atom == self.UNDRAWN:
                     self.drawn(changed.window)
         if resized:
-            # at once, not at their next look: the panel goes back to its
-            # place, from which it grew to both sides, and the grey bar
-            # beside it makes room for the button
+            # at once, not at its next look: the panel goes back to its
+            # place, from which it grew to both sides
             panel_follow.resized()
-            if menu_window.mapped:
-                menu_window.row_bar(True)
 
     def watch_panel(self):
         """Hears of the panel's size from now on: it grows for the button."""
@@ -4684,6 +4791,12 @@ class MenuHome:
         self.asked_at = 0.0
         self.soon_timer = 0
         self.button_width = (0, 0)
+        # As the one before this one left it: started again while the menu
+        # was held, with a program opened meanwhile, this took it for not
+        # held, and the menu stayed over every window for good.
+        global menu_held
+        fit = window_fit
+        menu_held = any(fit.longs(fit.root, fit.x.XInternAtom(fit.dpy, b"_TRIXIE_MENU_HOLD", 0)))
         GLib.timeout_add(self.LOOK_MS, self.look)
 
     def soon(self):

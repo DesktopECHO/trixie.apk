@@ -840,6 +840,7 @@ public class SessionActivity extends AppCompatActivity
 				if (open != menuOpen)
 				{
 					menuOpen = open;
+					applyWindowFocusable();
 					applyVerticalPan();
 					if (!open && scrollView != null)
 						scrollView.post(SessionActivity.this::scrollToTextCaret);
@@ -1702,6 +1703,15 @@ public class SessionActivity extends AppCompatActivity
 	// this window takes no focus meanwhile, unless its keyboard is open: Android gives the
 	// keyboard to a window that takes the focus only. From Android 14 on, the app's display
 	// has a focus of its own.
+	//
+	// The keyboard the app asks for comes on this screen, over this window. Android 11 to 13
+	// show it only once a window here may have the keyboard, and waited for one for good while
+	// this one took no focus: the keyboard never came. FLAG_ALT_FOCUSABLE_IM says that this
+	// window may, with no focus.
+	//
+	// That keyboard is the app's, and what is typed on it goes to the app: as the menu opens,
+	// or another program comes to the front, this window takes the focus back, and the
+	// keyboard goes with the app's.
 	private boolean androidInFront;
 
 	void applyWindowFocusable()
@@ -1709,8 +1719,11 @@ public class SessionActivity extends AppCompatActivity
 		if (Build.VERSION.SDK_INT >= 34)
 			return;
 		final boolean keyboard = inputManager != null && inputManager.isKeyboardShown();
-		final int flag = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
-		final boolean wanted = androidInFront && !keyboard;
+		final int flag = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE |
+		                 (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+		                      ? WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+		                      : 0);
+		final boolean wanted = androidInFront && !menuOpen && !keyboard;
 		final boolean set = (getWindow().getAttributes().flags & flag) != 0;
 		if (wanted == set)
 			return;
@@ -1718,7 +1731,26 @@ public class SessionActivity extends AppCompatActivity
 		if (wanted)
 			getWindow().addFlags(flag);
 		else
+		{
 			getWindow().clearFlags(flag);
+			takeFocus();
+		}
+	}
+
+	// Android's focus goes back to this screen only as it is touched, or as a task here is
+	// brought to the front, which this one is already.
+	private void takeFocus()
+	{
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || activeSession != this || hasWindowFocus())
+			return;
+		android.app.ActivityManager manager =
+		    (android.app.ActivityManager)getSystemService(Context.ACTIVITY_SERVICE);
+		for (android.app.ActivityManager.AppTask task : manager.getAppTasks())
+		{
+			android.app.ActivityManager.RecentTaskInfo info = task.getTaskInfo();
+			if (info != null && info.taskId == getTaskId())
+				task.moveToFront();
+		}
 	}
 
 	// A tap in the desktop's focused text field opens the keyboard, as a tap in a text field

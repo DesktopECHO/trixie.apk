@@ -31,6 +31,7 @@
 - QTerminal has no menu bar for a new user. A right-click has "Toggle Menu" to bring it back.
 
 ### Fixed
+- A tap in a text field of an Android app on the desktop opens the keyboard on Android 11 to 13, where none came. The menu closes that keyboard as it opens, and what is typed next goes to the program in front.
 - The row above the open Whisker menu is filled from side to side wherever the triceratops has been moved to; what was behind the menu showed beside it. With the triceratops at the right edge, no empty square shows beside the programs' icons.
 - Logins have a session again on kernels without pidfds (before 5.3): `libtrixie-pidfd.so` answered only forky's systemd, and trixie's refused each login with "Inappropriate ioctl for device". `loginctl` lists them, and Ptyxis opens a shell where it showed "Failed to connect to user scope bus".
 - `systemd-logind` no longer keeps a processor core busy after `apt-forky-upgrade` on kernels older than 5.3: `libtrixie-pidfd.so`, which tells it when a session's process ends, looked at the process without a pause instead of four times a second.

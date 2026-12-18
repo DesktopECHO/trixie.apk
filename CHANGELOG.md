@@ -18,7 +18,7 @@
 - Chromium searches with Google, and its new tab has a nearly black background. Both can be changed: in Settings > Search engine, and with the pencil on the new tab.
 - The container's init system is a Debian package, `trixie-init`, in place of `systemd-sysv`: the app brings it and installs it as it starts the container, so dpkg knows all its files and an upgrade of systemd leaves it alone.
 - Starts and stops are much faster, as a start uses what the last one found out: on a OnePlus Nord N200 the desktop is there after 8.5 seconds instead of 27, and on a Fire 7 after 18 instead of 44. A start no longer waits for a network.
-- Automatic start is one option, the first of App settings, with what starts and the delay in one window. A start from the app always opens the desktop.
+- Automatic start is one option, the first of App settings, with what starts and the delay in one window. Install asks for it too, with a list of the three in place of the checkbox; Trixie.apk Launcher is chosen at first. A start from the app always opens the desktop.
 - STOP counts 30 seconds down before the container stops; Stop now stops it at once. A stop asks the desktop's programs to end first, so Chromium closes as it should.
 - The app's top bar shows the host name and address in bold, with a coloured dot for the state. The console no longer shows neofetch at a start; what it said is in Status and Device Info.
 - The Whisker menu opens under the panel, which stays in view, opens at once when the last window closes, and Home always brings it up on its Favorites.

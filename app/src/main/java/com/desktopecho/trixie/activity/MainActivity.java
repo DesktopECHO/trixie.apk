@@ -17,7 +17,6 @@ import android.util.TypedValue;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.WindowManager;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -986,21 +985,15 @@ public class MainActivity extends AppCompatActivity {
      */
     private void containerDeploy() {
         float density = getResources().getDisplayMetrics().density;
-        // Trixie Launcher: the app becomes Android's home screen and the
-        // desktop opens at every boot (App settings' Automatic
-        // start, with Trixie.apk Launcher).
-        final CheckBox launcher = new CheckBox(this);
-        launcher.setText(R.string.launcher_title);
-        launcher.setChecked(PrefStore.isTrixieLauncher(this));
-        launcher.setPaddingRelative((int) (12 * density), launcher.getPaddingTop(),
-                launcher.getPaddingEnd(), launcher.getPaddingBottom());
-        android.widget.LinearLayout boxes = new android.widget.LinearLayout(this);
-        boxes.setOrientation(android.widget.LinearLayout.VERTICAL);
-        boxes.addView(launcher);
+        // What starts with Android (App settings' Automatic start): what it is
+        // set to, or Trixie.apk Launcher while it is off, with which the app
+        // becomes Android's home screen and the desktop opens at every boot.
+        final com.desktopecho.trixie.StartupChoice startup = new com.desktopecho.trixie.StartupChoice(this,
+                PrefStore.isAutostart(this) ? PrefStore.getAutostartMode(this) : PrefStore.AUTOSTART_LAUNCHER);
         android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
         // in line with the dialog's message
         frame.setPadding((int) (20 * density), (int) (8 * density), (int) (20 * density), 0);
-        frame.addView(boxes);
+        frame.addView(startup);
         AlertDialog install = new AlertDialog.Builder(this)
                 .setTitle(R.string.title_install_dialog)
                 .setMessage(R.string.message_install_dialog)
@@ -1008,10 +1001,8 @@ public class MainActivity extends AppCompatActivity {
                 .setCancelable(false)
                 .setPositiveButton(android.R.string.yes,
                         (dialog, id) -> {
-                            if (PrefStore.isTrixieLauncher(this) != launcher.isChecked())
-                                com.desktopecho.trixie.TrixieLauncher.setAutostart(this, launcher.isChecked(),
-                                        launcher.isChecked() ? PrefStore.AUTOSTART_LAUNCHER : PrefStore.AUTOSTART_SERVER,
-                                        PrefStore.getAutostartDelay(this));
+                            com.desktopecho.trixie.TrixieLauncher.setAutostart(this, true,
+                                    startup.mode(), PrefStore.getAutostartDelay(this));
                             clearForDeploy();
                             EnvUtils.execService(getApplicationContext(), "deploy", null);
                             showButtons();
@@ -1019,7 +1010,7 @@ public class MainActivity extends AppCompatActivity {
                 .setNegativeButton(android.R.string.no,
                         (dialog, id) -> dialog.cancel())
                 .show();
-        // The checkbox half as far below the message: the space is the
+        // The list half as far below the message: the space is the
         // frame's own and what the message's panel keeps below a short
         // message, as it is at least 48dp high.
         View content = install.findViewById(androidx.appcompat.R.id.contentPanel);

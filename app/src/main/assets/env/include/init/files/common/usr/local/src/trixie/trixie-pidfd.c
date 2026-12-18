@@ -25,8 +25,11 @@
  *   - pidfd_send_signal(FD, ...), and the same through syscall(), sends the
  *     signal to the process, or fails with ESRCH once it has ended.
  *   - waitid(P_PIDFD, FD, ...) waits for the process as waitid(P_PID).
- *   - fopen() of /proc/self/fdinfo/FD gives the "Pid:" line systemd reads
- *     to tell a pidfd's process ("-1" once it has ended).
+ *   - fopen() and openat() of /proc/self/fdinfo/FD give the "Pid:" line
+ *     systemd reads to tell a pidfd's process ("-1" once it has ended).
+ *     systemd 258 and newer takes the first; trixie's, 257, the second,
+ *     and only from a regular file: without it logind refuses a session
+ *     with "Inappropriate ioctl for device".
  *
  * systemd 258 and newer also know a process's control group only from the
  * line of the unified cgroup v2 hierarchy in /proc/PID/cgroup ("0::PATH"),
@@ -74,7 +77,9 @@ typedef unsigned long long u64;
 #define O_NONBLOCK 04000
 #define O_CLOEXEC 02000000
 #define O_WRONLY 1
+#define O_RDWR 2
 #define O_CREAT 0100
+#define O_EXCL 0200
 #define O_TRUNC 01000
 #define O_NOFOLLOW 0100000
 #define O_DIRECTORY 040000
@@ -96,6 +101,7 @@ typedef unsigned long long u64;
 
 #if defined(__aarch64__)
 #define NR_OPENAT 56
+#define NR_PWRITE64 68
 #define NR_CLOSE 57
 #define NR_PIPE2 59
 #define NR_READ 63
@@ -135,6 +141,7 @@ static long sys6(long n, long a, long b, long c, long d, long e, long f)
 #define NR_KILL 37
 #define NR_RT_SIGQUEUEINFO 178
 #define NR_OPENAT 322
+#define NR_PWRITE64 181
 #define NR_READLINKAT 332
 #define NR_PPOLL 336
 #define NR_PIPE2 359
@@ -178,6 +185,7 @@ typedef struct {
 typedef long syscall_fn(long, long, long, long, long, long, long);
 typedef int waitid_fn(int, unsigned int, void *, int);
 typedef void *fopen_fn(const char *, const char *);
+typedef int openat_fn(int, const char *, int, ...);
 typedef void *fdopen_fn(int, const char *);
 typedef int dladdr_fn(const void *, dl_info *);
 typedef int pthread_create_fn(unsigned long *, const void *, void *(*)(void *), void *);
@@ -790,13 +798,40 @@ static void *text_file(const char *text, long len, const char *mode)
 	return f;
 }
 
-/* /proc/self/fdinfo/FD for one of our pipes: a file with its "Pid:" line,
- * as the kernel gives for a pidfd. */
-static void *fdinfo(const char *path, const char *mode)
+/* A descriptor of a regular file that reads TEXT, or -1: a file of its own
+ * in a folder kept in memory, with no name left (Linux 3.10 has no
+ * memfd_create()). */
+static int text_fd(const char *text, long len)
+{
+	static const char *const folders[] = { REGISTRY "/.", "/dev/shm/.trixie-pidfd-" };
+	static int count;
+	char path[96], *e;
+	int f, i;
+
+	for (i = 0; i < 2; i++) {
+		e = put_number(put_string(path, folders[i]), sys(NR_GETPID, 0, 0, 0));
+		put_number(put_string(e, "-"), __atomic_add_fetch(&count, 1, __ATOMIC_RELAXED));
+		f = (int)sys6(NR_OPENAT, AT_FDCWD, (long)path,
+			      O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600, 0, 0);
+		if (f < 0)
+			continue;
+		sys(NR_UNLINKAT, AT_FDCWD, path, 0);
+		/* Written at its start, so the place to read from stays there. */
+		if (sys6(NR_PWRITE64, f, (long)text, len, 0, 0, 0) == len)
+			return f;
+		sys(NR_CLOSE, f, 0, 0);
+	}
+	return -1;
+}
+
+/* What /proc/self/fdinfo/FD holds for one of our pipes, its "Pid:" line as
+ * the kernel gives for a pidfd, in TEXT (96 bytes): its length, or 0 when
+ * PATH is not that. */
+static long fdinfo(const char *path, char *text)
 {
 	static const char prefix[] = "/proc/self/fdinfo/";
 	struct slot copy, *s;
-	char text[96], *e;
+	char *e;
 	const char *p;
 	int fd = 0, i;
 
@@ -810,7 +845,7 @@ static void *fdinfo(const char *path, const char *mode)
 	e = put_string(text, "pos:\t0\nflags:\t02000002\nPid:\t");
 	e = put_number(e, alive(s) ? s->pid : -1);
 	e = put_string(e, "\n");
-	return text_file(text, e - text, mode);
+	return e - text;
 }
 
 /* /proc/PID/cgroup (or /proc/self/cgroup) with no "0:" line: the file
@@ -882,12 +917,13 @@ static void *proc_cgroup(const char *path, const char *mode, const void *caller)
 
 static void *special(const char *path, const char *mode, const void *caller)
 {
-	void *f;
+	char text[96];
+	long len;
 
 	if (!path)
 		return 0;
-	f = fdinfo(path, mode);
-	return f ? f : proc_cgroup(path, mode, caller);
+	len = fdinfo(path, text);
+	return len ? text_file(text, len, mode) : proc_cgroup(path, mode, caller);
 }
 
 __attribute__((visibility("default")))
@@ -913,3 +949,38 @@ void *fopen64(const char *path, const char *mode)
 	real = NEXT(fopen_fn, "fopen64");
 	return real ? real(path, mode) : (void *)0;
 }
+
+/* openat() of /proc/self/fdinfo/FD for one of our pipes, or -1. */
+static int special_fd(const char *path, int flags)
+{
+	char text[96];
+	long len;
+
+	if (!path || (flags & (O_WRONLY | O_RDWR | O_CREAT)))
+		return -1;
+	len = fdinfo(path, text);
+	return len ? text_fd(text, len) : -1;
+}
+
+/* The mode is passed on whether the caller gave one or not: the kernel
+ * looks at it only for a file it makes. */
+#define OPENAT(name) \
+__attribute__((visibility("default"))) \
+int name(int dir, const char *path, int flags, ...) \
+{ \
+	int f = special_fd(path, flags); \
+	openat_fn *real; \
+	unsigned int mode; \
+	va_list ap; \
+\
+	if (f >= 0) \
+		return f; \
+	va_start(ap, flags); \
+	mode = va_arg(ap, unsigned int); \
+	va_end(ap); \
+	real = NEXT(openat_fn, #name); \
+	return real ? real(dir, path, flags, mode) : (int)fail(ENOSYS); \
+}
+
+OPENAT(openat)
+OPENAT(openat64)

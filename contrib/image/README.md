@@ -701,7 +701,9 @@ italics. `to-initd.sh` removes `/usr/share/fonts/truetype/Android` and
 puts the new names in the settings that named the old ones (xsettings, xfwm4's title font, qt6ct and
 QTerminal, in `/etc/skel`, which root's settings are copied from);
 `etc/skel/.config/dconf/user`, the
-GNOME programs' settings, names them too.
+GNOME programs' settings, names them too. It also has Ptyxis's window size,
+80 by 24, for who installs it: a new user has none saved, and Ptyxis then
+asks its terminal for 0 columns as it first opens, an error in the log.
 `etc/fonts/conf.d/30-trixie-fonts.conf` gives Selawik or Cascadia Mono to
 whatever still asks for one of the old fonts, as a web page can.
 
@@ -888,7 +890,8 @@ device's storage, which its desktop client passes to the desktop, and showing
 notifications (Android 13 and newer), which its keep-alive service needs.
 
 `etc/skel/.config/gtk-3.0/gtk.css`, a new user's GTK style sheet, imports
-`trixie-headerbar.css` (below), hides tooltips, keeps the search field of a
+`trixie-headerbar.css` (below), hides tooltips (`gtk-4.0/gtk.css` does both
+for GTK 4 programs), keeps the search field of a
 file dialog from making it wider than the screen, and marks the panel's
 pressed buttons (the window in front's in the window list, the menu's while
 it is open) with a square with slightly rounded corners, where the theme's

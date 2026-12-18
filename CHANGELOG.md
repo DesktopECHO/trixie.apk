@@ -25,8 +25,10 @@
 - Android's navigation and status bars stay hidden while the desktop is on the screen, the keyboard up included.
 - Chromium shows pages at 100% with large fonts, starts in half the time in a 32-bit container, and stays at version 150, the last that does not leave full screen by itself.
 - Trixie.apk is one of Android's home apps from its first start, and an update of the app updates its environment at once, before the next start.
+- GTK 4 programs, as Resource/Device Info and Ptyxis, show no tooltips for a new user, as GTK 3 ones already did not.
 
 ### Fixed
+- Logins have a session again on kernels without pidfds (before 5.3): `libtrixie-pidfd.so` answered only forky's systemd, and trixie's refused each login with "Inappropriate ioctl for device". `loginctl` lists them, and Ptyxis opens a shell where it showed "Failed to connect to user scope bus".
 - `systemd-logind` no longer keeps a processor core busy after `apt-forky-upgrade` on kernels older than 5.3: `libtrixie-pidfd.so`, which tells it when a session's process ends, looked at the process without a pause instead of four times a second.
 - `apt` keeps its network after an update of Debian's `base-passwd`, as `apt-forky-upgrade` brings: the update took the user `apt` downloads as out of Android's network group, and every download failed with "Temporary failure resolving". A container this has happened to is put right at its next start.
 - After `apt-forky-upgrade`, a sidebar open over the page, as in Resource/Device Info on a narrow screen, has its background again: the page showed through it.

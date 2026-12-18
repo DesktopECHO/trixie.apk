@@ -3,3 +3,6 @@
    every session start, for the panel's size. */
 @import url("trixie-headerbar.css");
 
+/* Trixie: no tooltips, as in GTK 3 programs: a finger leaves the pointer on
+   what it tapped, and the tooltip stayed over the window. */
+tooltip { opacity: 0; }

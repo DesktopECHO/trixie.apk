@@ -24,6 +24,12 @@ session. The app brings it built (`contrib/libs/build.sh`), from
 `/usr/local/src/trixie/trixie-hybris.c`, so a container has it without a new
 image.
 
+An Android program started in the desktop, as `/system/bin/sh`, loads the
+library too, with Android's linker and C library. In a 32-bit one the number
+glibc has for `RTLD_NEXT` (-1) asks for the first function of a name instead of
+the next, and that is the library's own. The library sees that and asks again
+with Android's number (-2); without this it would call itself without end.
+
 To see the lines, start a program without it:
 
     LD_PRELOAD=/usr/lib/hybris/libtrixie-tlspad.so glxgears

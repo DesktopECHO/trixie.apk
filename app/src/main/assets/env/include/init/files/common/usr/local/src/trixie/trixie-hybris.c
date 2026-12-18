@@ -18,6 +18,10 @@
  * trixie-gles lists it in LD_PRELOAD, after libtrixie-tlspad.so. It links no
  * library, has no thread-local storage, and finds glibc's functions with
  * dlsym().
+ *
+ * The whole desktop has it, so an Android program started there, as
+ * /system/bin/sh, loads it too, with Android's linker and C library. The
+ * four have to work there as well (following()).
  */
 
 typedef unsigned long size;
@@ -36,6 +40,8 @@ extern int dladdr(const void *address, struct where *where);
 extern int vfprintf(stream *to, const char *format, __builtin_va_list values);
 
 #define RTLD_NEXT ((void *) -1l)
+/* The same for Android's 32-bit programs, whose -1 is RTLD_DEFAULT */
+#define RTLD_NEXT_ANDROID32 ((void *) -2l)
 #define EXPORT __attribute__((visibility("default")))
 
 /* Whether what is written to TO by the code at CALLER is the linker's
@@ -56,6 +62,18 @@ static int complaint(stream *to, const void *caller)
             return 1;
     }
     return 0;
+}
+
+/* The C library's function SYMBOL, behind OWN, this library's. In a 32-bit
+ * Android program RTLD_NEXT's number asks for the first one there is, which
+ * is OWN: calling that would never end. */
+static void *following(const char *symbol, void *own)
+{
+    void *next = dlsym(RTLD_NEXT, symbol);
+
+    if (next == own)
+        next = dlsym(RTLD_NEXT_ANDROID32, symbol);
+    return next;
 }
 
 #define CALLER __builtin_extract_return_addr(__builtin_return_address(0))
@@ -80,7 +98,7 @@ EXPORT int fputs(const char *text, stream *to)
     if (complaint(to, CALLER))
         return 0;
     if (!next)
-        next = (int (*)(const char *, stream *)) dlsym(RTLD_NEXT, "fputs");
+        next = (int (*)(const char *, stream *)) following("fputs", (void *) fputs);
     return next(text, to);
 }
 
@@ -91,7 +109,7 @@ EXPORT int fputc(int c, stream *to)
     if (complaint(to, CALLER))
         return c;
     if (!next)
-        next = (int (*)(int, stream *)) dlsym(RTLD_NEXT, "fputc");
+        next = (int (*)(int, stream *)) following("fputc", (void *) fputc);
     return next(c, to);
 }
 
@@ -102,6 +120,6 @@ EXPORT size fwrite(const void *from, size each, size count, stream *to)
     if (complaint(to, CALLER))
         return count;
     if (!next)
-        next = (size (*)(const void *, size, size, stream *)) dlsym(RTLD_NEXT, "fwrite");
+        next = (size (*)(const void *, size, size, stream *)) following("fwrite", (void *) fwrite);
     return next(from, each, count, to);
 }

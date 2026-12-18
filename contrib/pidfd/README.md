@@ -18,7 +18,13 @@ kernels: the ones Trixie is tried on have 3.10 to 5.4.
   for the process. A thread looks at the process four times a second and,
   once it has ended, writes a byte, so the read end becomes readable as a
   pidfd would. `pidfd_send_signal()`, `waitid(P_PIDFD)` and the "Pid:" line
-  of `/proc/self/fdinfo/FD` work on it. A pipe made by root's process is
+  of `/proc/self/fdinfo/FD` work on it. That line is there for `fopen()`,
+  with which systemd 258 and newer reads it, and for `openat()`, with which
+  trixie's systemd, 257, does; 257 takes it only from a regular file, so it
+  gets one with no name in `/run/trixie-pidfd` (`/dev/shm` for a program
+  that is not root's). Without the line logind takes the pipe for no pidfd
+  and refuses the login's session: "Failed to create session: Inappropriate
+  ioctl for device". A pipe made by root's process is
   noted in `/run/trixie-pidfd`, so the process it is passed to (logind,
   given `pam_systemd`'s over D-Bus) knows it too.
 - `/proc/PID/cgroup`, read by systemd's code, gets a `0::PATH` line from the

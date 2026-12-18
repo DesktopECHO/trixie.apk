@@ -80,9 +80,10 @@ put etc/apt/sources.list.d/backports.sources 644
 put etc/apt/preferences.d/android 644
 put etc/apt/preferences.d/trixie-chromium 644
 put etc/apt/apt.conf.d/90trixie-keep-settings 644
-# Only on an armhf image: a library that gives every program getentropy(),
-# listed first in /etc/ld.so.preload. (Trixie.apk adds its libtrixie-uname.so
-# to that file at every start.)
+# Only on an armhf image: a library that gives every program a getentropy()
+# for kernels older than 3.17 (contrib/getentropy), listed first in
+# /etc/ld.so.preload. (Trixie.apk adds its libtrixie-uname.so to that file at
+# every start.)
 if [ "$(dpkg --print-architecture)" = "armhf" ]; then
     shim=usr/local/lib/libgetentropy_shim.so
     if ! cmp -s "${SRC}/armhf/${shim}" "/${shim}"; then

@@ -19,8 +19,8 @@
 # says how to build them in a container on another system).
 #
 # What the Debian image carries is built apart, when the image is made:
-# contrib/shm/build.sh, contrib/scrcpy/build.sh and contrib/resources/build.sh
-# (see contrib/image).
+# contrib/shm/build.sh, contrib/getentropy/build.sh, contrib/scrcpy/build.sh
+# and contrib/resources/build.sh (see contrib/image).
 
 set -e
 

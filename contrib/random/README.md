@@ -33,7 +33,7 @@ It is built without a C library (`-nostdlib`, its own system calls, those
 Linux 3.10 has), so it needs nothing and takes nothing from the program's C
 library. Programs that call `getrandom()` or `getentropy()` themselves
 still get the kernel's answer; on armhf `libgetentropy_shim.so` gives the
-latter.
+latter (`contrib/getentropy`).
 
 Its source is `app/src/main/assets/env/include/init/files/common/usr/local/src/trixie/trixie-random.c`,
 with the lists of what the library takes (`trixie-random.needs`, nothing)

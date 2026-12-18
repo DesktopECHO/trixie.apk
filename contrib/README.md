@@ -46,6 +46,7 @@ libtrixie-touch.so: Trixie.apk's own, in the app (built by contrib/libs/build.sh
 libtrixie-hybris.so: Trixie.apk's own, in the app (built by contrib/libs/build.sh)
 libtrixie-clip.so: Trixie.apk's own, in the app (built by contrib/libs/build.sh)
 libtrixie-shm.so: Trixie.apk's own, in the image (built by contrib/shm/build.sh)
+libgetentropy_shim.so: Trixie.apk's own, in the armhf image (built by contrib/getentropy/build.sh)
 libtrixie-fb.so: Trixie.apk's own (built by contrib/fb/build.sh)
 libui_compat_layer.so: Trixie.apk's own, for libhybris in the container (built by contrib/hybris-ui/build.sh)
 trixie-scrcpy: Ika's scrcpy, https://github.com/DesktopECHO/ika (from https://github.com/Genymobile/scrcpy), with Trixie.apk's changes, in the image (built by contrib/scrcpy/build.sh)

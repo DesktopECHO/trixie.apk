@@ -166,7 +166,9 @@ these exceptions, in `arm64/` and `armhf/`:
   nothing.
 - `armhf/usr/local/lib/libgetentropy_shim.so` is only on the armhf image, as
   `/usr/local/lib/libgetentropy_shim.so` and the first line of
-  `/etc/ld.so.preload`. It gives every program `getentropy()`.
+  `/etc/ld.so.preload`. It gives every program a `getentropy()` that works
+  on a kernel older than 3.17 (`contrib/getentropy`, whose `build.sh` makes
+  it).
 - The armhf image's `libgcrypt20` is its own build, version
   `1.11.0-80~droid`, not Debian's. `etc/apt/preferences.d/android` holds any
   version that ends in `~droid`, so no source replaces it, backports

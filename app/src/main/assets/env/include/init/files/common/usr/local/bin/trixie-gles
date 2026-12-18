@@ -33,9 +33,9 @@ usage() {
 	echo "--env prints the variables that select the driver, as export lines." >&2
 }
 
-# A colon-separated list without the entries that begin with /usr/lib/hybris.
+# A colon-separated list without the entries this script puts there.
 without_hybris() {
-	printf '%s' "$1" | tr ':' '\n' | grep -v '^/usr/lib/hybris' | tr '\n' ':' | sed 's/:$//'
+	printf '%s' "$1" | tr ':' '\n' | grep -v -e '^/usr/lib/hybris' -e '^/usr/local/lib/libtrixie-hybris\.so$' | tr '\n' ':' | sed 's/:$//'
 }
 
 ENV_ONLY=
@@ -86,6 +86,11 @@ export LD_LIBRARY_PATH="/usr/lib/hybris${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
 if [ -e /usr/lib/hybris/gl4es/libGL.so.1 ]; then
 	LD_LIBRARY_PATH="/usr/lib/hybris/gl4es:${LD_LIBRARY_PATH}"
 	export LIBGL_NOBANNER="${LIBGL_NOBANNER:-1}"
+fi
+# libtrixie-hybris.so leaves out libhybris's lines about libraries it looked
+# for and did not find, which are no fault.
+if [ -e /usr/local/lib/libtrixie-hybris.so ]; then
+	LD_PRELOAD="/usr/local/lib/libtrixie-hybris.so${LD_PRELOAD:+:${LD_PRELOAD}}"
 fi
 export LD_PRELOAD="/usr/lib/hybris/libtrixie-tlspad.so${LD_PRELOAD:+:${LD_PRELOAD}}"
 export HYBRIS_EGLPLATFORM="${HYBRIS_EGLPLATFORM:-x11}"

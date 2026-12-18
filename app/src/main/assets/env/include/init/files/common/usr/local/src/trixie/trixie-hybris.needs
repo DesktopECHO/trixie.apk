@@ -1,0 +1,4 @@
+dladdr
+dlsym
+stderr
+vfprintf

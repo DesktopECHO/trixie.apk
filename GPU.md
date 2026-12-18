@@ -104,7 +104,7 @@ It sets libhybris's variables and starts the program; `trixie-gles --env` prints
 LD_LIBRARY_PATH=/usr/lib/hybris LD_PRELOAD=/usr/lib/hybris/libtrixie-tlspad.so HYBRIS_EGLPLATFORM=x11 es2gears_x11
 ```
 
-With gl4es its folder comes first in `LD_LIBRARY_PATH`. It also sets `HYBRIS_LD_SHIM_LIBS` where the ROM has shim libraries. Where `/run/gpu/mode` does not say `hybris`, or `/etc/novirgl` is there, it starts the program unchanged and says so on stderr. `HYBRIS_EGLPLATFORM=x11` draws into a window; `HYBRIS_EGLPLATFORM=null trixie-gles PROGRAM` draws off-screen.
+With gl4es its folder comes first in `LD_LIBRARY_PATH`, and `LD_PRELOAD` also has `libtrixie-hybris.so` ([contrib/hybris-log](contrib/hybris-log/README.md)): without it, as here, libhybris prints each Android library it looked for and did not find, most of which are no fault. It also sets `HYBRIS_LD_SHIM_LIBS` where the ROM has shim libraries. Where `/run/gpu/mode` does not say `hybris`, or `/etc/novirgl` is there, it starts the program unchanged and says so on stderr. `HYBRIS_EGLPLATFORM=x11` draws into a window; `HYBRIS_EGLPLATFORM=null trixie-gles PROGRAM` draws off-screen.
 
 A program that draws desktop OpenGL gets the driver the same way, through [gl4es](https://github.com/ptitSeb/gl4es), which `trixie-hybris-build` builds into `/usr/lib/hybris/gl4es`:
 

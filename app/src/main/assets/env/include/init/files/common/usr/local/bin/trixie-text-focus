@@ -66,7 +66,10 @@
 #
 # Settings' search field and the text editor's document get "field" alone
 # too, until they are tapped: those programs put the focus there as they open
-# (TAP_ONLY_APPS).
+# (TAP_ONLY_APPS). So does Chromium, where a page or the address bar takes the
+# focus by itself: a tap in a field, or one that puts the focus in a field
+# of the same page, told by the fingers it gets as touches, or by the client's
+# "tap X Y" for the mouse, gets the "show" (Taps).
 #
 # The panel and its plugins only get "field": the Whisker menu puts the
 # focus in its search field when it opens and on its first result as a
@@ -153,7 +156,8 @@
 # the finger as its own; elsewhere it is the mouse and the wheel, as before.
 # On Chromium the answer is "2": a touch as it moves or lifts, but a finger
 # held still is the mouse, whose menu has Paste (Chromium's own bubble for a
-# held touch does not paste).
+# held touch does not paste). On Chromium's address bar it is "0", the mouse
+# (AddressBar).
 #
 # The client answers on the same connection with "keyboard H": how much of
 # the desktop, from its top, Android's keyboard leaves in view, or 0 when it
@@ -203,6 +207,9 @@ IGNORED_APPS = {"xfce4-panel", "wrapper-2.0"}
 # moment after it appeared maximized. A tap in the field opens the keyboard,
 # and the window is fitted above it as any other's.
 TAP_ONLY_APPS = {"xfce4-settings-manager", "gedit"}
+# The same for Chromium, whose pages (a search page's field, a video's comment
+# box) and address bar (a new tab's) take the focus by themselves.
+TAPPED_APPS = {"chromium"}
 # Terminals that show their terminal to the bus as a bare "filler", which
 # takes text all the same.
 FILLER_TERMINALS = {"qterminal"}
@@ -337,6 +344,229 @@ class TouchScreen:
 
 
 touch_screen = TouchScreen()
+
+
+class Taps:
+    """Opens the keyboard for a tap in a text field of Chromium's. The tap
+    moves the focus there, so the field is told (on_focused) after the tap or,
+    for a mouse, whose press moves it, before it: whichever is last opens the
+    keyboard. A field that takes the focus with no tap does not.
+
+    A tap elsewhere in a page counts too where the page then gives the focus
+    to a field of its own, as for a field's label, a search button, or an
+    editor, whose field is a hidden one of a pixel. Not where the tap opened
+    another page, which put the focus in a field itself, nor where the focus
+    went to something else first."""
+
+    MOVED = 24      # desktop pixels: a finger that moved further is no tap
+
+    def __init__(self):
+        self.down = None    # the one finger down: its number and place
+        self.at = None      # the last tap that has met no focus yet
+        self.field = None   # the field with the focus: x, y, width, height
+        self.page = None    # the page that has the focus
+
+    def touch(self, words):
+        """A finger's line: "d ID X Y", "m ID X Y" or "u ID"."""
+        if words[0] == "d":
+            # a second finger makes it a pinch
+            first = not touch_screen.down
+            self.down = (words[1], int(words[2]), int(words[3])) if first else None
+            self.at = None
+        elif self.down and words[0] == "m" and \
+                max(abs(int(words[2]) - self.down[1]),
+                    abs(int(words[3]) - self.down[2])) > self.MOVED:
+            self.down = None
+        elif self.down and words[0] == "u":
+            down, self.down = self.down, None
+            self.tap(*down[1:])
+
+    def tap(self, x, y):
+        global last_sent
+        if self.inside((x, y), self.field):
+            # again, though "show" was the last line: the keyboard may have
+            # been closed on the client since
+            last_sent = None
+            send("show")
+        else:
+            self.at = (x, y)
+
+    def focus(self, obj, text):
+        """OBJ, of Chromium's, has the focus now, and takes TEXT or not:
+        whether a tap put it in a field."""
+        at, self.at = self.at, None
+        page, was = page_of(obj), self.page
+        self.page = page
+        self.field = extents(pill_of(obj)) if text else None
+        if not at or not text:
+            return False
+        return self.inside(at, self.field) or \
+            (page is not None and page == was and self.inside(at, extents(page)))
+
+    def suggestion(self, obj):
+        """Whether OBJ, which has the focus now, is a row of the list under the
+        field being typed in: Chromium says so of the address bar's
+        suggestion it highlights, as a space typed on Android's keyboard has
+        it do, while the typing still goes to the field. Not one that was
+        tapped."""
+        try:
+            return self.field is not None and self.at is None and \
+                obj.get_role() == Atspi.Role.LIST_ITEM and page_of(obj) == self.page
+        except GLib.Error:
+            return False
+
+    @staticmethod
+    def inside(at, rect):
+        if not rect:
+            return False
+        (px, py), (x, y, w, h) = at, rect
+        return x <= px < x + w and y <= py < y + h
+
+
+taps = Taps()
+
+
+class AddressBar:
+    """Where Chromium's address bar is. A finger there is the mouse: a tap
+    selects the address, and where a touch did that Chromium opened its bar of
+    Cut, Copy and Paste over the tabs, with a handle below the address, each
+    time. The mouse's click selects it with neither, and a finger held still
+    gets the right-click menu, as before.
+
+    The bar's place is asked of the accessibility bus as a finger comes down,
+    in a millisecond or two, and looked for once for each window (15 ms on a
+    Fire 7). Only the bar itself (pill_of), and not a button in it: the
+    pointer left on a tab or a button would open its card or tooltip after
+    the tap."""
+
+    BUTTONS = (Atspi.Role.PUSH_BUTTON, Atspi.Role.TOGGLE_BUTTON,
+               Atspi.Role.PUSH_BUTTON_MENU)
+
+    AGAIN = 5       # seconds until a window that had none is looked at again
+
+    def __init__(self):
+        self.bars = {}      # window: its frame and address bar on the bus
+        self.none = {}      # window: when it was found to have none
+        self.below = {}     # window: no finger this far down is on the bar
+        self.rule = None
+
+    def at(self, window, place, px, py):
+        """Whether PX, PY on the screen is on the address bar of WINDOW,
+        Chromium's, which is at PLACE (x, y, width, height)."""
+        if py - place[1] > self.below.get(window, py):
+            return False
+        rect = None
+        for attempt in (0, 1):
+            try:
+                rect = self.rect(window, place)
+                break
+            except GLib.Error:
+                # gone since: Chromium was started again, and its window has
+                # the number the last one's had. Looked for again at once.
+                self.bars.pop(window, None)
+        if not rect:
+            return False
+        self.below[window] = 3 * (rect[1] + rect[3] - place[1])
+        return Taps.inside((px, py), rect) and not self.on_button(window, place, px, py)
+
+    def on_button(self, window, place, px, py):
+        """Whether PX, PY, on the bar, is on a button in it (AI Mode, the
+        star): the text itself is looked at first, which is most taps."""
+        frame, bar = self.bars[window]
+        scale = self.scale(frame, place) or 1
+        parts = [bar.get_parent()]
+        try:
+            while parts:
+                part = parts.pop()
+                for i in range(part.get_child_count()):
+                    child = part.get_child_at_index(i)
+                    if child is None or \
+                            not child.get_state_set().contains(Atspi.StateType.SHOWING):
+                        continue
+                    r = child.get_extents(Atspi.CoordType.SCREEN)
+                    if not Taps.inside((px / scale, py / scale), (r.x, r.y, r.width, r.height)):
+                        continue
+                    if child == bar:
+                        return False
+                    if child.get_role() in self.BUTTONS:
+                        return True
+                    parts.append(child)
+        except GLib.Error:
+            pass
+        return False
+
+    def rect(self, window, place):
+        frame, bar = self.bars.get(window) or (None, None)
+        if frame is not None:
+            scale = self.scale(frame, place)
+            if not scale:
+                # another window's, or the window has moved and not said so
+                del self.bars[window]
+                frame = None
+        if frame is None:
+            if time.monotonic() - self.none.get(window, -self.AGAIN) < self.AGAIN:
+                return None
+            frame, bar, scale = self.find(place)
+            if bar is None:
+                # an app's window; one that is not on the bus yet is looked
+                # for again at the next finger
+                if frame is not None:
+                    self.none[window] = time.monotonic()
+                return None
+            self.bars[window] = (frame, bar)
+        # out of sight in full screen
+        if not bar.get_state_set().contains(Atspi.StateType.SHOWING):
+            return None
+        r = pill_of(bar).get_extents(Atspi.CoordType.SCREEN)
+        if r.width <= 0 or r.height <= 0:
+            return None
+        return r.x * scale, r.y * scale, r.width * scale, r.height * scale
+
+    @staticmethod
+    def scale(frame, place):
+        """How much larger the window at PLACE is than FRAME says
+        (chromium_scale), or 0 where FRAME is not that window."""
+        r = frame.get_extents(Atspi.CoordType.SCREEN)
+        if r.width <= 0:
+            return 0
+        scale = place[2] / r.width
+        near = 2 * max(scale, 1) + 2
+        # not by the height, which is said late as the keyboard opens or closes
+        if abs(r.x * scale - place[0]) > near or abs(r.y * scale - place[1]) > near:
+            return 0
+        return scale
+
+    def find(self, place):
+        """The frame on the bus of Chromium's window at PLACE that has an
+        address bar, the bar, and the scale; the bar is None where the
+        window has none, and the frame too where no window is there. Two
+        windows at one place have their bars at one place too."""
+        if self.rule is None:
+            every, some = Atspi.CollectionMatchType.ALL, Atspi.CollectionMatchType.ANY
+            self.rule = Atspi.MatchRule.new(Atspi.StateSet.new([]), every, {}, every,
+                                            [Atspi.Role.ENTRY], some, [], every, False)
+        bare = None
+        desktop = Atspi.get_desktop(0)
+        for i in range(desktop.get_child_count()):
+            app = desktop.get_child_at_index(i)
+            if app is None or (app.get_name() or "").lower() not in TAPPED_APPS:
+                continue
+            for j in range(app.get_child_count()):
+                frame = app.get_child_at_index(j)
+                scale = self.scale(frame, place) if frame is not None else 0
+                if scale:
+                    bare = frame
+                found = frame.get_collection_iface() if scale else None
+                # the first text field of the window's is the address bar,
+                # unless it has none and the first is a page's
+                for bar in found.get_matches(self.rule, Atspi.CollectionSortOrder.CANONICAL,
+                                             1, True) if found else ():
+                    if page_of(bar) is None:
+                        return frame, bar, scale
+        return bare, None, 0
+
+
+address_bar = AddressBar()
 
 
 def connect():
@@ -727,8 +957,14 @@ def on_reply(fd, condition, s):
             except OSError:
                 pass
         elif len(words) >= 3 and words[0] == "touch" and words[1] in ("d", "m", "u") and \
+                len(words) == (3 if words[1] == "u" else 5) and \
                 all(w.isdigit() for w in words[2:]):
+            # before the touch goes on, so that the tap is known as the focus
+            # it moves is told
+            taps.touch(words[1:])
             touch_screen.send(" ".join(words[1:]))
+        elif len(words) == 3 and words[0] == "tap" and all(w.isdigit() for w in words[1:]):
+            taps.tap(int(words[1]), int(words[2]))
         elif words == ["back"]:
             action = window_fit.back()
             log("back: %s" % action)
@@ -883,7 +1119,10 @@ def scale_of(obj):
     divided by the desktop's scale (2 on a dense screen): a place from such a
     program is multiplied by it, so that every place sent is in the screen's
     pixels, as the client counts and as the X server does. Other programs
-    (Qt, Chromium, GTK 2) tell the screen's own."""
+    (Qt, GTK 2) tell the screen's own, and so does Chromium in its pages, but
+    not in its own address bar (chromium_scale)."""
+    if (app_name(obj) or "").lower() in TAPPED_APPS:
+        return chromium_scale(obj)
     if desktop_scale() == 1:
         return 1
     try:
@@ -897,6 +1136,66 @@ def scale_of(obj):
         return scales[name]
     except GLib.Error:
         return 1
+
+
+def page_of(obj):
+    """Chromium's page OBJ is in, the outermost document, or None for a part
+    of Chromium's own window."""
+    page = None
+    try:
+        while obj is not None:
+            role = obj.get_role_name()
+            if role.startswith("document"):
+                page = obj
+            if role == "frame":
+                break
+            obj = obj.get_parent()
+    except GLib.Error:
+        pass
+    return page
+
+
+def pill_of(obj):
+    """What a finger takes for the text field OBJ of Chromium's: for the
+    address bar the whole of it, as the field in it is a sliver 4 pixels
+    wide where it is empty and has the focus on a narrow screen, with "AI
+    Mode" beside it. Any other field is itself."""
+    try:
+        bar = obj.get_parent()
+        if bar is not None and bar.get_role() == Atspi.Role.PANEL:
+            above = bar.get_parent()
+            if above is not None and above.get_role() == Atspi.Role.TOOL_BAR and \
+                    page_of(obj) is None:
+                return bar
+    except GLib.Error:
+        pass
+    return obj
+
+
+def chromium_scale(obj):
+    """What is in a page has its place in the screen's pixels, and is below a
+    document. Chromium's address bar and other parts of its window have theirs
+    in Chromium's own pixels, which its scale makes larger on the screen, or
+    smaller (a Fire 7's, 0.83): by as much as its window is wider than it
+    says."""
+    try:
+        while obj is not None:
+            role = obj.get_role_name()
+            if role.startswith("document"):
+                return 1
+            if role == "frame":
+                said = obj.get_extents(Atspi.CoordType.SCREEN).width
+                active = window_fit.longs(window_fit.root, window_fit.ACTIVE)
+                window = active[0] if active else 0
+                if said <= 0 or not window or "chromium" not in window_fit.program(window):
+                    return 1
+                place_now = window_fit.place(window)
+                wide = place_now[2] if place_now else 0
+                return wide / said if wide > 0 else 1
+            obj = obj.get_parent()
+    except GLib.Error:
+        pass
+    return 1
 
 
 def menu_open():
@@ -2724,6 +3023,10 @@ class WindowFit:
             own = self.longs(window, self.OWN_TITLE_BAR)
             if own and wy.value < own[0]:
                 return 0
+            if "chromium" in program and \
+                    address_bar.at(window, (px - wx.value, py - wy.value, attrs.width,
+                                            attrs.height), px, py):
+                return 0
         # one finger on Chromium: a touch, but the mouse if it is held still
         return 2 if inside and "chromium" in program else 1
 
@@ -2750,7 +3053,8 @@ class WindowFit:
         popover open: Escape ("esc") closes it. Then the window in front: a
         dialog closes with Escape; an Android app's window gets Android's
         Back ("xback", the keyboard's Browser Back key, which its console
-        passes to the app as BACK); a program with a Back button of its own
+        passes to the app as BACK); Chromium in full screen, as a video is,
+        leaves it with Escape; a program with a Back button of its own
         that can go back, as Thunar and Chromium have, has it pressed, through
         the accessibility bus; any other window is minimized, as Android
         keeps an app that Back leaves, and the window behind comes to the
@@ -2777,6 +3081,9 @@ class WindowFit:
         program = self.program(window)
         if program.startswith("android-"):
             return "xback"
+        if "chromium" in program and \
+                atom("_NET_WM_STATE_FULLSCREEN") in self.longs(window, self.STATE):
+            return "esc"
         button = self.back_button(window)
         if button is not None:
             try:
@@ -3599,9 +3906,29 @@ def on_focus(event):
 text_focus_at = 0.0
 
 
+def extents(obj):
+    """Where OBJ is on the screen: x, y, width, height, or None."""
+    try:
+        r = obj.get_extents(Atspi.CoordType.SCREEN)
+    except GLib.Error:
+        return None
+    if r.width <= 0 or r.height <= 0:
+        return None
+    k = scale_of(obj)
+    return r.x * k, r.y * k, r.width * k, r.height * k
+
+
 def on_focused(obj):
     global focused, menu_search, closing_until, text_focus_at
     text = takes_text(obj)
+    chromium = (app_name(obj) or "").lower() in TAPPED_APPS
+    if chromium and not text and taps.suggestion(obj):
+        log("focus %s, a suggestion: the field keeps it" % describe(obj))
+        return
+    if chromium:
+        tapped = taps.focus(obj, text)
+    else:
+        taps.field = None
     log("focus %s, takes text: %s, ignored: %s" % (describe(obj), text, ignored(obj)))
     if not ignored(obj):
         text_focus_at = time.monotonic() if text else 0.0
@@ -3626,7 +3953,12 @@ def on_focused(obj):
         closing_until = 0.0
         send("kind " + kind_of(obj))
         field(obj, still=True)
-        if app_name(obj) not in TAP_ONLY_APPS:
+        if chromium:
+            # a keyboard that is up already stays, as the focus goes from one
+            # field of a page to the next
+            if tapped or keyboard_room > 0:
+                send("show")
+        elif app_name(obj) not in TAP_ONLY_APPS:
             send("show")
         if keyboard_room > 0:
             GLib.timeout_add(200, refit)

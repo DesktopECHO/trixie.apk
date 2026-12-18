@@ -32,6 +32,15 @@
 - After `apt-forky-upgrade`, a sidebar open over the page, as in Resource/Device Info on a narrow screen, has its background again: the page showed through it.
 - The line a shell opens with names the Debian that is installed after `apt-forky-upgrade` or a point release. It kept the version the container was installed with.
 - `apt` no longer shows "libtrixie-….so.source is not an ELF file" for each of Trixie's libraries: the checksums it named are in `/usr/local/src/trixie` now.
+- In Chromium the keyboard opens only for a tap: in a text field, the address bar included, or on what puts the cursor in one, as a search button does. It opened whenever a page or a new tab put the focus in a field by itself.
+- Chromium's toolbar has no home button. Settings, Appearance turns it on.
+- Chromium's address bar has no AI Mode button, which covered more than half of it on a phone held upright. "Always show AI Mode" in the address bar's right-click menu brings it back.
+- Chromium's menus, as the one behind ⋮, show at the first tap on a device that draws with Turnip. They opened, but were not to be seen until a second tap.
+- The keyboard stays open as a space is typed in Chromium's address bar. Chromium highlights a suggestion then and says that it has the focus, for which the keyboard closed.
+- A tap on Chromium's address bar selects the address and no more: Chromium's bar of Cut, Copy and Paste opened over the tabs each time, with a handle below the address. A finger held there opens the right-click menu. On a device where Chromium is drawn smaller, as a Fire 7, the desktop knows where the address bar is.
+- A tap on a video on YouTube's mobile site shows its controls and leaves them up: they went away again at once. The desktop told Chromium of a mouse move with each touch.
+- Back in full screen in Chromium, as for a video, leaves full screen; it minimized Chromium. Back closes the desktop's own dialogs and menus, for which the app sent the wrong key.
+- On the device's own GPU driver, a program no longer starts with lines such as `library "libmaliinstr.so" not found`: they name optional Android libraries, and the program draws without them.
 - The desktop has the right scale for a Remote Desktop connection from a 1920x1080 or 2560x1440 screen.
 - Taps in Android apps' windows are no longer lost, and an app's window closes as soon as its app is gone.
 - Trixie always has all of the processor, also when started while the app was in the background (moto e20).

@@ -1,0 +1,7 @@
+dlsym
+free
+getenv
+pthread_create
+pthread_detach
+readlink
+usleep

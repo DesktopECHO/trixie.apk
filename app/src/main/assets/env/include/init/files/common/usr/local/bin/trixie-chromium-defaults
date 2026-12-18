@@ -3,7 +3,9 @@
 "Large" and the theme "Classic" (Settings, Appearance). A page's text is
 small on a phone's screen at "Medium", a zoom makes a page laid out for a
 narrow screen wider than the screen, and "Classic" is Chromium's own look,
-not GTK's.
+not GTK's. And no AI Mode button in the address bar, of which it covered more
+than half on a phone held upright, and no home button beside it, which
+Debian's settings put there.
 
   trixie-chromium-defaults            the profiles of the user who runs it
   trixie-chromium-defaults --system   /etc/chromium/master_preferences (root)
@@ -21,13 +23,18 @@ settings over them.
   this one.
 - The theme once in a profile (trixie.theme): "GTK", chosen later, is
   kept. A profile an earlier version set to "GTK" follows this one.
+- The AI Mode button off once in a profile (trixie.ai_mode_button): turned on
+  later, with "Always show AI Mode" in the address bar's right-click menu, it
+  stays.
+- The home button off once in a profile (trixie.home_button): turned on later
+  (Settings, Appearance), it stays.
 - The page zoom back to 100% where it is still the 150% an earlier version
   set for "Chromium (Mobile)". A zoom the user chose, for every page or for
   one site, is kept.
 
 A profile's first start is different: Chromium makes the profile from
 /etc/chromium/master_preferences, over what was written here. --system
-sets the font size and the theme there, and /etc/trixie/local runs it at
+sets the font size, the theme and the buttons there, and /etc/trixie/local runs it at
 every start of the container.
 """
 import glob, json, math, os, sys
@@ -37,6 +44,10 @@ import glob, json, math, os, sys
 FONT_SIZE = 20
 # Chromium's ui::SystemTheme: 0 its own ("Classic"), 1 GTK, 2 Qt.
 THEME = 0
+# Whether the address bar has its AI Mode button: omnibox.show_ai_mode_omnibox_button
+AI_MODE_BUTTON = False
+# Whether the toolbar has a home button: browser.show_home_button
+HOME_BUTTON = False
 # Chromium's zoom level: each step is a factor of 1.2.
 OLD_MOBILE_ZOOM = math.log(150 / 100) / math.log(1.2)
 MASTER = "/etc/chromium/master_preferences"
@@ -56,12 +67,18 @@ def system():
         prefs = json.load(f)
     web = prefs.setdefault("webkit", {}).setdefault("webprefs", {})
     look = prefs.setdefault("extensions", {}).setdefault("theme", {})
+    bar = prefs.setdefault("omnibox", {})
+    browser = prefs.setdefault("browser", {})
     want = {"default_font_size": FONT_SIZE, "default_fixed_font_size": FONT_SIZE - 3}
     if all(web.get(key) == value for key, value in want.items()) and \
-            look.get("system_theme") == THEME:
+            look.get("system_theme") == THEME and \
+            bar.get("show_ai_mode_omnibox_button") is AI_MODE_BUTTON and \
+            browser.get("show_home_button") is HOME_BUTTON:
         return
     web.update(want)
     look["system_theme"] = THEME
+    bar["show_ai_mode_omnibox_button"] = AI_MODE_BUTTON
+    browser["show_home_button"] = HOME_BUTTON
     write(MASTER, prefs, 0o644, indent=2)
 
 
@@ -106,6 +123,14 @@ def profile(path):
     if mark.get("theme") != THEME:
         prefs.setdefault("extensions", {}).setdefault("theme", {})["system_theme"] = THEME
         mark["theme"] = THEME
+        changed = True
+    if mark.get("ai_mode_button") is not AI_MODE_BUTTON:
+        prefs.setdefault("omnibox", {})["show_ai_mode_omnibox_button"] = AI_MODE_BUTTON
+        mark["ai_mode_button"] = AI_MODE_BUTTON
+        changed = True
+    if mark.get("home_button") is not HOME_BUTTON:
+        prefs.setdefault("browser", {})["show_home_button"] = HOME_BUTTON
+        mark["home_button"] = HOME_BUTTON
         changed = True
     if changed:
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)

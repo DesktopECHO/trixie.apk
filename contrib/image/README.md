@@ -67,7 +67,7 @@ compilers (`init/files/arm64` and `init/files/armv7`, `usr/local/lib`),
 `/usr/local/lib/libtrixie-dialogs.so`,
 `libtrixie-settings.so`, `libtrixie-statx.so`, `libtrixie-pidfd.so`,
 `libtrixie-random.so`, `libtrixie-lock.so`, `libtrixie-memfd.so`,
-and, in
+`libtrixie-touch.so`, `libtrixie-hybris.so` and, in
 the armhf image, `libtrixie-uname.so` and
 `libtrixie-time64.so`. Each has `LIB.source` beside it in the app, the SHA-256 of
 its sources (`trixie-NAME.c`, `.needs`, `.gives`, in that order), and
@@ -538,6 +538,10 @@ older image has it too.
 Chromium's tabs, buttons and address bar are sized for a finger, as on a
 tablet. Pages are not changed.
 
+`/etc/chromium.d/trixie-touch`, which the app puts in the container at every
+start, has Chromium leave out the mouse moves the X server makes of touches
+(`contrib/touch`).
+
 `etc/chromium.d/trixie-sandbox` adds `--no-sandbox` in the 32-bit (armhf)
 image. The phones that need it have kernels older than Linux 3.17, without
 the `getrandom` system call; the Rust code in Chromium then reads
@@ -764,7 +768,7 @@ thin glyphs and a red close button under the pointer.
   `/etc/chromium/master_preferences`, which `to-initd.sh` sets ("Use system
   title bar and borders" in Chromium's appearance settings). Its own would
   draw the header bar's buttons and a border of its own. It takes the font size
-  "Large" and the theme "Classic" from there too.
+  "Large", the theme "Classic", no AI Mode button and no home button from there too.
 
 Hooks
 -----
@@ -1175,19 +1179,27 @@ changes, as when the device turns, is closed; it opens at the new size. The work
 changes while Android's keyboard is open (below): only the menu follows
 that, not Chromium's windows and dialogs, which follow the screen's size.
 Chromium shows pages at 100%, with its font size "Large" and its theme
-"GTK" (Settings, Appearance), for every user and however it is started.
+"Classic" (Settings, Appearance), and has no AI Mode button in its address
+bar, of which it covered more than half on a phone held upright, and no home
+button, which Debian's settings turn on, for every user and however it is
+started.
 Chromium has no flag and no policy for these, only a profile's settings,
 which it reads as it starts. So `/usr/local/bin/trixie-chromium-defaults`
 writes them in the `Preferences` of the user's profiles before Chromium
 starts: Chromium's start script reads `/etc/chromium.d/trixie-defaults`,
 which runs it for whoever starts Chromium (the app brings both at every
 start). It writes nothing while that user's Chromium runs, and marks in the
-profile what it set (`trixie.font_size`, `trixie.theme`):
+profile what it set (`trixie.font_size`, `trixie.theme`,
+`trixie.ai_mode_button`, `trixie.home_button`):
 
 - the font size once in a profile, where none was chosen, so that one the
   user chooses later is kept, "Medium" too, and a size an earlier version
   set follows this one;
-- the theme once in a profile, so that "Classic", chosen later, is kept;
+- the theme once in a profile, so that "GTK", chosen later, is kept;
+- the AI Mode button off once in a profile: turned on later ("Always show AI
+  Mode" in the address bar's right-click menu), it stays;
+- the home button off once in a profile: turned on later (Settings,
+  Appearance), it stays;
 - the page zoom back to 100% where it is still the 150% an earlier version
   set for Chromium (Mobile). A zoom the user chose, for every page or for
   one site, is kept.
@@ -1195,7 +1207,7 @@ profile what it set (`trixie.font_size`, `trixie.theme`):
 A profile's first start is different: Chromium makes the profile from
 `/etc/chromium/master_preferences`, over what was written. So
 `trixie-chromium-defaults --system`, which `/etc/trixie/local` runs at every
-start of the container, sets the font size and the theme there too, as
+start of the container, sets the font size, the theme and the buttons there too, as
 `to-initd.sh` does in a new image. An entry opened while Chromium already
 runs opens a window in the running Chromium, with the settings it started
 with.

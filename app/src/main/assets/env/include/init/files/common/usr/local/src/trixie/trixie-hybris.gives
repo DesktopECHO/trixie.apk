@@ -1,0 +1,4 @@
+fprintf
+fputc
+fputs
+fwrite

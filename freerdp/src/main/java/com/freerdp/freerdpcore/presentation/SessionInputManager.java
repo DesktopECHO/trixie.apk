@@ -509,7 +509,7 @@ public class SessionInputManager
 		if (elapsed >= MOVE_EVENT_THROTTLE_MS)
 		{
 			lastMoveSentTime = now;
-			LibFreeRDP.sendCursorEvent(instance, x, y, Mouse.getMoveEvent());
+			sendMouse(x, y, Mouse.getMoveEvent());
 		}
 		else
 		{
@@ -577,13 +577,19 @@ public class SessionInputManager
 	private final int[][] touchAt = new int[10][2];
 	private final boolean[] touchDown = new boolean[10];
 
+	// the mouse's place is not where the last touch ended (noteTouch)
+	private boolean mouseBehind = false;
+	private int behindX, behindY;
+
 	/** A finger went to the desktop as a touch ("d ID X Y", "m ID X Y" or
 	 *  "u ID"). X moves its pointer with a touch, which the desktop's mouse
 	 *  does not learn: it leaves out a move to where it last put the pointer
 	 *  itself, so a press there after a touch landed where the touch ended
 	 *  (a window's title bar, dragged twice from one place, did not move the
-	 *  second time). As the last finger lifts, the mouse is moved to where
-	 *  it was, which is where the pointer is. */
+	 *  second time). So the mouse is moved to where the pointer is before it
+	 *  is used next (sendMouse). Not as the finger lifts: the mouse's move
+	 *  goes another way than the touch and came before it, and YouTube's
+	 *  player showed its controls for the move and hid them for the tap. */
 	public void noteTouch(String line)
 	{
 		String[] word = line.split(" ");
@@ -609,9 +615,20 @@ public class SessionInputManager
 		for (boolean down : touchDown)
 			if (down)
 				return;
-		if (instance != 0)
-			LibFreeRDP.sendCursorEvent(instance, insideX(touchAt[id][0]), insideY(touchAt[id][1]),
-			                           Mouse.getMoveEvent());
+		mouseBehind = true;
+		behindX = insideX(touchAt[id][0]);
+		behindY = insideY(touchAt[id][1]);
+	}
+
+	// Every mouse event for the desktop goes through here.
+	private void sendMouse(int x, int y, int flags)
+	{
+		if (mouseBehind)
+		{
+			mouseBehind = false;
+			LibFreeRDP.sendCursorEvent(instance, behindX, behindY, Mouse.getMoveEvent());
+		}
+		LibFreeRDP.sendCursorEvent(instance, x, y, flags);
 	}
 
 	@Override public void onSessionViewLeftTouch(int x, int y, boolean down)
@@ -621,7 +638,7 @@ public class SessionInputManager
 		cancelDelayedMoveEvent();
 		x = insideX(x);
 		y = insideY(y);
-		LibFreeRDP.sendCursorEvent(instance, x, y, Mouse.getLeftButtonEvent(context, down));
+		sendMouse(x, y, Mouse.getLeftButtonEvent(context, down));
 		noteLeftButton(x, y, down);
 	}
 
@@ -630,7 +647,7 @@ public class SessionInputManager
 		if (instance == 0)
 			return;
 		cancelDelayedMoveEvent();
-		LibFreeRDP.sendCursorEvent(instance, insideX(x), insideY(y), Mouse.getMiddleButtonEvent(down));
+		sendMouse(insideX(x), insideY(y), Mouse.getMiddleButtonEvent(down));
 	}
 
 	@Override public void onSessionViewRightTouch(int x, int y, boolean down)
@@ -638,8 +655,7 @@ public class SessionInputManager
 		if (instance == 0)
 			return;
 		cancelDelayedMoveEvent();
-		LibFreeRDP.sendCursorEvent(instance, insideX(x), insideY(y),
-		                           Mouse.getRightButtonEvent(context, down));
+		sendMouse(insideX(x), insideY(y), Mouse.getRightButtonEvent(context, down));
 	}
 
 	@Override public void onSessionViewMove(int x, int y)
@@ -655,7 +671,7 @@ public class SessionInputManager
 			return;
 		pointerX = insideX(x);
 		pointerY = insideY(y);
-		LibFreeRDP.sendCursorEvent(instance, pointerX, pointerY, Mouse.getMoveEvent());
+		sendMouse(pointerX, pointerY, Mouse.getMoveEvent());
 	}
 
 	// Where onSessionViewMouseMove put the pointer last, and whether a pinch
@@ -673,7 +689,7 @@ public class SessionInputManager
 			zoomCtrl = true;
 			LibFreeRDP.sendKeyEvent(instance, VK_LCONTROL, true);
 		}
-		LibFreeRDP.sendCursorEvent(instance, 0, 0, Mouse.getZoomEvent(amount));
+		sendMouse(0, 0, Mouse.getZoomEvent(amount));
 	}
 
 	@Override public void onSessionViewZoomEnd()
@@ -689,36 +705,36 @@ public class SessionInputManager
 		// the keys held with each move. The console lifts an Android app's
 		// two fingers then.
 		int nudgeX = pointerX > 0 ? pointerX - 1 : pointerX + 1;
-		LibFreeRDP.sendCursorEvent(instance, nudgeX, pointerY, Mouse.getMoveEvent());
-		LibFreeRDP.sendCursorEvent(instance, pointerX, pointerY, Mouse.getMoveEvent());
+		sendMouse(nudgeX, pointerY, Mouse.getMoveEvent());
+		sendMouse(pointerX, pointerY, Mouse.getMoveEvent());
 	}
 
 	@Override public void onSessionViewScroll(boolean down)
 	{
 		if (instance == 0)
 			return;
-		LibFreeRDP.sendCursorEvent(instance, 0, 0, Mouse.getScrollEvent(context, down));
+		sendMouse(0, 0, Mouse.getScrollEvent(context, down));
 	}
 
 	@Override public void onSessionViewScrollAmount(int amount)
 	{
 		if (instance == 0)
 			return;
-		LibFreeRDP.sendCursorEvent(instance, 0, 0, Mouse.getScrollEvent(context, amount));
+		sendMouse(0, 0, Mouse.getScrollEvent(context, amount));
 	}
 
 	@Override public void onSessionViewHScroll(boolean right)
 	{
 		if (instance == 0)
 			return;
-		LibFreeRDP.sendCursorEvent(instance, 0, 0, Mouse.getHScrollEvent(context, right));
+		sendMouse(0, 0, Mouse.getHScrollEvent(context, right));
 	}
 
 	@Override public void onSessionViewHScrollAmount(int amount)
 	{
 		if (instance == 0)
 			return;
-		LibFreeRDP.sendCursorEvent(instance, 0, 0, Mouse.getHScrollEvent(context, amount));
+		sendMouse(0, 0, Mouse.getHScrollEvent(context, amount));
 	}
 
 	// ****************************************************************************
@@ -735,7 +751,7 @@ public class SessionInputManager
 		if (instance == 0)
 			return;
 		Point p = mapScreenCoordToSessionCoord(x, y);
-		LibFreeRDP.sendCursorEvent(instance, p.x, p.y, Mouse.getLeftButtonEvent(context, down));
+		sendMouse(p.x, p.y, Mouse.getLeftButtonEvent(context, down));
 		noteLeftButton(p.x, p.y, down);
 	}
 
@@ -744,7 +760,7 @@ public class SessionInputManager
 		if (instance == 0)
 			return;
 		Point p = mapScreenCoordToSessionCoord(x, y);
-		LibFreeRDP.sendCursorEvent(instance, p.x, p.y, Mouse.getRightButtonEvent(context, down));
+		sendMouse(p.x, p.y, Mouse.getRightButtonEvent(context, down));
 	}
 
 	@Override public void onTouchPointerMiddleClick(int x, int y, boolean down)
@@ -752,7 +768,7 @@ public class SessionInputManager
 		if (instance == 0)
 			return;
 		Point p = mapScreenCoordToSessionCoord(x, y);
-		LibFreeRDP.sendCursorEvent(instance, p.x, p.y, Mouse.getMiddleButtonEvent(down));
+		sendMouse(p.x, p.y, Mouse.getMiddleButtonEvent(down));
 	}
 
 	@Override public void onTouchPointerMove(int x, int y)
@@ -760,7 +776,7 @@ public class SessionInputManager
 		if (instance == 0)
 			return;
 		Point p = mapScreenCoordToSessionCoord(x, y);
-		LibFreeRDP.sendCursorEvent(instance, p.x, p.y, Mouse.getMoveEvent());
+		sendMouse(p.x, p.y, Mouse.getMoveEvent());
 	}
 
 	@Override public void onTouchPointerMoveEnd()
@@ -771,14 +787,14 @@ public class SessionInputManager
 	{
 		if (instance == 0)
 			return;
-		LibFreeRDP.sendCursorEvent(instance, 0, 0, Mouse.getScrollEvent(context, amount));
+		sendMouse(0, 0, Mouse.getScrollEvent(context, amount));
 	}
 
 	@Override public void onTouchPointerHScroll(int amount)
 	{
 		if (instance == 0)
 			return;
-		LibFreeRDP.sendCursorEvent(instance, 0, 0, Mouse.getHScrollEvent(context, amount));
+		sendMouse(0, 0, Mouse.getHScrollEvent(context, amount));
 	}
 
 	@Override public void onTouchPointerToggleKeyboard()
@@ -895,7 +911,7 @@ public class SessionInputManager
 					if (instance == 0)
 						break;
 					lastMoveSentTime = SystemClock.uptimeMillis();
-					LibFreeRDP.sendCursorEvent(instance, msg.arg1, msg.arg2, Mouse.getMoveEvent());
+					sendMouse(msg.arg1, msg.arg2, Mouse.getMoveEvent());
 					break;
 
 			}

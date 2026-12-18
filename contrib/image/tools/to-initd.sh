@@ -231,18 +231,24 @@ import json
 path = "/etc/chromium/master_preferences"
 with open(path) as f:
     prefs = json.load(f)
-# Font size "Large" and the theme "Classic" (Settings, Appearance), as the app's
+# Font size "Large" and the theme "Classic" (Settings, Appearance), no AI Mode
+# button in the address bar and no home button, as the app's
 # trixie-chromium-defaults sets them, here and in every user's profile: a
 # new image has them before its first start.
 web = prefs.setdefault("webkit", {}).setdefault("webprefs", {})
 large = {"default_font_size": 20, "default_fixed_font_size": 17}
 look = prefs.setdefault("extensions", {}).setdefault("theme", {})
+bar = prefs.setdefault("omnibox", {})
 if prefs.setdefault("browser", {}).get("custom_chrome_frame") is not False or \
         any(web.get(key) != value for key, value in large.items()) or \
-        look.get("system_theme") != 0:
+        look.get("system_theme") != 0 or \
+        bar.get("show_ai_mode_omnibox_button") is not False or \
+        prefs["browser"].get("show_home_button") is not False:
     prefs["browser"]["custom_chrome_frame"] = False
     web.update(large)
     look["system_theme"] = 0
+    bar["show_ai_mode_omnibox_button"] = False
+    prefs["browser"]["show_home_button"] = False
     with open(path + ".new", "w") as f:
         json.dump(prefs, f, indent=2)
         f.write("\n")

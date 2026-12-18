@@ -233,9 +233,11 @@ init_install()
     init_copy "${INIT_FILES}/common/etc/chromium/policies/recommended/trixie.json" /etc/chromium/policies/recommended/trixie.json 644 || return 1
     # Chromium's page zoom, font size and theme, set in the profile of
     # whoever starts it: Chromium's start script reads this, and it runs
-    # trixie-chromium-defaults. Only where Chromium is installed.
+    # trixie-chromium-defaults. And libtrixie-touch.so, for touches in its
+    # pages. Only where Chromium is installed.
     if [ -d "${CHROOT_DIR}/etc/chromium.d" ]; then
         init_copy "${INIT_FILES}/common/etc/chromium.d/trixie-defaults" /etc/chromium.d/trixie-defaults 644 || return 1
+        init_copy "${INIT_FILES}/common/etc/chromium.d/trixie-touch" /etc/chromium.d/trixie-touch 644 || return 1
     fi
     # Debian's 32-bit Chromium starts in a fraction of the time once its
     # references are settled (trixie-chromium-link): at the container's next

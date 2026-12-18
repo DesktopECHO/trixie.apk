@@ -1726,6 +1726,10 @@ public class SessionActivity extends AppCompatActivity
 	// in one it does not open it for, such as the search field of the panel's menu.
 	private void onDesktopTap(int x, int y)
 	{
+		// a field of Chromium's is told as it gets the focus, and the desktop opens
+		// the keyboard for it only if it was tapped
+		if (textFocus != null)
+			textFocus.sendOnce("tap " + x + " " + y);
 		if (textField == null || !textField.contains(x, y) || inputManager == null ||
 		    inputManager.isKeyboardShown() || hasPhysicalKeyboard())
 			return;
@@ -2240,6 +2244,9 @@ public class SessionActivity extends AppCompatActivity
 	// keyboard's Browser Back key takes an Android app's window back (its
 	// console passes it to the app as BACK), or there is nothing to go back
 	// from ("home").
+	private static final int VK_ESCAPE = 0x1B;
+	private static final int VK_BROWSER_BACK = 0xA6 | 0x100;
+
 	private void backOnDesktop(String action)
 	{
 		if (session == null)
@@ -2248,12 +2255,12 @@ public class SessionActivity extends AppCompatActivity
 		switch (action)
 		{
 			case "esc":
-				LibFreeRDP.sendKeyEvent(instance, 0x01, true);
-				LibFreeRDP.sendKeyEvent(instance, 0x01, false);
+				LibFreeRDP.sendKeyEvent(instance, VK_ESCAPE, true);
+				LibFreeRDP.sendKeyEvent(instance, VK_ESCAPE, false);
 				break;
 			case "xback":
-				LibFreeRDP.sendKeyEvent(instance, 0x6A | 0x100, true);
-				LibFreeRDP.sendKeyEvent(instance, 0x6A | 0x100, false);
+				LibFreeRDP.sendKeyEvent(instance, VK_BROWSER_BACK, true);
+				LibFreeRDP.sendKeyEvent(instance, VK_BROWSER_BACK, false);
 				break;
 			case "home":
 				leaveOnBack();

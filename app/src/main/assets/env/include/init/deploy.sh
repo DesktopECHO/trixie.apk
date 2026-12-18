@@ -88,6 +88,20 @@ init_preload()
     return 0
 }
 
+# init_session_preload LIBRARY: LIBRARY in the environment of xrdp's sessions,
+# by sesman.ini, which sesman reads as it starts. An LD_PRELOAD somebody else
+# put there stays, and so does the file where it has no such section.
+init_session_preload()
+{
+    local lib="$1" ini="${CHROOT_DIR}/etc/xrdp/sesman.ini"
+    [ -f "${CHROOT_DIR}${lib}" ] && [ -f "${ini}" ] || return 0
+    grep -q '^[[:space:]]*LD_PRELOAD=' "${ini}" && return 0
+    grep -q '^\[SessionVariables\]' "${ini}" || return 0
+    sed "s|^\[SessionVariables\].*|&\nLD_PRELOAD=${lib}|" "${ini}" > "${ini}.new" &&
+        chmod 644 "${ini}.new" && mv -f "${ini}.new" "${ini}"
+    return 0
+}
+
 # init_libs ARCH: Trixie's small libraries (libtrixie-*.so), which the app
 # brings built for each architecture (contrib/libs/build.sh),
 # into the container's /usr/local/lib. Each one's LIB.source here, and
@@ -202,6 +216,8 @@ init_install()
     done
     # Those libraries, built: the ones /etc/ld.so.preload lists below.
     init_libs "${arch}" || return 1
+    # xrdp answers every program that asks for the clipboard (contrib/clip).
+    init_session_preload /usr/local/lib/libtrixie-clip.so
     init_copy "${INIT_FILES}/common/etc/xrdp/startwm.sh" /etc/xrdp/startwm.sh 755 || return 1
     init_copy "${INIT_FILES}/common/etc/xrdp/reconnectwm.sh" /etc/xrdp/reconnectwm.sh 755 || return 1
     # Android apps in windows: the desktop's user starts scrcpy's server on
@@ -228,8 +244,9 @@ init_install()
     # the other autostart entries after Xfce's programs.
     init_copy "${INIT_FILES}/common/etc/X11/Xsession.d/80trixie-gles" /etc/X11/Xsession.d/80trixie-gles 644 || return 1
     init_copy "${INIT_FILES}/common/etc/X11/Xsession.d/96trixie-early" /etc/X11/Xsession.d/96trixie-early 644 || return 1
-    # Chromium's Memory Saver on, at Maximum, as recommended policies the
-    # user can change in Chromium's Settings > Performance.
+    # Chromium's Memory Saver on, at Maximum, and Google as its search
+    # engine, as recommended policies the user can change in Chromium's
+    # Settings.
     init_copy "${INIT_FILES}/common/etc/chromium/policies/recommended/trixie.json" /etc/chromium/policies/recommended/trixie.json 644 || return 1
     # Chromium's page zoom, font size and theme, set in the profile of
     # whoever starts it: Chromium's start script reads this, and it runs
@@ -238,6 +255,10 @@ init_install()
     if [ -d "${CHROOT_DIR}/etc/chromium.d" ]; then
         init_copy "${INIT_FILES}/common/etc/chromium.d/trixie-defaults" /etc/chromium.d/trixie-defaults 644 || return 1
         init_copy "${INIT_FILES}/common/etc/chromium.d/trixie-touch" /etc/chromium.d/trixie-touch 644 || return 1
+        # The address bar's right-click menu keeps its short names through an
+        # update of Chromium (trixie-chromium-menu).
+        init_copy "${INIT_FILES}/common/etc/apt/apt.conf.d/90trixie-chromium-menu" \
+            /etc/apt/apt.conf.d/90trixie-chromium-menu 644 || return 1
     fi
     # Debian's 32-bit Chromium starts in a fraction of the time once its
     # references are settled (trixie-chromium-link): at the container's next

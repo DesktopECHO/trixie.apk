@@ -48,7 +48,7 @@ The app brings these files at every start (its `init` component, from
     /etc/trixie/local                 (the hook run once every unit is up)
     /usr/lib/systemd/system/pihole-FTL.service.d/trixie-unbound.conf
     /usr/lib/systemd/system/ssh.service.d/trixie-early.conf
-    /etc/chromium/policies/recommended/trixie.json (Memory Saver, below)
+    /etc/chromium/policies/recommended/trixie.json (Memory Saver and Google, below)
     /etc/apt/apt.conf.d/90trixie-apt-network
                                       (keeps _apt, the user apt downloads
                                        as, in Android's network group)
@@ -57,6 +57,9 @@ The app brings these files at every start (its `init` component, from
     /usr/local/bin/trixie-chromium-defaults, /etc/chromium.d/trixie-defaults
                                       (Chromium's page zoom, font size and
                                        theme, for every user; below)
+    /usr/local/bin/trixie-chromium-menu, /etc/apt/apt.conf.d/90trixie-chromium-menu
+                                      (short names in the address bar's
+                                       right-click menu, below)
 
 No device compiles anything: what the build scripts make comes prebuilt.
 The image has xorgxrdp's mouse driver with the change, with
@@ -67,7 +70,7 @@ compilers (`init/files/arm64` and `init/files/armv7`, `usr/local/lib`),
 `/usr/local/lib/libtrixie-dialogs.so`,
 `libtrixie-settings.so`, `libtrixie-statx.so`, `libtrixie-pidfd.so`,
 `libtrixie-random.so`, `libtrixie-lock.so`, `libtrixie-memfd.so`,
-`libtrixie-touch.so`, `libtrixie-hybris.so` and, in
+`libtrixie-touch.so`, `libtrixie-hybris.so`, `libtrixie-clip.so` and, in
 the armhf image, `libtrixie-uname.so` and
 `libtrixie-time64.so`. Each has `LIB.source` beside it in the app, the SHA-256 of
 its sources (`trixie-NAME.c`, `.needs`, `.gives`, in that order), and
@@ -539,8 +542,8 @@ Chromium's tabs, buttons and address bar are sized for a finger, as on a
 tablet. Pages are not changed.
 
 `/etc/chromium.d/trixie-touch`, which the app puts in the container at every
-start, has Chromium leave out the mouse moves the X server makes of touches
-(`contrib/touch`).
+start, has Chromium leave out the mouse moves the X server makes of touches,
+and show no tooltips (`contrib/touch`).
 
 `etc/chromium.d/trixie-sandbox` adds `--no-sandbox` in the 32-bit (armhf)
 image. The phones that need it have kernels older than Linux 3.17, without
@@ -574,6 +577,11 @@ policies): tabs left in the background give up their memory soonest, and
 reload when they are opened again, which leaves more of a phone's memory to
 Android and the desktop. Being recommended, not mandatory, the user can still
 turn it off, or choose Moderate or Balanced, in Settings > Performance.
+
+The same file makes Google the search engine (`DefaultSearchProvider...`), in
+place of DuckDuckGo, Debian's. With Google a new tab is Chromium's own page,
+whose background can be set (below); with another it is that engine's web
+page. The user can choose another in Settings > Search engine.
 
 Shared memory
 -------------
@@ -1184,8 +1192,8 @@ that, not Chromium's windows and dialogs, which follow the screen's size.
 Chromium shows pages at 100%, with its font size "Large" and its theme
 "Classic" (Settings, Appearance), and has no AI Mode button in its address
 bar, of which it covered more than half on a phone held upright, and no home
-button, which Debian's settings turn on, for every user and however it is
-started.
+button, which Debian's settings turn on, and a new tab with a nearly
+black background, for every user and however it is started.
 Chromium has no flag and no policy for these, only a profile's settings,
 which it reads as it starts. So `/usr/local/bin/trixie-chromium-defaults`
 writes them in the `Preferences` of the user's profiles before Chromium
@@ -1193,7 +1201,7 @@ starts: Chromium's start script reads `/etc/chromium.d/trixie-defaults`,
 which runs it for whoever starts Chromium (the app brings both at every
 start). It writes nothing while that user's Chromium runs, and marks in the
 profile what it set (`trixie.font_size`, `trixie.theme`,
-`trixie.ai_mode_button`, `trixie.home_button`):
+`trixie.ai_mode_button`, `trixie.home_button`, `trixie.new_tab`):
 
 - the font size once in a profile, where none was chosen, so that one the
   user chooses later is kept, "Medium" too, and a size an earlier version
@@ -1203,6 +1211,13 @@ profile what it set (`trixie.font_size`, `trixie.theme`,
   Mode" in the address bar's right-click menu), it stays;
 - the home button off once in a profile: turned on later (Settings,
   Appearance), it stays;
+- the new tab's background nearly black (`#111111`) once in a profile, where
+  the user has chosen none: a plain `background.jpg` in the profile and
+  `ntp.custom_background_local_to_device`, as "Upload an image" on the new tab
+  sets them. Another one chosen later, or none, is kept. With
+  `--enable-low-end-device-mode` (`default-flags`) parts of a page have 16
+  shades of each color: the theme's own `#1d1d20` became `#111122` in them and
+  showed as blocks, while `#111111` is the same everywhere;
 - the page zoom back to 100% where it is still the 150% an earlier version
   set for Chromium (Mobile). A zoom the user chose, for every page or for
   one site, is kept.
@@ -1210,10 +1225,24 @@ profile what it set (`trixie.font_size`, `trixie.theme`,
 A profile's first start is different: Chromium makes the profile from
 `/etc/chromium/master_preferences`, over what was written. So
 `trixie-chromium-defaults --system`, which `/etc/trixie/local` runs at every
-start of the container, sets the font size, the theme and the buttons there too, as
+start of the container, sets the font size, the theme, the buttons and the background there too, as
 `to-initd.sh` does in a new image. An entry opened while Chromium already
 runs opens a window in the running Chromium, with the settings it started
 with.
+
+The right-click menu of Chromium's address bar is as wide as its longest
+name, "Manage search engines and site search", and covered more than half of
+a phone's screen. No flag and no policy changes what is in it. So
+`/usr/local/bin/trixie-chromium-menu` gives three of its names shorter ones in
+every language of Chromium's (`/usr/lib/chromium/locales/*.pak`; all but
+English are in Debian's `chromium-l10n`): "Search engines", "Go to …" and
+"Search for …". Chromium has those in other places, so each language's are its
+own translations. A text has one number in all languages, and another in the
+next version: the tool finds the numbers by the English texts, and leaves a
+name alone that it does not find or that would not get shorter. `/etc/trixie/local` runs it at the container's start, and
+`/etc/apt/apt.conf.d/90trixie-chromium-menu` as apt ends, so after an update
+of Chromium too. `dpkg --verify chromium-common
+chromium-l10n` lists the files.
 
 Debian's newer 32-bit Chromium is a program and some 480 libraries of its own (a
 "component build"), and the dynamic linker looks up 460,000 names at each

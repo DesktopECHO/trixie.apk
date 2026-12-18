@@ -45,3 +45,21 @@ its window opens, when the empty picture came.
 
 Seen on a Razer Phone 2 with Chromium 150 and YouTube's mobile site: five of
 five taps left the controls hidden without the library, and none with it.
+
+No tooltips
+-----------
+
+Trixie's GTK programs show no tooltips (`etc/skel` in the image). Chromium has
+no switch or policy for its own, those of its buttons and those of a page
+(`title`). Each is a window of the type `_NET_WM_WINDOW_TYPE_TOOLTIP`.
+
+Chromium sends all it asks of the X server with libxcb's `xcb_send_request()`,
+so the library has a function of that name too. It remembers the windows that
+get this type, and where Chromium asks to show one (`MapWindow`), the X server
+gets a request that does nothing (`NoOperation`) in its place, as both sides
+count the requests. Chromium goes on as if the tooltip were there. Menus and
+the lists of a page's fields have other types and open as before.
+
+Seen with Chromium 150 on a OnePlus Nord N200 (arm64) and a Fire 7 (armhf):
+of 18 times the pointer rested on a page or a button, 18 and 17 showed a
+tooltip without this, and none with it.

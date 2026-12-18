@@ -232,23 +232,26 @@ path = "/etc/chromium/master_preferences"
 with open(path) as f:
     prefs = json.load(f)
 # Font size "Large" and the theme "Classic" (Settings, Appearance), no AI Mode
-# button in the address bar and no home button, as the app's
+# button in the address bar, no home button and a nearly black new tab, as the app's
 # trixie-chromium-defaults sets them, here and in every user's profile: a
 # new image has them before its first start.
 web = prefs.setdefault("webkit", {}).setdefault("webprefs", {})
 large = {"default_font_size": 20, "default_fixed_font_size": 17}
 look = prefs.setdefault("extensions", {}).setdefault("theme", {})
 bar = prefs.setdefault("omnibox", {})
+tab = prefs.setdefault("ntp", {})
 if prefs.setdefault("browser", {}).get("custom_chrome_frame") is not False or \
         any(web.get(key) != value for key, value in large.items()) or \
         look.get("system_theme") != 0 or \
         bar.get("show_ai_mode_omnibox_button") is not False or \
-        prefs["browser"].get("show_home_button") is not False:
+        prefs["browser"].get("show_home_button") is not False or \
+        tab.get("custom_background_local_to_device") is not True:
     prefs["browser"]["custom_chrome_frame"] = False
     web.update(large)
     look["system_theme"] = 0
     bar["show_ai_mode_omnibox_button"] = False
     prefs["browser"]["show_home_button"] = False
+    tab["custom_background_local_to_device"] = True
     with open(path + ".new", "w") as f:
         json.dump(prefs, f, indent=2)
         f.write("\n")
@@ -1007,6 +1010,9 @@ done
 changed="$(dpkg -V 2>/dev/null | awk '$1 != "missing" && $2 != "c" && $2 != "/usr/share/applications/synaptic.desktop"')"
 [ ! -e /var/lib/trixie/chromium-link ] ||
     changed="$(echo "${changed}" | grep -v ' /usr/lib/chromium/\(chromium\|lib[^/]*\.so\)$')"
+# trixie-chromium-menu does the same with Chromium's texts.
+[ ! -x /usr/local/bin/trixie-chromium-menu ] ||
+    changed="$(echo "${changed}" | grep -v ' /usr/lib/chromium/locales/[^/]*\.pak$')"
 if [ -n "${changed}" ]; then
     echo "   A package upgrade would replace these changed files:"
     echo "${changed}" | sed -e 's/^/   /'

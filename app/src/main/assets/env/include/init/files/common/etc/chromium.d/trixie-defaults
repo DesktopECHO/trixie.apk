@@ -1,6 +1,7 @@
 # Chromium's defaults in the profile of whoever starts it, before it starts:
 # pages at 100%, the font size "Large", the theme "Classic", no AI Mode
-# button in the address bar and no home button (trixie-chromium-defaults).
+# button in the address bar, no home button and a nearly black new tab
+# (trixie-chromium-defaults).
 # Chromium has no flag for them.
 if [ -x /usr/local/bin/trixie-chromium-defaults ]; then
 	/usr/local/bin/trixie-chromium-defaults >/dev/null 2>&1 </dev/null || true

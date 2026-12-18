@@ -15,6 +15,7 @@
 - Volume down held while the app starts turns automatic start off and asks for Android's home screen: the way out of a device whose home screen is the desktop.
 
 ### Changed
+- Chromium searches with Google, and its new tab has a nearly black background. Both can be changed: in Settings > Search engine, and with the pencil on the new tab.
 - The container's init system is a Debian package, `trixie-init`, in place of `systemd-sysv`: the app brings it and installs it as it starts the container, so dpkg knows all its files and an upgrade of systemd leaves it alone.
 - Starts and stops are much faster, as a start uses what the last one found out: on a OnePlus Nord N200 the desktop is there after 8.5 seconds instead of 27, and on a Fire 7 after 18 instead of 44. A start no longer waits for a network.
 - Automatic start is one option, the first of App settings, with what starts and the delay in one window. A start from the app always opens the desktop.
@@ -26,6 +27,7 @@
 - Chromium shows pages at 100% with large fonts, starts in half the time in a 32-bit container, and stays at version 150, the last that does not leave full screen by itself.
 - Trixie.apk is one of Android's home apps from its first start, and an update of the app updates its environment at once, before the next start.
 - GTK 4 programs, as Resource/Device Info and Ptyxis, show no tooltips for a new user, as GTK 3 ones already did not.
+- Chromium shows no tooltips, neither its buttons' nor a page's.
 
 ### Fixed
 - Logins have a session again on kernels without pidfds (before 5.3): `libtrixie-pidfd.so` answered only forky's systemd, and trixie's refused each login with "Inappropriate ioctl for device". `loginctl` lists them, and Ptyxis opens a shell where it showed "Failed to connect to user scope bus".
@@ -40,6 +42,8 @@
 - Chromium's menus, as the one behind ⋮, show at the first tap on a device that draws with Turnip. They opened, but were not to be seen until a second tap.
 - The keyboard stays open as a space is typed in Chromium's address bar. Chromium highlights a suggestion then and says that it has the focus, for which the keyboard closed.
 - A tap on Chromium's address bar selects the address and no more: Chromium's bar of Cut, Copy and Paste opened over the tabs each time, with a handle below the address. A finger held there opens the right-click menu. On a device where Chromium is drawn smaller, as a Fire 7, the desktop knows where the address bar is.
+- Copy and paste work every time, and so does the right-click menu of Chromium's address bar, which could stop opening until Chromium was started again: when two programs asked for the clipboard at once, xrdp answered only one, and Chromium waits for the answer with that menu (`libtrixie-clip.so`).
+- The right-click menu of Chromium's address bar is a third narrower: "Manage search engines and site search" is "Search engines" there, in each of Chromium's languages. It stays so after an update of Chromium.
 - A tap on a video on YouTube's mobile site shows its controls and leaves them up: they went away again at once. The desktop told Chromium of a mouse move with each touch.
 - Back in full screen in Chromium, as for a video, leaves full screen; it minimized Chromium. Back closes the desktop's own dialogs and menus, for which the app sent the wrong key.
 - On the device's own GPU driver, a program no longer starts with lines such as `library "libmaliinstr.so" not found`: they name optional Android libraries, and the program draws without them.

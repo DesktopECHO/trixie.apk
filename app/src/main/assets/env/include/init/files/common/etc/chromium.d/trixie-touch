@@ -1,7 +1,8 @@
 # The mouse moves the X server makes of a touch stay out of Chromium's pages:
 # on YouTube they showed the video's controls just before a tap hid them
 # (libtrixie-touch.so, contrib/touch). It also has Chromium draw a menu as it
-# opens, which stayed empty on Turnip. After trixie-gpu, which sets LD_PRELOAD.
+# opens, which stayed empty on Turnip, and keeps its tooltips from showing.
+# After trixie-gpu, which sets LD_PRELOAD.
 if [ -e /usr/local/lib/libtrixie-touch.so ]; then
 	export LD_PRELOAD="/usr/local/lib/libtrixie-touch.so${LD_PRELOAD:+:${LD_PRELOAD}}"
 fi

@@ -1,0 +1,151 @@
+#!/usr/bin/python3 -I
+"""Shorter names in the right-click menu of Chromium's address bar, which is as
+wide as its longest one and covered more than half of a phone's screen.
+
+  trixie-chromium-menu [FOLDER]     Chromium's languages, or FOLDER's (root)
+
+Chromium has no setting for what is in that menu. Its names are in the files
+of its languages, /usr/lib/chromium/locales/*.pak, which Debian's packages
+bring (chromium-common the English one, chromium-l10n the others), so this
+runs at every start of the container (/etc/trixie/local) and as apt ends
+(/etc/apt/apt.conf.d/90trixie-chromium-menu), after an update of Chromium's
+too.
+
+A short name is one that Chromium has elsewhere, so it is there in each of
+its languages: "Search engines" is a heading in its settings. A text has the
+same number in every language, and other numbers from version to version, so
+the numbers come from the English texts each time. A name that is not found,
+or would not get shorter, stays, and so does a file that is not laid out as
+this one knows it: the menu is then as wide as Chromium makes it, and nothing
+else is different. A Chromium that is running keeps the file it has open, and
+shows the short names once it is started again.
+"""
+import bisect, glob, os, struct, sys
+
+FOLDER = "/usr/lib/chromium/locales"
+# The name in the menu, the text whose translation it gets, and the English
+# one, which no other text of Chromium's is, its & included: by it the name is
+# found again in a file that has been changed.
+NAMES = [
+    ("&Manage search engines and site search", "Search engines", "&Search engines"),
+    ("Pa&ste and go to $1", "&Go to $1", "G&o to $1"),
+    ("Pa&ste and search for “$1”", "Search for $1", "&Search for “$1”"),
+]
+# version, encoding (1: UTF-8), texts, aliases; then each text's number and
+# where it starts, with one more for where the last one ends; then the
+# aliases: a number and which of the texts, counted from 0, it has too
+HEAD = struct.Struct("<IB3xHH")
+TEXT = struct.Struct("<HI")
+ALIAS = struct.Struct("<HH")
+
+
+class Language:
+    def __init__(self, path):
+        with open(path, "rb") as f:
+            old = f.read()
+        version, encoding, count, aliases = HEAD.unpack_from(old)
+        if version != 5 or encoding != 1:
+            raise ValueError("not a file of texts this knows")
+        at = HEAD.size
+        texts = [TEXT.unpack_from(old, at + i * TEXT.size) for i in range(count + 1)]
+        at += (count + 1) * TEXT.size
+        places = [place for _, place in texts]
+        if places[0] != at + aliases * ALIAS.size or places[-1] != len(old) or \
+                places != sorted(places):
+            raise ValueError("not laid out as this knows it")
+        self.path, self.end = path, texts[-1][0]
+        self.texts = {number: old[a:b] for (number, a), b in zip(texts, places[1:])}
+        self.aliases = {}
+        for i in range(aliases):
+            number, which = ALIAS.unpack_from(old, at + i * ALIAS.size)
+            self.aliases[number] = texts[which][0]
+        if self.packed() != old:
+            raise ValueError("not laid out as this knows it")
+
+    def get(self, number):
+        return self.texts.get(self.aliases.get(number, number))
+
+    def find(self, text):
+        """The first number that has TEXT, or None."""
+        text = text.encode()
+        return min((n for n, t in self.texts.items() if t == text), default=None)
+
+    def set(self, number, text):
+        """Gives NUMBER the TEXT, and the numbers that shared its old one keep
+        that."""
+        if self.aliases.pop(number, None) is None:
+            others = sorted(n for n, of in self.aliases.items() if of == number)
+            if others:
+                heir = others[0]
+                del self.aliases[heir]
+                self.texts[heir] = self.texts[number]
+                for other in others[1:]:
+                    self.aliases[other] = heir
+        self.texts[number] = text
+
+    def packed(self):
+        numbers = sorted(self.texts)
+        at = HEAD.size + (len(numbers) + 1) * TEXT.size + len(self.aliases) * ALIAS.size
+        head = [HEAD.pack(5, 1, len(numbers), len(self.aliases))]
+        for number in numbers:
+            head.append(TEXT.pack(number, at))
+            at += len(self.texts[number])
+        head.append(TEXT.pack(self.end, at))
+        for number in sorted(self.aliases):
+            head.append(ALIAS.pack(number, bisect.bisect_left(numbers, self.aliases[number])))
+        return b"".join(head + [self.texts[number] for number in numbers])
+
+    def write(self):
+        new = self.path + ".trixie"
+        with open(new, "wb") as f:
+            f.write(self.packed())
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(new, os.stat(self.path).st_mode & 0o777)
+        os.replace(new, self.path)
+
+
+def main():
+    folder = sys.argv[1] if len(sys.argv) > 1 else FOLDER
+    failed = 0
+
+    def fail(path, error):
+        nonlocal failed
+        failed = 1
+        print("trixie-chromium-menu: %s: %s" % (path, error), file=sys.stderr)
+
+    path = os.path.join(folder, "en-US.pak")
+    if not os.path.exists(path):
+        return 0
+    try:
+        english = Language(path)
+    except (OSError, ValueError, IndexError, struct.error) as e:
+        fail(path, e)
+        return 1
+    numbers = []
+    for long, other, short in NAMES:
+        number = english.find(long)
+        if number is None:
+            number = english.find(short)
+        if number is not None:
+            numbers.append((number, english.find(other), short))
+    for path in sorted(glob.glob(os.path.join(folder, "*.pak"))):
+        try:
+            language = Language(path)
+            changed = False
+            for number, other, short in numbers:
+                old = language.get(number)
+                new = short.encode() if os.path.basename(path).startswith("en-") else \
+                    language.get(other)
+                if old and new and len(new.decode()) < len(old.decode()):
+                    language.set(number, new)
+                    changed = True
+            if changed:
+                language.write()
+        except (OSError, ValueError, IndexError, struct.error) as e:
+            fail(path, e)
+    return failed
+
+
+if __name__ == "__main__":
+    sys.exit(main())

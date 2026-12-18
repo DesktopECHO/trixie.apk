@@ -1,4 +1,9 @@
 {
   "HighEfficiencyModeEnabled": true,
-  "MemorySaverModeSavings": 2
+  "MemorySaverModeSavings": 2,
+  "DefaultSearchProviderEnabled": true,
+  "DefaultSearchProviderName": "Google",
+  "DefaultSearchProviderKeyword": "google.com",
+  "DefaultSearchProviderSearchURL": "{google:baseURL}search?q={searchTerms}&{google:originalQueryForSuggestion}{google:searchClient}{google:sourceId}ie={inputEncoding}",
+  "DefaultSearchProviderSuggestURL": "{google:baseSuggestURL}search?client={google:suggestClient}&q={searchTerms}"
 }

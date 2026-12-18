@@ -1,6 +1,6 @@
 /*
- * libtrixie-touch.so: a touch in Chromium is a touch alone, and a window of
- * Chromium's is drawn as it opens.
+ * libtrixie-touch.so: a touch in Chromium is a touch alone, a window of
+ * Chromium's is drawn as it opens, and its tooltips do not show.
  *
  * As a finger goes down on the desktop's touch screen (contrib/xorgxrdp),
  * the X server sends the window there a mouse move to that place, marked as
@@ -23,6 +23,14 @@
  * window opens, a thread asks Chromium to draw it again (an Expose event)
  * until there is something in it. It has a connection to the X server of its
  * own, as Chromium counts the requests on its own.
+ *
+ * Chromium has no switch or policy for its tooltips, a button's and a
+ * page's, which come up where the pointer rests. Each is a window with the
+ * type _NET_WM_WINDOW_TYPE_TOOLTIP. Chromium sends all it asks of the X
+ * server with xcb_send_request(), so this library gives that too: it keeps
+ * the windows that get this type in mind, and where Chromium asks to show
+ * one, the X server gets a request that does nothing (NoOperation) of the
+ * same length, so the count of requests stays right.
  *
  * /etc/chromium.d/trixie-touch lists it in LD_PRELOAD. Programs that
  * Chromium starts get that list too: in those, every event goes through as
@@ -248,4 +256,132 @@ EXPORT void *xcb_poll_for_queued_event(void *connection)
     static reader from;
 
     return next(&from, "xcb_poll_for_queued_event", connection);
+}
+
+/* A part of a request, and what xcb_send_request() is told of one. */
+struct part {
+    void *base;
+    unsigned long size;
+};
+
+struct request {
+    unsigned long parts;
+    void *extension;
+    u8 opcode, no_reply;
+};
+
+struct atom {
+    u8 type, pad;
+    u16 sequence;
+    u32 length, atom;
+};
+
+#define MAP_WINDOW 8
+#define CHANGE_PROPERTY 18
+#define NO_OPERATION 127
+#define ATOM 4
+#define RAW 2                       /* XCB_REQUEST_RAW */
+
+static u32 window_type, tooltip_type;
+
+/* The numbers of the two names, asked on a connection of its own, as
+ * Chromium counts the requests on its own. */
+static void ask_atoms(void)
+{
+    static const char type[] = "_NET_WM_WINDOW_TYPE", tip[] = "_NET_WM_WINDOW_TYPE_TOOLTIP";
+    void *(*connect)(const char *, int *) = dlsym(RTLD_DEFAULT, "xcb_connect");
+    int (*failed)(void *) = dlsym(RTLD_DEFAULT, "xcb_connection_has_error");
+    void (*disconnect)(void *) = dlsym(RTLD_DEFAULT, "xcb_disconnect");
+    struct cookie (*ask)(void *, u8, u16, const char *) = dlsym(RTLD_DEFAULT, "xcb_intern_atom");
+    struct atom *(*answer)(void *, struct cookie, void *) =
+        dlsym(RTLD_DEFAULT, "xcb_intern_atom_reply");
+    struct atom *atom;
+    void *x;
+
+    if (!connect || !failed || !disconnect || !ask || !answer)
+        return;
+    x = connect(0, 0);
+    if (!failed(x)) {
+        atom = answer(x, ask(x, 0, sizeof(type) - 1, type), 0);
+        if (atom)
+            window_type = atom->atom;
+        free(atom);
+        atom = answer(x, ask(x, 0, sizeof(tip) - 1, tip), 0);
+        if (atom)
+            tooltip_type = atom->atom;
+        free(atom);
+    }
+    disconnect(x);
+}
+
+/* The 4 bytes at AT, a multiple of 4, of a request in COUNT parts; 0 where
+ * it has none there. */
+static u32 word(const struct part *part, unsigned long count, unsigned long at)
+{
+    const u8 *b;
+
+    for (; count; count--, part++) {
+        if (at < part->size) {
+            if (part->size - at < 4)
+                return 0;
+            b = (const u8 *) part->base + at;
+            return b[0] | b[1] << 8 | b[2] << 16 | (u32) b[3] << 24;
+        }
+        at -= part->size;
+    }
+    return 0;
+}
+
+/* Whether the request shows a tooltip. */
+static int shows_tooltip(const struct part *part, unsigned long count)
+{
+    static u32 tooltips[16];
+    static u32 last;
+    static int asked;
+    u32 window = word(part, count, 4);
+    int i;
+
+    switch (*(const u8 *) part->base) {
+    case CHANGE_PROPERTY:
+        /* window, property, type, format, number of values, the first */
+        if (word(part, count, 12) != ATOM || !word(part, count, 20))
+            return 0;
+        if (!asked) {
+            asked = 1;
+            ask_atoms();
+        }
+        if (!tooltip_type || word(part, count, 8) != window_type ||
+            word(part, count, 24) != tooltip_type)
+            return 0;
+        tooltips[__atomic_fetch_add(&last, 1, __ATOMIC_RELAXED) & 15] = window;
+        return 0;
+    case MAP_WINDOW:
+        for (i = 0; window && i < 16; i++)
+            if (tooltips[i] == window)
+                return 1;
+    }
+    return 0;
+}
+
+EXPORT u32 xcb_send_request(void *connection, int flags, struct part *part,
+                            const struct request *request)
+{
+    static u32 (*send)(void *, int, struct part *, const struct request *);
+    u8 *opcode;
+    u32 sequence;
+
+    if (!send)
+        send = dlsym(RTLD_NEXT, "xcb_send_request");
+    if (!send)
+        return 0;
+    /* Chromium's own are whole, first byte and all (XCB_REQUEST_RAW);
+     * those of libxcb's functions are not, and none of them is looked at. */
+    if (!(flags & RAW) || !request->parts || part->size < 4 || !in_chromium() ||
+        !shows_tooltip(part, request->parts))
+        return send(connection, flags, part, request);
+    opcode = part->base;
+    *opcode = NO_OPERATION;
+    sequence = send(connection, flags, part, request);
+    *opcode = MAP_WINDOW;
+    return sequence;
 }

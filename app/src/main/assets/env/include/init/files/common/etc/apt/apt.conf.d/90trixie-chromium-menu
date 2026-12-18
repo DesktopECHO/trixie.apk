@@ -1,0 +1,4 @@
+// After an update of Chromium, the short names in its address bar's right-click
+// menu again (trixie-chromium-menu, from Trixie.apk). It does nothing where
+// Chromium has them.
+DPkg::Post-Invoke { "if [ -x /usr/local/bin/trixie-chromium-menu ]; then /usr/local/bin/trixie-chromium-menu || true; fi"; };

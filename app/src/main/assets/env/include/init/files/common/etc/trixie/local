@@ -50,6 +50,11 @@ do_start() {
         if [ -x /usr/local/bin/trixie-chromium-defaults ] && [ -f /etc/chromium/master_preferences ]; then
           /usr/local/bin/trixie-chromium-defaults --system >/dev/null 2>&1 </dev/null
         fi
+        # Short names in the address bar's right-click menu
+        # (trixie-chromium-menu).
+        if [ -x /usr/local/bin/trixie-chromium-menu ] && [ -d /usr/lib/chromium/locales ]; then
+          nice -n 10 /usr/local/bin/trixie-chromium-menu >/dev/null 2>&1 </dev/null &
+        fi
         # Debian's 32-bit Chromium, made to start faster, once per version
         # (trixie-chromium-link), while the start goes on.
         if [ -x /usr/local/bin/trixie-chromium-link ]; then

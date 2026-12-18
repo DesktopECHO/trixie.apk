@@ -35,6 +35,8 @@
 #             window that opens, as a menu (contrib/touch)
 #   hybris    libtrixie-hybris.so, which leaves out libhybris's lines about
 #             Android libraries it did not find (contrib/hybris-log)
+#   clip      libtrixie-clip.so, which has xrdp answer every program that
+#             asks for the clipboard (contrib/clip)
 # and with none, every one the container's architecture takes.
 #
 # The app brings each library built (contrib/libs/build.sh) and puts it in
@@ -68,7 +70,7 @@ while [ $# -gt 0 ]; do
 	--keep) KEEP=1 ;;
 	--to) TO="${2:?a folder}" ; shift ;;
 	--arch) ARCH="${2:?arm64 or armhf}" ; shift ;;
-	dialogs | settings | statx | pidfd | uname | random | lock | memfd | time64 | touch | hybris) NAMES="${NAMES} $1" ;;
+	dialogs | settings | statx | pidfd | uname | random | lock | memfd | time64 | touch | hybris | clip) NAMES="${NAMES} $1" ;;
 	*) sed -n '2,/^$/s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
 	esac
 	shift
@@ -91,10 +93,10 @@ fi
 case "${ARCH}" in
 # Atomic operations in the code itself: gcc calls libgcc's helpers for them
 # by default, which a library linked with nothing does not have.
-arm64) FLAGS=-mno-outline-atomics ; TARGET=aarch64-linux-gnu- ; ALL="dialogs settings statx pidfd random lock memfd touch hybris" ;;
+arm64) FLAGS=-mno-outline-atomics ; TARGET=aarch64-linux-gnu- ; ALL="dialogs settings statx pidfd random lock memfd touch hybris clip" ;;
 # Trixie.apk's own builds are ARM code, not Thumb, as Debian's gcc makes by
 # default.
-armhf) FLAGS=-marm ; TARGET=arm-linux-gnueabihf- ; ALL="dialogs settings statx pidfd uname random lock memfd time64 touch hybris" ;;
+armhf) FLAGS=-marm ; TARGET=arm-linux-gnueabihf- ; ALL="dialogs settings statx pidfd uname random lock memfd time64 touch hybris clip" ;;
 *) echo "trixie-lib-build: this is ${ARCH}; the libraries are for arm64 and armhf." >&2; exit 1 ;;
 esac
 [ -z "${TO}" ] || CROSS="${TARGET}"

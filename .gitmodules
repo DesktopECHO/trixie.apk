@@ -1,0 +1,3 @@
+[submodule "contrib/freerdp/FreeRDP"]
+	path = contrib/freerdp/FreeRDP
+	url = https://github.com/FreeRDP/FreeRDP.git

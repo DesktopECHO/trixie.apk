@@ -16,6 +16,7 @@ import java.io.File;
 import androidx.core.app.NotificationCompat;
 
 import com.desktopecho.trixie.EnvUtils;
+import com.desktopecho.trixie.PrefStore;
 import com.desktopecho.trixie.R;
 import com.desktopecho.trixie.RootShell;
 
@@ -123,7 +124,7 @@ public class ActionReceiver extends BroadcastReceiver {
         // am broadcast -a com.desktopecho.trixie.BROADCAST_ACTION --user 0 --esn "start"
         if (intent.hasExtra("start")) {
             System.out.println("START");
-            EnvUtils.execService(context, "start", "-m");
+            EnvUtils.execService(context, "start", "-m -d " + PrefStore.getStartDesktop(context));
             return;
         }
         // am broadcast -a com.desktopecho.trixie.BROADCAST_ACTION --user 0 --esn "stop"

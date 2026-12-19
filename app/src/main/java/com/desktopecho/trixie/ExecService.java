@@ -103,7 +103,8 @@ public class ExecService extends JobIntentService {
                         com.freerdp.freerdpcore.presentation.FloatingToolbar.forgetPlace(getApplicationContext());
                     // After successful deployment, start the debian instance,
                     // in the same root shell
-                    EnvUtils.cli(getApplicationContext(), cmd, args, "start", "-m");
+                    EnvUtils.cli(getApplicationContext(), cmd, args, "start",
+                            "-m -d " + PrefStore.getStartDesktop(getApplicationContext()));
                     break;
                 case "start":
                     if (!starting.compareAndSet(false, true))
@@ -131,7 +132,8 @@ public class ExecService extends JobIntentService {
                         break;
                     com.freerdp.freerdpcore.presentation.Tricerasplash.setConsoleShown(true);
                     try {
-                        EnvUtils.cli(getApplicationContext(), "start", "-m");
+                        EnvUtils.cli(getApplicationContext(), "start",
+                                "-m -d " + PrefStore.getStartDesktop(getApplicationContext()));
                     } finally {
                         com.freerdp.freerdpcore.presentation.Tricerasplash.hideConsoleAfter(CONSOLE_KEPT_MS);
                         starting.set(false);

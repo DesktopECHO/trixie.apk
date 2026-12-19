@@ -164,6 +164,7 @@
     <!-- INSTALL -->
     <string name="title_install_dialog">Installieren</string>
     <string name="message_install_dialog">Installation von Debian 13 (Trixie) starten?</string>
+    <string name="message_install_download">Dabei wird ein Debian-Image von etwa 400 MB aus den Trixie.apk-Veröffentlichungen auf GitHub heruntergeladen.</string>
     <!-- CONFIGURE -->
     <string name="title_configure_dialog">Konfigurieren</string>
     <string name="message_configure_dialog">Konfiguration des Containers starten?</string>
@@ -268,27 +269,16 @@
     <string name="status_stopped">Gestoppt</string>
     <string name="status_not_installed">Nicht installiert</string>
     <string name="status_working">Arbeitet…</string>
-    <string name="help_text">
-\n Diese App installiert Debian 13\n (Trixie) in einem chroot-Container.\n\n\n
-" Neue Instanz einrichten:"\n\n
-"  1. Superuser-Rechte (root) erlangen."\n\n
-"  2. Internetverbindung prüfen."\n\n
-"  3. Unten auf \"Installieren\" tippen."\n\n
-"  4. Einige Minuten warten, bis die"\n
-"     Installation abgeschlossen ist."\n\n\n
-" Die Desktop-Umgebung startet nach"\n
-" der Installation automatisch."\n\n
-" Desktop-Sitzung öffnen oder erneut"\n
-" verbinden:"\n\n
-"  - Unten auf \"Desktop\" tippen."
-    </string>
+    <string name="help_text">Mit dieser App können Sie einen Debian-Linux-Container auf Android herunterladen, installieren und verwalten</string>
     <!-- ABOUT -->
-    <string name="about_text">Diese App installiert Debian 13\nin einem chroot-Container.\n\nWeitere Informationen auf der <a href="https://github.com/desktopecho/trixie.apk">Projektseite</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>
+    <string name="about_text">Mit dieser App können Sie einen Debian-Linux-Container auf Android herunterladen, installieren und verwalten.\n\nWeitere Informationen auf der <a href="https://github.com/desktopecho/trixie.apk">Projektseite</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2026 DesktopECHO, GPLv3.</string>
     <string name="service_notification_channel_name">Dienste</string>
     <string name="service_notification_channel_description">Kanal zur Anzeige von Dienstbenachrichtigungen</string>
 
     <!-- Trixie Launcher -->
     <string name="desktop_notification_channel_name">Desktop-Benachrichtigungen</string>
     <string name="launcher_title">Trixie.apk Launcher</string>
-    <string name="summary_launcher_preference">Den Desktop als Startbildschirm verwenden</string>
+    <string name="summary_autostart_server_preference">Der Container startet mit Android, Dienste wie DNS, SSH und RDP laufen im Hintergrund. Tippen Sie auf „Desktop“, um die grafische Oberfläche zu öffnen.</string>
+    <string name="summary_autostart_desktop_preference">Der Container startet mit Android, Dienste laufen im Hintergrund, und die grafische Oberfläche erscheint, sobald Android vollständig gestartet ist.</string>
+    <string name="summary_launcher_preference">Trixie.apk ersetzt den Android-Launcher, und Debian Linux mit Xfce wird zur hauptsächlichen Art, mit diesem Gerät zu arbeiten.</string>
 </resources>

@@ -179,9 +179,9 @@ trusted_digest()
 {
     case "$1" in
     "$(release_image)")
-        echo 82232a0a94c676558af13c9165354b192525674a8f5a81d5ec50e23212178844 ;;
+        echo e80c219d779d3de2125ef92509666cfb2e2d2bc58d22acc40b058cea4acc1c3e ;;
     "$(release_image 32)")
-        echo 33782733c30f1cb9ae2239c23962cff306c3ce84d6956529f851eb60d161c231 ;;
+        echo d9049b228a491fd4396c4cbcebba045252b1393bcf66b240ca477e8acb8256f2 ;;
     esac
 }
 
@@ -1779,8 +1779,8 @@ umount)
 start)
     # parse options: -m mounts the container first; -d says what the start
     # does with the desktop: "open" (the default) opens it, "warm" starts its
-    # session with no client, "none" leaves it (the boot's start, as App
-    # settings' Automatic start says); -k leaves a container that already runs as
+    # session with no client, "none" leaves it (the app's starts, while
+    # Automatic start in its settings is Server); -k leaves a container that already runs as
     # it is (the boot's start, which may come after Home has started it)
     OPTIND=1
     DESKTOP="open"

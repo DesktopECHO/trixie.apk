@@ -862,7 +862,7 @@ public class MainActivity extends AppCompatActivity {
         // the console starts empty
         Logger.clear(this);
         output.setText("");
-        EnvUtils.execService(getBaseContext(), "start", "-m");
+        EnvUtils.execService(getBaseContext(), "start", "-m -d " + PrefStore.getStartDesktop(this));
         showStartSplash();
         showButtons();
     }
@@ -986,18 +986,31 @@ public class MainActivity extends AppCompatActivity {
     private void containerDeploy() {
         float density = getResources().getDisplayMetrics().density;
         // What starts with Android (App settings' Automatic start): what it is
-        // set to, or Trixie.apk Launcher while it is off, with which the app
-        // becomes Android's home screen and the desktop opens at every boot.
+        // set to, or Server while it is off.
         final com.desktopecho.trixie.StartupChoice startup = new com.desktopecho.trixie.StartupChoice(this,
-                PrefStore.isAutostart(this) ? PrefStore.getAutostartMode(this) : PrefStore.AUTOSTART_LAUNCHER);
-        android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
-        // in line with the dialog's message
-        frame.setPadding((int) (20 * density), (int) (8 * density), (int) (20 * density), 0);
-        frame.addView(startup);
-        AlertDialog install = new AlertDialog.Builder(this)
+                PrefStore.isAutostart(this) ? PrefStore.getAutostartMode(this) : PrefStore.AUTOSTART_SERVER);
+        // What is about to be downloaded; an image the user chose as the
+        // Source path needs no such word.
+        String question = getString(R.string.message_install_dialog);
+        if (PrefStore.isReleaseImage(this))
+            question = getString(R.string.message_install_download) + "\n\n" + question;
+        // The message and the list scroll together where the screen is too
+        // short for both, so the buttons are always there.
+        android.widget.TextView message = new android.widget.TextView(this);
+        androidx.core.widget.TextViewCompat.setTextAppearance(message,
+                androidx.appcompat.R.style.TextAppearance_AppCompat_Subhead);
+        message.setText(question);
+        message.setPadding((int) (4 * density), 0, (int) (4 * density), (int) (8 * density));
+        android.widget.LinearLayout layout = new android.widget.LinearLayout(this);
+        layout.setOrientation(android.widget.LinearLayout.VERTICAL);
+        layout.setPadding((int) (20 * density), (int) (16 * density), (int) (20 * density), 0);
+        layout.addView(message);
+        layout.addView(startup);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(layout);
+        new AlertDialog.Builder(this)
                 .setTitle(R.string.title_install_dialog)
-                .setMessage(R.string.message_install_dialog)
-                .setView(frame)
+                .setView(scroll)
                 .setCancelable(false)
                 .setPositiveButton(android.R.string.yes,
                         (dialog, id) -> {
@@ -1010,20 +1023,6 @@ public class MainActivity extends AppCompatActivity {
                 .setNegativeButton(android.R.string.no,
                         (dialog, id) -> dialog.cancel())
                 .show();
-        // The list half as far below the message: the space is the
-        // frame's own and what the message's panel keeps below a short
-        // message, as it is at least 48dp high.
-        View content = install.findViewById(androidx.appcompat.R.id.contentPanel);
-        View message = install.findViewById(androidx.appcompat.R.id.scrollView);
-        if (content != null && message != null) {
-            content.post(() -> {
-                int below = content.getHeight() - message.getBottom();
-                if (below < 0) return;
-                content.setMinimumHeight(0);
-                frame.setPadding(frame.getPaddingLeft(), (below + frame.getPaddingTop()) / 2,
-                        frame.getPaddingRight(), 0);
-            });
-        }
     }
 
     /**

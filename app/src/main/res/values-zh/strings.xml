@@ -162,6 +162,7 @@
     <!-- INSTALL -->
     <string name="title_install_dialog">安装</string>
     <string name="message_install_dialog">开始安装 Debian 13 (Trixie)？</string>
+    <string name="message_install_download">将从 GitHub 上的 Trixie.apk 发布页下载约 400 MB 的 Debian 镜像。</string>
     <!-- CONFIGURE -->
     <string name="title_configure_dialog">配置</string>
     <string name="message_configure_dialog">开始配置容器？</string>
@@ -266,26 +267,16 @@
     <string name="status_stopped">已停止</string>
     <string name="status_not_installed">未安装</string>
     <string name="status_working">处理中…</string>
-    <string name="help_text">
-\n 本应用在 chroot 容器中安装\n Debian 13 (Trixie)。\n\n\n
-" 部署新实例的步骤："\n\n
-"  1. 获取超级用户权限 (root)。"\n\n
-"  2. 确认互联网连接正常。"\n\n
-"  3. 点击下方的 \"安装\"。"\n\n
-"  4. 等待几分钟，"\n
-"     直到安装完成。"\n\n\n
-" 安装完成后，"\n
-" 桌面环境会自动启动。"\n\n
-" 打开或重新连接桌面会话："\n\n
-"  - 点击下方的 \"桌面\"。"
-    </string>
+    <string name="help_text">此应用可让您在 Android 上下载、安装和管理 Debian Linux 容器</string>
     <!-- ABOUT -->
-    <string name="about_text">本应用在 chroot 容器中\n安装 Debian 13。\n\n更多信息请访问<a href="https://github.com/desktopecho/trixie.apk">项目页面</a>。\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>
+    <string name="about_text">此应用可让您在 Android 上下载、安装和管理 Debian Linux 容器。\n\n更多信息请访问<a href="https://github.com/desktopecho/trixie.apk">项目页面</a>。\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2026 DesktopECHO, GPLv3.</string>
     <string name="service_notification_channel_name">服务</string>
     <string name="service_notification_channel_description">用于显示服务通知的渠道</string>
 
     <!-- Trixie Launcher -->
     <string name="desktop_notification_channel_name">桌面通知</string>
     <string name="launcher_title">Trixie.apk Launcher</string>
-    <string name="summary_launcher_preference">将桌面用作主屏幕</string>
+    <string name="summary_autostart_server_preference">容器随 Android 启动，DNS、SSH 和 RDP 等服务在后台运行。点按“桌面”可打开图形界面。</string>
+    <string name="summary_autostart_desktop_preference">容器随 Android 启动，服务在后台运行，Android 启动完成后显示图形界面。</string>
+    <string name="summary_launcher_preference">Trixie.apk 将取代 Android 启动器，搭配 Xfce 的 Debian Linux 将成为使用此设备的主要方式。</string>
 </resources>

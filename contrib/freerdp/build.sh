@@ -3,11 +3,11 @@
 # Android 5.0 (API 21) and newer, and puts them where the app's build takes
 # them from: app/src/main/jniLibs/<ABI>/.
 #
-#   contrib/freerdp/build.sh FREERDP_SOURCE NDK
+#   contrib/freerdp/build.sh NDK
 #
-# FREERDP_SOURCE is a checkout of FreeRDP at the tag in VERSION below; the
-# patches next to this script are applied to it. NDK is an Android NDK, r28
-# or newer. The build downloads OpenSSL and OpenH264 (FreeRDP's own pins) and
+# FreeRDP's source is the git submodule FreeRDP next to this script, at the
+# commit in COMMIT below (VERSION's tag); the patches here are applied to it.
+# NDK is an Android NDK, r28 or newer. The build downloads OpenSSL and OpenH264 (FreeRDP's own pins) and
 # needs cmake, ninja, pkg-config, perl and make.
 #
 # What is left out, and why:
@@ -24,17 +24,20 @@
 set -e
 
 VERSION=3.33.1
+COMMIT=65bcca1913a28cbdd7eb913599f692bd2b707991
 API=21
 ABIS="armeabi-v7a arm64-v8a"
 
-SRC=$(cd "${1:?FreeRDP source}" && pwd)
-NDK=$(cd "${2:?Android NDK}" && pwd)
+NDK=$(cd "${1:?Android NDK}" && pwd)
 HERE=$(cd "$(dirname "$0")" && pwd)
+SRC="${HERE}/FreeRDP"
 APP=$(cd "${HERE}/../.." && pwd)/app
 OUT="${APP}/src/main/jniLibs"
 BUILD="${SRC}/build-trixie"
 
-( cd "${SRC}" && git describe --tags --exact-match 2>/dev/null ) | grep -qx "${VERSION}" ||
+[ -e "${SRC}/.git" ] ||
+	{ echo "${SRC} is empty: run git submodule update --init" >&2; exit 1; }
+[ "$(git -C "${SRC}" rev-parse HEAD)" = "${COMMIT}" ] ||
 	{ echo "${SRC} is not FreeRDP ${VERSION}" >&2; exit 1; }
 
 for patch in "${HERE}"/*.patch; do

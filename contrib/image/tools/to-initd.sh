@@ -623,6 +623,8 @@ done
 cp -a /etc/skel/. /root/ || exit 1
 put root/.config/Thunar/accels.scm 644
 put root/.config/synaptic/synaptic.conf 644
+# Root does not need the Chromium profile, which takes 40 MB.
+rm -rf /root/.config/chromium
 rm -rf /root/.dbus/session-bus /root/.cache /root/.config/synaptic/lock /root/.config/synaptic/options
 fc-cache -f >/dev/null 2>&1 || true
 

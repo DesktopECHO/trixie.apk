@@ -43,6 +43,14 @@ class PropertiesStore extends ParamUtils {
                 + (arm32 ? "/trixie32.tar.xz" : "/trixie.tar.xz");
     }
 
+    /**
+     * Whether Install downloads the image of one of our releases, not an
+     * image the user chose.
+     */
+    boolean isReleaseImage(Context c) {
+        return RELEASE_IMAGE.matcher(get(c, "source_path").trim()).matches();
+    }
+
     @Override
     public String fixOutputParam(Context c, String key, String value) {
         switch (key) {

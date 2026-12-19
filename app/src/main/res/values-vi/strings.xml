@@ -162,6 +162,7 @@
     <!-- INSTALL -->
     <string name="title_install_dialog">Cài đặt</string>
     <string name="message_install_dialog">Bắt đầu cài đặt Debian 13 (Trixie)?</string>
+    <string name="message_install_download">Ứng dụng sẽ tải ảnh hệ thống Debian khoảng 400 MB từ các bản phát hành Trixie.apk trên GitHub.</string>
     <!-- CONFIGURE -->
     <string name="title_configure_dialog">Cấu hình</string>
     <string name="message_configure_dialog">Bắt đầu cấu hình container?</string>
@@ -266,27 +267,16 @@
     <string name="status_stopped">Đã dừng</string>
     <string name="status_not_installed">Chưa cài đặt</string>
     <string name="status_working">Đang xử lý…</string>
-    <string name="help_text">
-\n Ứng dụng này cài đặt Debian 13\n (Trixie) trong một container chroot.\n\n\n
-" Để triển khai một bản cài đặt mới:"\n\n
-"  1. Lấy quyền siêu người dùng (root)."\n\n
-"  2. Kiểm tra kết nối Internet."\n\n
-"  3. Chạm \"Cài đặt\" ở bên dưới."\n\n
-"  4. Chờ vài phút để quá trình cài đặt"\n
-"     hoàn tất."\n\n\n
-" Môi trường màn hình nền sẽ tự khởi"\n
-" động sau khi cài đặt xong."\n\n
-" Để mở hoặc kết nối lại một phiên"\n
-" màn hình nền:"\n\n
-"  - Chạm \"Desktop\" ở bên dưới."
-    </string>
+    <string name="help_text">Ứng dụng này cho phép bạn tải xuống, cài đặt và quản lý container Debian Linux trên Android</string>
     <!-- ABOUT -->
-    <string name="about_text">Ứng dụng này cài đặt Debian 13\ntrong một container chroot.\n\nĐể biết thêm thông tin, hãy truy cập <a href="https://github.com/desktopecho/trixie.apk">trang dự án</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>
+    <string name="about_text">Ứng dụng này cho phép bạn tải xuống, cài đặt và quản lý container Debian Linux trên Android.\n\nĐể biết thêm thông tin, hãy truy cập <a href="https://github.com/desktopecho/trixie.apk">trang dự án</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2026 DesktopECHO, GPLv3.</string>
     <string name="service_notification_channel_name">Dịch vụ</string>
     <string name="service_notification_channel_description">Kênh hiển thị thông báo dịch vụ</string>
 
     <!-- Trixie Launcher -->
     <string name="desktop_notification_channel_name">Thông báo của màn hình nền</string>
     <string name="launcher_title">Trixie.apk Launcher</string>
-    <string name="summary_launcher_preference">Dùng màn hình nền làm màn hình chính</string>
+    <string name="summary_autostart_server_preference">Container khởi động cùng Android, các dịch vụ như DNS, SSH và RDP chạy trong nền. Chạm \'Desktop\' để mở giao diện đồ họa.</string>
+    <string name="summary_autostart_desktop_preference">Container khởi động cùng Android, các dịch vụ chạy trong nền và giao diện đồ họa xuất hiện sau khi Android khởi động xong.</string>
+    <string name="summary_launcher_preference">Trixie.apk thay thế trình khởi chạy Android và Debian Linux với Xfce trở thành cách chính để làm việc với thiết bị này.</string>
 </resources>

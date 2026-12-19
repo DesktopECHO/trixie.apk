@@ -4,11 +4,11 @@
 # run this once after cloning, and again after changing one of the builds,
 # before building the APK.
 #
-#   contrib/build-all.sh NDK FREERDP_SOURCE [WORK]
+#   contrib/build-all.sh NDK [WORK]
 #
 # NDK is an Android NDK, r28 or newer (F-Droid builds with r28c).
-# FREERDP_SOURCE is a git checkout of FreeRDP (contrib/freerdp/build.sh says
-# which tag). WORK (default ./build-contrib) holds the downloads and builds.
+# WORK (default ./build-contrib) holds the downloads and builds. FreeRDP is a
+# git submodule (contrib/freerdp/FreeRDP): git submodule update --init.
 #
 # Needs: curl, ar, git, make, gcc or another C compiler for the build machine,
 # perl, bzip2, xz, patch, cmake, meson, ninja, pkg-config, Python 3, and Go
@@ -25,8 +25,7 @@
 set -e
 
 NDK=$(cd "${1:?Android NDK}" && pwd)
-FREERDP=$(cd "${2:?FreeRDP source}" && pwd)
-WORK=$(mkdir -p "${3:-build-contrib}" && cd "${3:-build-contrib}" && pwd)
+WORK=$(mkdir -p "${2:-build-contrib}" && cd "${2:-build-contrib}" && pwd)
 HERE=$(cd "$(dirname "$0")" && pwd)
 
 step() {
@@ -47,7 +46,7 @@ step "e2fsprogs (contrib/e2fsprogs)"
 step "virglrenderer (contrib/virglrenderer)"
 "${HERE}/virglrenderer/build.sh" "${NDK}" "${WORK}/virglrenderer"
 step "FreeRDP (contrib/freerdp)"
-"${HERE}/freerdp/build.sh" "${FREERDP}" "${NDK}"
+"${HERE}/freerdp/build.sh" "${NDK}"
 step "The desktop's picture through shared memory (contrib/fb)"
 "${HERE}/fb/build.sh" "${NDK}"
 step "libhybris's window buffers (contrib/hybris-ui)"

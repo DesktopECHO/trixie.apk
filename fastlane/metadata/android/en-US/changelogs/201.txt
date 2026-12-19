@@ -1,0 +1,5 @@
+- The file manager shows Windows computers and opens files on them
+- The file manager opens and creates archives, including 7z and bzip2
+- sudo trixie-trouble collects troubleshooting information into a zip file
+- The Desktop start option opens the desktop once Android has started
+- Fixes: Windows computers can be reached by their .local name

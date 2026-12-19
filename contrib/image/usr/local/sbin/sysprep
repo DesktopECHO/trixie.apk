@@ -103,6 +103,11 @@ rm -rf /tmp/* /tmp/.x* /tmp/.X*-lock /tmp/.ICE-unix/* /tmp/.X11-unix/* /tmp/.o*
 echo "Trixie" > /etc/hostname
 echo "127.0.0.1  localhost"                  >  /etc/hosts
 echo "::1        ip6-localhost ip6-loopback" >> /etc/hosts
+# The phone's model and Android's paths. Install writes both again.
+echo "Debian GNU/Linux $(cat /etc/debian_version) [Trixie.apk]" > /etc/motd
+rm -f /usr/sbin/unchroot
+# Pi-hole's git logs hold the names of the devices that updated it.
+rm -rf /etc/.pihole/.git/logs /var/www/html/admin/.git/logs
 # Remove this network's DNS servers. The app sets them at every start.
 echo "nameserver 8.8.8.8" > /etc/resolv.conf
 cd /root ; rm -rf .cache .pcsc* .ssh .vnc .rnd .pki .local .Xauthority .xsession* *.sh

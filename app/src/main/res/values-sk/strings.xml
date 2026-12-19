@@ -168,6 +168,7 @@
     <!-- INSTALL -->
     <string name="title_install_dialog">Inštalácia</string>
     <string name="message_install_dialog">Spustiť inštaláciu systému Debian 13 (Trixie)?</string>
+    <string name="message_install_download">Stiahne sa obraz Debianu s veľkosťou približne 400 MB z vydaní Trixie.apk na GitHube.</string>
     <!-- CONFIGURE -->
     <string name="title_configure_dialog">Konfigurácia</string>
     <string name="message_configure_dialog">Spustiť konfiguráciu kontajnera?</string>
@@ -272,28 +273,16 @@
     <string name="status_stopped">Zastavený</string>
     <string name="status_not_installed">Nenainštalované</string>
     <string name="status_working">Prebieha…</string>
-    <string name="help_text">
-\n Táto aplikácia nainštaluje Debian 13\n (Trixie) v kontajneri chroot.\n\n\n
-" Nasadenie novej inštancie:"\n\n
-"  1. Získajte práva superpoužívateľa"\n
-"     (root)."\n\n
-"  2. Overte pripojenie na internet."\n\n
-"  3. Ťuknite dole na \"Inštalácia\"."\n\n
-"  4. Počkajte niekoľko minút, kým sa"\n
-"     inštalácia dokončí."\n\n\n
-" Pracovné prostredie sa spustí"\n
-" automaticky po dokončení inštalácie."\n\n
-" Otvorenie relácie pracovnej plochy"\n
-" alebo opätovné pripojenie k nej:"\n\n
-"  - Ťuknite dole na \"Pracovná plocha\"."
-    </string>
+    <string name="help_text">Táto aplikácia umožňuje stiahnuť, nainštalovať a spravovať kontajner Debian Linux v systéme Android</string>
     <!-- ABOUT -->
-    <string name="about_text">Táto aplikácia nainštaluje Debian 13\nv kontajneri chroot.\n\nViac informácií nájdete na <a href="https://github.com/desktopecho/trixie.apk">stránke projektu</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>
+    <string name="about_text">Táto aplikácia umožňuje stiahnuť, nainštalovať a spravovať kontajner Debian Linux v systéme Android.\n\nViac informácií nájdete na <a href="https://github.com/desktopecho/trixie.apk">stránke projektu</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2026 DesktopECHO, GPLv3.</string>
     <string name="service_notification_channel_name">Služby</string>
     <string name="service_notification_channel_description">Kanál na zobrazovanie upozornení služieb</string>
 
     <!-- Trixie Launcher -->
     <string name="desktop_notification_channel_name">Upozornenia pracovnej plochy</string>
     <string name="launcher_title">Trixie.apk Launcher</string>
-    <string name="summary_launcher_preference">Používať plochu ako domovskú obrazovku</string>
+    <string name="summary_autostart_server_preference">Kontajner sa spustí so systémom Android, služby ako DNS, SSH a RDP bežia na pozadí. Ťuknutím na „Pracovná plocha“ otvoríte grafické rozhranie.</string>
+    <string name="summary_autostart_desktop_preference">Kontajner sa spustí so systémom Android, služby bežia na pozadí a grafické rozhranie sa zobrazí po dokončení štartu Androidu.</string>
+    <string name="summary_launcher_preference">Trixie.apk nahradí spúšťač Androidu a Debian Linux s Xfce sa stane hlavným spôsobom práce s týmto zariadením.</string>
 </resources>

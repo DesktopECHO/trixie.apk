@@ -14,10 +14,12 @@ built for Android 5.0 (API 21) and newer.
 Building the native libraries
 -----------------------------
 
-    git clone --depth 1 --branch 3.33.1 https://github.com/FreeRDP/FreeRDP.git
-    contrib/freerdp/build.sh FreeRDP /path/to/android-ndk-r28c
+    git submodule update --init
+    contrib/freerdp/build.sh /path/to/android-ndk-r28c
 
-`build.sh` applies the patches in this folder, builds FreeRDP for
+FreeRDP's source is the git submodule `contrib/freerdp/FreeRDP`. For another
+version, check out its tag there, and put the version and its commit in
+`build.sh`. `build.sh` applies the patches in this folder, builds FreeRDP for
 armeabi-v7a and arm64-v8a against API 21 and copies the libraries to
 `app/src/main/jniLibs`. It downloads OpenSSL, OpenH264 and cJSON at the
 versions FreeRDP pins, and needs cmake, ninja, pkg-config, perl and make. It

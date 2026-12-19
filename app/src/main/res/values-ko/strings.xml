@@ -162,6 +162,7 @@
     <!-- INSTALL -->
     <string name="title_install_dialog">설치</string>
     <string name="message_install_dialog">Debian 13 (Trixie) 설치를 시작하시겠습니까?</string>
+    <string name="message_install_download">GitHub의 Trixie.apk 릴리스에서 약 400MB의 Debian 이미지를 다운로드합니다.</string>
     <!-- CONFIGURE -->
     <string name="title_configure_dialog">구성</string>
     <string name="message_configure_dialog">컨테이너 구성을 시작하시겠습니까?</string>
@@ -266,26 +267,16 @@
     <string name="status_stopped">정지됨</string>
     <string name="status_not_installed">설치 안 됨</string>
     <string name="status_working">처리 중…</string>
-    <string name="help_text">
-\n 이 앱은 chroot 컨테이너에\n Debian 13 (Trixie)를 설치합니다.\n\n\n
-" 새 인스턴스를 설치하려면:"\n\n
-"  1. 슈퍼유저 권한(root)을 얻습니다."\n\n
-"  2. 인터넷 연결을 확인합니다."\n\n
-"  3. 아래의 \"설치\" 버튼을 누릅니다."\n\n
-"  4. 설치가 끝날 때까지 몇 분"\n
-"     기다립니다."\n\n\n
-" 설치가 끝나면 데스크톱 환경이"\n
-" 자동으로 시작됩니다."\n\n
-" 데스크톱 세션을 열거나 다시 연결하려면:"\n\n
-"  - 아래의 \"데스크톱\" 버튼을 누릅니다."
-    </string>
+    <string name="help_text">이 앱으로 Android에서 Debian Linux 컨테이너를 다운로드하고 설치하고 관리할 수 있습니다</string>
     <!-- ABOUT -->
-    <string name="about_text">이 앱은 chroot 컨테이너에\nDebian 13을 설치합니다.\n\n자세한 내용은 <a href="https://github.com/desktopecho/trixie.apk">프로젝트 페이지</a>를 참고하세요.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>
+    <string name="about_text">이 앱으로 Android에서 Debian Linux 컨테이너를 다운로드하고 설치하고 관리할 수 있습니다.\n\n자세한 내용은 <a href="https://github.com/desktopecho/trixie.apk">프로젝트 페이지</a>를 참고하세요.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2026 DesktopECHO, GPLv3.</string>
     <string name="service_notification_channel_name">서비스</string>
     <string name="service_notification_channel_description">서비스 알림을 표시하는 채널</string>
 
     <!-- Trixie Launcher -->
     <string name="desktop_notification_channel_name">데스크톱 알림</string>
     <string name="launcher_title">Trixie.apk Launcher</string>
-    <string name="summary_launcher_preference">데스크톱을 홈 화면으로 사용</string>
+    <string name="summary_autostart_server_preference">컨테이너가 Android와 함께 시작되고 DNS, SSH, RDP 같은 서비스가 백그라운드에서 실행됩니다. GUI를 열려면 \'데스크톱\'을 탭하세요.</string>
+    <string name="summary_autostart_desktop_preference">컨테이너가 Android와 함께 시작되고 서비스가 백그라운드에서 실행되며, Android 시작이 완료되면 GUI가 나타납니다.</string>
+    <string name="summary_launcher_preference">Trixie.apk가 Android 런처를 대체하며, Xfce를 갖춘 Debian Linux가 이 기기로 작업하는 기본 방법이 됩니다.</string>
 </resources>

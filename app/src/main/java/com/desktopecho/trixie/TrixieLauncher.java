@@ -20,8 +20,8 @@ import android.content.pm.PackageManager;
  * launcher. Trixie.apk Launcher in automatic start also makes it
  * the default one, as root (HomeSetter, from Android 5 on), so Android does
  * not ask, and notes the home app it replaces, which becomes the default
- * again when it is turned off. With none noted, Android is left
- * without a default, and asks.
+ * again when another start option is chosen or automatic start is turned
+ * off. With none noted, or one that is gone, it is the device's own.
  *
  * As home it changes nothing in the desktop's client: the navigation bar is
  * hidden there as anywhere ("Hide navigation bar"), and a swipe from the
@@ -88,15 +88,18 @@ public class TrixieLauncher {
             java.util.concurrent.Executors.newSingleThreadExecutor();
 
     /**
-     * Sets automatic start, and does what it says.
+     * Sets automatic start, and does what it says. Server or Desktop chosen
+     * while the app is the default home without the launcher being on, as
+     * when its storage was cleared, gives the home screen back too.
      *
      * @param mode  what it starts (PrefStore.AUTOSTART_...)
      * @param delay seconds from Android's boot
      */
     public static void setAutostart(Context c, boolean on, String mode, int delay) {
         boolean was = PrefStore.isTrixieLauncher(c);
+        boolean chosen = on && (!PrefStore.isAutostart(c) || !mode.equals(PrefStore.getAutostartMode(c)));
         PrefStore.setAutostart(c, on, mode, delay);
-        autostartChanged(c, was);
+        autostartChanged(c, was || chosen && isHome(c) && !PrefStore.isTrixieLauncher(c));
     }
 
     /**
@@ -189,12 +192,14 @@ public class TrixieLauncher {
                         + "*/*) echo \"$prev\" > \"" + saved + "\" ;; esac; true", 10000);
                 RootShell.run(setter + "set " + ours + " >/dev/null 2>&1; true", 10000);
             } else {
-                // The home app it replaced is the default again. With none
-                // noted the app stops being the default, and Android asks:
+                // The home app it replaced is the default again, or another
+                // one when none was noted or it is gone. Where that cannot
+                // be done the app stops being the default, and Android asks:
                 // an app may forget what Android prefers it for, and from
                 // Android 10 on the default home is also a role.
                 String back = RootShell.run("prev=$(cat \"" + saved + "\" 2>/dev/null); rm -f \"" + saved + "\"; "
-                        + "if [ -n \"$prev\" ] && " + setter + "set \"$prev\" >/dev/null 2>&1; then echo set; "
+                        + "set -- " + pkg + " $prev; "
+                        + "if [ \"$(" + setter + "leave \"$@\" 2>/dev/null)\" = set ]; then echo set; "
                         + "else cmd role remove-role-holder --user 0 android.app.role.HOME " + pkg
                         + " >/dev/null 2>&1; fi; true", 10000);
                 if (back == null || !back.contains("set"))

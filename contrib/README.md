@@ -5,11 +5,12 @@ Sources
 sources below, into the places the app's build takes them from; the
 repository carries none of them:
 
-    contrib/build-all.sh /path/to/android-ndk-r28c /path/to/FreeRDP [work folder]
+    git submodule update --init
+    contrib/build-all.sh /path/to/android-ndk-r28c [work folder]
 
 It needs curl, ar, git, make, a C compiler, perl, bzip2, xz, patch, cmake, meson,
 ninja, pkg-config, Python 3 and Go 1.24.3 or newer; FreeRDP is a git
-checkout at the tag contrib/freerdp/build.sh names. Trixie's libraries for
+submodule, contrib/freerdp/FreeRDP, which GitHub's "Download ZIP" leaves out. Trixie's libraries for
 the container's programs take Debian 13's gcc-aarch64-linux-gnu and
 gcc-arm-linux-gnueabihf; contrib/libs/build.sh says how to build them in a
 container on another system.

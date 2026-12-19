@@ -1,6 +1,8 @@
 package com.desktopecho.trixie;
 
 import android.content.Context;
+import android.text.Layout;
+import android.text.StaticLayout;
 import android.view.View;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -42,10 +44,24 @@ public class StartupChoice extends LinearLayout {
         list.setSelection(Math.max(0, Arrays.asList(MODES).indexOf(mode)));
         list.setMinimumHeight((int) (48 * dp));
         addView(list);
-        // two lines high whatever it says
-        final TextView says = new TextView(c);
+        // as high as the longest of them needs at this width, so the dialog
+        // has room for each and keeps its size as another is chosen
+        final TextView says = new TextView(c) {
+            @Override
+            protected void onMeasure(int widthSpec, int heightSpec) {
+                super.onMeasure(widthSpec, MeasureSpec.UNSPECIFIED);
+                int around = getPaddingLeft() + getPaddingRight();
+                int high = 0;
+                for (int summary : SUMMARIES)
+                    high = Math.max(high, new StaticLayout(getContext().getString(summary), getPaint(),
+                            Math.max(1, getMeasuredWidth() - around), Layout.Alignment.ALIGN_NORMAL,
+                            getLineSpacingMultiplier(), getLineSpacingExtra(),
+                            getIncludeFontPadding()).getHeight());
+                setMeasuredDimension(getMeasuredWidth(), Math.max(getMeasuredHeight(),
+                        high + getPaddingTop() + getPaddingBottom()));
+            }
+        };
         says.setPadding((int) (8 * dp), 0, 0, (int) (16 * dp));
-        says.setMinLines(2);
         addView(says);
         list.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override

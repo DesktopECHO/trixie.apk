@@ -32,6 +32,7 @@ To draw one program in software, for a comparison: `GALLIUM_DRIVER=llvmpipe PROG
 | Razer Phone 2 | Snapdragon 845 / Adreno 630 | 13, kernel 4.9 | arm64 | **Zink on Turnip**, OpenGL 4.6 / ES 3.2 | not needed | **Turnip**, Vulkan 1.3; Venus too, with Android's Vulkan 1.1 |
 | Fire 7 (austin) | MT8127 / Mali-450 MP4 | 7.1 (LineageOS 14.1), kernel 3.10 | armhf | **libhybris**: OpenGL 2.1 / ES 2.0; software (llvmpipe) with `--mesa`, as virgl needs OpenGL ES 3.0 | **Mali-450 MP**, OpenGL ES 2.0 | none (Utgard GPUs have no Vulkan) |
 | Matricom G-Box Q3 Rel | Amlogic S905X / Mali-450 | 6.0.1, kernel 3.14 | armhf | **libhybris**: OpenGL 2.1 / ES 2.0; software (llvmpipe) with `--mesa`, as virgl needs OpenGL ES 3.0 | **Mali-450 MP**, OpenGL ES 2.0 | none (Utgard GPUs have no Vulkan) |
+| Rabbit R1 | MT6765 / PowerVR GE8320 | 14 (LineageOS 21), kernel 4.19 | arm64 | **libhybris**: OpenGL 2.1 / ES 3.2; virgl with `--mesa` | PowerVR GE8320, ES 3.2 | **Venus**, Vulkan 1.1 |
 
 ### Speed
 
@@ -65,7 +66,7 @@ A whole five-minute YouTube video (AV1 and VP9, 24 frames a second), in full scr
 | RK3288 box, 1920x1080 | the GPU | 480p | 9 fps | 61% |
 | Matricom G-Box Q3 Rel, 1920x1080 | the processor | 480p | 6.5 fps | 72% |
 
-All seven play it to the end in the time it lasts, give or take a few seconds. On the RK3288 box YouTube's automatic quality gave "Something went wrong" instead; choose 480p there.
+On the RK3288 box YouTube's automatic quality gave "Something went wrong"; choose 480p there.
 
 vkmark, off-screen at 800x600:
 
@@ -85,6 +86,7 @@ Where `/run/gpu/mode` says `hybris`, the desktop session's programs draw with th
 | RK3288 box, Mali-T760, 1920x1080 | about 23 fps | 2 (virgl) |
 | Fire 7, Mali-450 | 90 to 140 fps | 5 (software) |
 | G-Box Q3, Mali-450, 1920x1080 | 31 to 82 fps | 2 (software) |
+| Rabbit R1, PowerVR GE8320, 480x640 | 226 fps | 44 to 50 (virgl) |
 
 A program gets OpenGL up to 2.1 this way. One that needs OpenGL 3 or newer is started with Mesa instead, on virgl or in software:
 

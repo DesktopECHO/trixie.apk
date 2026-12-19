@@ -403,7 +403,7 @@ public class PrefStore {
     /** What automatic start starts with Android (autostart_mode). */
     // the container, without the desktop
     public static final String AUTOSTART_SERVER = "server";
-    // the container and the desktop's session, with no client
+    // the container, and the desktop once it runs
     public static final String AUTOSTART_DESKTOP = "desktop";
     // the desktop, as Android's home screen (TrixieLauncher)
     public static final String AUTOSTART_LAUNCHER = "launcher";
@@ -491,22 +491,16 @@ public class PrefStore {
     }
 
     /**
-     * What the start at Android's boot does with the desktop (cli.sh start
-     * -d): with Trixie.apk Launcher it opens it, as the launcher shows it;
-     * with Desktop it warms its session up; with Server, nothing.
+     * What a start of the container does with the desktop (cli.sh start
+     * -d), at Android's boot, after Install or from a button: with Server as
+     * what starts with Android, nothing, as the desktop opens there only when
+     * it is asked for; else it opens it.
      *
      * @param c context
-     * @return open, warm or none
+     * @return open or none
      */
-    public static String getBootDesktop(Context c) {
-        switch (getAutostartMode(c)) {
-            case AUTOSTART_LAUNCHER:
-                return "open";
-            case AUTOSTART_DESKTOP:
-                return "warm";
-            default:
-                return "none";
-        }
+    public static String getStartDesktop(Context c) {
+        return isAutostart(c) && AUTOSTART_SERVER.equals(getAutostartMode(c)) ? "none" : "open";
     }
 
     /**
@@ -862,6 +856,13 @@ public class PrefStore {
      */
     public static String getPropertyDefault(Context c, String key) {
         return ParamUtils.defaultValue(c, key);
+    }
+
+    /**
+     * See PropertiesStore.isReleaseImage.
+     */
+    public static boolean isReleaseImage(Context c) {
+        return PROPERTIES.isReleaseImage(c);
     }
 
     /**

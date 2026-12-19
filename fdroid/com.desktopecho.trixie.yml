@@ -1,4 +1,5 @@
 Categories:
+  - Development
   - System
 License: GPL-3.0-or-later
 AuthorName: DesktopECHO
@@ -13,10 +14,11 @@ Repo: https://github.com/DesktopECHO/trixie.apk.git
 Binaries: https://github.com/DesktopECHO/trixie.apk/releases/download/%v/trixie.apk
 
 Builds:
-  - versionName: '2.0'
-    versionCode: 200
-    commit: '2.0'
+  - versionName: 2.0.1
+    versionCode: 201
+    commit: 2.0.1
     subdir: app
+    submodules: true
     sudo:
       - apt-get update
       - apt-get install -y bzip2 cmake gcc gcc-aarch64-linux-gnu gcc-arm-linux-gnueabihf
@@ -28,18 +30,18 @@ Builds:
       - tar -C /opt -xzf /tmp/go.tar.gz
     gradle:
       - yes
-    srclibs:
-      - FreeRDP@3.33.1
+    rm:
+      - contrib/freerdp/FreeRDP/libfreerdp/codec/test
     scandelete:
       - contrib/image
     build:
       - export PATH=/opt/go/bin:$PATH
-      - ../contrib/build-all.sh $$NDK$$ $$FreeRDP$$ ../build-contrib
+      - ../contrib/build-all.sh $$NDK$$ ../build-contrib
     ndk: r28c
 
 AllowedAPKSigningKeys: 9a76c340fcd4eea56c6a47c274cb1de7cb5ea63be865c2859678bcca4fbc4121
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: '2.0'
-CurrentVersionCode: 200
+CurrentVersion: 2.0.1
+CurrentVersionCode: 201

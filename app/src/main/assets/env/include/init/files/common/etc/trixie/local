@@ -78,9 +78,9 @@ do_start() {
 
         # Open the desktop in the app's own client, which logs in by
         # itself, once xrdp takes its connections (port 3390,
-        # trixie-xrdp; 5 seconds at most). Not at a start from Android's
-        # boot that only starts the container or warms the desktop
-        # (DESKTOP "none" or "warm": App settings' Automatic start).
+        # trixie-xrdp; 5 seconds at most). Not at a start that
+        # only starts the container or warms the desktop (DESKTOP "none" or
+        # "warm": the app's, with Server in App settings' Automatic start).
         if [ "${DESKTOP:-open}" = "open" ] ; then
           n=0
           while [ "$n" -lt 50 ] && ! awk '$2 ~ /:0D3E$/ && $4 == "0A" { found = 1 } END { exit !found }' /proc/net/tcp /proc/net/tcp6 2>/dev/null; do

@@ -3,11 +3,15 @@ F-Droid
 
 `com.desktopecho.trixie.yml` is the build recipe F-Droid needs for Trixie.apk,
 for its metadata repository (https://gitlab.com/fdroid/fdroiddata, as
-`metadata/com.desktopecho.trixie.yml`). `srclibs/FreeRDP.yml` goes to
-`srclibs/` there, unless fdroiddata already has a FreeRDP srclib. The store
+`metadata/com.desktopecho.trixie.yml`). FreeRDP's source is a git submodule
+of this repository (`submodules: true`). The store
 listing (descriptions, screenshots, the changes of each version) is in
 `fastlane/metadata/android` at the top of this repository, where F-Droid
 reads it from each release's commit.
+
+fdroiddata wants the full hash of the release's commit as `commit:`. A commit
+cannot hold its own hash, so here it is the tag: put the hash in the copy that
+goes there (`git rev-parse 2.0.1^{commit}`).
 
 F-Droid builds the app from the release's tag. The repository carries none
 of the programs and libraries in the app (`.gitignore` keeps them out):
@@ -19,7 +23,9 @@ same package each time.
 The scripts run in the recipe's `build:` step, after F-Droid's scanner has
 checked the source for binaries: in `prebuild:` the scanner would find the
 programs they make. `scandelete:` removes `contrib/image` before the scan:
-it holds what goes into the Debian image, not the APK. F-Droid's build image
+it holds what goes into the Debian image, not the APK. `rm:` removes the
+pictures of FreeRDP's own tests, which are not built: the scanner warns about
+each of them. F-Droid's build image
 has no C compiler and no xz: the recipe's `sudo:` step installs them, with
 the other tools the scripts use, and Debian's cross compilers, which build
 the libraries for the container's programs (`contrib/libs/build.sh`). Each

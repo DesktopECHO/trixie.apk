@@ -1398,7 +1398,7 @@ every service has started and before Pi-hole's status is shown (at a new
 container's first start after Pi-hole's update), unless the start says otherwise: a start at
 Android's boot (App settings' Automatic start) runs `cli.sh start -d`, which
 `trixie-init` gets as `DESKTOP`. `open` (the default, and the boot's with
-Trixie.apk Launcher) opens it; `warm` (Desktop) starts the desktop's session
+Desktop and Trixie.apk Launcher) opens it; `warm` starts the desktop's session
 with no client and opens nothing; `none` (Server) does neither. To open it, it waits until xrdp
 listens on port 3390 (where `trixie-xrdp` has it take the app's client,
 from 127.0.0.1 and without encryption; five seconds at most) and starts the app's

@@ -139,10 +139,10 @@
     <!-- Show icon -->
     <!-- Automatic start -->
     <string name="title_autostart_preference">Automatic start</string>
-    <string name="title_autostart_server_preference">Server (no GUI)</string>
-    <string name="summary_autostart_server_preference">Start the container with Android, without the desktop</string>
+    <string name="title_autostart_server_preference">Server (GUI on demand)</string>
+    <string name="summary_autostart_server_preference">Container starts with Android, services like DNS, SSH, and RDP run in the background. Tap \'Desktop\' to launch the GUI.</string>
     <string name="title_autostart_desktop_preference">Desktop</string>
-    <string name="summary_autostart_desktop_preference">Start the container with Android, with the desktop ready to open at once</string>
+    <string name="summary_autostart_desktop_preference">Container starts with Android, services run in the background, and GUI appears after Android startup is complete.</string>
     <string name="summary_autostart_off">Off</string>
     <string name="summary_autostart_delay">%1$s, after %2$d s</string>
     <string name="dialog_title_autostart_delay_preference">Startup delay (seconds)</string>
@@ -213,6 +213,7 @@
     <!-- INSTALL -->
     <string name="title_install_dialog">Install</string>
     <string name="message_install_dialog">Start Debian 13 (Trixie) install?</string>
+    <string name="message_install_download">This downloads a Debian image of about 400 MB from Trixie.apk releases on GitHub.</string>
     <!-- CONFIGURE -->
     <string name="title_configure_dialog">Configure</string>
     <string name="message_configure_dialog">Start configuration of the container?</string>
@@ -319,26 +320,14 @@
     <string name="status_stopped">Stopped</string>
     <string name="status_not_installed">Not installed</string>
     <string name="status_working">Working…</string>
-    <string name="help_text">
-\n This application installs Debian 13\n (Trixie) in a chroot container.\n\n\n
-" To deploy a new instance:"\n\n
-"  1. Get superuser privileges (root)."\n\n
-"  2. Verify your Internet connectivity."\n\n
-"  3. Tap \"Install\", below."\n\n
-"  4. Wait a few minutes for the"\n
-"     installation to complete."\n\n\n
-" The desktop environment will start up"\n
-" automatically after install is finished."\n\n
-" To open or reconnect a desktop session:"\n\n
-"  - Tap \"Desktop\", below."
-    </string>
+    <string name="help_text">This application lets you download, install, and manage a Debian Linux container on Android</string>
     <!-- ABOUT -->
-    <string name="about_text">This application installs Debian 13\nin a chroot container.\n\nFor more information visit the <a href="https://github.com/desktopecho/trixie.apk">project page</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2025 DesktopECHO, GPLv3.</string>
+    <string name="about_text">This application lets you download, install, and manage a Debian Linux container on Android.\n\nFor more information visit the <a href="https://github.com/desktopecho/trixie.apk">project page</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2026 DesktopECHO, GPLv3.</string>
     <string name="service_notification_channel_name">Services</string>
     <string name="service_notification_channel_description">Channel to display service notifications</string>
 
     <!-- Trixie Launcher -->
     <string name="desktop_notification_channel_name">Desktop notifications</string>
     <string name="launcher_title">Trixie.apk Launcher</string>
-    <string name="summary_launcher_preference">Use the desktop as the home screen</string>
+    <string name="summary_launcher_preference">Trixie.apk replaces the Android launcher and Debian Linux with Xfce becomes the primary method of working with this device.</string>
 </resources>

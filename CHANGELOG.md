@@ -19,7 +19,7 @@
 - The container's init system is a Debian package, `trixie-init`, in place of `systemd-sysv`: the app brings it and installs it as it starts the container, so dpkg knows all its files and an upgrade of systemd leaves it alone.
 - Starts and stops are much faster, as a start uses what the last one found out: on a OnePlus Nord N200 the desktop is there after 8.5 seconds instead of 27, and on a Fire 7 after 18 instead of 44. A start no longer waits for a network.
 - Automatic start is one option, the first of App settings, with what starts and the delay in one window. Install asks for it too, with a list of the three in place of the checkbox; Trixie.apk Launcher is chosen at first. A start from the app always opens the desktop.
-- STOP counts 30 seconds down before the container stops; Stop now stops it at once. A stop asks the desktop's programs to end first, so Chromium closes as it should.
+- STOP counts 30 seconds down before the container stops; Stop now stops it at once. A stop asks the desktop's programs to end first.
 - The app's top bar shows the host name and address in bold, with a coloured dot for the state. The console no longer shows neofetch at a start; what it said is in Status and Device Info.
 - The Whisker menu opens under the panel, which stays in view, opens at once when the last window closes, and Home always brings it up on its Favorites.
 - Windows dissolve into one another instead of being drawn in pieces, stick to the edges only when they reach them, and keep their halves of the screen when the device turns. Upright, title bars have no minimize button.
@@ -31,6 +31,8 @@
 - QTerminal has no menu bar for a new user. A right-click has "Toggle Menu" to bring it back.
 
 ### Fixed
+- A stop with Chromium open no longer takes a device with a 32-bit container and an old 64-bit kernel, as the G-Box's 3.14, down until its power is pulled, nor does a crash of Chromium. Such a kernel fails at the breakpoint a crashing 32-bit Chromium ends itself with; the app makes it an instruction every kernel knows.
+- Chromium closes as it should at a stop, and no longer says "Chromium didn't shut down correctly" at the next start: it is asked before its helpers and the X server, where all were asked at once and it crashed.
 - A tap in a text field of an Android app on the desktop opens the keyboard on Android 11 to 13, where none came. The menu closes that keyboard as it opens, and what is typed next goes to the program in front.
 - The row above the open Whisker menu is filled from side to side wherever the triceratops has been moved to; what was behind the menu showed beside it. With the triceratops at the right edge, no empty square shows beside the programs' icons.
 - Logins have a session again on kernels without pidfds (before 5.3): `libtrixie-pidfd.so` answered only forky's systemd, and trixie's refused each login with "Inappropriate ioctl for device". `loginctl` lists them, and Ptyxis opens a shell where it showed "Failed to connect to user scope bus".

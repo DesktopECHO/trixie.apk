@@ -1270,6 +1270,15 @@ one program, and so is the 32-bit 150 the image has: they need none of this, and
 the tool leaves them alone. `tools/chromium-link/main.go` is its
 source.
 
+The tool does one more thing, to any 32-bit Chromium on a 64-bit kernel: a
+Chromium that has to crash ends itself with a breakpoint instruction, which
+the kernel of some devices (Linux 3.14 on a G-Box) does not know from a 32-bit
+program and goes down with, the whole device until its power is pulled. The
+tool makes the 239,404 of them in Chromium 150 the undefined instruction that
+follows each, which ends Chromium alone. One byte changes for each, once per
+version (`/var/lib/trixie/chromium-traps`); `tools/chromium-link/traps.go` says
+more.
+
 Android's keyboard opens by itself when text is to be typed. Started with
 the session (`etc/xdg/autostart/trixie-text-focus.desktop`),
 `/usr/local/bin/trixie-text-focus` follows the keyboard focus

@@ -28,6 +28,9 @@
 // the middle leaves a Chromium that works, and the next run does the rest. An
 // update of Chromium brings new files: the run after it does it again.
 // A Chromium that is one program (arm64, amd64) is left alone.
+//
+// On a 64-bit kernel it also makes the instruction a crashing 32-bit Chromium
+// ends itself with one that every kernel knows (traps.go says why).
 package main
 
 import (
@@ -48,9 +51,10 @@ import (
 )
 
 const (
-	version = 1
-	program = "chromium"
-	done    = "/var/lib/trixie/chromium-link"
+	version  = 1
+	program  = "chromium"
+	done     = "/var/lib/trixie/chromium-link"
+	disarmed = "/var/lib/trixie/chromium-traps"
 	// Fewer libraries of its own than this is no component build.
 	fewLibraries = 100
 
@@ -680,12 +684,12 @@ func run(dir, done string) error {
 
 func main() {
 	dir, hook := "/usr/lib/chromium", false
-	state := done
+	state, stateTraps := done, disarmed
 	for _, a := range os.Args[1:] {
 		if a == "--hook" {
 			hook = true
 		} else {
-			dir, state = a, filepath.Join(a, ".trixie-link")
+			dir, state, stateTraps = a, filepath.Join(a, ".trixie-link"), filepath.Join(a, ".trixie-traps")
 		}
 	}
 	// Not while packages are being installed: the hook, which apt runs at
@@ -698,8 +702,14 @@ func main() {
 			}
 		}
 	}
-	if err := run(dir, state); err != nil {
-		fmt.Fprintln(os.Stderr, "trixie-chromium-link:", err)
+	failed := false
+	for _, err := range []error{run(dir, state), runTraps(dir, stateTraps)} {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "trixie-chromium-link:", err)
+			failed = true
+		}
+	}
+	if failed {
 		os.Exit(1)
 	}
 }

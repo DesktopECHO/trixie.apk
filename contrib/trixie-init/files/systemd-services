@@ -206,11 +206,27 @@ wait_until()
 #   xrdp's session manager waits for the desktop's session. Its programs are
 #   asked to end, so Chromium and the others can save what they have; what is
 #   left is killed as the container is unmounted. At most three seconds.
+#   Chromium, and what is built on it, comes before the rest, for at most
+#   five seconds more: it is a program with helpers of its own, and crashes
+#   where those or the X server end before it does. Only the program itself is
+#   asked, the one process without the helpers' "--type=", and ends them.
 #   cron waits for the jobs it runs, one of which may only be sleeping.
 end_first()
 {
     case "$1" in
     xrdp-sesman.service)
+        mains="$(/usr/bin/ps -ww -u "${DESKTOP_UID}" -o pid=,args= 2>/dev/null | awk '
+            / --type=/ { helped[$2] = 1; next }
+            { program[$1] = $2 }
+            END { for (pid in program) if (program[pid] in helped) print pid }')"
+        if [ -n "${mains}" ]; then
+            kill -TERM ${mains} 2>/dev/null
+            n=0
+            while [ "${n}" -lt 50 ] && /usr/bin/ps -o stat= -p "$(echo ${mains} | tr ' ' ',')" 2>/dev/null | grep -qv '^Z'; do
+                sleep 0.1
+                n=$((n + 1))
+            done
+        fi
         pkill -TERM -u "${DESKTOP_UID}" 2>/dev/null || return 0
         n=0
         # (dbus-launch does not end when asked, and has nothing to save)

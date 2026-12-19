@@ -1,6 +1,7 @@
 # Trixie.apk
 <img width="192" height="192" alt="image" src="https://github.com/user-attachments/assets/c9933895-5972-4fa2-b535-8fa96969759c" />
 
+<img alt="The desktop on a phone: the menu, the file manager, htop, Chromium and an Android app" src="fastlane/metadata/android/en-US/images/phoneScreenshots/6-xfce-mobile.png" />
 
 ### Project Goals
 
@@ -15,52 +16,65 @@
  - Preconfigured Pi-hole DNS ad-blocker with Unbound DoT forwarder
  - Performant Xfce mobile desktop interface optimized for touch: Single click to open, one-finger scrolling in apps
  - Desktop environment can be accessed on-device or remotely, and on-device sessions can be resumed over RDP
- - Linux programs draw with the device's GPU. GPU, the first of App settings, shows how and lets you choose another way that works on the device, or Software; a choice is used the next time Trixie starts ([GPU.md](GPU.md))
- - Automatic start with Android, chosen as Debian is installed and in App settings: tick it to turn it on, and tap its name to choose what starts and after how long. Server (GUI on-demand) starts the container alone; Desktop also opens the desktop once Android has started; Trixie.apk Launcher makes the desktop Android's home screen and opens it
+ - Linux programs draw with the device's GPU, set up automatically (Turnip, Hybris, VirGL or Venus). **GPU** in App settings shows the one in use and lets you choose another that works on the device. [GPU.md](GPU.md) lists the tested devices
+ - Starts with Android in one of three ways, or not at all (**Automatic start** in App settings):
+   - **Server (GUI on-demand)** starts the container and its services; the desktop opens when you tap **Desktop**
+   - **Desktop** also opens the desktop once Android has started
+   - **Trixie.apk Launcher** makes the desktop Android's home screen
  - Hold volume down while the app starts (with Trixie.apk Launcher: while the triceratops shows) to turn automatic start off and choose another home screen
+ - Android apps run in windows on the desktop (Android 10 and newer)
+ - The file manager opens shares on Windows computers, and archives such as zip and 7z
+ - Battery protection keeps the charge between two levels you choose, for devices that stay plugged in
  - Microphone and speakers (audio in/out) both work
- - AirPlay 2 (Shairplay-sync) makes any attached speaker visible to Apple devices on your network
- - Run Android studio on-device (requires at least 6GB RAM)
+ - AirPlay 2 (shairport-sync) makes any attached speaker visible to Apple devices on your network
+ - Run Android Studio on-device (requires at least 6GB RAM)
+
+<img width="800" alt="Android's Settings in a window beside the file manager" src="fastlane/metadata/android/en-US/images/phoneScreenshots/2-android-and-files-fire-hd-8.png" />
 
 ### Requirements:
 
 - Android 5 (Lollipop) or newer device that has been rooted
+- 32 or 64 bit ARM processor
 
 ### Install:
 
 - Install [trixie.apk](https://github.com/DesktopECHO/trixie.apk/releases/latest/download/trixie.apk) and open the app.  
-- Tap **Allow** if asked for permission to access files or run as root.  
-- Tap **More Options** (**Three dots** at the top right of screen).
-- Tap **Install**, and **OK** to confirm.
-- The container will generate a password for remote access, use it for Pi-hole admin, SSH, or RDP login.  
-- The host name is the device's name; **Host name** in Container setup changes it, from the next start.
+- Tap **Allow** if asked for permission to access files or run as root.
+- The app asks to install Debian. Choose what starts with Android (you can change it later in App settings) and tap **OK**. This downloads an image of about 400 MB.
 
-- Default username is _android_ but you can change this in Container setup (in the menu at the top left) before you deploy.
-- **Note**: The password appears only once when Trixie is deployed, make sure you record this information.  It is also copied to Android's clipboard.
+<img width="800" alt="The Install question" src="fastlane/metadata/android/en-US/images/phoneScreenshots/3-install-fire-hd-8.png" />
 
-<img width="1890" height="1364" alt="image" src="https://github.com/user-attachments/assets/6f05e7a4-34a7-4b5f-bdc8-7c63f8767ed7" />
+- To change the user name or host name first, tap **Cancel** and open **Container setup** in the menu (**≡**, top left). The default user name is _android_, and the host name is the device's name. Then tap the **Install** button.
+- Debian starts when the install is done, and the console shows a generated password. Use it for Remote Desktop, SSH and Pi-hole admin.
+- **Note**: The password appears only once, so make sure you record it.  It is also copied to Android's clipboard.
 
-- In a few minutes the Trixie deployment will complete and the Xfce Desktop session will appear.
+<img width="800" alt="The app after an install, with the password covered" src="fastlane/metadata/android/en-US/images/phoneScreenshots/4-app-fire-hd-8.png" />
 
-<img width="1890" height="1063" alt="image" src="https://github.com/user-attachments/assets/9bdbf9fc-55d4-45d6-884f-e18dc5bbb278" />
-   
+- With **Server**, tap **Desktop** to open the Xfce desktop. With the other two it opens by itself.
+
+<img width="800" alt="The desktop with its menu open" src="fastlane/metadata/android/en-US/images/phoneScreenshots/1-menu-fire-hd-8.png" />
+
 ## Post-Deployment:
  
-- The bar at the top says what the instance does (Running, Stopped, Not installed) and the device's address, which follows the network as it changes.
+- The bar at the top shows the device's host name and address, with a dot that is green while Trixie runs.
 
-- Below the console is one button that stops the Trixie instance while it runs (**[ ■ STOP ]**, which counts down 30 seconds first: **Stop now** skips the wait, a tap elsewhere cancels; then wait a few seconds for services to terminate) and starts it while it does not (**[ ▸ START ]**).
+- Below the console is one button that stops the Trixie instance while it runs (**[ ■ STOP ]**, which counts down 30 seconds first: **Stop now** skips the wait, a tap elsewhere cancels; then wait a few seconds for services to terminate) and starts it while it does not (**[ ▸ START ]**).  Hold **STOP** to restart it instead.
 
 - To open or reconnect the desktop, tap the wide **Desktop** button below the console.  The button will appear dimmed when the desktop session is not available.  Before anything is installed the same button reads **Install**.
 
 - Everything else is in the menu (**≡**), at the top left: **App settings** and **Container setup**, **Android settings** (the device's own), and under **Maintenance** **Install**, **Configure**, **Export** and **Status**.
 
-- **Status** shows graphs of the last five minutes of the processor, the memory, the storage and the network, and battery protection: a graph of the level over the last 12 hours (yellow where it charged) with the two levels charging is kept between, and the temperature, current, voltage and power source. Each graph says how long a time it covers. Below are the system (with the screen and how long the device has run), the components (the GPU, the driver in use and the kernel's modules for it at core/gpu) and what is mounted.
+- **Status** shows graphs of the last five minutes of the processor, the memory, the storage and the network, and battery protection: a graph of the level over the last 12 hours (yellow where it charged) with the two levels charging is kept between, and the temperature, current, voltage and power source. Each graph says how long a time it covers. Below are the system (with the screen and how long the device has run), the components (the GPU, the driver in use and its kernel modules) and what is mounted.
+
+- On the desktop, **Resource/Device Info** in the app menu has graphs, the running programs and the battery's details.
+
+<img width="800" alt="Resource/Device Info on the battery page" src="fastlane/metadata/android/en-US/images/phoneScreenshots/5-resources-fire-hd-8.png" />
 
 - **Export** writes the container as an archive, by default `/sdcard/Documents/trixie.tar.gz` (`/data/local/tmp/` where Documents cannot be written); the name's ending (`.tar.gz`, `.tar.bz2` or `.tar.xz`) says how it is packed.
 
 - To switch from Xfce to Android, click **Back to Trixie.apk** in the app menu.
 
-- To manage Pi-hole, tap the icon in the app menu named **Pi-hole web admin**.  Paste the clipboard's contents into the password field and tap **Log in**.
+- To manage Pi-hole, tap the icon in the app menu named **Pi-hole Admin**.  Paste the clipboard's contents into the password field and tap **Log in**.
 
 **If your Android device has a battery and was unused for months or years, replace its battery.**  Old, worn, or abused Li-ion batteries can fail when pushed back into service.  Failure appears as a bulge in the battery, or worse a [**_thermal event_**](https://www.urbandictionary.com/define.php?term=unexpected+thermal+event).  A good battery provides [UPS](https://en.wikipedia.org/wiki/Uninterruptible_power_supply) protection for your device.
 
@@ -72,7 +86,7 @@ If something does not work, open a terminal on the desktop (or connect with SSH)
 sudo trixie-trouble
 ```
 
-It asks what goes wrong, and after a minute or two says where the report is: a file named `trixie-trouble-`, the date and the time, in `/sdcard` (`/data/local/tmp` where `/sdcard` cannot be written).  Send that file to whoever is helping you.
+It asks what goes wrong, and after a minute or two says where the report is: a zip file named `trixie-trouble-`, the date and the time, in `/sdcard` (`/data/local/tmp` where `/sdcard` cannot be written).  Send that file to whoever is helping you.
 
 The report covers the device, the app, the container, the desktop, the logs and the GPU, which it tests each way Linux programs can draw.  Its `SUMMARY.txt` lists what stands out.  Names, accounts, passwords, network addresses, serial numbers, file names and the apps you installed are taken out, and browsing history is not collected.  Nothing is sent anywhere, and you can open the file and read it before you send it.
 

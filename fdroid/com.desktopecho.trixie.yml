@@ -14,20 +14,16 @@ Repo: https://github.com/DesktopECHO/trixie.apk.git
 Binaries: https://github.com/DesktopECHO/trixie.apk/releases/download/%v/trixie.apk
 
 Builds:
-  - versionName: 2.0.1
-    versionCode: 201
-    commit: 2.0.1
+  - versionName: 2.0.2
+    versionCode: 202
+    commit: 2.0.2
     subdir: app
     submodules: true
     sudo:
       - apt-get update
       - apt-get install -y bzip2 cmake gcc gcc-aarch64-linux-gnu gcc-arm-linux-gnueabihf
-        libc6-dev make meson ninja-build patch perl pkg-config python3 python3-yaml
+        golang-go libc6-dev make meson ninja-build patch perl pkg-config python3 python3-yaml
         xz-utils
-      - curl -fsSL -o /tmp/go.tar.gz https://go.dev/dl/go1.27.3.linux-amd64.tar.gz
-      - echo "65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40  /tmp/go.tar.gz"
-        | sha256sum -c
-      - tar -C /opt -xzf /tmp/go.tar.gz
     gradle:
       - yes
     rm:
@@ -35,7 +31,6 @@ Builds:
     scandelete:
       - contrib/image
     build:
-      - export PATH=/opt/go/bin:$PATH
       - ../contrib/build-all.sh $$NDK$$ ../build-contrib
     ndk: r28c
 
@@ -43,5 +38,5 @@ AllowedAPKSigningKeys: 9a76c340fcd4eea56c6a47c274cb1de7cb5ea63be865c2859678bcca4
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: 2.0.1
-CurrentVersionCode: 201
+CurrentVersion: 2.0.2
+CurrentVersionCode: 202

@@ -1,0 +1,1 @@
+- The container's init system is built with Debian's Go

@@ -11,7 +11,7 @@ reads it from each release's commit.
 
 fdroiddata wants the full hash of the release's commit as `commit:`. A commit
 cannot hold its own hash, so here it is the tag: put the hash in the copy that
-goes there (`git rev-parse 2.0.1^{commit}`).
+goes there (`git rev-parse 2.0.2^{commit}`).
 
 F-Droid builds the app from the release's tag. The repository carries none
 of the programs and libraries in the app (`.gitignore` keeps them out):
@@ -30,7 +30,7 @@ has no C compiler and no xz: the recipe's `sudo:` step installs them, with
 the other tools the scripts use, and Debian's cross compilers, which build
 the libraries for the container's programs (`contrib/libs/build.sh`). Each
 script downloads its sources at fixed versions and checks them against
-their SHA-256; Go, for initd, is go.dev's 1.27.3, checked the same way.
+their SHA-256. Go, for initd, is Debian's (`golang-go`).
 
 A new version needs its tag, `versionCode` and `versionName` in
 `app/build.gradle`, `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`,

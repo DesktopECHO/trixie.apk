@@ -23,7 +23,7 @@ ROOT=$(cd "${HERE}/../.." && pwd)
 DEST="${ROOT}/app/src/main/assets/env/include/init/files"
 # Raise it for a release that changes the package. The app does not replace
 # a package of a higher version.
-VERSION=2.0
+VERSION=2.0.2
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/trixie-init.XXXXXX")
 trap 'rm -rf "${WORK:?}"' EXIT

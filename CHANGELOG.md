@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.0.2] - 2026-12-19
+
+### Changed
+- The container's init system is built with Debian's Go.
+
 ## [2.0.1] - 2026-12-19
 
 ### Added

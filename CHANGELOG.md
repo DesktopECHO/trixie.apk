@@ -12,6 +12,9 @@
 - The tricerasplash: with Trixie.apk Launcher, the screen is black with the triceratops and the console while the container starts, stops or restarts, and the desktop opens without a jolt or Android's own splash screen.
 - Desktop notifications (xfce4-notifyd), which reach Android's while the desktop is not in front.
 - A program started from the menu or the panel shows at once in the panel, under a turning ring, until its window opens; a second tap does not start it again in the meantime.
+- The file manager shows Windows computers under Network, and any program can open files on a network share.
+- The file manager can open and create archives (Xarchiver), including 7z and bzip2.
+- `sudo trixie-trouble` collects troubleshooting information into a zip file on `/sdcard`. Personal information is removed, and nothing is sent.
 - Volume down held while the app starts turns automatic start off and asks for Android's home screen: the way out of a device whose home screen is the desktop.
 
 ### Changed
@@ -31,6 +34,8 @@
 - QTerminal has no menu bar for a new user. A right-click has "Toggle Menu" to bring it back.
 
 ### Fixed
+- Windows computers can be reached by their `.local` name, such as `smb://nuc.local/`.
+- Fixed a `module-x11-publish` error in the journal at every login.
 - A stop with Chromium open no longer takes a device with a 32-bit container and an old 64-bit kernel, as the G-Box's 3.14, down until its power is pulled, nor does a crash of Chromium. Such a kernel fails at the breakpoint a crashing 32-bit Chromium ends itself with; the app makes it an instruction every kernel knows.
 - Chromium closes as it should at a stop, and no longer says "Chromium didn't shut down correctly" at the next start: it is asked before its helpers and the X server, where all were asked at once and it crashed.
 - A tap in a text field of an Android app on the desktop opens the keyboard on Android 11 to 13, where none came. The menu closes that keyboard as it opens, and what is typed next goes to the program in front.

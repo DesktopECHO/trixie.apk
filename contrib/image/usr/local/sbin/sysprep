@@ -103,6 +103,8 @@ rm -rf /tmp/* /tmp/.x* /tmp/.X*-lock /tmp/.ICE-unix/* /tmp/.X11-unix/* /tmp/.o*
 echo "Trixie" > /etc/hostname
 echo "127.0.0.1  localhost"                  >  /etc/hosts
 echo "::1        ip6-localhost ip6-loopback" >> /etc/hosts
+# Remove this network's DNS servers. The app sets them at every start.
+echo "nameserver 8.8.8.8" > /etc/resolv.conf
 cd /root ; rm -rf .cache .pcsc* .ssh .vnc .rnd .pki .local .Xauthority .xsession* *.sh
 # PulseAudio's secret, made for each install, and what programs run as root
 # left of their session bus and GVfs.

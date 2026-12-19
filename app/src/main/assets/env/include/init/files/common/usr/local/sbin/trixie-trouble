@@ -1,0 +1,1401 @@
+#!/usr/bin/python3
+"""trixie-trouble [--problem TEXT] [--no-gpu-tests]
+
+Collects troubleshooting information from Android and the container into a zip
+file in /sdcard (or /data/local/tmp if /sdcard is not writable). Nothing is
+sent automatically.
+
+It requires root (sudo trixie-trouble). It changes no settings. If the
+container does not start, run it from Android:
+
+    sh /data/data/com.desktopecho.trixie/files/bin/trixie shell trixie-trouble
+
+Personal information (names, addresses, accounts, serial numbers, passwords,
+URLs, file names, installed apps) is replaced with a placeholder in brackets.
+The same value always gets the same placeholder. Browsing history, DNS
+queries, the clipboard, window titles, screenshots, command lines and memory
+dumps are not collected.
+"""
+
+import argparse
+import datetime
+import ipaddress
+import os
+import pwd
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+
+VERSION = 1
+APP = "com.desktopecho.trixie"
+FILES = "/data/data/%s/files" % APP
+# Android's root folder, seen from the container (as in unchroot)
+ANDROID = "/proc/1/cwd"
+PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+ANDROID_PATH = "/sbin:/system/sbin:/system/bin:/system/xbin:/vendor/bin:/product/bin"
+LIMIT = 400000          # characters of one command's or file's output
+DEFAULT_USER = "android"
+
+
+# ---------------------------------------------------------------- redaction
+
+# Names that end in one of these are taken for Internet names. The two-letter
+# ones that are also file name endings (.so, .py, .sh) are left to NET below.
+TLDS = set("""com net org edu gov mil int info biz name pro mobi app dev cloud online site tech
+    store shop blog xyz top club live home lan local localdomain internal intranet corp private
+    onion arpa uk us ca de fr es it nl be ch at se no fi dk pl pt cz sk hu ro bg gr ie eu ru ua
+    tr il in pk bd lk cn jp kr tw hk sg my th vn ph id au nz za ng ke eg ma br ar cl co pe ve mx
+    tv me io ai gg fm to cc ws link space website page wiki news media network systems host zone
+    family email digital life world today pw icu duckdns surf""".split())
+# Trixie's own sources and Debian's: no secret, and worth knowing
+PUBLIC_HOSTS = ("debian.org", "github.com", "githubusercontent.com", "chromium.org",
+                "freedesktop.org", "mesa3d.org", "pi-hole.net", "xfce.org", "kernel.org", "gnu.org",
+                "apache.org", "libhybris.org", "x.org", "llvm.org", "googlesource.com")
+# Servers anyone may use: public DNS, and the time servers of /etc/trixie/boot
+PUBLIC_IPS = ("8.8.8.8", "8.8.4.4", "1.1.1.1", "1.0.0.1", "9.9.9.9", "149.112.112.112", "208.67.222.222",
+              "208.67.220.220", "216.128.178.20", "142.4.192.253", "66.59.198.178")
+# Names written backwards are programs' (com.android.systemui), not hosts
+REVERSED = ("com", "org", "net", "io", "de", "fr", "ca", "me", "dev", "app", "android", "ro", "persist", "sys",
+            "vendor", "init", "debug", "gnome", "xfce", "java", "javax", "kotlin", "androidx")
+# Apps that bear on how Trixie runs
+KEPT_APPS = (APP, "com.topjohnwu.magisk", "eu.chainfire.supersu", "me.weishu.kernelsu",
+             "com.rifsxd.ksunext", "me.bmax.apatch", "com.noshufou.android.su")
+# the rest of a file's name that has spaces in it, up to its ending
+SPACED = r"((?: [^\s/:\"']+){1,12}?\.[A-Za-z0-9]{2,5}(?![\w.]))?"
+SECRET = (r"(?:[\w.-]*(?:passw(?:or)?d|passwd|passphrase|pwhash|secret|token|cookie|credential|api[_-]?key"
+          r"|auth[_-]key|private[_-]?key|session[_-]?id|psk|totp)[\w.-]*)")
+
+
+class Redactor:
+    def __init__(self):
+        self.plain = set()      # words that name the kind of device, not this one
+        self.known = {}         # lower-case text -> what stands for it
+        self.numbers = {}       # kind -> {text: its number}
+        self.counts = {}        # kind -> how often
+        self.pattern = None
+
+    def add(self, value, word):
+        """VALUE, wherever it is written, becomes [WORD]."""
+        value = (value or "").strip().strip('"')
+        low = value.lower()
+        if len(value) < 3 or low in self.plain or low in ("null", "none", "unknown", "true", "false", "<unknown ssid>",
+                                     "localhost", "android", "debian", "trixie", "root", "default",
+                                     "0123456789abcdef", "desktop", "container"):
+            return
+        if not re.search(r"[^0:.x-]", low):
+            return
+        self.known.setdefault(low, word)
+        self.pattern = None
+
+    def mark(self, kind, value):
+        self.counts[kind] = self.counts.get(kind, 0) + 1
+        seen = self.numbers.setdefault(kind, {})
+        number = seen.setdefault(value.lower(), len(seen) + 1)
+        return "[%s-%d]" % (kind, number)
+
+    def count(self, word):
+        self.counts[word] = self.counts.get(word, 0) + 1
+        return "[%s]" % word
+
+    def compiled(self):
+        if self.pattern is None:
+            words = sorted(self.known, key=len, reverse=True)
+            self.pattern = re.compile(
+                r"(?<![A-Za-z0-9])(?:%s)(?![A-Za-z0-9])" % "|".join(re.escape(w) for w in words),
+                re.I) if words else re.compile(r"(?!)")
+        return self.pattern
+
+    def ip4(self, m):
+        text = m.group(0)
+        try:
+            ip = ipaddress.IPv4Address(text)
+        except ValueError:
+            return text
+        if ip.is_loopback or ip.is_unspecified or ip.is_multicast or text.startswith(("255.", "0.")) or \
+                text in PUBLIC_IPS or re.search(r"(?i)(version\W{0,4}|x server |compiled for |\bv|:(?:arm64|armhf|all) )$", m.string[:m.start()]) or \
+                re.match(r"[-+~](?!\d+\.\d+\.\d+\.\d)\w", m.string[m.end():]):
+            return text
+        return self.mark("LAN-IP" if ip.is_private else "PUBLIC-IP", text)
+
+    def ip6(self, m):
+        text = m.group(0)
+        try:
+            ip = ipaddress.IPv6Address(text)
+        except ValueError:
+            return text
+        if ip.is_loopback or ip.is_unspecified or ip.is_multicast or not re.search(r"\d", text):
+            return text
+        return self.mark("IPV6", text)
+
+    def host(self, m):
+        text = m.group(0)
+        parts = text.lower().split(".")
+        if parts[-1] not in TLDS or parts[0] in REVERSED or re.fullmatch(r"\[+[\w.]+\]+", m.string.strip()):
+            return text
+        if any(text.lower() == h or text.lower().endswith("." + h) for h in PUBLIC_HOSTS):
+            return text
+        return self.mark("HOST", text)
+
+    def url(self, m):
+        scheme, rest = m.group(1), m.group(2)
+        where = re.split(r"[/?#]", rest, maxsplit=1)[0]
+        name = where.rsplit("@", 1)[-1].split(":")[0].lower()
+        if "@" not in where and any(name == h or name.endswith("." + h) for h in PUBLIC_HOSTS):
+            return scheme + "://" + re.split(r"[?#]", rest, maxsplit=1)[0]
+        if "@" not in where and name in ("127.0.0.1", "localhost"):
+            return scheme + "://" + where
+        return self.mark("URL", m.group(0))
+
+    def home(self, m):
+        # /home/NAME/ and what is in it: Trixie's and Xfce's own files keep
+        # their names, the user's do not
+        rest, more = m.group(2) or "", m.group(3) or ""
+        out = "/home/" + ("android" if m.group(1) == DEFAULT_USER else "[USER]")
+        if not rest or rest == "/":
+            return out + rest + more
+        first = rest.split("/")[1]
+        if first in (".config", ".cache", ".local") and re.match(
+                r"/(\.config|\.cache|\.local/(share|state))(/(xfce4|trixie|chromium|xrdp|gtk-[34]\.0|qt6ct|qterminal"
+                r"\.org|pulse|autostart|devilspie2|mesa_shader_cache[\w-]*|applications|sessions)(/[\w.@:+-]+){0,3})?/?$",
+                rest):
+            return out + rest + more
+        if re.match(r"/(\.xsession-errors[\w.-]*|\.xorgxrdp[\w.-]*|\.Xauthority|\.ICEauthority|\.profile|\.bashrc"
+                    r"|Desktop|Downloads|Documents|Redirect)/?$", rest):
+            return out + rest + more
+        self.count("FILE")
+        return out + "/[FILE]"
+
+    def line(self, s):
+        # before all else: words that say what follows is a secret
+        s = re.sub(r"-->.*?<--", lambda m: self.count("PASSWORD"), s)
+        s = re.sub(r"(?i)(\b%s[\"']?\]?\s*[=:]\s*)(?!arm|all\s|x:|Failed |Activity|Window|android\.os|null)(\"[^\"]*\"|'[^']*'|\[[^\]]*\]|[^\s,;]+)" % SECRET,
+                   lambda m: m.group(1) + (m.group(2) if re.fullmatch(
+                       r"(?i)\W*(true|false|yes|no|none|null|\d{1,2}|)\W*", m.group(2)) else self.count("SECRET")), s)
+        s = re.sub(r"(?i)\b(bearer|basic)\s+[A-Za-z0-9+/=._-]{12,}", lambda m: m.group(1) + " " + self.count("SECRET"), s)
+        s = re.sub(r"(?i)\b((?:b?ssid)\s*[=:]\s*)(\"[^\"]*\"|[^\s,;]+)",
+                   lambda m: m.group(1) + self.count("WIFI"), s)
+        s = re.sub(r"(?i)(\b(?:serial(?:no|number)?|imei|imsi|iccid|meid|msisdn|android_id|gsf_id)[\"']?\]?"
+                   r"\s*[=:]\s*)(\[[^\]]*\]|[^\s,;]+)", lambda m: m.group(1) + (m.group(2) if re.fullmatch(
+                       r"\d{1,6}", m.group(2)) else self.count("DEVICE-ID")), s)
+        s = re.sub(r"(?i)(\b(?:lat(?:itude)?|lon(?:gitude)?|lng)[\"']?\s*[=:]\s*)-?\d+\.\d+",
+                   lambda m: m.group(1) + self.count("PLACE"), s)
+        # sudo and cron write whole command lines
+        s = re.sub(r"(COMMAND=\S+|\bCMD \(\S+) [^\n]*", lambda m: m.group(1) + " [ARGUMENTS]", s)
+        s = self.compiled().sub(lambda m: self.count(self.known[m.group(0).lower()]), s)
+        s = re.sub(r"\b(file)://(/[^\s\"'<>)]*)", r"\2", s)
+        s = re.sub(r"\b([a-z][a-z0-9+.-]{1,12})://([^\s\"'<>)\]]+)", self.url, s)
+        s = re.sub(r"[\w.+%-]+@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}\b", lambda m: m.group(0)
+                   if re.search(r"(?i)\.(service|so|jar|apk|\w*dex|oat|art)$", m.group(0)) else self.mark("EMAIL", m.group(0)), s)
+        s = re.sub(r"/home/([^/\s:\"']+)((?:/[^\s:\"',;)\]]*)?)" + SPACED, self.home, s)
+        s = re.sub(r"(/sdcard|/storage/(?:emulated|self)/(?:\d+|primary)|/data/media/\d+|/run/user/\d+/Redirect/[^/\s]+"
+                   r"|/media/[^/\s]+)/(?!trixie-trouble-)[^\s:\"',;)]+" + SPACED,
+                   lambda m: m.group(1) + "/" + self.count("FILE"), s)
+        s = re.sub(r"/storage/[0-9A-F]{4}-[0-9A-F]{4}", "/storage/[CARD]", s)
+        s = re.sub(r"(?<![0-9A-Fa-f:.-])[0-9A-Fa-f]{2}(?:([:-])[0-9A-Fa-f]{2})(?:\1[0-9A-Fa-f]{2}){4}(?![0-9A-Fa-f:-])",
+                   lambda m: m.group(0) if re.fullmatch(r"(?i)(00|ff)(.(00|ff))+", m.group(0))
+                   else self.mark("MAC", m.group(0)), s)
+        s = re.sub(r"(?<![0-9A-Za-z_:.])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![0-9A-Za-z_:])", self.ip6, s)
+        s = re.sub(r"(?<![\d.A-Za-z])\d{1,3}(?:\.\d{1,3}){3}(?![\d]|\.\d)", self.ip4, s)
+        s = re.sub(r"(?<![\w.%/-])(?:[A-Za-z0-9_](?:[\w-]*[A-Za-z0-9_])?\.)+[A-Za-z][A-Za-z0-9-]*(?![\w-]|\.\w|\()", self.host, s)
+        s = re.sub(r"\b[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\b",
+                   lambda m: self.mark("UUID", m.group(0)), s)
+        s = re.sub(r"SHA256:[A-Za-z0-9+/]{30,}=*", lambda m: self.count("KEY"), s)
+        s = re.sub(r"\b(ssh-\w+|ecdsa-[\w-]+)\s+AAAA\S+", lambda m: m.group(1) + " " + self.count("KEY"), s)
+        # long hexadecimal numbers, but for what names a build or a file
+        s = re.sub(r"(?i)(build ?id:? ?|sha256 ?|md5 ?|\(git@)?\b([0-9a-f]{32,})\b", lambda m: m.group(0)
+                   if m.group(1) or not re.search(r"\d", m.group(2)) else self.mark("HEX", m.group(2)), s)
+        # IMEI, IMSI: 15 digits; a SIM's number: 19 or 20, from 89
+        s = re.sub(r"(?<![\w.])(?:\d{15}|89\d{17,18})(?![\w.])", lambda m: self.count("DEVICE-ID"), s)
+        s = re.sub(r"(?<![\w.+:-])\+\d{1,3}[ -]?\(?\d{2,4}\)?(?:[ -]?\d{2,4}){2,3}(?![\w.:-])",
+                   lambda m: self.count("PHONE"), s)
+        return s
+
+    def text(self, s):
+        s = re.sub(r"-----BEGIN [^-]*(?:KEY|CERTIFICATE)[^-]*-----.*?(?:-----END [^-]*-----|\Z)",
+                   lambda m: self.count("KEY"), s, flags=re.S)
+        # colours, and what a terminal would act on
+        s = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", s)
+        s = re.sub(r"[^\t\n\x20-\x7e\u00a0-\uffff]", "", s.replace("\r\n", "\n").replace("\r", "\n"))
+        return "\n".join(self.line(x[:2000]) for x in s.split("\n"))
+
+    def leaks(self, s):
+        """The known names that are still in S. There should be none."""
+        return sorted({self.known[m.group(0).lower()] for m in self.compiled().finditer(
+            re.sub(r"\[[A-Z0-9-]+\]", "", s))})
+
+
+red = Redactor()
+
+
+# ------------------------------------------------------------------ running
+
+def run(argv, timeout=20, env=None, limit=LIMIT, tail=False, user=None):
+    """(output with the errors in it, exit status; None for out of time)."""
+    if env is None:
+        env = {"PATH": PATH, "HOME": "/root", "LC_ALL": "C.UTF-8", "TERM": "dumb"}
+    if user is not None:
+        argv = ["setpriv", "--reuid", str(user), "--regid", str(pwd.getpwuid(user).pw_gid), "--init-groups"] + argv
+    with tempfile.TemporaryFile() as out:
+        try:
+            p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                 env=env, start_new_session=True, cwd="/")
+        except OSError as e:
+            return "(%s: %s)" % (argv[0], e.strerror), 127
+        status = None
+        try:
+            status = p.wait(timeout)
+        except subprocess.TimeoutExpired:
+            pass
+        except KeyboardInterrupt:
+            os.killpg(p.pid, signal.SIGKILL)
+            raise
+        if status is None:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+                p.wait(5)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        size = out.seek(0, 2)
+        out.seek(max(0, size - limit) if tail else 0)
+        text = out.read(limit).decode("utf-8", "replace")
+        if size > limit:
+            cut = "(cut: %d characters of %d)" % (limit, size)
+            text = cut + "\n" + text if tail else text + "\n" + cut
+    if status is None:
+        text += "\n(did not end in %d seconds)" % timeout
+    return text, status
+
+
+_android_env = None
+
+
+def android(command, timeout=25, limit=LIMIT, tail=False):
+    """Runs COMMAND in Android's own shell, outside the container."""
+    global _android_env
+    if _android_env is None:
+        _android_env = {"PATH": ANDROID_PATH, "HOME": "/", "ANDROID_DATA": "/data", "ANDROID_ROOT": "/system"}
+        # as Android's first process has them now, not as they were when
+        # the container was set up
+        for item in read("/proc/1/environ").split("\0"):
+            name, _, value = item.partition("=")
+            if name in ("BOOTCLASSPATH", "DEX2OATBOOTCLASSPATH", "SYSTEMSERVERCLASSPATH", "ANDROID_ART_ROOT",
+                        "ANDROID_I18N_ROOT", "ANDROID_TZDATA_ROOT", "EXTERNAL_STORAGE", "ANDROID_STORAGE", "PATH"):
+                _android_env[name] = value
+    return run(["/usr/sbin/chroot", ANDROID, "/system/bin/sh", "-c", command], timeout, _android_env, limit, tail)
+
+
+def read(path, limit=LIMIT, tail=False):
+    try:
+        with open(path, "rb") as f:
+            if tail:
+                f.seek(0, 2)
+                f.seek(max(0, f.tell() - limit))
+            return f.read(limit).decode("utf-8", "replace")
+    except (OSError, ValueError):
+        return ""
+
+
+def app_file(path, limit=LIMIT, tail=False):
+    """A file of the app's, on Android's side."""
+    return read(ANDROID + FILES + "/" + path, limit, tail)
+
+
+def last(text, n):
+    lines = text.rstrip("\n").split("\n")
+    if len(lines) > n:
+        return "(the last %d lines of %d)\n%s" % (n, len(lines), "\n".join(lines[-n:]))
+    return "\n".join(lines)
+
+
+def grep(pattern, text, flags=re.I, v=False):
+    found = re.compile(pattern, flags)
+    return "\n".join(x for x in text.split("\n") if bool(found.search(x)) != v)
+
+
+def squeeze(text, most=60):
+    """Runs of lines that differ only in their numbers, as two and a count,
+    and of such lines all over the text, the last MOST."""
+    def alike(line):
+        return re.sub(r"0x[0-9a-f]+|\d+", "#", line)
+    out, before, n = [], None, 0
+    every, dropped = {}, 0
+    for line in text.split("\n"):
+        every[alike(line)] = every.get(alike(line), 0) + 1
+
+    def flush():
+        if n > 2:
+            out.append("    (%d more like it)" % (n - 2))
+    for line in text.split("\n"):
+        key = alike(line)
+        every[key] -= 1
+        if every[key] >= most and line.strip():
+            dropped += 1
+            continue
+        if key == before:
+            n += 1
+            if n <= 2:
+                out.append(line)
+        else:
+            flush()
+            before, n = key, 1
+            out.append(line)
+    flush()
+    if dropped:
+        out.insert(0, "(left out: %d lines that the text has %d times and more like them)" % (dropped, most))
+    return "\n".join(out)
+
+
+# ------------------------------------------------------------------- report
+
+class Report:
+    def __init__(self):
+        self.files = {}         # name in the zip -> its text, redacted
+        self.findings = []
+        self.facts = []
+        self.leaks = []
+        self.started = time.time()
+        self.problem = ""
+
+    def add(self, name, title, text, status=0):
+        if not isinstance(text, str):
+            text, status = text
+        text = red.text(text).strip("\n")
+        left = red.leaks(text)
+        if left:
+            self.leaks += left
+            text = "(left out: a name could not be taken out of it: %s)" % ", ".join(left)
+        if status:
+            text += "\n(exit status %s)" % status
+        self.files.setdefault(name, []).append("=== %s\n%s\n" % (red.text(title), text or "(nothing)"))
+
+    def find(self, level, text):
+        """LEVEL: PROBLEM, CHECK or NOTE."""
+        text = red.text(text)
+        if (level, text) not in self.findings:
+            self.findings.append((level, text))
+
+    def fact(self, name, value):
+        self.facts.append((name, red.text(str(value)).strip() or "unknown"))
+
+    def summary(self, done):
+        out = ["Trixie.apk troubleshooting report, version %d" % VERSION,
+               "Made %s, in %d seconds" % (datetime.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %z"),
+                                          time.time() - self.started)]
+        if not done:
+            out.append("NOT COMPLETE: it ended before its last step, \"%s\"" % step.now)
+        out += ["", "The problem, in the user's words:", "    " + (red.text(self.problem) or "(not given)"), "",
+                "The device"]
+        out += ["    %-18s %s" % x for x in self.facts]
+        out += ["", "What stands out"]
+        order = {"PROBLEM": 0, "CHECK": 1, "NOTE": 2}
+        out += ["    %-8s %s" % x for x in sorted(self.findings, key=lambda x: order[x[0]])] or ["    nothing"]
+        out += ["", "Files"] + ["    " + n for n in self.files]
+        out += ["", "Taken out of this report (a word in brackets stands for each, the same one each time)"]
+        out += ["    %-12s %d" % x for x in sorted(red.counts.items())] or ["    nothing"]
+        return "\n".join(out) + "\n"
+
+    def write(self, path, done):
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("SUMMARY.txt", self.summary(done))
+            for name, parts in self.files.items():
+                z.writestr(name, "\n".join(parts))
+
+
+report = Report()
+
+
+def step(text):
+    step.now = text
+    step.n += 1
+    print("[%2d/%d] %s" % (step.n, len(STEPS), text), flush=True)
+
+
+step.now, step.n = "start", 0
+
+
+# ----------------------------------------------------- who and what it is on
+
+class Device:
+    props = {}
+    apps = []
+    initd = None
+    user = None             # the desktop user's id
+    session = None          # environment of the running desktop, if any
+    sdk = 0
+    conf = {}
+
+
+dev = Device()
+
+
+def settings_file(text):
+    return dict(re.findall(r'^([A-Z_]+)="?(.*?)"?$', text, re.M))
+
+
+def comm(pid):
+    return read("/proc/%s/comm" % pid).strip()
+
+
+def pids():
+    return [p for p in os.listdir("/proc") if p.isdigit()]
+
+
+def inside(pid):
+    """PID runs in this container."""
+    try:
+        a, b = os.stat("/proc/%s/root" % pid), os.stat("/")
+        return (a.st_dev, a.st_ino) == (b.st_dev, b.st_ino)
+    except OSError:
+        return False
+
+
+def learn():
+    """Finds out what must not be in the report."""
+    text, _ = android("getprop")
+    dev.props = dict(re.findall(r"^\[([^]]+)\]: \[(.*?)\]$", text, re.M))
+    p = dev.props
+    try:
+        dev.sdk = int(p.get("ro.build.version.sdk", "0"))
+    except ValueError:
+        pass
+    red.plain = {v.lower() for k, v in p.items() if re.match(
+        r"ro\.(product|build|hardware|board|soc)\b.*(model|brand|name|device|manufacturer|hardware|board|platform)$", k)}
+    for maker in ("manufacturer", "brand"):
+        red.plain.add(("%s %s" % (p.get("ro.product." + maker, ""), p.get("ro.product.model", ""))).lower())
+
+    for k, v in p.items():
+        if re.search(r"serial|imei|imsi|meid|iccid|msisdn|macaddr|bdaddr|android_?id|\.mac$|hostname|"
+                     r"operator|\.ssid|phone\.?number|cid$", k, re.I) and "version" not in k and len(v) > 3:
+            red.add(v, "CARRIER" if "operator" in k else "DEVICE-ID")
+
+    names, _ = android("settings get global device_name; settings get secure bluetooth_name; "
+                       "settings get secure android_id; settings get secure bluetooth_address; "
+                       "settings get system lock_screen_owner_info; settings get secure lock_screen_owner_info")
+    for x in names.split("\n"):
+        if not re.search(r"exception|^\s|not found", x, re.I):
+            red.add(x, "DEVICE-NAME")
+
+    people, _ = android("dumpsys account; dumpsys user", limit=2000000)
+    for x in re.findall(r"Account \{name=(.*?), type=", people):
+        red.add(x, "ACCOUNT")
+    for x in re.findall(r"UserInfo\{\d+:(.*?):", people):
+        if x.lower() not in ("owner", "user", "guest", "you"):
+            red.add(x, "PERSON")
+
+    wifi, _ = android("dumpsys wifi | grep -iE 'SSID' | head -n 400", limit=2000000)
+    for x in re.findall(r'SSID: ?"([^"]+)"|[^B]SSID: ([^,"]+),|"([^"\n]{1,32})"', wifi):
+        red.add(next(filter(None, x), ""), "WIFI")
+    for iface in os.listdir("/sys/class/net") if os.path.isdir("/sys/class/net") else []:
+        mac = read("/sys/class/net/%s/address" % iface).strip()
+        if re.fullmatch(r"(?i)[0-9a-f:]{17}", mac):
+            red.add(mac.replace(":", ""), "MAC")
+
+    for name in (os.uname().nodename, read("/etc/hostname"), read("/proc/sys/kernel/hostname")):
+        red.add(name.strip(), "HOSTNAME")
+        red.add(name.strip().split(".")[0], "HOSTNAME")
+    for u in pwd.getpwall():
+        if 1000 <= u.pw_uid < 60000 and not u.pw_name.startswith("aid_") and not re.search("nologin|false", u.pw_shell):
+            if u.pw_name != DEFAULT_USER:
+                red.add(u.pw_name, "USER")
+            red.add(u.pw_gecos.split(",")[0], "PERSON")
+            if dev.user is None or u.pw_uid == 1100:
+                dev.user = u.pw_uid
+    for f in ("/etc/machine-id", "/var/lib/dbus/machine-id", "/var/tmp/p4a"):
+        red.add(read(f).strip(), "PASSWORD" if f.endswith("p4a") else "DEVICE-ID")
+
+    # the setting files; a password in one is never to be seen anywhere
+    dev.conf = settings_file(app_file("cli.conf"))
+    for name in listdir(ANDROID + FILES + "/config"):
+        conf = settings_file(app_file("config/" + name))
+        for k, v in conf.items():
+            if re.search(r"PASS|SECRET|TOKEN", k):
+                red.add(v, "PASSWORD")
+        if name == dev.conf.get("PROFILE", "") + ".conf":
+            dev.conf.update({k: v for k, v in conf.items() if k not in dev.conf})
+
+    # the apps the user installed
+    out, status = android("pm list packages -3", 40)
+    dev.apps = re.findall(r"^package:(\S+)", out, re.M)
+    if not dev.apps:
+        out, _ = android("ls /data/app /data/app/*")
+        dev.apps = re.findall(r"^([a-zA-Z][\w.]+\.[\w.]+)-", out, re.M)
+    for n, x in enumerate(sorted(a for a in dev.apps if a not in KEPT_APPS and
+                             not re.search("inputmethod|keyboard|swiftkey", a, re.I)), 1):
+        red.add(x, "APP-%d" % n)
+
+    for pid in pids():
+        if comm(pid) == "initd" and inside(pid):
+            dev.initd = pid
+    if dev.user is not None:
+        for pid in pids():
+            if comm(pid) == "xfce4-session" and inside(pid):
+                env = dict(x.split("=", 1) for x in read("/proc/%s/environ" % pid).split("\0") if "=" in x)
+                if env.get("DISPLAY"):
+                    dev.session = env
+                    dev.user = os.stat("/proc/" + pid).st_uid
+
+
+def listdir(path):
+    try:
+        return sorted(os.listdir(path))
+    except OSError:
+        return []
+
+
+def kept_props():
+    """Android's properties that say what the device is, by name."""
+    keep = re.compile(
+        r"^(ro\.(product\.(cpu|model|brand|manufacturer|device|board|name)|build\.(version|id|type|tags|fingerprint|"
+        r"display|date|characteristics|selinux)|hardware|board|soc|arch|boot\.(hardware|selinux|verifiedbootstate|"
+        r"vbmeta|slot|bootreason|veritymode)|opengles|gfx|sf|zygote|config\.low_ram|debuggable|secure|vndk|treble|"
+        r"crypto\.(state|type)|lineage|mod|modversion|chipname|mediatek|surface_flinger|dalvik|kernel|lmk|egl|vulkan)|"
+        r"(persist|debug)\.(graphics|sf|hwui|egl|vulkan|renderengine|sys\.(usb\.config|force_highendgfx))|"
+        r"debug\.(gr|hwui)|dalvik\.vm\.(heap|isa)|sys\.boot|init\.svc\.(adbd|surfaceflinger|zygote|vendor\.gralloc)|"
+        r"graphics|gpu|vendor\.(gralloc|gpu|debug\.egl)|sys\.(lmk|init_log)|service\.adb)")
+    return "\n".join("%s=%s" % x for x in sorted(dev.props.items())
+                     if keep.match(x[0]) and not re.search(r"serial|mac|imei", x[0], re.I))
+
+
+# --------------------------------------------------------------- the report
+
+def device():
+    name = "android/device.txt"
+    p = dev.props
+    report.fact("Device", "%s %s (%s)" % (p.get("ro.product.manufacturer", ""), p.get("ro.product.model", ""),
+                                          p.get("ro.product.device", "")))
+    report.fact("Android", "%s, API %s, %s" % (p.get("ro.build.version.release", ""), dev.sdk,
+                                               p.get("ro.build.type", "")))
+    report.fact("Kernel", "%s %s" % (os.uname().release, os.uname().machine))
+    report.fact("Processor", " / ".join(read("/run/trixie/cpu").split("\n")).strip(" /"))
+    report.add(name, "Android's properties", kept_props())
+    report.add(name, "uname -a", run(["uname", "-a"]))
+    report.add(name, "/proc/version", read("/proc/version"))
+    report.add(name, "/proc/cpuinfo", grep(r"^serial", read("/proc/cpuinfo"), v=True))
+    cpus = []
+    for c in sorted((x for x in listdir("/sys/devices/system/cpu") if re.fullmatch(r"cpu\d+", x)), key=lambda x: int(x[3:])):
+        base = "/sys/devices/system/cpu/%s/" % c
+        cpus.append("%s online=%s governor=%s now=%s min=%s max=%s" % (
+            c, read(base + "online").strip() or "1", *(read(base + "cpufreq/" + x).strip() for x in
+            ("scaling_governor", "scaling_cur_freq", "scaling_min_freq", "scaling_max_freq"))))
+    report.add(name, "Processor cores", "\n".join(cpus))
+    report.add(name, "Uptime and load", run(["uptime"]))
+    report.add(name, "/proc/filesystems", " ".join(read("/proc/filesystems").split()))
+    report.add(name, "SELinux", android("getenforce; id"))
+    report.add(name, "Root", android("which su; su -v; su -V; ls -ld /data/adb /data/adb/*; "
+                                     "magisk -v; ksud -V; getprop | grep -iE 'magisk|kernelsu|supersu'"))
+    modules, _ = android("ls /data/adb/modules /sys/module 2>/dev/null | tr '\\n' ' '")
+    report.add(name, "Root's modules and the kernel's", modules)
+    config = run(["sh", "-c", "zcat /proc/config.gz"], limit=2000000)
+    if config[1] == 0:
+        report.add(name, "Kernel settings that bear on Trixie", grep(
+            r"CONFIG_(NAMESPACES|\w+_NS|CGROUP\w*|MEMCG\w*|CPUSETS|SYSVIPC|POSIX_MQUEUE|FUSE_FS|BINFMT_MISC|DEVTMPFS|"
+            r"MEMFD\w*|ASHMEM|ZRAM|ZSWAP|SWAP|DRM|DRM_MSM|QCOM_KGSL\w*|MALI\w*|SECCOMP\w*|FHANDLE|FANOTIFY|"
+            r"INOTIFY_USER|SIGNALFD|TIMERFD|EVENTFD|EPOLL|UNIX98_PTYS|TMPFS\w*|BLK_DEV_LOOP|AIO|KEYS|USER_NS|COMPAT|"
+            r"COMPAT_VDSO|ARM64_\w*PAGES|ANDROID_\w+|HZ|PREEMPT\w*|MODULES|IPV6|TUN|VIRTUALIZATION|DMABUF_HEAPS\w*|"
+            r"SYNC_FILE|SCHED_WALT|UCLAMP_TASK\w*|PSI|OVERLAY_FS|SQUASHFS)[=\s]", config[0]))
+    else:
+        report.add(name, "Kernel settings", "the kernel does not show them (/proc/config.gz)")
+    report.add(name, "Screen", android(
+        "wm size; wm density; settings get system font_scale; settings get system user_rotation; "
+        "settings get secure display_density_forced; dumpsys display | grep -E 'mBaseDisplayInfo|mOverrideDisplayInfo' "
+        "| head -n 4; dumpsys window policy | grep -iE 'screenState|showing=' | head -n 5"))
+    report.add(name, "Battery", android("dumpsys battery"))
+    report.add(name, "Temperatures", "\n".join("%s %s" % (
+        read("/sys/class/thermal/%s/type" % z).strip(), read("/sys/class/thermal/%s/temp" % z).strip())
+        for z in listdir("/sys/class/thermal") if z.startswith("thermal_zone")))
+    report.add(name, "Cooling", android("dumpsys thermalservice | head -n 60"))
+
+
+def memory():
+    name = "android/memory-and-storage.txt"
+    info = dict(re.findall(r"^(\w+):\s+(\d+)", read("/proc/meminfo"), re.M))
+    total, free = int(info.get("MemTotal", 0)) // 1024, int(info.get("MemAvailable", info.get("MemFree", 0))) // 1024
+    report.fact("Memory", "%d MB, %d MB available, swap %d MB" % (total, free, int(info.get("SwapTotal", 0)) // 1024))
+    if total and free < total * 0.07:
+        report.find("CHECK", "Little memory is available: %d MB of %d" % (free, total))
+    report.add(name, "/proc/meminfo", read("/proc/meminfo"))
+    report.add(name, "Swap", read("/proc/swaps") + "swappiness " + read("/proc/sys/vm/swappiness"))
+    report.add(name, "Pressure", "".join("%s\n%s" % (x, read("/proc/pressure/" + x)) for x in ("cpu", "memory", "io"))
+               if os.path.isdir("/proc/pressure") else "the kernel does not measure it")
+    report.add(name, "Storage, from Android", android("df; df -i"))
+    report.add(name, "What takes the container's space", run(
+        ["du", "-xh", "--max-depth=2", "--threshold=200M", "/usr", "/var", "/opt", "/tmp"], 60))
+    try:
+        s = os.statvfs("/")
+        left = s.f_bavail * s.f_frsize // 1048576
+        report.fact("Free storage", "%d MB" % left)
+        if left < 500:
+            report.find("PROBLEM", "The container's storage is almost full: %d MB left" % left)
+        if s.f_files and s.f_favail < 2000:
+            report.find("PROBLEM", "The container's storage has no room for more files (inodes)")
+        if s.f_flag & os.ST_RDONLY:
+            report.find("PROBLEM", "The container's storage is read-only")
+    except OSError:
+        pass
+    mounts = read("/proc/%s/mountinfo" % (dev.initd or "self"))
+    places = {}
+    for x in mounts.split("\n"):
+        if len(x.split()) > 4:
+            places[x.split()[4]] = places.get(x.split()[4], 0) + 1
+    report.add(name, "Mounts in the container", mounts)
+    twice = [k for k, v in places.items() if v > 1 and k != "/"]
+    if twice:
+        report.find("PROBLEM", "Mounted more than once in the container: " + ", ".join(twice))
+    outside = read("/proc/1/mountinfo")
+    report.add(name, "Android's mounts that bear on Trixie", grep(r"trixie| /data | /apex | /sdcard |/mnt/runtime ", outside))
+    left = len(re.findall(r" \S*/%s/files/debian/\S* " % re.escape(APP), outside))
+    if left:
+        report.find("CHECK", "%d of the container's mounts are in Android's own list of mounts" % left)
+
+
+def app():
+    name = "android/app.txt"
+    out, _ = android("dumpsys package " + APP, limit=2000000)
+    version = re.search(r"versionName=(\S+)", out)
+    report.fact("Trixie.apk", "%s (%s)" % (version.group(1) if version else "unknown", app_file("version").strip()))
+    report.add(name, "The installed app", grep(
+        r"version(Name|Code)|targetSdk|firstInstall|lastUpdate|primaryCpuAbi|flags=|granted=|installerPackage|codePath|"
+        r"stopped=|enabled=|requested permissions|signatures", out[max(0, out.find("\nPackages:")):]))
+    report.add(name, "Its environment's files", android("ls -la %s %s/bin %s/gpu %s/virgl-kept %s/tmp %s/battery" % ((FILES,) * 6)))
+    report.add(name, "Its settings", app_file("cli.conf"))
+    for x in listdir(ANDROID + FILES + "/config"):
+        report.add(name, "Profile " + x, app_file("config/" + x))
+    report.add(name, "What Android says of its processes", android(
+        "dumpsys activity processes %s | head -n 250" % APP))
+    report.add(name, "Its services", android("dumpsys activity services %s | head -n 200" % APP))
+    if dev.sdk >= 30:
+        out = android("dumpsys activity exit-info " + APP)
+        report.add(name, "Why its processes ended", out)
+        for reason in ("LOW_MEMORY", "CRASH NATIVE", "APP CRASH", "ANR", "EXCESSIVE RESOURCE"):
+            if reason in out[0].upper():
+                report.find("CHECK", "Android ended the app or it crashed earlier: " + reason)
+    report.add(name, "Its memory", android("dumpsys meminfo %s | head -n 60" % APP))
+    report.add(name, "Its windows", android(
+        "dumpsys window windows | grep -E 'Window #|mCurrentFocus|mFocusedApp|mDisplayId' | grep -E 'trixie|mCurrentFocus' | head -n 20; "
+        "dumpsys input_method | grep -E 'mInputShown|mCurMethodId|mServedView|mCurId' | head -n 8"))
+    out, _ = android("dumpsys deviceidle whitelist; dumpsys deviceidle | grep -iE 'mState|mLightState|enabled' | head; "
+                     "cmd appops get %s; am get-inactive %s; am get-standby-bucket %s; "
+                     "settings get global low_power; settings get global wifi_sleep_policy; "
+                     "settings get global stay_on_while_plugged_in; settings get system screen_off_timeout" % ((APP,) * 3))
+    report.add(name, "Battery saving", out)
+    if "Permission" not in out and dev.sdk >= 23 and APP not in out:
+        report.find("CHECK", "Android's battery optimization is not off for the app: Android may stop it")
+    if dev.sdk >= 31:
+        out, _ = android("device_config get activity_manager max_phantom_processes; "
+                         "settings get global settings_enable_monitor_phantom_procs")
+        report.add(name, "Android's limit on the app's processes (max_phantom_processes)", out)
+        if not re.search(r"2147483647|false", out):
+            report.find("PROBLEM", "Android's phantom process limit is on: Android ends the container's programs")
+    battery = app_file("battery/log", 60000, True)
+    report.add(name, "Battery protection", last(battery, 150))
+    if app_file("trixie-init.log"):
+        report.find("PROBLEM", "The app could not install its trixie-init package in the container (android/app.txt)")
+        report.add(name, "trixie-init.log", app_file("trixie-init.log"))
+    logs, _ = android("cat /sdcard/trixie*.log /sdcard/linuxdeploy*.log 2>/dev/null | tail -n 1500", tail=True)
+    report.add(name, "The app's console, where it keeps a log", logs)
+
+
+def files():
+    """Trixie's own files: those in the container against the app's."""
+    name = "container/trixie-files.txt"
+    arch = app_file("userspace").strip() or "arm64"
+    base = ANDROID + FILES + "/include/init/files/"
+    changed, missing, n = [], [], 0
+    for part in ("common", arch):
+        for folder, _, names in os.walk(base + part):
+            for x in names:
+                path = os.path.join(folder, x)
+                there = path[len(base + part):]
+                if not there.startswith(("/usr/", "/etc/")) or x.endswith(".source"):
+                    continue
+                n += 1
+                if not os.path.exists(there):
+                    # (the app puts this one in 32-bit containers only)
+                    if not (arch == "arm64" and there.endswith("90trixie-chromium-link")):
+                        missing.append(there)
+                elif read(path, 4000000) != read(there, 4000000):
+                    changed.append(there)
+    report.add(name, "%d files compared with the app's" % n, "Missing:\n  %s\nDifferent:\n  %s" % (
+        "\n  ".join(missing) or "none", "\n  ".join(changed) or "none"))
+    if missing:
+        report.find("CHECK", "%d of Trixie's files are missing in the container: %s" % (len(missing), ", ".join(missing[:5])))
+    if changed:
+        report.find("CHECK", "%d of Trixie's files are not the app's: %s" % (len(changed), ", ".join(changed[:5])))
+    if not n:
+        report.find("PROBLEM", "The app's files for the container could not be read")
+    preload = read("/etc/ld.so.preload").split()
+    report.add(name, "/etc/ld.so.preload", "\n".join(preload))
+    for x in preload:
+        if not os.path.exists(x):
+            report.find("PROBLEM", "/etc/ld.so.preload names a library that is missing: " + x)
+    report.add(name, "Trixie's folders", run(["sh", "-c", "ls -la /etc/trixie /var/lib/trixie /var/lib/trixie/start "
+                                              "/run/trixie /run/gpu /run/virgl /usr/local/lib /usr/share/trixie-init"]))
+    for x in ["/var/lib/trixie/soc"] + ["/var/lib/trixie/start/" + f for f in listdir("/var/lib/trixie/start")] + \
+            ["/run/trixie/" + f for f in ("cpu", "density", "width", "font-scale", "screen", "sdk")] + \
+            ["/etc/trixie/display-scale", "/usr/share/trixie-init/build"]:
+        if os.path.isfile(x):
+            report.add(name, x, read(x, 4000))
+    for x in ("novirgl", "nofb"):
+        if os.path.exists("/etc/" + x):
+            report.find("NOTE", "/etc/%s is there, which turns off %s" % (
+                x, "the GPU" if x == "novirgl" else "the fast path for the picture"))
+    unchroot = read("/usr/sbin/unchroot") or read("/sbin/unchroot")
+    was = re.search(r"^export BOOTCLASSPATH=(.*)$", unchroot, re.M)
+    now = re.search(r"(?:^|\0)BOOTCLASSPATH=([^\0]*)", read("/proc/1/environ"))
+    if not unchroot:
+        report.find("PROBLEM", "/sbin/unchroot is missing: run Configure in the app")
+    elif was and now and was.group(1) != now.group(1):
+        report.find("PROBLEM", "Android was updated since the container was set up (BOOTCLASSPATH): run Configure in the app")
+
+
+def system():
+    name = "container/system.txt"
+    release = dict(re.findall(r'^(\w+)="?(.*?)"?$', read("/etc/os-release"), re.M))
+    arch = run(["dpkg", "--print-architecture"])[0].strip()
+    report.fact("Container", "%s %s %s" % (release.get("PRETTY_NAME", "unknown"), read("/etc/debian_version").strip(), arch))
+    report.add(name, "/etc/os-release", read("/etc/os-release"))
+    out, status = run(["dpkg", "--audit"], 60)
+    report.add(name, "dpkg --audit", out)
+    if out.strip():
+        report.find("PROBLEM", "Packages are only partly installed: run \"dpkg --configure -a\" (container/system.txt)")
+    out, _ = run(["apt-get", "-s", "-o", "Debug::NoLocking=1", "check"], 60)
+    report.add(name, "apt-get check (no errors where it names none)", out)
+    if re.search(r"unmet dependencies|^E:", out, re.M):
+        report.find("PROBLEM", "apt says packages do not fit together (container/system.txt)")
+    report.add(name, "Held packages", run(["apt-mark", "showhold"], 30))
+    report.add(name, "Package sources", "\n".join(
+        "# %s\n%s" % (f, read(f)) for f in ["/etc/apt/sources.list"] +
+        ["/etc/apt/sources.list.d/" + x for x in listdir("/etc/apt/sources.list.d") if x.endswith((".list", ".sources"))]))
+    report.add(name, "Users and groups", "\n".join(
+        "%s uid=%d gid=%d %s" % (u.pw_name, u.pw_uid, u.pw_gid, u.pw_shell) for u in pwd.getpwall()) +
+        "\n" + grep(r"^aid_|^sudo|^render|^video|^audio", read("/etc/group")))
+    for u in ("root", "_apt") + ((pwd.getpwuid(dev.user).pw_name,) if dev.user else ()):
+        try:
+            groups = run(["id", u])[0]
+        except KeyError:
+            continue
+        if "aid_inet" not in groups:
+            report.find("PROBLEM", "User %s is not in aid_inet, so Android gives it no network" % u)
+    report.add(name, "Language", run(["sh", "-c", "cat /etc/default/locale; locale -a; date +%z"]))
+    out, _ = run(["systemctl", "list-units", "--all", "--no-pager"], 30)
+    report.add(name, "Services", out)
+    units, _ = run(["systemctl", "list-unit-files", "--no-pager"], 30)
+    report.add(name, "Installed services", units)
+    for unit in re.findall(r"^\W*(\S+\.(?:service|socket|timer))\s+\S+\s+failed", out, re.M):
+        report.find("PROBLEM", "The service %s failed (container/system.txt)" % unit)
+        report.add(name, "systemctl status " + unit, run(["systemctl", "status", unit, "--no-pager"]))
+    if dev.initd:
+        for unit in ("dbus.service", "xrdp.service", "xrdp-sesman.service", "systemd-journald.service",
+                     "android-systemd-logind.service"):
+            if not re.search(r"^\W*%s\s+\S+\s+active" % re.escape(unit), out, re.M):
+                report.find("PROBLEM", "The service %s does not run" % unit)
+    else:
+        report.find("PROBLEM", "The container is not started (no initd)")
+    others = [p for p in pids() if comm(p) == "initd"]
+    if len(others) > 1:
+        report.find("PROBLEM", "%d copies of initd run: there should be one" % len(others))
+    for f in ("/etc/xrdp/xrdp.ini", "/etc/xrdp/sesman.ini", "/etc/xrdp/gfx.toml", "/etc/resolv.conf",
+              "/etc/rc.local", "/etc/rc.shutdown", "/etc/environment"):
+        # (comments left out)
+        report.add(name, f, grep(r"^\s*([#;].*)?$", read(f), v=True))
+    report.add("container/packages.txt", "Installed packages", run(
+        ["dpkg-query", "-W", "-f", "${db:Status-Abbrev} ${Package}:${Architecture} ${Version}\n"], 60))
+
+
+KNOWN = re.compile(r"^(initd|xrdp\S*|Xorg|Xorg\.bin|pulseaudio|dbus-\S+|systemd-\S+|xfce4\S*|xfwm4|xfdesktop|xfsettingsd|"
+                   r"xfconfd|devilspie2|at-spi\S*|virgl_\S+|cron|unbound|pihole-FTL|avahi-daemon|shairport-sync|nqptp|"
+                   r"trixie\S*|android-\S+|aid_inet\S*)$")
+
+
+def processes():
+    name = "container/processes.txt"
+    ticks, boot = os.sysconf("SC_CLK_TCK"), float((read("/proc/uptime") or "1").split()[0])
+
+    def look():
+        seen = {}
+        for pid in pids():
+            stat = read("/proc/%s/stat" % pid)
+            if ")" in stat:
+                f = stat.rsplit(")", 1)[1].split()
+                seen[pid] = (int(f[11]) + int(f[12]), f)
+        return seen
+    before = look()
+    time.sleep(3)
+    rows, dead, own = [], 0, {}
+    if dev.sdk >= 26:       # which app a busy process belongs to
+        own = {int(u): a for a, u in re.findall(r"^package:(\S+) uid:(\d+)", android("pm list packages -U", 40)[0], re.M)}
+    for pid, (used, f) in look().items():
+        within = inside(pid)
+        dead += within and f[0] == "Z"
+        args = read("/proc/%s/cmdline" % pid).split("\0")
+        what = comm(pid)
+        # Trixie's and the desktop's own programs with what they were
+        # started with, Chromium with its switches, the rest by name alone
+        script = next((os.path.basename(a) for a in args[:3] if a.startswith("/usr/local/")), "")
+        if within and (KNOWN.match(what) or KNOWN.match(script)):
+            what += "  " + " ".join(args)[:300]
+        elif within and what.startswith("chrom") and "--type=" not in " ".join(args):
+            what += "  " + " ".join(re.sub(r"=.*(/|:).*", "=...", a) for a in args if a.startswith("--")
+                                    and not a.startswith(("--app", "--user")))[:2500]
+        elif not within and not (what.startswith(("trixie", "surfaceflinger", "system_server", "virgl", "zygote",
+                                                  "kswapd", "lmkd", "adbd")) or APP in args[0]):
+            # Android's own and the user's apps, only where they are busy
+            if used - before.get(pid, (used,))[0] < 3 * ticks * 0.03:
+                continue
+            what = args[0].split(":")[0] if args[0] else what
+            try:
+                app_name = own.get(os.stat("/proc/" + pid).st_uid)
+                what += " (of %s)" % app_name if app_name and app_name != what else ""
+            except OSError:
+                pass
+        cpu = (used - before.get(pid, (used,))[0]) / ticks / 3 * 100
+        rows.append((cpu, "%6s %-9s uid=%-6s %s cpu=%5.1f%% rss=%5dMB age=%6ds oom=%-5s %s" % (
+            pid, "container" if within else "Android", os.stat("/proc/" + pid).st_uid if os.path.exists("/proc/" + pid) else "?",
+            f[0], cpu, int(f[21]) * 4 // 1024, boot - int(f[19]) / ticks,
+            read("/proc/%s/oom_score_adj" % pid).strip(), what)))
+        if cpu > 60:
+            report.find("CHECK", "%s uses %d%% of a processor core" % (what.split("  ")[0], cpu))
+    report.add(name, "Processes, busiest first (over 3 seconds)", "\n".join(
+        r for _, r in sorted(rows, key=lambda x: -x[0])))
+    if dead > 20:
+        report.find("CHECK", "%d dead processes in the container were never collected" % dead)
+    if dev.initd:
+        report.fact("Container is up", "%d minutes; the device, %d" % (
+            (boot - int(look()[dev.initd][1][19]) / ticks) / 60 if dev.initd in look() else 0, boot / 60))
+        groups = read("/proc/%s/cgroup" % dev.initd)
+        report.add(name, "initd's place in Android", groups + grep(r"^Cpus_allowed_list|^Cap|^Seccomp|^Groups",
+                                                               read("/proc/%s/status" % dev.initd)) +
+                   "\nSELinux: " + read("/proc/%s/attr/current" % dev.initd))
+        held = re.findall(r"^\d+:(?:cpuset|schedtune|cpu|freezer):(/.+)$", groups, re.M)
+        if held:
+            report.find("CHECK", "Android holds the container back in a group for background apps: " + ", ".join(held))
+    limits = "/proc/%s/limits" % (dev.initd or "self")
+    report.add(name, limits, read(limits))
+
+
+def network():
+    name = "container/network.txt"
+    out, _ = run(["ip", "address"])
+    report.add(name, "Addresses", out)
+    report.add(name, "Routes", run(["sh", "-c", "ip rule; ip route show table all | head -n 60"]))
+    report.add(name, "Listening", run(["sh", "-c", "ss -lntup || netstat -lntup"]))
+    if dev.initd:
+        tcp = read("/proc/net/tcp") + read("/proc/net/tcp6")
+        for port, what in ((3389, "for other computers"), (3390, "for the app")):
+            if not re.search(r":%04X \S+ 0A" % port, tcp):
+                report.find("PROBLEM", "Nothing listens on port %d, Remote Desktop %s" % (port, what))
+    answers = []
+    for server in re.findall(r"^\s*nameserver\s+(\S+)", read("/etc/resolv.conf"), re.M):
+        began = time.time()
+        try:
+            with socket.socket(socket.AF_INET6 if ":" in server else socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.settimeout(4)
+                s.connect((server, 53))
+                s.send(b"\x12\x34\x01\0\0\1\0\0\0\0\0\0\3deb\6debian\3org\0\0\1\0\1")
+                reply = s.recv(512)
+            answers.append("%s answers in %.2f s, code %d" % (server, time.time() - began, reply[3] & 15))
+        except OSError as e:
+            answers.append("%s does not answer: %s" % (server, e))
+            report.find("CHECK", "The name server %s in the container's /etc/resolv.conf does not answer" % server)
+    report.add(name, "The container's name servers", "\n".join(answers) or "none in /etc/resolv.conf")
+    report.add(name, "Android's name servers", android(
+        "getprop | grep -E '^\\[net\\.dns'; dumpsys connectivity | grep -oE 'DnsAddresses: \\[[^]]*\\]' | sort -u; "
+        "ping -c 1 -W 4 deb.debian.org | head -n 2"))
+    test = ("import socket,sys,time\nt=time.time()\ntry:\n a=socket.getaddrinfo('deb.debian.org',80,type=socket.SOCK_STREAM)\n"
+            " print('name found in %.1f s' % (time.time()-t))\n"
+            " s=socket.create_connection(('deb.debian.org',80),8); print('connected in %.1f s' % (time.time()-t))\n"
+            "except Exception as e: print('FAILED:',e); sys.exit(1)")
+    for who in (None, "_apt"):
+        try:
+            uid = pwd.getpwnam(who).pw_uid if who else None
+        except KeyError:
+            continue
+        out, status = run(["/usr/bin/python3", "-c", test], 30, user=uid)
+        report.add(name, "Reaching deb.debian.org as " + (who or "root"), out)
+        if status:
+            report.find("CHECK", "deb.debian.org cannot be reached as %s: %s" % (who or "root", out.strip().split("\n")[-1]))
+    report.add(name, "Android's view of the network", android(
+        "dumpsys connectivity | grep -E '^ *(Active default network|NetworkAgentInfo)' | "
+        "sed -E 's/(everVal|Score|created|InterfaceName).*//' | cut -c1-200 | head -n 12; "
+        "settings get global private_dns_mode; settings get global captive_portal_mode"))
+
+
+def desktop():
+    name = "container/desktop.txt"
+    if not dev.session:
+        report.add(name, "Session", "no desktop session runs")
+        if dev.initd:
+            report.find("CHECK", "The container runs, and no desktop session does")
+        return
+    env = {k: v for k, v in dev.session.items() if k in (
+        "DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "HOME", "XDG_RUNTIME_DIR", "PULSE_SERVER")}
+    env.update(PATH=PATH, LC_ALL="C.UTF-8")
+
+    def x(*argv, t=15):
+        return run(list(argv), t, env, user=dev.user)
+    keep = re.compile(r"^(DISPLAY|GDK_\w+|GTK_\w+|QT_\w+|GALLIUM_DRIVER|LIBGL_\w+|MESA_\w+|VK_\w+|VTEST_\w+|VN_\w+|HYBRIS_\w+|"
+                      r"LD_LIBRARY_PATH|LD_PRELOAD|LANG|LC_\w+|XDG_(CURRENT_DESKTOP|RUNTIME_DIR|SESSION_\w+)|PATH|RUNLEVEL|"
+                      r"PULSE_SERVER|TRIXIE_\w+|NO_AT_BRIDGE|ADW_\w+)$")
+    report.add(name, "The session's settings", "\n".join(
+        "%s=%s" % i for i in sorted(dev.session.items()) if keep.match(i[0])))
+    screen = x("xdpyinfo")
+    report.add(name, "The X server", "\n".join(screen[0].split("\n")[:75]), screen[1])
+    if screen[1]:
+        report.find("PROBLEM", "The desktop's X server does not answer")
+    size = re.search(r"dimensions:\s+(\S+)", screen[0])
+    report.fact("Desktop", "%s, scale %s" % (size.group(1) if size else "unknown", read("/etc/trixie/display-scale").strip()))
+    report.add(name, "Screens", x("xrandr", "--query"))
+    # The windows by class, size and state; never their titles
+    ids = re.findall(r"0x[0-9a-f]+", x("xprop", "-root", "_NET_CLIENT_LIST_STACKING")[0])
+    windows = []
+    for w in ids[:40]:
+        info = x("xprop", "-id", w, "WM_CLASS", "_NET_WM_STATE", "_NET_WM_WINDOW_TYPE", t=5)[0]
+        place = x("xwininfo", "-id", w, t=5)[0]
+        windows.append("%s %s\n    %s" % (w, " ".join(re.findall(r"(?:Width|Height|upper-left [XY]):\s+(-?\d+)", place)),
+                                          info.strip().replace("\n", "\n    ")))
+    report.add(name, "Windows, the lowest first (x y, x y in the frame, width height; titles left out)", "\n".join(windows))
+    uid = dev.user
+    running = set()
+    for pid in pids():
+        if inside(pid) and os.path.exists("/proc/" + pid) and os.stat("/proc/" + pid).st_uid == uid:
+            running.add(comm(pid))
+            running.update(os.path.basename(a) for a in read("/proc/%s/cmdline" % pid).split("\0")[:3])
+    expected = ["xfwm4", "xfdesktop", "xfce4-panel", "xfsettingsd", "trixie-text-focus", "devilspie2", "trixie-screen-fit"]
+    if not os.path.exists("/etc/nofb"):
+        expected.append("trixie-fb")
+    gone = [p for p in expected if p not in running]
+    report.add(name, "The desktop's own programs", "running: %s\nnot running: %s" % (
+        " ".join(sorted(p for p in expected if p in running)), " ".join(gone) or "none"))
+    if gone:
+        report.find("CHECK", "Programs of the desktop that do not run: " + ", ".join(gone))
+    report.add(name, "Sound", grep(r"cookie|user name|host name", x("pactl", "info")[0], v=True) +
+               "\n" + x("pactl", "list", "short", "sinks")[0])
+    home = pwd.getpwuid(uid).pw_dir
+    report.add(name, "What the desktop was scaled for", read(home + "/.config/trixie/scale-inputs"))
+    xfconf = home + "/.config/xfce4/xfconf/xfce-perchannel-xml/"
+    for f in ("xsettings.xml", "xfwm4.xml", "displays.xml", "xfce4-session.xml", "xfce4-panel.xml"):
+        report.add("container/xfce.txt", f, read(xfconf + f, 60000))
+
+
+def chromium():
+    name = "container/chromium.txt"
+    report.add(name, "Version", run(["dpkg-query", "-W", "-f", "${Package} ${Version}\n", "chromium", "chromium-common"]))
+    report.add(name, "What it is started with", "\n".join(
+        "# %s\n%s" % (f, read("/etc/chromium.d/" + f)) for f in listdir("/etc/chromium.d") if f.startswith("trixie")))
+    if dev.user is None:
+        return
+    base = pwd.getpwuid(dev.user).pw_dir + "/.config/chromium"
+    report.add(name, "Its profile", run(["ls", "-la", base]))
+    crashes = [os.path.join(d, f) for d, _, n in os.walk(base + "/Crash Reports") for f in n if f.endswith(".dmp")]
+    report.add(name, "Crash reports (not included, only when)", "\n".join(
+        time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(f))) for f in sorted(crashes)))
+    if crashes:
+        report.find("CHECK", "Chromium left %d crash reports, the last one %s" % (len(crashes), time.strftime(
+            "%Y-%m-%d %H:%M", time.localtime(max(os.path.getmtime(f) for f in crashes)))))
+    state = read(base + "/Local State", 4000000)
+    report.add(name, "GPU marks in its settings", "\n".join(re.findall(
+        r'"(?:hardware_acceleration_mode[^"]*|gpu_crash_count|gpu_info_cache[^"]*)":[^,{}]+|"user_experience_metrics"'
+        r'[^{]*\{"stability":\{[^}]*\}', state)))
+
+
+# ---------------------------------------------------------------------- GPU
+
+def gpu_device():
+    name = "gpu/device.txt"
+    mode = read("/run/gpu/mode").strip()
+    virgl = os.path.exists("/run/virgl/ok")
+    off = os.path.exists("/etc/novirgl")
+    choice = dev.conf.get("GPU_DRIVER", "auto")
+    used = "software" if off else mode or ("virgl" if virgl else "software")
+    report.fact("GPU", "%s in use, setting %s, works here: %s" % (
+        used, choice, " ".join(x for x in listdir(ANDROID + FILES + "/gpu") if x != "for") or "none known"))
+    if dev.initd and choice not in ("auto", used):
+        report.find("PROBLEM", "The GPU setting is %s, and %s is used" % (choice, used))
+    if dev.initd and used == "software" and choice != "software" and not off:
+        report.find("PROBLEM", "No GPU driver works: programs draw in software (gpu/tests.txt)")
+    for f in ("/run/gpu/mode", "/run/gpu/gles", "/run/gpu/shims", "/run/gpu/test.log", "/run/gpu/android.prop",
+              "/run/virgl/env", "/run/virgl/vulkan", "/run/virgl/vulkaninfo"):
+        report.add(name, f, read(f) if os.path.exists(f) else "(not there)")
+    if re.search(r"segmentation fault|aborted|bus error", read("/run/gpu/test.log"), re.I):
+        report.find("CHECK", "A GPU driver's test crashed at the last start (gpu/device.txt)")
+    for f in ("for", "ok"):
+        report.add(name, "The app's results: virgl-kept/" + f, app_file("virgl-kept/" + f))
+    report.add(name, "The app's results are for", app_file("gpu/for"))
+    report.add(name, "GPU devices", android(
+        "ls -lZ /dev/kgsl* /dev/mali* /dev/dri /dev/dma_heap /dev/ion /dev/pvr* /dev/ashmem* /dev/binder* /dev/hwbinder "
+        "/dev/binderfs /dev/genlock /dev/graphics /dev/sw_sync 2>/dev/null"))
+    report.add(name, "The same in the container", run(["sh", "-c",
+        "ls -l /dev/kgsl* /dev/mali* /dev/dri /dev/dma_heap /dev/ion /dev/pvr* /dev/ashmem* /dev/binder* /dev/hwbinder "
+        "/dev/binderfs 2>/dev/null"]))
+    values = []
+    for f in ("/sys/class/kgsl/kgsl-3d0/gpu_model", "/sys/class/kgsl/kgsl-3d0/gpuclk",
+              "/sys/class/kgsl/kgsl-3d0/max_gpuclk", "/sys/class/kgsl/kgsl-3d0/gpubusy",
+              "/sys/class/kgsl/kgsl-3d0/devfreq/governor", "/sys/class/kgsl/kgsl-3d0/throttling",
+              "/sys/class/kgsl/kgsl-3d0/temp", "/sys/class/kgsl/kgsl-3d0/reset_count",
+              "/sys/class/misc/mali0/device/gpuinfo", "/sys/class/misc/mali0/device/core_mask",
+              "/sys/class/misc/mali0/device/power_policy", "/sys/module/mali/version", "/sys/module/mali_kbase/version",
+              "/sys/module/mali/parameters/mali_max_pp_cores_group_1"):
+        if read(f):
+            values.append("%s: %s" % (f, read(f).strip()))
+    for d in listdir("/sys/class/devfreq"):
+        if re.search(r"gpu|mali|kgsl", d, re.I):
+            values += ["%s/%s: %s" % (d, f, read("/sys/class/devfreq/%s/%s" % (d, f)).strip()) for f in
+                       ("governor", "cur_freq", "min_freq", "max_freq", "available_frequencies")]
+    report.add(name, "The kernel's GPU driver", "\n".join(values))
+    report.add(name, "Android's GPU libraries", android(
+        "for d in /vendor /system/vendor /system /odm /apex/com.android.hardware.graphics*; do for l in lib lib64; do "
+        "ls -l $d/$l/egl $d/$l/hw/gralloc* $d/$l/hw/vulkan* $d/$l/hw/hwcomposer* $d/$l/libvulkan* $d/$l/libOpenCL* "
+        "$d/$l/libgsl* $d/$l/libGLES_mali* 2>/dev/null; done; done; cat /vendor/lib/egl/egl.cfg /system/lib/egl/egl.cfg 2>/dev/null"))
+    report.add(name, "What Android draws with", android(
+        "dumpsys SurfaceFlinger | grep -iE '^ *(GLES:|EGL |Vulkan|refresh|RenderEngine|GL_VENDOR)|Wide-color|Display [0-9]+ .*HWC|fps' | cut -c1-400 | head -n 40; "
+        "dumpsys gpu | head -n 60", limit=60000))
+    report.add(name, "Vulkan, as Android has it", android(
+        "cmd gpu vkjson | grep -E '\"(apiVersion|driverVersion|deviceName|vendorID|deviceID|extensionName)\"' | head -n 250"))
+    if choice != "software":
+        report.add(name, "Android's folders in the container (libhybris)", run(["sh", "-c",
+            "ls -ld /system /vendor /apex /linkerconfig /dev/binderfs; ls /apex /vendor/lib*/egl; cat /linkerconfig/ld.config.txt | head -n 5"]))
+    report.add(name, "The container's GPU drivers", run(["sh", "-c",
+        "ls -l /usr/local/share/vulkan/icd.d /usr/share/vulkan/icd.d /usr/lib/hybris /usr/lib/hybris/gl4es "
+        "/usr/local/lib/hybris-android /usr/local/lib/*/ 2>&1; cat /usr/local/share/vulkan/icd.d/*.json; "
+        "dpkg-query -W -f '${Package}:${Architecture} ${Version}\\n' 'libgl1-mesa-dri' 'mesa-*' 'libegl*' 'libgbm1' 'libvulkan1' 'libdrm*'"]))
+
+
+def gpu_tests():
+    """Draws once each way, as the container's start does, and says it all."""
+    name = "gpu/tests.txt"
+    plain = {"PATH": PATH, "HOME": "/root", "LC_ALL": "C.UTF-8"}
+    shims = read("/run/gpu/shims").strip()
+
+    def test(title, argv, env=None, good=None, timeout=30):
+        began = time.time()
+        out, status = run(argv, timeout, dict(plain, **(env or {})))
+        out = squeeze(out)
+        if len(out) > 60000:
+            out = out[:20000] + "\n(cut)\n" + out[-40000:]
+        result = ""
+        if good:
+            result = "WORKS" if re.search(good, out) and status == 0 else "DOES NOT WORK"
+        report.add(name, "%s%s (%.1f s)" % (title, ": " + result if result else "", time.time() - began), out, status)
+        if status is not None and status < 0:
+            report.find("CHECK", "GPU test \"%s\" crashed: %s" % (title, signal.Signals(-status).name))
+        return result == "WORKS", out
+
+    egl = ["eglinfo", "-B", "-p", "surfaceless"]
+    adreno = os.path.exists("/dev/kgsl-3d0") or os.path.isdir("/sys/class/kgsl")
+    found = {}
+    if adreno:
+        found["turnip"], _ = test("Turnip: OpenGL through Zink", egl, {"GALLIUM_DRIVER": "zink"}, "renderer: .*Turnip")
+        icd = next(("/usr/local/share/vulkan/icd.d/" + x for x in listdir("/usr/local/share/vulkan/icd.d")
+                    if x.startswith("freedreno")), "")
+        test("Turnip: Vulkan", ["vulkaninfo", "--summary"], {"VK_DRIVER_FILES": icd, "TU_DEBUG": "startup"}, "Turnip")
+    if os.path.exists("/usr/lib/hybris/libEGL.so.1"):
+        probe = "/usr/lib/hybris/trixie-hybris-probe"
+        env = {"HYBRIS_EGLPLATFORM": "null", "LD_LIBRARY_PATH": "/usr/lib/hybris",
+               "LD_PRELOAD": "/usr/lib/hybris/libtrixie-tlspad.so"}
+        if shims:
+            env["HYBRIS_LD_SHIM_LIBS"] = shims
+        if os.path.isdir("/vendor/lib") or os.path.isdir("/vendor/lib64") or os.path.isdir("/system/lib"):
+            cmd = [probe] if os.access(probe, os.X_OK) else ["eglinfo", "-B"]
+            found["hybris"], _ = test("libhybris: Android's own driver", cmd, env, r"OpenGL ES profile renderer: (?!.*(llvm|soft)pipe)\S")
+            if not found["hybris"]:
+                test("libhybris again, with its log", cmd, dict(env, HYBRIS_LOGGING_LEVEL="debug", HYBRIS_LINKER_DEBUG="1"))
+        else:
+            report.add(name, "libhybris: Android's own driver", "not tested: Android's folders are not in the container, "
+                       "which the start leaves out where another way is used")
+    else:
+        report.find("CHECK", "libhybris is not in the container (/usr/lib/hybris)")
+    sock = "/run/virgl/vtest.sock"
+    if os.path.exists(sock):
+        env = {"LIBGL_ALWAYS_SOFTWARE": "1", "GALLIUM_DRIVER": "virpipe", "VTEST_SOCKET_NAME": sock}
+        env.update(x.split("=", 1) for x in read("/run/virgl/env").split("\n") if "=" in x)
+        found["virgl"], _ = test("VirGL: OpenGL through Android's driver", egl, env, "renderer: virgl")
+        test("Venus: Vulkan through Android's driver", ["vulkaninfo", "--summary"],
+             {"VN_DEBUG": "vtest", "MESA_VK_WSI_DEBUG": "sw", "VTEST_SOCKET_NAME": sock}, "Virtio-GPU Venus")
+    else:
+        report.add(name, "VirGL", "not tested: its renderer does not run")
+    found["software"], _ = test("Software", egl, {"LIBGL_ALWAYS_SOFTWARE": "1"}, "llvmpipe|softpipe")
+    if not found["software"]:
+        report.find("PROBLEM", "Even software OpenGL does not work: Mesa in the container is broken")
+    test("Every Vulkan device", ["vulkaninfo", "--summary"], good="deviceName")
+    mode = read("/run/gpu/mode").strip()
+    if mode in found and not found[mode]:
+        report.find("PROBLEM", "The GPU driver in use, %s, worked at the container's start and fails now" % mode)
+    report.fact("GPU tests", ", ".join("%s %s" % (k, "works" if v else "fails") for k, v in found.items()))
+    if dev.session:
+        # as a program of the desktop has it
+        names = re.compile(r"^(DISPLAY|XAUTHORITY|HOME|GALLIUM|LIBGL|MESA|VK_|VTEST|VN_|HYBRIS|LD_|XDG_RUNTIME)")
+        env = {k: v for k, v in dev.session.items() if names.match(k)}
+        env.update(PATH=PATH, LC_ALL="C.UTF-8")
+        for title, argv in (("glxinfo", ["glxinfo", "-B"]), ("eglinfo", ["eglinfo", "-B", "-p", "x11"]),
+                            ("es2_info", ["es2_info"]), ("vulkaninfo", ["vulkaninfo", "--summary"])):
+            if not shutil.which(argv[0], path=PATH):
+                continue
+            out, status = run(argv, 30, env, user=dev.user)
+            report.add(name, "In the desktop: " + title, "\n".join(squeeze(out).split("\n")[:150]), status)
+            if title == "glxinfo":
+                m = re.search(r"OpenGL renderer string: (.*)", out)
+                report.fact("Desktop OpenGL", m.group(1) if m else "none")
+                if not m:
+                    report.find("PROBLEM", "Programs on the desktop get no OpenGL (gpu/tests.txt)")
+
+
+# --------------------------------------------------------------------- logs
+
+# What xrdp's X server writes for every key and every size, by the thousand
+NOISE = (r"rdp(keyb|RR|mouse|Client|Capture|InDeferred|Glamor|Dri|Save|Sched|Cursor|Composite)\w*:|msFrameInterval|cap_width|"
+         r"xrdp_mm_egfx|screen resized to")
+
+
+# The DNS server's and the SSH server's lines can name sites and people: of
+# those services, errors only
+PRIVATE = r"\b(pihole-FTL|unbound|avahi-daemon|smbd|nmbd|apache2|php\S*|sshd\S*|nextcloud\S*|CRON)\b"
+
+
+def errors_of_private(text):
+    return "\n".join(x for x in text.split("\n") if not re.search(PRIVATE, x)
+                     or re.search(r"error|fail|fatal|denied|cannot", x, re.I))
+
+
+def container_logs():
+    name = "container/logs-%s.txt"
+    text = read("/var/log/initd.log", 3000000, True)
+    report.add(name % "initd", "initd.log (repeated lines of the X server left out)",
+               last(squeeze(errors_of_private(grep(NOISE, text, v=True))), 3000))
+    for f in ("xrdp.log", "xrdp-local.log", "xrdp-sesman.log", "aid_inet.log", "timesync.log"):
+        report.add(name % "xrdp", f, last(squeeze(read("/var/log/" + f, 1000000, True)), 500))
+    report.add(name % "packages", "dpkg.log", last(read("/var/log/dpkg.log", tail=True), 300))
+    report.add(name % "packages", "apt's history", last(grep(r"^Commandline", read("/var/log/apt/history.log", tail=True), v=True), 200))
+    report.add(name % "packages", "apt's output", last(read("/var/log/apt/term.log", tail=True), 300))
+    report.add(name % "packages", "The first start (/tmp/p4a.log)", last(read("/tmp/p4a.log", tail=True), 200))
+    for title, argv in (("errors and warnings", ["-p", "warning", "-n", "1500"]), ("the latest", ["-n", "2500"])):
+        out, _ = run(["journalctl", "--no-pager", "-o", "short-iso", "--no-hostname"] + argv, 60, limit=3000000)
+        if title == "the latest":
+            out = grep(PRIVATE, out, v=True)
+        else:
+            out = errors_of_private(out)
+        out = grep(NOISE + r"|CONSOLE:|\"CONSOLE|source: ", out, v=True)
+        report.add(name % "journal", "The journal: " + title, squeeze(out))
+    if dev.user is not None:
+        home = pwd.getpwuid(dev.user).pw_dir
+        for f in listdir(home):
+            if re.match(r"\.xsession-errors|\.xorgxrdp.*\.log", f):
+                text = grep(NOISE + "|CONSOLE", read(os.path.join(home, f), 2000000, True), v=True)
+                report.add(name % "desktop", f, last(squeeze(text), 600))
+        for f in listdir(home + "/.local/share/xrdp"):
+            report.add(name % "desktop", f, last(squeeze(read(home + "/.local/share/xrdp/" + f, tail=True)), 300))
+    report.add(name % "desktop", "Pulseaudio", last(read("/tmp/pulseaudio.log", tail=True), 150))
+
+
+OURS = (r"trixie|desktopecho|freerdp|initd\b|xrdp|Xorg|virgl|hybris|scrcpy|chromium|busybox|\bmount\b.*debian")
+
+
+def android_logs():
+    name = "android/logs-%s.txt"
+    if not dev.apps:
+        report.add(name % "android", "Android's log", "left out: the user's apps could not be listed, so their names could not be taken out")
+        return
+    out, _ = android("logcat -d -v threadtime -b main -b system -b crash || logcat -d -v threadtime", 60, 12000000, True)
+    mine = set(re.findall(r"(?:Start proc |for process |pid[= ])(\d+):%s" % re.escape(APP), out))
+    mine |= set(re.findall(r"Start proc %s[^\n]*pid=(\d+)" % re.escape(APP), out))
+    for pid in pids():
+        if read("/proc/%s/cmdline" % pid).startswith(APP) or (comm(pid) == "initd"):
+            mine.add(pid)
+    said, rest, crash = [], [], []
+    tags = re.compile(r"\s[VDIWEF]\s(lmkd|lowmemorykiller|libc|DEBUG|AndroidRuntime|Adreno\S*|mali\S*|libEGL|EGL\S*|"
+                      r"vulkan|VulkanLoader|gralloc\S*|GraphicBuffer\S*|kgsl|SELinux|init|vold|Magisk\S*|su|"
+                      r"KernelSU|ThermalService\S*|Watchdog|SurfaceFlinger)\s*:")
+    for line in out.split("\n"):
+        f = line.split(None, 5)
+        if len(f) > 5 and f[2] in mine:
+            said.append(line)
+        elif re.search(OURS, line, re.I):
+            rest.append(line)
+        elif tags.search(line) and re.search(r"\s[WEF]\s|lmkd|lowmemorykiller", line):
+            crash.append(line)
+    report.add(name % "android", "The size of Android's log", android("logcat -g"))
+    report.add(name % "app", "The app's own log", last(squeeze("\n".join(said)), 4000))
+    report.add(name % "android", "Android's log about Trixie", last(squeeze("\n".join(rest)), 2000))
+    report.add(name % "android", "Warnings of Android's graphics, memory and security", last(squeeze("\n".join(crash)), 1500))
+    if re.search(r"FATAL EXCEPTION", "\n".join(said)):
+        report.find("PROBLEM", "The app crashed (FATAL EXCEPTION in android/logs-app.txt)")
+    events, _ = android("logcat -d -b events -v threadtime | grep -E 'am_(kill|crash|anr|proc_(start|died)|low_memory)' "
+                        "| grep -E '%s|low_memory'" % APP)
+    report.add(name % "android", "Android starting and ending the app", last(events, 200))
+
+
+def kernel_logs():
+    name = "android/logs-kernel.txt"
+    out, _ = run(["dmesg"], 20, limit=4000000, tail=True)
+    strange = (r"trixie|kgsl|mali|adreno|gpu|drm|oom|out of memory|killed process|lowmemory|segfault|unhandled|oops|panic|"
+               r"bug:|warn|call trace|avc: .*denied|seccomp|hung task|lockup|thermal|i/o error|ext4|f2fs|mmc|binder.*(fail|err)|"
+               r"cp15|bad mode|undefined instruction|watchdog|initd|xrdp|Xorg|chromium|zram")
+    # the kernel names networks and nearby devices in its Wi-Fi and Bluetooth lines
+    radio = r"wlan|wifi|cfg80211|bluetooth|\bbt\b|bssid|nfc|modem|\bril\b|rmnet|usb.*(serial|product|manufacturer)"
+    out = grep(radio, out, v=True)
+    # What SELinux refused, once each with a count. The files' names are left
+    # out, as they can be the user's
+    refused = {}
+    for x in out.split("\n"):
+        m = re.search(r"avc: +denied +(\{[^}]*\})", x)
+        if m:
+            key = "%s %s" % (m.group(1), " ".join(re.findall(r"\b(?:comm|scontext|tcontext|tclass|permissive|capability)=\S+", x)))
+            refused[key] = refused.get(key, 0) + 1
+    report.add(name, "What SELinux refused, or would have (permissive=1)", "\n".join(
+        "%6d x %s" % (n, k) for k, n in sorted(refused.items(), key=lambda i: -i[1])[:400]))
+    out = grep(r"avc: |type=1\d\d\d audit|^audit: ", out, v=True)
+    report.add(name, "The kernel's log: what stands out", last(squeeze(grep(strange, out)), 1500))
+    report.add(name, "The kernel's log: the latest", last(squeeze(out), 1500))
+    for word, what in (("Out of memory|Killed process|lowmemorykiller: Kill", "The kernel ended programs for want of memory"),
+                       (r"(kgsl|mali).*(fault|hang|reset|timeout|timed out)", "The GPU's kernel driver reported a fault"),
+                       (r"I/O error,? (?:on )?(?:logical|dev)|EXT4-fs error|F2FS-fs.*(error|inconsist)", "The device's storage reports errors")):
+        if re.search(word, out, re.I):
+            report.find("CHECK", what + " (android/logs-kernel.txt)")
+    for f in listdir("/sys/fs/pstore"):
+        text = read("/sys/fs/pstore/" + f, 1500000, True)
+        text = grep(radio, text, v=True)
+        report.add(name, "The kernel's log from before the last restart: " + f, last(squeeze(text), 800))
+        if re.search(r"Kernel panic|Oops|Unable to handle kernel", text):
+            report.find("PROBLEM", "The device's kernel crashed before its last restart (%s in android/logs-kernel.txt)" % f)
+    # Android's crash reports that bear on Trixie: the head and the calls.
+    # What was in the program's memory is left out.
+    out, _ = android("ls -t /data/tombstones 2>/dev/null | grep -v pb | head -n 40")
+    n = 0
+    for t in out.split():
+        try:        # of the last month
+            if time.time() - os.path.getmtime(ANDROID + "/data/tombstones/" + t) > 30 * 86400:
+                continue
+        except OSError:
+            continue
+        text = read(ANDROID + "/data/tombstones/" + t, 60000)
+        head = text[:3000]
+        if not re.search(OURS + r"|surfaceflinger|mali|adreno|/debian/", head, re.I) or n >= 8:
+            continue
+        n += 1
+        text = re.split(r"\n(?:memory near|memory map|stack:|--------- )", text)[0]
+        report.add("android/crashes.txt", t + " " + time.strftime(
+            "%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(ANDROID + "/data/tombstones/" + t))), "\n".join(text.split("\n")[:90]))
+    if n:
+        report.find("CHECK", "Crash reports of Trixie's or the graphics' programs: %d (android/crashes.txt)" % n)
+    out, _ = android("for f in $(ls -t /data/anr/* 2>/dev/null | head -n 5); do grep -q 'Cmd line: %s' $f && "
+                     "{ echo \"== $f\"; sed -n '/Cmd line: %s/,/^----- end/p' $f | head -n 400; }; done" % (APP, APP))
+    if out.strip():
+        report.add("android/crashes.txt", "The app did not answer (ANR)", out)
+        report.find("CHECK", "The app stopped answering at some time (android/crashes.txt)")
+
+
+STEPS = [
+    ("the device", device), ("memory and storage", memory), ("the app", app), ("Trixie's files", files),
+    ("the container", system), ("what is running", processes), ("the network", network), ("the desktop", desktop),
+    ("Chromium", chromium), ("the container's logs", container_logs), ("Android's logs", android_logs),
+    ("the kernel's log and crashes", kernel_logs), ("the GPU", gpu_device), ("tests of the GPU", gpu_tests),
+]
+
+
+# ------------------------------------------------------------------- saving
+
+def save(local, name, done):
+    """Puts the report in /sdcard, else in /data/local/tmp. Where it is."""
+    report.write(local, done)
+    size = os.path.getsize(local)
+
+    def put(path):
+        try:
+            with open(local, "rb") as f:
+                p = subprocess.run(["/usr/sbin/chroot", ANDROID, "/system/bin/sh", "-c",
+                                    'cat > "$1" && chmod 664 "$1"; ls -l "$1"', "sh", path],
+                                   stdin=f, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=_android_env, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return (" %d " % size) in p.stdout.decode("utf-8", "replace")
+
+    shared = ANDROID + "/data/media/0"
+    if put("/sdcard/" + name):
+        # /sdcard can be an empty folder where Trixie runs: what is in
+        # /data/media/0 is what the user's apps see
+        if not os.path.isdir(shared) or os.path.exists(shared + "/" + name):
+            return "/sdcard/" + name
+    if os.path.isdir(shared) and put("/data/media/0/" + name):
+        try:
+            os.chown(shared + "/" + name, 1023, 1023)       # media_rw
+        except OSError:
+            pass
+        android("restorecon /data/media/0/" + name)
+        return "/sdcard/" + name
+    if put("/data/local/tmp/" + name):
+        android("chmod 644 /data/local/tmp/" + name)
+        return "/data/local/tmp/" + name
+    return None
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        prog="trixie-trouble",
+        description="Gathers what is needed to find a problem with Trixie.apk into one file on /sdcard. "
+                    "Personal information is taken out, and nothing is sent anywhere.")
+    parser.add_argument("--problem", metavar="TEXT", help="what goes wrong, in your words")
+    parser.add_argument("--no-gpu-tests", action="store_true", help="leave out the tests that draw with the GPU")
+    args = parser.parse_args()
+    if os.geteuid() != 0:
+        os.execvp("sudo", ["sudo", "--", os.path.abspath(__file__)] + sys.argv[1:])
+    os.umask(0o077)
+    # what the desktop's programs load, sudo may have let through
+    for name in ("LD_PRELOAD", "LD_LIBRARY_PATH", "TMPDIR"):
+        os.environ.pop(name, None)
+    tempfile.tempdir = "/var/tmp"
+    if not os.path.exists(ANDROID + "/system/bin/sh"):
+        sys.exit("trixie-trouble: Android cannot be reached. Start the container in Trixie.apk and try again.")
+
+    print("Gathering information about this device and Trixie.apk. It takes a few minutes.\n"
+          "Names, addresses, accounts, passwords and file names are taken out.\n", flush=True)
+    report.problem = args.problem or ""
+    if not report.problem and sys.stdin.isatty():
+        try:
+            report.problem = input("What goes wrong, and when? (Enter to skip)\n> ").strip()
+        except EOFError:
+            pass
+        print()
+
+    learn()
+    if args.no_gpu_tests:
+        STEPS.pop()
+    folder = tempfile.mkdtemp(prefix="trixie-trouble-")
+    local = folder + "/report.zip"
+    name = time.strftime("trixie-trouble-%Y%m%d-%H%M%S.zip")
+    where = None
+    try:
+        for title, part in STEPS:
+            step(title)
+            if part is gpu_tests:
+                # A driver's test can take the whole device down: what there
+                # is so far is saved first
+                where = save(local, name, False)
+                os.sync()
+            try:
+                part()
+            except KeyboardInterrupt:
+                raise
+            except Exception as e:      # one part that fails does not cost the rest
+                import traceback
+                report.add("errors.txt", title, "".join(traceback.format_exception(e)))
+                report.find("NOTE", "This report's part about %s is not complete (errors.txt)" % title)
+        if report.leaks:
+            report.find("NOTE", "Parts were left out, as names could not be taken out of them")
+        where = save(local, name, True) or where
+    except KeyboardInterrupt:
+        print("\nStopped: saving what there is.")
+        where = save(local, name, False) or where
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    if not where:
+        sys.exit("trixie-trouble: the report could not be saved in /sdcard or in /data/local/tmp.")
+    print("\nThe report is in %s\nNothing was sent. Please send this file to whoever is helping you." % where)
+
+
+if __name__ == "__main__":
+    main()

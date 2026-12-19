@@ -15,5 +15,3 @@ load-module /var/lib/xrdp-pulseaudio-installer/module-xrdp-sink.so
 load-module /var/lib/xrdp-pulseaudio-installer/module-xrdp-source.so
 .endif
 load-module module-native-protocol-unix
-
-load-module module-x11-publish

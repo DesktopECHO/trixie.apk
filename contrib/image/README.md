@@ -22,6 +22,9 @@ The app brings these files at every start (its `init` component, from
     /usr/local/sbin/android-mdns, aid_inet_sync, anpower, trixie-power
                                       (the glue to Android)
     /usr/local/bin/ps                 (answers "systemd" for process 1)
+    /usr/local/sbin/trixie-trouble
+                                      (gathers a report on a problem, run
+                                       by hand)
     /usr/local/bin/coverart, trixie-airplay-volume (AirPlay)
     /etc/xrdp/startwm.sh              (the desktop session)
     /usr/local/bin/trixie-scale, trixie-scale-inputs, trixie-screen-fit,
@@ -123,10 +126,28 @@ Trixie's mouse driver from the packages in `arm64/` or `armhf/`
 versions, checks that Trixie's libraries are the ones built from the
 sources the app brings (it builds one with `trixie-lib-build` only where
 the app had no prebuilt one of it), and installs the GPU drivers from the
-prebuilt ones in `arm64/` or `armhf/` (below). It needs a container the
-app has started once, which brought the scripts and libraries; it needs
-the network only where something has to be built, and a second run
-changes nothing.
+prebuilt ones in `arm64/` or `armhf/` (below). It does not
+install the base image's packages. If one is missing, it lists it and stops.
+Start the container once with the app before running it, so the app's scripts
+and libraries are there. Running it again changes nothing.
+
+Packages
+--------
+
+Install these with `apt` in the running container, with
+`--no-install-recommends`:
+
+- `trixie-init`, the init system, replaces `systemd-sysv`. Build it with
+  `contrib/trixie-init/build.sh`; its README has the `apt` command. The app
+  only installs it if it is missing or a different build.
+- `xfce4-notifyd` shows notifications, which `trixie-text-focus` forwards to
+  Android.
+- `fonts-cascadia-code` replaces Consolas.
+- `vulkan-tools` has `vulkaninfo`, which `core/virgl` uses to test Vulkan.
+- `xarchiver`, `7zip`, `bzip2`, `gvfs-fuse` and `wsdd` are for the file manager
+  (below). trixie does not have `wsdd`, so use 2:0.8-5 from forky:
+  <https://snapshot.debian.org/file/41d9cf5d33389eb0db1583f0d7b547b45454d9c9>,
+  SHA-256 `c1bf28ff3af289db3fb96b0fcbea7c2aaac6edbc225e15221b21f7b2194332bc`.
 
 uBlock Origin Lite comes in `/etc/skel/.config/chromium` (Chromium, below),
 which is not in this repository. Make it as a user in a running container
@@ -302,6 +323,8 @@ PulseAudio waking a thousand times a second, about a quarter of one core on
 a moto e20: the script loads the stream's module again instead, and the new
 stream records `android.monitor` at the module's own 30 ms (about 35
 wake-ups a second). Trixie.apk connects again within three seconds.
+`etc/xdg/autostart/pulseaudio.desktop` disables the package's autostart entry.
+It loads `module-x11-publish`, which a system-wide PulseAudio does not allow.
 
 The session's own sound follows the session's screen: on the phone, the
 user's programs play on `android`, as everything else does; on another
@@ -716,6 +739,21 @@ GNOME programs' settings, names them too. It also has Ptyxis's window size,
 asks its terminal for 0 columns as it first opens, an error in the log.
 `etc/fonts/conf.d/30-trixie-fonts.conf` gives Selawik or Cascadia Mono to
 whatever still asks for one of the old fonts, as a web page can.
+
+The file manager
+----------------
+
+- Archives: `xarchiver` does the work for Thunar's archive menu
+  (`thunar-archive-plugin`). `7zip` and `bzip2` add those formats.
+- Windows computers under Network: gvfs finds them with `wsdd`. It can take up
+  to 20 seconds for the list to fill. `/usr/local/bin/wsdd` runs it on IPv4
+  only, because gvfs cannot open link-local IPv6 addresses.
+- `.local` names of Windows computers: `to-initd.sh` sets
+  `check-response-ttl=no` in `/etc/avahi/avahi-daemon.conf`. Windows sends mDNS
+  replies with a TTL of 1, which Avahi otherwise drops.
+- Network shares in any program: `gvfs-fuse` mounts shares opened in Thunar
+  under `/run/user/UID/gvfs`, so programs without gvfs support, such as
+  Chromium, can open the files.
 
 Look
 ----

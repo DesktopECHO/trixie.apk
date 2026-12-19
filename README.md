@@ -64,6 +64,26 @@
 
 **If your Android device has a battery and was unused for months or years, replace its battery.**  Old, worn, or abused Li-ion batteries can fail when pushed back into service.  Failure appears as a bulge in the battery, or worse a [**_thermal event_**](https://www.urbandictionary.com/define.php?term=unexpected+thermal+event).  A good battery provides [UPS](https://en.wikipedia.org/wiki/Uninterruptible_power_supply) protection for your device.
 
+## Troubleshooting:
+
+If something does not work, open a terminal on the desktop (or connect with SSH) and run:
+
+```
+sudo trixie-trouble
+```
+
+It asks what goes wrong, and after a minute or two says where the report is: a file named `trixie-trouble-`, the date and the time, in `/sdcard` (`/data/local/tmp` where `/sdcard` cannot be written).  Send that file to whoever is helping you.
+
+The report covers the device, the app, the container, the desktop, the logs and the GPU, which it tests each way Linux programs can draw.  Its `SUMMARY.txt` lists what stands out.  Names, accounts, passwords, network addresses, serial numbers, file names and the apps you installed are taken out, and browsing history is not collected.  Nothing is sent anywhere, and you can open the file and read it before you send it.
+
+If the desktop does not start, run it from a root shell in Android (`adb shell`, then `su`):
+
+```
+sh /data/data/com.desktopecho.trixie/files/bin/trixie shell trixie-trouble
+```
+
+If the device restarts during the GPU tests, the report has what was gathered before them.  `sudo trixie-trouble --no-gpu-tests` leaves them out.
+
 ## #StupidAndroidTricks
 - Android Studio building trixie.apk on a 2018 Razer Phone 2:
 

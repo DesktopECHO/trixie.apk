@@ -1,0 +1,4 @@
+#!/bin/sh
+# Runs wsdd on IPv4 only, for the file manager (gvfsd-wsdd). gvfs cannot open
+# the link-local IPv6 addresses that Windows computers also announce.
+exec /usr/bin/wsdd --ipv4only "$@"

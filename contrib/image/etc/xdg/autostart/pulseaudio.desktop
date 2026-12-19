@@ -1,0 +1,8 @@
+[Desktop Entry]
+Version=1.0
+Name=PulseAudio Sound System
+Comment=Disabled: PulseAudio runs as a system service
+Exec=start-pulseaudio-x11
+Terminal=false
+Type=Application
+Hidden=true

@@ -37,11 +37,20 @@ if [ -S /run/initd.sock ]; then
     echo "The container is running: stop it first." >&2
     exit 1
 fi
-# initd, the journal, the logins and their settings are the trixie-init
-# package's (contrib/trixie-init), which the app installs as it starts the
-# container.
-if ! dpkg-query -W -f '${Status}' trixie-init 2>/dev/null | grep -q "ok installed"; then
-    echo "trixie-init is not installed: start the container once with the app, and stop it." >&2
+# This script does not install the base image's packages. Install them with apt
+# first (see "Packages" in README.md).
+# Check the status: dpkg-query -W also succeeds for packages that are not
+# installed but that dpkg knows by name.
+installed() {
+    [ "$(dpkg-query -W -f '${db:Status-Status}' "$1" 2>/dev/null)" = installed ]
+}
+missing=
+for package in trixie-init xfce4-notifyd fonts-cascadia-code vulkan-tools \
+    xarchiver 7zip bzip2 gvfs-fuse wsdd; do
+    installed "${package}" || missing="${missing} ${package}"
+done
+if [ -n "${missing}" ]; then
+    echo "Missing packages, install them with apt first:${missing}" >&2
     exit 1
 fi
 
@@ -267,6 +276,9 @@ put etc/fonts/conf.d/30-trixie-fonts.conf 644
 # sysprep removed it. About Xfce is out of the menu, and with it the
 # wrapper and the window rule that fitted it to a phone.
 put etc/xdg/autostart/pulseaudio-xrdp.desktop 644
+# Disables the package's autostart entry. It loads module-x11-publish, which a
+# system-wide PulseAudio does not allow, and logged an error at every login.
+put etc/xdg/autostart/pulseaudio.desktop 644
 put etc/xdg/autostart/trixie-screen-fit.desktop 644
 put etc/xdg/autostart/trixie-text-focus.desktop 644
 put etc/skel/.config/devilspie2/fit_dialogs.lua 644
@@ -367,6 +379,9 @@ sed -i -e '/^allow-interfaces=wlan0$/d' /etc/avahi/avahi-daemon.conf
 # Avahi publishes no addresses, so that no reverse names (Android 14 claims
 # them): android-mdns publishes the host name's address without one.
 sed -i -e 's/^#\{0,1\}publish-addresses=.*/publish-addresses=no/' /etc/avahi/avahi-daemon.conf
+# Windows sends mDNS replies with a TTL of 1. With check-response-ttl=yes Avahi
+# drops them, and .local names of Windows computers do not resolve.
+sed -i -e 's/^#\{0,1\}check-response-ttl=.*/check-response-ttl=no/' /etc/avahi/avahi-daemon.conf
 # Unbound, Pi-hole's resolver, with the image's own settings (see the file):
 # DNS over TLS to Quad9 and Cloudflare with their certificates checked, and
 # messages to the journal (journalctl -u unbound) instead of
@@ -418,24 +433,8 @@ SELAWIK_URL=https://github.com/microsoft/Selawik/releases/download/1.01/Selawik_
 SELAWIK_SHA256=3f62c51e05e3b5a1e6241cf92a371f0be2ea1183aa87b30718bbd40832a8d423
 SELAWIK_LICENSE_URL=https://raw.githubusercontent.com/microsoft/Selawik/89362e84731d1f5777fa078fd4d5ebbd339e4378/LICENSE.txt
 SELAWIK_LICENSE_SHA256=77b7c2506d4efb22e09c8ccf10159f4956eab3ef7c007fef95de136bcf45300c
-# dpkg-query -W alone also finds a package dpkg only knows the name of, as
-# another package suggests it.
-installed() {
-    [ "$(dpkg-query -W -f '${db:Status-Status}' "$1" 2>/dev/null)" = installed ]
-}
-if ! installed fonts-cascadia-code; then
-    # sysprep empties the package lists
-    apt-get update
-    apt-get install -y --no-install-recommends fonts-cascadia-code
-fi
-# Xfce's notification server: programs' notifications (libnotify's, which
-# the image has) show on the desktop, and trixie-text-focus passes each one
-# to Android's shade while the desktop is behind (NotifyBridge). Without a
-# server, they went nowhere. D-Bus starts it at the first notification.
-if ! installed xfce4-notifyd; then
-    apt-get update
-    apt-get install -y --no-install-recommends xfce4-notifyd
-fi
+# Wrapper that runs wsdd on IPv4 only. gvfs uses it to find Windows computers.
+put usr/local/bin/wsdd 755
 # The two programs of the menu whose entries do not ask for the startup
 # notification, by which the panel shows that a program is starting
 # (trixie-text-focus's Starting): their entries again, with it, which
@@ -448,12 +447,6 @@ for entry in qterminal htop; do
         > "/usr/local/share/applications/${entry}.desktop"
     chmod 644 "/usr/local/share/applications/${entry}.desktop"
 done
-# vulkaninfo, with which core/virgl tests Vulkan through the renderer
-# (Venus) at each start; vkcube beside it shows it works.
-if ! installed vulkan-tools; then
-    apt-get update
-    apt-get install -y --no-install-recommends vulkan-tools
-fi
 SELAWIK=/usr/local/share/fonts/selawik
 if [ ! -f "${SELAWIK}/selawk.ttf" ]; then
     zip=$(mktemp)

@@ -12,6 +12,11 @@
 # The second one's settings are /etc/xrdp/xrdp.ini's, read at each start,
 # with its port and security changed and a log of its own,
 # /var/log/xrdp-local.log. Both end when the service is stopped.
+#
+# For other computers xrdp sends up to 8 frames that the computer has not
+# confirmed yet. Its own number is 2, and then every short pause of the Wi-Fi
+# stopped the picture. /etc/default/xrdp can set XRDP_GFX_FRAMES_IN_FLIGHT to
+# another number, 1 to 16.
 
 INI=/run/xrdp/xrdp-local.ini
 PORT=3390
@@ -39,4 +44,5 @@ else
 	rm -f "${INI}.new"
 	echo "trixie-xrdp: no xrdp for the app's own client." >&2
 fi
+export XRDP_GFX_FRAMES_IN_FLIGHT="${XRDP_GFX_FRAMES_IN_FLIGHT:-8}"
 exec /usr/sbin/xrdp "$@" --nodaemon

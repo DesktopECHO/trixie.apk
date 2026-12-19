@@ -52,7 +52,7 @@ libtrixie-fb.so: Trixie.apk's own (built by contrib/fb/build.sh)
 libui_compat_layer.so: Trixie.apk's own, for libhybris in the container (built by contrib/hybris-ui/build.sh)
 trixie-scrcpy: Ika's scrcpy, https://github.com/DesktopECHO/ika (from https://github.com/Genymobile/scrcpy), with Trixie.apk's changes, in the image (built by contrib/scrcpy/build.sh)
 gnome-resources: Resources, https://gitlab.gnome.org/GNOME/Incubator/resources (GPL-3.0-or-later), in the image (built by contrib/resources/build.sh)
-xrdpmouse_drv.so: xorgxrdp's mouse driver, https://github.com/neutrinolabs/xorgxrdp, with Trixie.apk's patch, in the image (built in the container by trixie-xrdp-build)
+xrdpmouse_drv.so, libxorgxrdp.so: xorgxrdp's drivers, https://github.com/neutrinolabs/xorgxrdp, with Trixie.apk's patch, in the image (built in the container by trixie-xrdp-build)
 
 trixie-chromium-link: Trixie.apk's own, for a 32-bit container (built by tools/chromium-link/build.sh)
 initd: https://github.com/EdwardLab/initd (built by tools/initd/build.sh with tools/initd/initd-trixie.patch), in trixie-init, the Debian package of the container's init system, which the app installs in the container (built by contrib/trixie-init/build.sh)

@@ -6,6 +6,13 @@
 - Remote desktop is faster: more frames a second for a computer that connects, on every device.
 - Short Wi-Fi pauses no longer stop the remote desktop's picture.
 - The panel is at the top left of the screen, fully visible, each time a computer connects.
+- What is chosen at Install to start with Android is turned on once the install has worked, where it was turned on before the download.
+
+### Fixed
+- Pi-hole, AirPlay and the desktop's browser work on the local network on Android 17.
+- Chromium's window is drawn with the GPU on Android 17, where it could stay empty.
+- Automatic start, Home and the buttons no longer start the container while it is being installed.
+- An install that was cut short, as by a restart of the phone, is not started, and the app asks to install again.
 
 ## [2.0.2] - 2026-12-19
 

@@ -101,9 +101,17 @@ public class ExecService extends JobIntentService {
                     // the panel, and the app's button over it, at the top left
                     if (args == null || args.trim().isEmpty())
                         com.freerdp.freerdpcore.presentation.FloatingToolbar.forgetPlace(getApplicationContext());
-                    // After successful deployment, start the debian instance,
-                    // in the same root shell
-                    EnvUtils.cli(getApplicationContext(), cmd, args, "start",
+                    if (!EnvUtils.cli(getApplicationContext(), cmd, args))
+                        break;
+                    // What Install's question chose to start with Android: not
+                    // before there is a whole container to start, or Home and
+                    // Android's boot would start one that is not.
+                    String autostart = intent.getStringExtra("autostart");
+                    if (autostart != null)
+                        TrixieLauncher.setAutostart(getApplicationContext(), true, autostart,
+                                PrefStore.getAutostartDelay(getApplicationContext()));
+                    // After successful deployment, start the debian instance
+                    EnvUtils.cli(getApplicationContext(), "start",
                             "-m -d " + PrefStore.getStartDesktop(getApplicationContext()));
                     break;
                 case "start":

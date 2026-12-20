@@ -183,6 +183,9 @@ public class MainActivity extends AppCompatActivity {
         } : null);
         toggle.setLongClickable(up);
         enable(toggle, !busy && installed);
+        // the menu's too: one install or start at a time
+        enable(findViewById(R.id.menu_install), !busy);
+        enable(findViewById(R.id.menu_configure), !busy && installed);
 
         if (statusView == null) return;
         int word = 0;
@@ -329,11 +332,9 @@ public class MainActivity extends AppCompatActivity {
      */
     private boolean desktopIsUp() throws IOException {
         if (desktopGone) throw new IOException("the activity is gone");
-        String target = PrefStore.getTargetPath(this);
         String answer = RootShell.run("d=down; c=down; case \"" + RootShell.names(PrefStore.getBinDir(this), "initd", "xrdp-sesman") + "\" in "
                         + "*xrdp-sesman*) d=up; c=up;; *initd*) c=up;; esac; "
-                + "p=\"" + target.replace("\"", "\\\"") + "\"; case \"$p\" in \"\"|/*) ;; *) p=\"" + PrefStore.getEnvDir(this) + "/$p\" ;; esac; "
-                + "if [ -z \"$p\" ] || [ -e \"$p\" ]; then i=present; else i=missing; fi; echo $d $c $i", 5000);
+                + EnvUtils.lookAtInstall(this) + "echo $d $c $i", 5000);
         if (answer == null) throw new IOException("no root");
         String[] words = answer.trim().split(" ");
         if (words.length != 3) throw new IOException("no answer");
@@ -951,18 +952,16 @@ public class MainActivity extends AppCompatActivity {
 
     /**
      * When the app is ready and nothing is installed at the installation
-     * path yet, ask to install, as Install in the menu does. The path can
+     * path yet, or an install there was cut short, ask to install, as Install in the menu does. The path can
      * be one only root can see, so a root shell looks; without root nothing
      * is asked.
      */
     public void installIfMissing() {
-        final String target = PrefStore.getTargetPath(this);
-        final String envDir = PrefStore.getEnvDir(this);
+        final String look = EnvUtils.lookAtInstall(this);
         new Thread() {
             @Override
             public void run() {
-                String answer = RootShell.run("p=\"" + target.replace("\"", "\\\"") + "\"; case \"$p\" in \"\"|/*) ;; *) p=\"" + envDir + "/$p\" ;; esac; "
-                        + "if [ -z \"$p\" ] || [ -e \"$p\" ]; then echo present; else echo missing; fi", 10000);
+                String answer = RootShell.run(look + "echo $i", 10000);
                 if (answer != null && answer.trim().equals("missing")) {
                     runOnUiThread(() -> {
                         if (!isFinishing()) containerDeploy();
@@ -1014,10 +1013,8 @@ public class MainActivity extends AppCompatActivity {
                 .setCancelable(false)
                 .setPositiveButton(android.R.string.yes,
                         (dialog, id) -> {
-                            com.desktopecho.trixie.TrixieLauncher.setAutostart(this, true,
-                                    startup.mode(), PrefStore.getAutostartDelay(this));
                             clearForDeploy();
-                            EnvUtils.execService(getApplicationContext(), "deploy", null);
+                            EnvUtils.installService(getApplicationContext(), startup.mode());
                             showButtons();
                         })
                 .setNegativeButton(android.R.string.no,

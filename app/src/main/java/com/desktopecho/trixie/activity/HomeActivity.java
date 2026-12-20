@@ -179,7 +179,8 @@ public class HomeActivity extends Activity {
             long until = android.os.SystemClock.elapsedRealtime() + ROOT_WAIT_MS;
             while (!gone) {
                 answer = RootShell.run("d=down; c=down; case \"" + RootShell.names(PrefStore.getBinDir(this), "initd", "xrdp-sesman") + "\" in "
-                        + "*xrdp-sesman*) d=up; c=up;; *initd*) c=up;; esac; echo $d $c", 5000);
+                        + "*xrdp-sesman*) d=up; c=up;; *initd*) c=up;; esac; "
+                        + EnvUtils.lookAtInstall(this) + "echo $i $d $c", 5000);
                 if (answer != null || android.os.SystemClock.elapsedRealtime() >= until) break;
                 try {
                     Thread.sleep(ROOT_AGAIN_MS);
@@ -200,7 +201,11 @@ public class HomeActivity extends Activity {
             // the key's repeats may have said so meanwhile
             if (gone) return;
             answer = answer.trim();
-            if (answer.startsWith("up")) {
+            if (!answer.startsWith("present ")) {
+                // no whole container to start: the app's screen has Install,
+                // or shows how far the install is
+                runOnUiThread(this::showApp);
+            } else if (answer.startsWith("present up")) {
                 runOnUiThread(() -> DesktopClient.start(HomeActivity.this));
             } else if (!answer.endsWith(" up")) {
                 // not running: its start opens the desktop

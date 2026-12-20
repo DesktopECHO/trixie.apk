@@ -53,7 +53,9 @@ GPU_MOUNTS="${TEMP_DIR}/gpu-mounts"
 GPU_FOUND="${ENV_DIR}/gpu"
 
 # What the vendor driver needs from Android, mounted into the container only
-# for hybris: its libraries (/system, /vendor), Android 10's and later's
+# for hybris: its libraries (/system, /vendor), what Android 10 and later
+# keep beside them (/system_ext, where Android 15's and later's libhidlbase
+# looks for hwservicemanager, and finds no gralloc without it), their
 # libc and the runtime around it (/apex, whose packages are each a mount of
 # their own), the linker's configuration (/linkerconfig), and Android 11's
 # and later's binder devices (/dev/binderfs, a mount of its own, which the
@@ -69,7 +71,7 @@ gpu_mount()
 {
     local src dst
     : > "${GPU_MOUNTS}"
-    for src in /system /vendor /apex /linkerconfig /dev/binderfs
+    for src in /system /system_ext /vendor /apex /linkerconfig /dev/binderfs
     do
         [ -d "${src}" ] || continue
         dst="${CHROOT_DIR}${src}"
@@ -169,6 +171,18 @@ gpu_ui_compat()
     else
         rm -f "${dir}/libui_compat_layer.so"
     fi
+    # Android's own libbinder goes with it. libhybris takes the vendor's
+    # libraries first, and the vendor's libbinder does not fit Android's
+    # libraries that allocate the buffers: it asks vndservicemanager for the
+    # allocator, which Android 17 may come without (a program then waited for
+    # ever, with its window empty), and it lacks what a newer Android's
+    # libbinder_ndk needs.
+    rm -f "${dir}/libbinder.so"
+    if [ -e "${dir}/libui_compat_layer.so" ]; then
+        local lib=lib
+        [ -d "${CHROOT_DIR}/usr/lib/aarch64-linux-gnu" ] && lib=lib64
+        ln -s "/system/${lib}/libbinder.so" "${dir}/libbinder.so"
+    fi
     return 0
 }
 
@@ -222,7 +236,8 @@ gpu_props()
 }
 
 # Draws once through the vendor driver with libhybris, with no window, and
-# says what drew it. libhybris's EGL platform with no window is "null".
+# says what drew it, where Android also gives it a buffer as a window needs.
+# libhybris's EGL platform with no window is "null".
 # trixie-hybris-build's probe draws into a pbuffer where the driver has no
 # surfaceless context (a Mali-400/450), which eglinfo needs; a libhybris
 # built before the probe existed is tested with eglinfo.

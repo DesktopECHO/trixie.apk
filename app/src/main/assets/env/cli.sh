@@ -1144,6 +1144,92 @@ container_umount()
     return 0
 }
 
+# An install that is under way or was cut short (the phone restarted, the
+# download failed) leaves a file system that is not whole, which must not be
+# started. install_begin notes it just before the old container goes, in a
+# file of the profile's beside the scripts: the installation path, and this
+# process, by which the app tells an install under way from one cut short.
+# install_end takes the note away when everything of that install is done and
+# written to storage. A note for another installation path does not count.
+install_note()
+{
+    echo "${ENV_DIR}/unfinished-${PROFILE}"
+}
+
+install_begin()
+{
+    printf '%s\n%s\n' "${TARGET_PATH}" "$$" > "$(install_note)" || return 1
+    sync
+}
+
+install_end()
+{
+    # only its own: a deploy of single components does not complete an install
+    [ "$(sed -n 2p "$(install_note)" 2>/dev/null)" = "$$" ] || return 0
+    sync
+    rm -f "$(install_note)"
+}
+
+install_unfinished()
+{
+    [ -f "$(install_note)" ] &&
+        [ "$(sed -n 1p "$(install_note)")" = "${TARGET_PATH}" ]
+}
+
+# One install or start of the container at a time. container_lock WHAT takes
+# the lock, or says who has it and returns 1. The kernel ends the lock with
+# the processes that have it open (descriptor 9), so none stays after a crash
+# or a restart. What a start leaves running must not have it: it is started
+# with 9>&-.
+container_lock()
+{
+    local lock="${ENV_DIR}/container.lock"
+    { touch "${lock}" && [ -w "${lock}" ]; } 2>/dev/null || return 0
+    exec 9>>"${lock}"
+    if flock -n 9; then
+        echo "$1" > "${lock}"
+        return 0
+    fi
+    exec 9>&-
+    case "$(cat "${lock}")" in
+    install) msg "Debian is being installed: wait until that is done." ;;
+    *) msg "The container is being started: wait until that is done." ;;
+    esac
+    return 1
+}
+
+container_unlock()
+{
+    # for those that have it open too, if any
+    { flock -u 9; } 2>/dev/null
+    exec 9>&-
+}
+
+# local_network_allow: from Android 17 on, Android keeps every uid without its
+# local network permission off the local network, and the container's uids are
+# no apps that could have it: Pi-hole answered only on the phone itself.
+# trixie-lan turns that protection off, for the whole phone, or where Android
+# no longer has the switch, allows the uids below the apps'. Android sets it
+# again when it starts, so this is part of every start. Says nothing on a
+# phone without the protection, or where it is off already.
+local_network_allow()
+{
+    local err rc
+    [ -x "${ENV_DIR}/bin/trixie-lan" ] || return 0
+    err=$("${ENV_DIR}/bin/trixie-lan" 2>&1)
+    rc=$?
+    case "${rc}" in
+    0) msg "Turning off Android's local network protection ... done" ;;
+    1) ;;
+    *)
+        msg "Turning off Android's local network protection ... fail"
+        msg "    ${err}"
+        msg "    Other devices may not reach the container's services."
+    ;;
+    esac
+    return 0
+}
+
 container_start()
 {
     container_mounted || { msg "The container is not mounted." ; return 1; }
@@ -1348,11 +1434,11 @@ rootfs_export()
     # /dev, /sys and /proc are the device's. What is in /run belongs to the
     # running system and is made anew at every start; a desktop session can
     # leave a mount there that not even root may read, which fails the archive.
-    # /system, /vendor, /apex and /linkerconfig are Android's, which core/gpu
-    # shows in the container for the device's own driver: only the folders go
-    # in. The patterns are for tar, so the shell does not expand them.
+    # /system, /system_ext, /vendor, /apex and /linkerconfig are Android's,
+    # which core/gpu shows in the container for the device's own driver: only
+    # the folders go in. The patterns are for tar, so the shell does not expand them.
     local excludes="--exclude=./dev --exclude=./sys --exclude=./proc --exclude=./run/*"
-    excludes="${excludes} --exclude=./system/* --exclude=./vendor/* --exclude=./apex/* --exclude=./linkerconfig/*"
+    excludes="${excludes} --exclude=./system/* --exclude=./system_ext/* --exclude=./vendor/* --exclude=./apex/* --exclude=./linkerconfig/*"
     set -f
     local errors="${TEMP_DIR}/export.err"
     local status="${TEMP_DIR}/export.status"
@@ -1751,6 +1837,18 @@ deploy)
     params_parse "$@"
     shift $((OPTIND-1))
 
+    container_lock install || exit 1
+
+    # without the part that unpacks the image (Configure), it needs a whole one
+    case "${DO_ACTION} ${EXCLUDE_COMPONENTS} " in
+    "do_configure "*|*" bootstrap "*)
+        if install_unfinished; then
+            msg "The last install did not finish: choose Install again."
+            exit 1
+        fi
+    ;;
+    esac
+
     if [ "${mount_flag}" = "true" ]; then
         container_mount || exit 1
     fi
@@ -1760,6 +1858,10 @@ deploy)
     else
         component_exec "${INCLUDE}"
     fi
+    deploy_status=$?
+    [ ${deploy_status} -ne 0 ] || install_end
+    container_unlock
+    exit ${deploy_status}
 ;;
 import)
     rootfs_import "$@"
@@ -1806,6 +1908,30 @@ start)
     done
     shift $((OPTIND-1))
 
+    # Never into an install that is under way or was cut short, whatever asks
+    # for the start: Android's boot, Home, a button, or (with a component)
+    # its power and network events.
+    if [ $# -eq 0 ]; then
+        if ! container_lock start; then
+            # the boot's start finds another one under way: nothing is wrong
+            [ "${keep_flag}" = "true" ] && exit 0
+            exit 1
+        fi
+        if install_unfinished; then
+            msg "The last install did not finish: choose Install again."
+            exit 1
+        fi
+    elif install_unfinished; then
+        exit 0
+    fi
+
+    # Before any service opens a connection, and also when the container runs
+    # already: Android's own restart without the phone's (the boot's start
+    # comes again then) turns the protection on again.
+    if [ $# -eq 0 ]; then
+        local_network_allow
+    fi
+
     # A start of the container while it runs stops it first, as "stop -u"
     # does. A second start on top of the first ended the first one's init
     # but left its services running, and started every one of them again
@@ -1829,7 +1955,14 @@ start)
     fi
 
     export DESKTOP
-    container_start "$@"
+    if [ $# -gt 0 ]; then
+        container_start "$@"
+        exit $?
+    fi
+    container_start 9>&-
+    start_status=$?
+    container_unlock
+    exit ${start_status}
 ;;
 stop)
     # parse options

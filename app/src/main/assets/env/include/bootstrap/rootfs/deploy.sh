@@ -53,6 +53,7 @@ rootfs_make()
         fi
         let file_size="${file_size}/1048576"
         if [ "${DISK_SIZE}" != "${file_size}" ]; then
+            install_begin || return 1
             msg -n "Making new disk image (${DISK_SIZE} MB) ... "
             dd if=/dev/zero of="${TARGET_PATH}" bs=1048576 seek="$(expr ${DISK_SIZE} - 1)" count=1 1>/dev/null 2>/dev/null ||
             dd if=/dev/zero of="${TARGET_PATH}" bs=1048576 count="${DISK_SIZE}" >/dev/null
@@ -67,6 +68,7 @@ rootfs_make()
         if [ "${loop_exist}" -ne 0 -o "${img_mounted}" -ne 0 ]; then
             msg "fail"; return 1
         fi
+        install_begin || return 1
         # for replace busybox mke2fs
         local makefs=$(which mke2fs)
         if [ -n "${makefs}" ] && ${makefs} -V 2>/dev/null ; then
@@ -79,6 +81,7 @@ rootfs_make()
     fi
 
     if [ "${TARGET_TYPE}" = "directory" ]; then
+        install_begin || return 1
         if [ -e "${TARGET_PATH}" ]; then
             chmod -R 755 "${TARGET_PATH}"
             rm -rf "${TARGET_PATH}"
@@ -87,6 +90,7 @@ rootfs_make()
     fi
 
     if [ "${TARGET_TYPE}" = "ram" ]; then
+      install_begin || return 1
       if [ ! -e "${TARGET_PATH}" ]; then
           mkdir "${TARGET_PATH}"
       fi
@@ -167,6 +171,8 @@ do_install()
     msg ":: Installing ${COMPONENT} ... "
 
     rootfs_make || return 1
+    # the types that rootfs_make leaves as they are
+    install_begin || return 1
     container_mount || return 1
 
     if is_archive "${SOURCE_PATH}" ; then

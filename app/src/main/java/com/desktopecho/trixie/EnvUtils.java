@@ -532,7 +532,7 @@ public class EnvUtils {
     public static boolean cli(Context c, String cmd, String args) {
         fillHostName(c);
         List<String> params = new ArrayList<>();
-        cliParams(c, params, cmd, args, false);
+        cliParams(c, params, cmd, args);
         return exec(c, "su", params);
     }
 
@@ -569,18 +569,25 @@ public class EnvUtils {
     }
 
     /**
-     * Execute a trixie command and, when it succeeds, a second one, with one
-     * su (one root message)
+     * Shell commands that set i to what is at the installation path:
+     * "present", "missing" (nothing, or an install that was cut short) or
+     * "installing". cli.sh notes an install that is not finished, with the
+     * installation path and the process of the install (install_begin).
      */
-    public static boolean cli(Context c, String cmd, String args, String thenCmd, String thenArgs) {
-        fillHostName(c);
-        List<String> params = new ArrayList<>();
-        cliParams(c, params, cmd, args, true);
-        cliParams(c, params, thenCmd, thenArgs, false);
-        return exec(c, "su", params);
+    public static String lookAtInstall(Context c) {
+        String env = PrefStore.getEnvDir(c);
+        String busybox = "\"" + PrefStore.getBinDir(c) + "/busybox\"";
+        String note = "\"" + env + "/unfinished-" + PrefStore.getProfileName(c) + "\"";
+        return "p=\"" + PrefStore.getTargetPath(c).replace("\"", "\\\"") + "\"; "
+                + "case \"$p\" in \"\"|/*) ;; *) p=\"" + env + "/$p\" ;; esac; "
+                + "i=present; "
+                + "if [ -n \"$p\" ]; then [ -e \"$p\" ] || i=missing; "
+                + "if [ -f " + note + " ] && [ \"$(" + busybox + " sed -n 1p " + note + ")\" = \"$p\" ]; then "
+                + "if " + busybox + " grep -q deploy \"/proc/$(" + busybox + " sed -n 2p " + note + ")/cmdline\" 2>/dev/null; "
+                + "then i=installing; else i=missing; fi; fi; fi; ";
     }
 
-    private static void cliParams(Context c, List<String> params, String cmd, String args, boolean stopOnError) {
+    private static void cliParams(Context c, List<String> params, String cmd, String args) {
         String opts = "";
         if (PrefStore.isDebugMode(c)) opts += "-d ";
         if (PrefStore.isTraceMode(c)) opts += "-t ";
@@ -590,8 +597,7 @@ public class EnvUtils {
         params.add(PrefStore.getBinDir(c) + "/trixie " + opts + cmd + args + "; rc=$?");
         params.add("printf '<<< " + cmd + "\n'");
         // The command's result, not printf's, is the shell's
-        if (stopOnError) params.add("[ $rc -eq 0 ] || exit $rc");
-        else params.add("(exit $rc)");
+        params.add("(exit $rc)");
     }
 
     /**
@@ -603,6 +609,20 @@ public class EnvUtils {
      */
     public static void execService(Context c, String cmd, String args) {
         execService(c, cmd, args, 0);
+    }
+
+    /**
+     * Install the container via service, then start it
+     *
+     * @param c         context
+     * @param autostart what is to start with Android once it is installed
+     *                  (PrefStore.AUTOSTART_...)
+     */
+    public static void installService(Context c, String autostart) {
+        Intent service = new Intent(c, ExecService.class);
+        service.putExtra("cmd", "deploy");
+        service.putExtra("autostart", autostart);
+        ExecService.enqueueWork(c, service);
     }
 
     /**

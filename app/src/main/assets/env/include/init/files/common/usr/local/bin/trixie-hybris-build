@@ -17,7 +17,8 @@
 # Droidian needs for newer Android (its linkers, exit, TLS), and with the
 # change below: Droidian runs on Halium's patched Android libc, Trixie.apk
 # on the phone's own, which keeps some of its state where glibc keeps its
-# own, so the functions that read it are glibc's here. Two more changes let
+# own, so the functions that read it are glibc's here, system calls that
+# may fail among them (they write errno there). Two more changes let
 # a program draw into a window of the desktop (HYBRIS_EGLPLATFORM=x11): the
 # driver never gets glibc's thread key 0, which libhybris reads as "no key"
 # (a Mali-450 lost its current context there and crashed in its first
@@ -103,17 +104,23 @@ cat > "${WORK}/trixie.patch" <<'PATCH'
 diff --git a/hybris/common/hooks.c b/hybris/common/hooks.c
 --- a/hybris/common/hooks.c
 +++ b/hybris/common/hooks.c
-@@ -54,6 +54,9 @@
+@@ -54,6 +54,15 @@
  #include <sys/ipc.h>
  #include <sys/shm.h>
  #include <fcntl.h>
 +#include <sys/epoll.h>
 +#include <sys/eventfd.h>
 +#include <sys/socket.h>
++#include <sys/ioctl.h>
++#include <sys/resource.h>
++#include <sys/select.h>
++#include <sys/stat.h>
++#include <poll.h>
++#include <time.h>
  
  #include <linux/futex.h>
  #include <sys/syscall.h>
-@@ -439,6 +442,22 @@ static int _hybris_hook_pthread_setspecific(pthread_key_t key, const void *ptr)
+@@ -439,6 +448,22 @@
      return pthread_setspecific(key, ptr);
  }
  
@@ -136,7 +143,7 @@ diff --git a/hybris/common/hooks.c b/hybris/common/hooks.c
  static void* _hybris_hook_pthread_getspecific(pthread_key_t key)
  {
      TRACE_HOOK("key %d", key);
-@@ -2889,6 +2908,46 @@ int _hybris_hook_android_fdsan_close_with_tag(int fd, uint64_t tag)
+@@ -2889,6 +2914,63 @@
      return close(fd);
  }
  
@@ -149,6 +156,23 @@ diff --git a/hybris/common/hooks.c b/hybris/common/hooks.c
 +extern int __cxa_thread_atexit_impl(void (*func)(void *), void *obj, void *dso_symbol);
 +extern int __open_2(const char *path, int flags);
 +extern int __openat_2(int dirfd, const char *path, int flags);
++extern ssize_t __read_chk(int fd, void *buf, size_t count, size_t size);
++extern ssize_t __pread_chk(int fd, void *buf, size_t count, off_t offset, size_t size);
++
++/* bionic has these two, glibc does not. */
++static ssize_t _hybris_hook___write_chk(int fd, const void *buf, size_t count, size_t size)
++{
++    if (count > size)
++        abort();
++    return write(fd, buf, count);
++}
++
++static ssize_t _hybris_hook___pwrite_chk(int fd, const void *buf, size_t count, off_t offset, size_t size)
++{
++    if (count > size)
++        abort();
++    return pwrite(fd, buf, count, offset);
++}
 +
 +static int _hybris_hook_android_fdsan_set_error_level(int level)
 +{
@@ -183,7 +207,7 @@ diff --git a/hybris/common/hooks.c b/hybris/common/hooks.c
  // old property hooks for pre-android 8 approach
  static struct _hook hooks_properties[] = {
      HOOK_INDIRECT(property_get),
-@@ -3020,7 +3079,7 @@ static struct _hook hooks_common[] = {
+@@ -3020,7 +3102,7 @@
      HOOK_DIRECT_NO_DEBUG(pthread_getname_np),
      HOOK_INDIRECT(pthread_setname_np),
      HOOK_DIRECT_NO_DEBUG(pthread_once),
@@ -192,7 +216,7 @@ diff --git a/hybris/common/hooks.c b/hybris/common/hooks.c
      HOOK_DIRECT(pthread_setspecific),
      HOOK_INDIRECT(pthread_getspecific),
      HOOK_INDIRECT(pthread_attr_init),
-@@ -3236,6 +3295,32 @@ static struct _hook hooks_mm[] = {
+@@ -3236,6 +3318,113 @@
      HOOK_TO(__hybris_set_errno_internal, _hybris_hook___set_errno),
      HOOK_DIRECT_NO_DEBUG(getservbyname),
      HOOK_DIRECT_NO_DEBUG(close), /* avoid calling fdsan functions */
@@ -222,6 +246,87 @@ diff --git a/hybris/common/hooks.c b/hybris/common/hooks.c
 +    HOOK_INDIRECT(android_fdtrack_get_enabled),
 +    HOOK_INDIRECT(android_fdtrack_set_enabled),
 +    HOOK_INDIRECT(android_unsafe_frame_pointer_chase),
++    /*
++     * The same in the system calls: one that fails writes errno where bionic
++     * keeps it since Android 10, behind a pointer that is empty in a glibc
++     * thread. libion's test for an old ION, an ioctl() meant to fail, ended
++     * every program that asked a PowerVR's gralloc for a window's buffer.
++     */
++    HOOK_DIRECT_NO_DEBUG(ioctl),
++    HOOK_DIRECT_NO_DEBUG(read),
++    HOOK_DIRECT_NO_DEBUG(write),
++    HOOK_DIRECT_NO_DEBUG(pread),
++    HOOK_DIRECT_NO_DEBUG(pread64),
++    HOOK_DIRECT_NO_DEBUG(pwrite),
++    HOOK_DIRECT_NO_DEBUG(pwrite64),
++    HOOK_DIRECT_NO_DEBUG(readv),
++    HOOK_DIRECT_NO_DEBUG(__read_chk),
++    HOOK_DIRECT_NO_DEBUG(__pread_chk),
++    HOOK_DIRECT_NO_DEBUG(lseek),
++    HOOK_DIRECT_NO_DEBUG(lseek64),
++    HOOK_DIRECT_NO_DEBUG(ftruncate),
++    HOOK_DIRECT_NO_DEBUG(poll),
++    HOOK_DIRECT_NO_DEBUG(select),
++    HOOK_DIRECT_NO_DEBUG(epoll_ctl),
++    HOOK_DIRECT_NO_DEBUG(epoll_wait),
++    HOOK_DIRECT_NO_DEBUG(nanosleep),
++    HOOK_DIRECT_NO_DEBUG(clock_nanosleep),
++    HOOK_DIRECT_NO_DEBUG(clock_gettime),
++    HOOK_DIRECT_NO_DEBUG(usleep),
++    HOOK_DIRECT_NO_DEBUG(accept),
++    HOOK_DIRECT_NO_DEBUG(bind),
++    HOOK_DIRECT_NO_DEBUG(connect),
++    HOOK_DIRECT_NO_DEBUG(listen),
++    HOOK_DIRECT_NO_DEBUG(shutdown),
++    HOOK_DIRECT_NO_DEBUG(send),
++    HOOK_DIRECT_NO_DEBUG(sendto),
++    HOOK_DIRECT_NO_DEBUG(sendmsg),
++    HOOK_DIRECT_NO_DEBUG(recv),
++    HOOK_DIRECT_NO_DEBUG(recvfrom),
++    HOOK_DIRECT_NO_DEBUG(getsockopt),
++    HOOK_DIRECT_NO_DEBUG(setsockopt),
++    HOOK_DIRECT_NO_DEBUG(getsockname),
++    HOOK_DIRECT_NO_DEBUG(getpeername),
++    HOOK_DIRECT_NO_DEBUG(madvise),
++    HOOK_DIRECT_NO_DEBUG(memfd_create),
++    HOOK_DIRECT_NO_DEBUG(mmap64),
++    HOOK_DIRECT_NO_DEBUG(mkdir),
++    HOOK_DIRECT_NO_DEBUG(mkdirat),
++    HOOK_DIRECT_NO_DEBUG(rmdir),
++    HOOK_DIRECT_NO_DEBUG(unlink),
++    HOOK_DIRECT_NO_DEBUG(unlinkat),
++    HOOK_DIRECT_NO_DEBUG(rename),
++    HOOK_DIRECT_NO_DEBUG(remove),
++    HOOK_DIRECT_NO_DEBUG(readlink),
++    HOOK_DIRECT_NO_DEBUG(readlinkat),
++    HOOK_DIRECT_NO_DEBUG(realpath),
++    HOOK_DIRECT_NO_DEBUG(mkstemp),
++    HOOK_DIRECT_NO_DEBUG(mkdtemp),
++    HOOK_DIRECT_NO_DEBUG(chmod),
++    HOOK_DIRECT_NO_DEBUG(fchmod),
++    HOOK_DIRECT_NO_DEBUG(chown),
++    HOOK_DIRECT_NO_DEBUG(fchown),
++    HOOK_DIRECT_NO_DEBUG(utimensat),
++    HOOK_DIRECT_NO_DEBUG(futimens),
++    HOOK_DIRECT_NO_DEBUG(sched_setaffinity),
++    HOOK_DIRECT_NO_DEBUG(sched_getaffinity),
++    HOOK_DIRECT_NO_DEBUG(sched_setscheduler),
++    HOOK_DIRECT_NO_DEBUG(getpriority),
++    HOOK_DIRECT_NO_DEBUG(setpriority),
++    HOOK_DIRECT_NO_DEBUG(getrlimit),
++    HOOK_DIRECT_NO_DEBUG(setrlimit),
++    HOOK_DIRECT_NO_DEBUG(syscall),
++    HOOK_INDIRECT(__write_chk),
++    HOOK_INDIRECT(__pwrite_chk),
++    /* bionic's struct stat is the kernel's 64-bit one on both architectures */
++    HOOK_TO(stat, stat64),
++    HOOK_TO(stat64, stat64),
++    HOOK_TO(lstat, lstat64),
++    HOOK_TO(lstat64, lstat64),
++    HOOK_TO(fstat, fstat64),
++    HOOK_TO(fstat64, fstat64),
++    HOOK_TO(fstatat, fstatat64),
++    HOOK_TO(fstatat64, fstatat64),
      /* libgen.h */
      HOOK_INDIRECT(basename),
      HOOK_INDIRECT(dirname),
@@ -1506,12 +1611,50 @@ cd "${WORK}"
 
 # core/gpu's test: makes a context with the driver and prints what draws,
 # as eglinfo does. eglinfo needs EGL_KHR_surfaceless_context, which older
-# drivers (a Mali-400/450's) lack; this one draws into a pbuffer there.
+# drivers (a Mali-400/450's) lack; this one draws into a pbuffer there. It
+# then asks Android for a buffer, as a window of the desktop does, and opens
+# it for reading: a driver that cannot give one would leave every window
+# empty, or its program waiting (core/gpu gives the test a time limit).
 cat > "${WORK}/probe.c" <<'EOF'
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
+
+/* libhybris's libgralloc, whose header needs Android's */
+typedef const void *buffer_handle_t;
+void hybris_gralloc_initialize(int framebuffer);
+int hybris_gralloc_allocate(int width, int height, int format, int usage, buffer_handle_t *handle, uint32_t *stride);
+int hybris_gralloc_lock(buffer_handle_t handle, int usage, int l, int t, int w, int h, void **vaddr);
+int hybris_gralloc_unlock(buffer_handle_t handle);
+int hybris_gralloc_release(buffer_handle_t handle, int was_allocated);
+
+/* A buffer as the X11 platform's windows have them: RGBA, drawn by the GPU
+ * and read by the processor. */
+static int window_buffer(void)
+{
+	const int usage = 0x200 | 0x100 | 0x3; /* HW_RENDER, HW_TEXTURE, SW_READ_OFTEN */
+	buffer_handle_t handle = NULL;
+	uint32_t stride = 0;
+	void *data = NULL;
+	int ret;
+
+	hybris_gralloc_initialize(0);
+	ret = hybris_gralloc_allocate(64, 64, 1, usage, &handle, &stride);
+	if (ret != 0 || !handle) {
+		fprintf(stderr, "no buffer for a window: %d\n", ret);
+		return 0;
+	}
+	ret = hybris_gralloc_lock(handle, usage, 0, 0, 64, 64, &data);
+	if (ret != 0 || !data) {
+		fprintf(stderr, "cannot read a window's buffer: %d\n", ret);
+		return 0;
+	}
+	hybris_gralloc_unlock(handle);
+	hybris_gralloc_release(handle, 1);
+	return 1;
+}
 
 int main(void)
 {
@@ -1550,6 +1693,8 @@ int main(void)
 		fprintf(stderr, "cannot make the context current: 0x%x\n", eglGetError());
 		return 1;
 	}
+	if (!window_buffer())
+		return 1;
 	printf("OpenGL ES profile vendor: %s\n", (const char *)glGetString(GL_VENDOR));
 	printf("OpenGL ES profile renderer: %s\n", (const char *)glGetString(GL_RENDERER));
 	printf("OpenGL ES profile version: %s\n", (const char *)glGetString(GL_VERSION));
@@ -1557,7 +1702,7 @@ int main(void)
 }
 EOF
 gcc -O2 -I"${WORK}/root/usr/include" -o /usr/lib/hybris/trixie-hybris-probe "${WORK}/probe.c" \
-	-L/usr/lib/hybris -lEGL -lGLESv2
+	-L/usr/lib/hybris -lEGL -lGLESv2 -lgralloc -Wl,-rpath-link,/usr/lib/hybris
 
 # What was built, so a later run and core/gpu can see it.
 cat > /usr/lib/hybris/trixie-hybris-build <<EOF

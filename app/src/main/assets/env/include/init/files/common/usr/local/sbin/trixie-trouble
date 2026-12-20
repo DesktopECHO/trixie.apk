@@ -1059,7 +1059,7 @@ def gpu_device():
         "cmd gpu vkjson | grep -E '\"(apiVersion|driverVersion|deviceName|vendorID|deviceID|extensionName)\"' | head -n 250"))
     if choice != "software":
         report.add(name, "Android's folders in the container (libhybris)", run(["sh", "-c",
-            "ls -ld /system /vendor /apex /linkerconfig /dev/binderfs; ls /apex /vendor/lib*/egl; cat /linkerconfig/ld.config.txt | head -n 5"]))
+            "ls -ld /system /system_ext /vendor /apex /linkerconfig /dev/binderfs; ls /apex /vendor/lib*/egl; cat /linkerconfig/ld.config.txt | head -n 5"]))
     report.add(name, "The container's GPU drivers", run(["sh", "-c",
         "ls -l /usr/local/share/vulkan/icd.d /usr/share/vulkan/icd.d /usr/lib/hybris /usr/lib/hybris/gl4es "
         "/usr/local/lib/hybris-android /usr/local/lib/*/ 2>&1; cat /usr/local/share/vulkan/icd.d/*.json; "

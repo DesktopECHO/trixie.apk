@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- Remote desktop is faster: more frames a second for a computer that connects, on every device.
+- Short Wi-Fi pauses no longer stop the remote desktop's picture.
+- The panel is at the top left of the screen, fully visible, each time a computer connects.
+
 ## [2.0.2] - 2026-12-19
 
 ### Changed

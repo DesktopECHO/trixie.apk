@@ -179,7 +179,7 @@ these exceptions, in `arm64/` and `armhf/`:
   trixie-scrcpy, and apt brings libadwaita from Debian.
 - `arm64/usr/local/share/trixie/xrdp/` and `armhf/usr/local/share/trixie/xrdp/`
   hold xrdp (Debian's, from trixie-backports) and xorgxrdp with Trixie's
-  mouse driver (`VERSION+trixie1`), made by `trixie-xrdp-build` in a Debian
+  changes (`VERSION+trixie2`), made by `trixie-xrdp-build` in a Debian
   container of each architecture (see `contrib/xorgxrdp/README.md`).
   `to-initd.sh` installs both with apt, holds their versions in
   `/etc/apt/preferences.d/trixie-xrdp`, and keeps the two files at
@@ -673,9 +673,16 @@ second.
 
 A computer that connects through RDP gets H.264, which xrdp prefers
 (`/etc/xrdp/gfx.toml`). `h264_frame_interval` is the least time between two
-of its frames, in milliseconds: the image sets 42, 24 frames a second, and
-tells the H.264 encoder the same (`fps_num = 24`, `[x264.default]`), so that
-a remote session leaves the phone's cores to its programs.
+of its frames, in milliseconds: the image sets 33, 30 frames a second, and
+tells the H.264 encoder the same (`fps_num = 30`, `[x264.default]`), so that
+a remote session leaves the phone's cores to its programs. The encoder has
+as many threads as the device has cores (`threads = 0`): the work for a frame
+stays the same, and it is ready sooner. The X server's driver converts the
+picture for it with NEON, and captures one frame while the one before is
+encoded (`contrib/xorgxrdp`). xrdp sends up to 8 frames that the computer has
+not confirmed yet, where its own number is 2, so a short pause of the Wi-Fi
+does not stop the picture: `trixie-xrdp` sets `XRDP_GFX_FRAMES_IN_FLIGHT`, and
+a line with it in `/etc/default/xrdp` sets another number, 1 to 16.
 `normal_frame_interval=40` is xrdp's own, for a client without the pipeline.
 
 Notifications

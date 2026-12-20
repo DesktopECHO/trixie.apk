@@ -244,6 +244,8 @@ MENU_TURNING = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or "/run/user/%d" 
 LOG = os.environ.get("TRIXIE_TEXT_FOCUS_LOG")
 
 sock = None
+# GLib's watch on it
+sock_watch = 0
 last_sent = None
 # the last line about the focus ("field", "show" or "hide"), sent or not: a
 # client that connects later hears the text field that has the focus
@@ -578,12 +580,12 @@ address_bar = AddressBar()
 def connect():
     """Opens the connection to the client, which first hears how high the
     panel is: it may have started since the last one."""
-    global sock, last_menu, last_sent
+    global sock, sock_watch, last_menu, last_sent
     sock = socket.create_connection(ADDRESS, timeout=0.5)
     last_menu = None
     last_sent = None
-    GLib.io_add_watch(sock.fileno(), GLib.PRIORITY_DEFAULT,
-                      GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, on_reply, sock)
+    sock_watch = GLib.io_add_watch(sock.fileno(), GLib.PRIORITY_DEFAULT,
+                                   GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, on_reply, sock)
     line = panel_line()
     if line:
         log("send %s" % line)
@@ -615,6 +617,18 @@ def connect():
     # and when the panel is on the screen: a client that opens a new login
     # keeps its button out of sight until then
     GLib.timeout_add(250, look_panel, sock, [0])
+
+
+def disconnect():
+    """Closes the connection to the client, its watch first: GLib would go on
+    polling the closed file without a pause, at a whole core."""
+    global sock, sock_watch
+    if sock_watch:
+        GLib.source_remove(sock_watch)
+        sock_watch = 0
+    if sock is not None:
+        sock.close()
+    sock = None
 
 
 def look_panel(connection, looks):
@@ -743,9 +757,7 @@ def look_for_client():
         try:
             connect()
         except OSError:
-            if sock is not None:
-                sock.close()
-            sock = None
+            disconnect()
             menu_icon(False)
     return True
 
@@ -769,9 +781,7 @@ def send(line):
             last_sent = line
             return
         except OSError:
-            if sock is not None:
-                sock.close()
-            sock = None
+            disconnect()
     last_sent = None
     menu_icon(False)
 
@@ -858,9 +868,7 @@ def send_menu(line):
             sock.sendall((line + "\n").encode())
             return
         except OSError:
-            if sock is not None:
-                sock.close()
-            sock = None
+            disconnect()
     menu_icon(False)
 
 
@@ -933,7 +941,7 @@ def menu_place(tries=10):
 
 def on_reply(fd, condition, s):
     """Reads the client's lines; the connection ending means no keyboard."""
-    global sock, received, client_size
+    global sock, sock_watch, received, client_size
     if s is not sock:
         return False
     try:
@@ -943,6 +951,7 @@ def on_reply(fd, condition, s):
     if not data:
         s.close()
         sock = None
+        sock_watch = 0  # it ends as this returns False
         received = b""
         client_size = None
         menu_icon(False)

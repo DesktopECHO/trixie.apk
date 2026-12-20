@@ -52,6 +52,53 @@ edges. The change has xorgxrdp's resize (`rdpRRScreenSetSize`,
 `update_desktop_dimensions` does (drivers cannot call it), so touches land
 where the fingers are.
 
+Frames for a computer that connects
+===================================
+
+A computer that connects through RDP gets H.264. The X server converts what
+changed on the screen to the encoder's colours (NV12), and xrdp encodes it,
+on the device's processor. The change has two parts for it, the same on
+32-bit and 64-bit ARM:
+
+- The conversion uses NEON (`module/rdpSimd.c`), with the same result to the
+  bit as xorgxrdp's C code, which has a fast version only for x86. A 32-bit
+  processor without NEON, which the driver asks for as it starts, keeps the
+  C code.
+- There are two pictures in shared memory (`module/rdpClientCon.c`), so the X
+  server captures the next frame while xrdp encodes the one before; it used
+  to wait for it. The frames take turns by their number. xrdp gets the file
+  descriptor of the picture with each frame, so Debian's xrdp works with it
+  unchanged. It takes one more picture of memory (4 MB for 1920x1080) while a
+  computer is connected; without that memory there is one picture, as before.
+
+RemoteFX, which the app's own client falls back to, is as it was.
+
+xrdp waits when the computer has not confirmed its last frames. Its own number
+is 2, so a short pause of the Wi-Fi stops the picture. `trixie-xrdp`, which
+starts xrdp, sets 8 (`XRDP_GFX_FRAMES_IN_FLIGHT`). On a connection that is
+slow all the time the picture can lag by as many frames, a third of a second.
+Frames a second from a Rabbit R1 to Windows App on a Mac over a busy Wi-Fi,
+with all of a 1920x1080 screen scrolling, the changed driver and the limits in
+turn:
+
+| Unconfirmed frames | Frames a second | Longest gap |
+| --- | --- | --- |
+| 2 | 15 and 20 | 440 and 295 ms |
+| 8 | 22 and 22 | 93 and 80 ms |
+
+The driver and the encoder alone, before and after, with FreeRDP and a test X
+server without a desktop, with 2 unconfirmed frames. The encoder has a thread
+for each core (`threads = 0` in `/etc/xrdp/gfx.toml`, where the image had 2).
+Frames a second in a 1920x1080 session with H.264 while a part of the screen
+scrolls, with a limit of 24 (the image's is 30):
+
+| What scrolls | Rabbit R1, 64-bit | G-Box Q3, 32-bit |
+| --- | --- | --- |
+| 1920x1080 | 7 to 18 | 6 to 14 |
+| 1280x720 | 9 to 22 | 10 to 20 |
+| 960x540 | 12 to 24 | 14 to 23 |
+| 480x270 | 14 to 21 | 18 to 22 |
+
 The image has the changed driver: `to-initd.sh` (`contrib/image`) installs
 the packages in `contrib/image/arm64/` and `contrib/image/armhf/`
 (`usr/local/share/trixie/xrdp`: xrdp and the changed xorgxrdp) as the image
@@ -66,7 +113,7 @@ xrdp=VERSION`); make them again after a change to the driver.
 `/usr/local/bin/trixie-xrdp-build`, which the app
 installs and which carries the change, builds the newest xorgxrdp the
 container's apt sources have (trixie-backports) with it, in the container,
-with Debian's packaging, as version `VERSION+trixie1`, and installs it with
+with Debian's packaging, as version `VERSION+trixie2`, and installs it with
 the newest xrdp. It keeps the package in `/var/local/trixie-xrdp` and writes
 `/etc/apt/preferences.d/trixie-xrdp`, whose first line is
 `# trixie-xrdp-build`, holding those two versions, so an upgrade does not

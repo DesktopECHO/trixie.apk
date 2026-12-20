@@ -46,6 +46,9 @@
 #   changes, and each time a client takes the session, as that screen can
 #   have the size of the one before: /etc/xrdp/reconnectwm.sh, which xrdp
 #   runs then, sets _TRIXIE_CLIENT on the root window.
+# - For a computer, the panel goes to the top left corner each time one takes
+#   the session (corner_panel). On the phone it goes where the app's button
+#   is (trixie-text-focus), which a computer does not have.
 #
 # It starts as the session's bus does (/etc/X11/Xsession.d/96trixie-early),
 # before Xfce's own programs; a second copy, from its autostart entry, ends
@@ -131,6 +134,20 @@ fit_menu() {
 				xfconf-query -c xfce4-panel -p "${plugin}/$1" -n -t int -s "$2"
 		done
 	done
+}
+
+# The first panel, whole, in the screen's top left corner, when the client is
+# another computer. On the phone Xfce has it by its middle, which puts part of
+# it outside the screen once it is as large as a computer's screen makes it.
+corner_panel() {
+	case "$(/usr/local/bin/trixie-scale-inputs)" in
+	remote\ *) ;;
+	*) return 0 ;;
+	esac
+	panel=$(xfconf-query -c xfce4-panel -p /panels -l 2>/dev/null | grep '/size$' | sort | head -n 1)
+	[ -n "${panel}" ] || return 0
+	[ "$(xfconf-query -c xfce4-panel -p "${panel%size}position" 2>/dev/null)" = 'p=6;x=0;y=0' ] ||
+		xfconf-query -c xfce4-panel -p "${panel%size}position" -n -t string -s 'p=6;x=0;y=0' 2>/dev/null
 }
 
 menu_open() {
@@ -323,7 +340,9 @@ do
 		sleep 0.5
 		tries=$(( tries - 1 ))
 	done
-	rescale || continue
+	rescale && scaled=1 || scaled=
+	corner_panel
+	[ -n "${scaled}" ] || continue
 	fit_menu
 	resize_menu
 	fit_windows

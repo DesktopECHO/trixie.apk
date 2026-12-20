@@ -2,15 +2,16 @@
 # trixie-xrdp-build: builds Debian's newest xorgxrdp with Trixie.apk's changes
 # to its mouse driver (scrolling in the small parts a finger sends, and a
 # second device of it, a touch screen the session feeds two-finger pinches
-# to; the patch is below, with the X server's configuration that adds that
-# device) and installs it, with the newest xrdp. The image is cut with it
+# to) and to its capture for H.264 (NEON, and a second picture), and installs
+# it, with the newest xrdp. The patch is below, with the X server's
+# configuration that adds the touch device. The image is cut with it
 # (contrib/image/tools/to-initd.sh in the app's source); run it again for
 # newer versions.
 #
 #   sudo trixie-xrdp-build [--keep]
 #
 # It takes both from the container's apt sources (trixie-backports has the
-# newest), builds xorgxrdp with Debian's packaging as version VERSION+trixie1,
+# newest), builds xorgxrdp with Debian's packaging as version VERSION+trixie2,
 # keeps the packages in /var/local/trixie-xrdp, and holds the two versions
 # with /etc/apt/preferences.d/trixie-xrdp, whose first line is
 # "# trixie-xrdp-build", so an upgrade does not replace the driver.
@@ -75,7 +76,7 @@ echo "== Updating apt's lists"
 apt-get update -q
 XRDP=$(newest xrdp)
 XORGXRDP=$(newest xorgxrdp)
-LOCAL="${XORGXRDP}+trixie1"
+LOCAL="${XORGXRDP}+trixie2"
 echo "== xrdp ${XRDP}, xorgxrdp ${XORGXRDP}"
 
 apt-mark showmanual | sort > "${MANUAL}"
@@ -521,6 +522,276 @@ cat > "${WORK}/trixie.patch" <<'EOF'
      rdpUnregisterInputCallback(rdpInputMouse);
  }
  
+--- a/module/rdpClientCon.c
++++ b/module/rdpClientCon.c
+@@ -107,6 +107,8 @@
+ static void
+ rdpScheduleDeferredUpdate(rdpClientCon *clientCon);
+ static void
++rdpClientConFreeSecondPicture(rdpClientCon *clientCon);
++static void
+ rdpClientConProcessClientInfoMonitors(rdpPtr dev, rdpClientCon *clientCon);
+ static int
+ rdpSendMemoryAllocationComplete(rdpPtr dev, rdpClientCon *clientCon);
+@@ -217,6 +219,7 @@
+     LLOGLN(0, ("rdpClientConGotConnection:"));
+     clientCon = g_new0(rdpClientCon, 1);
+     clientCon->shmemstatus = SHM_UNINITIALIZED;
++    clientCon->shmemfd2 = -1;
+     clientCon->updateRetries = 0;
+     clientCon->dev = dev;
+     clientCon->shmemfd = -1;
+@@ -422,6 +425,7 @@
+                         clientCon->shmemfd,
+                         clientCon->shmem_bytes);
+     }
++    rdpClientConFreeSecondPicture(clientCon);
+     free(clientCon);
+     return 0;
+ }
+@@ -690,6 +694,55 @@
+     return 0;
+ }
+ 
++/******************************************************************************/
++/* Trixie.apk: for H.264 in the graphics pipeline there are two pictures, so
++   one can be captured while xrdp still encodes the other. xrdp gets the file
++   descriptor of the picture with each frame, so it needs no change. Frames
++   take turns by their number; without the memory for it there is one. */
++static void
++rdpClientConFreeSecondPicture(rdpClientCon *clientCon)
++{
++    if (clientCon->shmemptr2 != NULL)
++    {
++        g_free_unmap_fd(clientCon->shmemptr2, clientCon->shmemfd2,
++                        clientCon->shmem_bytes);
++        clientCon->shmemptr2 = NULL;
++        clientCon->shmemfd2 = -1;
++    }
++}
++
++/******************************************************************************/
++static void
++rdpClientConAllocateSecondPicture(rdpClientCon *clientCon)
++{
++    void *ptr;
++    int fd;
++
++    if (clientCon->client_info.capture_code != CC_GFX_A2)
++    {
++        rdpClientConFreeSecondPicture(clientCon);
++    }
++    else if (clientCon->shmemptr2 == NULL && clientCon->shmemptr != NULL)
++    {
++        if (g_alloc_shm_map_fd(&ptr, &fd, clientCon->shmem_bytes) == 0)
++        {
++            clientCon->shmemptr2 = ptr;
++            clientCon->shmemfd2 = fd;
++        }
++    }
++}
++
++/******************************************************************************/
++/* whether the pictures there are wait for xrdp */
++static Bool
++rdpClientConPicturesBusy(rdpClientCon *clientCon)
++{
++    int ahead;
++
++    ahead = clientCon->shmemptr2 != NULL ? 1 : 0;
++    return clientCon->rect_id > clientCon->rect_id_ack + ahead;
++}
++
+ /**************************************************************************//**
+  * Allocate shared memory
+  *
+@@ -711,6 +764,7 @@
+                clientCon->shmemfd));
+         return;
+     }
++    rdpClientConFreeSecondPicture(clientCon);
+     if (clientCon->shmemptr != NULL)
+     {
+         g_free_unmap_fd(clientCon->shmemptr,
+@@ -828,6 +882,7 @@
+ 
+     LLOGLN(0, ("    msFrameInterval %ld", (long)dev->msFrameInterval));
+     rdpClientConAllocateSharedMemory(clientCon, bytes);
++    rdpClientConAllocateSecondPicture(clientCon);
+ 
+     if (clientCon->client_info.capture_format != 0)
+     {
+@@ -2931,7 +2986,7 @@
+                clientCon->shmemstatus, clientCon->rect_id, clientCon->rect_id_ack));
+         return 0;
+     }
+-    if ((clientCon->rect_id > clientCon->rect_id_ack) ||
++    if (rdpClientConPicturesBusy(clientCon) ||
+         /* do not allow captures until we have the client_info */
+         clientCon->client_info.size == 0)
+     {
+@@ -2960,7 +3015,7 @@
+         while (monitor_index < monitor_count)
+         {
+             // Did we get anything from the last monitor?
+-            if (clientCon->rect_id > clientCon->rect_id_ack)
++            if (rdpClientConPicturesBusy(clientCon))
+             {
+                 LLOGLN(10, ("rdpDeferredUpdateCallback: reschedule rect_id %d "
+                        "rect_id_ack %d",
+@@ -3090,6 +3145,11 @@
+     id->pixels = dev->pfbMemory;
+     id->shmem_pixels = clientCon->shmemptr;
+     id->shmem_fd = clientCon->shmemfd;
++    if (clientCon->shmemptr2 != NULL && (clientCon->rect_id & 1) != 0)
++    {
++        id->shmem_pixels = clientCon->shmemptr2;
++        id->shmem_fd = clientCon->shmemfd2;
++    }
+     id->shmem_bytes = clientCon->shmem_bytes;
+     id->shmem_offset = 0;
+     id->shmem_lineBytes = clientCon->shmem_lineBytes;
+--- a/module/rdpClientCon.h
++++ b/module/rdpClientCon.h
+@@ -108,6 +108,8 @@
+ 
+     uint8_t *shmemptr;
+     int shmemfd;
++    uint8_t *shmemptr2; /* Trixie: H.264's second picture, or NULL */
++    int shmemfd2;
+     int shmem_bytes;
+     int shmem_lineBytes;
+     RegionPtr shmRegion;
+--- a/module/rdpSimd.c
++++ b/module/rdpSimd.c
+@@ -317,6 +317,111 @@
+ 
+ #endif
+ 
++#if (defined(__aarch64__) || defined(__arm__)) && defined(__ARM_ARCH) && \
++    (__ARM_ARCH >= 7) && defined(__BYTE_ORDER__) && \
++    (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
++/* Trixie.apk: the capture for H.264 with NEON, 16 pixels at a time. A
++   32-bit processor may lack NEON, and Debian's armhf compiler assumes none:
++   the function asks for it, and rdpSimdInit for the processor's answer. */
++#define RDP_NEON 1
++#if defined(__arm__)
++#include <sys/auxv.h>
++#if !defined(HWCAP_NEON)
++#define HWCAP_NEON (1 << 12)
++#endif
++#define RDP_NEON_FUNC __attribute__((target("fpu=neon")))
++#else
++#define RDP_NEON_FUNC
++#endif
++#include <arm_neon.h>
++
++/******************************************************************************/
++/* 8 pixels. U and V are sums of 16 bits whose top halves, plus 128, count */
++#define RDP_NV12_709FR_8(_b, _g, _r, _y, _u, _v) \
++    do { \
++        uint16x8_t y16; \
++        uint16x8_t u16; \
++        uint16x8_t v16; \
++        y16 = vmull_u8(_r, vdup_n_u8(54)); \
++        y16 = vmlal_u8(y16, _g, vdup_n_u8(183)); \
++        y16 = vmlal_u8(y16, _b, vdup_n_u8(18)); \
++        _y = vshrn_n_u16(y16, 8); \
++        u16 = vshll_n_u8(_b, 7); \
++        u16 = vmlsl_u8(u16, _r, vdup_n_u8(29)); \
++        u16 = vmlsl_u8(u16, _g, vdup_n_u8(99)); \
++        _u = veor_u8(vshrn_n_u16(u16, 8), vdup_n_u8(128)); \
++        v16 = vshll_n_u8(_r, 7); \
++        v16 = vmlsl_u8(v16, _g, vdup_n_u8(116)); \
++        v16 = vmlsl_u8(v16, _b, vdup_n_u8(12)); \
++        _v = veor_u8(vshrn_n_u16(v16, 8), vdup_n_u8(128)); \
++    } while (0)
++
++/******************************************************************************/
++/* same results as a8r8g8b8_to_nv12_709fr_box */
++static RDP_NEON_FUNC int
++a8r8g8b8_to_nv12_709fr_box_neon(const uint8_t *s8, int src_stride,
++                                uint8_t *d8_y, int dst_stride_y,
++                                uint8_t *d8_uv, int dst_stride_uv,
++                                int width, int height)
++{
++    int index;
++    int jndex;
++    int row;
++    int aligned_width;
++    const uint8_t *src;
++    uint8_t *dst;
++
++    aligned_width = width & ~15;
++    for (jndex = 0; jndex < height; jndex += 2)
++    {
++        for (index = 0; index < aligned_width; index += 16)
++        {
++            uint16x8_t u_sum;
++            uint16x8_t v_sum;
++            uint8x8x2_t uv;
++
++            u_sum = vdupq_n_u16(0);
++            v_sum = vdupq_n_u16(0);
++            for (row = 0; row < 2; row++)
++            {
++                uint8x16x4_t bgra;
++                uint8x8_t y0;
++                uint8x8_t y1;
++                uint8x8_t u0;
++                uint8x8_t u1;
++                uint8x8_t v0;
++                uint8x8_t v1;
++
++                src = s8 + src_stride * (jndex + row) + index * 4;
++                dst = d8_y + dst_stride_y * (jndex + row) + index;
++                __builtin_prefetch(src + 256);
++                bgra = vld4q_u8(src);
++                RDP_NV12_709FR_8(vget_low_u8(bgra.val[0]),
++                                 vget_low_u8(bgra.val[1]),
++                                 vget_low_u8(bgra.val[2]), y0, u0, v0);
++                RDP_NV12_709FR_8(vget_high_u8(bgra.val[0]),
++                                 vget_high_u8(bgra.val[1]),
++                                 vget_high_u8(bgra.val[2]), y1, u1, v1);
++                vst1q_u8(dst, vcombine_u8(y0, y1));
++                u_sum = vpadalq_u8(u_sum, vcombine_u8(u0, u1));
++                v_sum = vpadalq_u8(v_sum, vcombine_u8(v0, v1));
++            }
++            uv.val[0] = vrshrn_n_u16(u_sum, 2);
++            uv.val[1] = vrshrn_n_u16(v_sum, 2);
++            vst2_u8(d8_uv + dst_stride_uv * (jndex / 2) + index, uv);
++        }
++    }
++    if (aligned_width < width)
++    {
++        return a8r8g8b8_to_nv12_709fr_box(s8 + aligned_width * 4, src_stride,
++                                          d8_y + aligned_width, dst_stride_y,
++                                          d8_uv + aligned_width, dst_stride_uv,
++                                          width - aligned_width, height);
++    }
++    return 0;
++}
++#endif
++
+ /*****************************************************************************/
+ Bool
+ rdpSimdInit(ScreenPtr pScreen, ScrnInfoPtr pScrn)
+@@ -334,6 +439,15 @@
+     dev->a8r8g8b8_to_nv12_box = a8r8g8b8_to_nv12_box;
+     dev->a8r8g8b8_to_nv12_709fr_box = a8r8g8b8_to_nv12_709fr_box;
+     dev->a8r8g8b8_to_yuvalp_box = a8r8g8b8_to_yuvalp_box;
++#if defined(RDP_NEON)
++#if defined(__arm__)
++    if (getauxval(AT_HWCAP) & HWCAP_NEON)
++#endif
++    {
++        dev->a8r8g8b8_to_nv12_709fr_box = a8r8g8b8_to_nv12_709fr_box_neon;
++        LLOGLN(0, ("rdpSimdInit: neon nv12 function assigned"));
++    }
++#endif
+ #if SIMD_USE_ACCEL
+     if (g_simd_use_accel)
+     {
 EOF
 if ! patch -p1 -F 3 --dry-run < "${WORK}/trixie.patch" >/dev/null; then
 	echo "trixie-xrdp-build: xorgxrdp ${XORGXRDP} changed where the patch goes; nothing was installed." >&2
@@ -534,6 +805,8 @@ patch -p1 -F 3 < "${WORK}/trixie.patch"
 	echo
 	echo "  * Mouse driver: scroll by fractions of a step, and a touch screen"
 	echo "    fed by the session (Trixie.apk)."
+	echo "  * H.264: convert the picture's colours with NEON, and capture a"
+	echo "    frame while xrdp still encodes the one before."
 	echo
 	echo " -- Trixie.apk <root@localhost>  $(date -R)"
 	echo
@@ -555,7 +828,7 @@ ${APT} install --allow-downgrades "${DEB}" "xrdp=${XRDP}"
 # Then the pin, so apt keeps these versions.
 cat > "${PIN}" <<EOF
 ${MARK}
-# xrdp and xorgxrdp, the latter with Trixie.apk's changes to its mouse driver,
+# xrdp and xorgxrdp, the latter with Trixie.apk's changes to its drivers,
 # built by trixie-xrdp-build on $(date +%Y-%m-%d). Run it again for newer
 # versions.
 Package: xorgxrdp

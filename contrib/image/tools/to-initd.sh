@@ -307,17 +307,20 @@ put var/spool/cron/crontabs/root 600
 
 # 2. Settings in files that stay the image's own.
 say "Settings"
-# Frames: H.264, which computers that connect through RDP get, at 24 a
-# second: the least time between two frames is 42 ms, and the H.264 encoder
+# Frames: H.264, which computers that connect through RDP get, at 30 a
+# second: the least time between two frames is 33 ms, and the H.264 encoder
 # is told the same, so a remote session leaves the phone's cores to its
-# programs. RemoteFX, which the app's own client takes, and the other paths
-# keep xrdp's own timing, 32 ms and 40 ms.
+# programs. The encoder uses as many threads as the device has cores
+# (threads = 0): a frame takes the same work, and is ready sooner. RemoteFX,
+# which the app's own client takes, and the other paths keep xrdp's own
+# timing, 32 ms and 40 ms.
 sed -i -e 's/^rfx_frame_interval=.*/rfx_frame_interval=32/' \
-       -e 's/^h264_frame_interval=.*/h264_frame_interval=42/' \
+       -e 's/^h264_frame_interval=.*/h264_frame_interval=33/' \
        -e 's/^normal_frame_interval=.*/normal_frame_interval=40/' \
        -e 's/^enable_token_login=.*/enable_token_login=false/' /etc/xrdp/xrdp.ini
-sed -i -e '/^\[x264.default\]/,/^\[/ s/^fps_num *=.*/fps_num = 24/' \
-       -e '/^\[x264.default\]/,/^\[/ s/^fps_den *=.*/fps_den = 1/' /etc/xrdp/gfx.toml
+sed -i -e '/^\[x264.default\]/,/^\[/ s/^fps_num *=.*/fps_num = 30/' \
+       -e '/^\[x264.default\]/,/^\[/ s/^fps_den *=.*/fps_den = 1/' \
+       -e '/^\[x264.default\]/,/^\[/ s/^threads *=.*/threads = 0/' /etc/xrdp/gfx.toml
 # The loops that kept PulseAudio running and restarted Avahi: a unit with
 # Restart= does the first, and nothing needs the second under initd.
 sed -i -e '/^@reboot root while true; do pgrep -x pulseaudio/d' \
@@ -722,7 +725,7 @@ if dpkg -s samba-common >/dev/null 2>&1 && [ ! -d /var/log/samba ]; then
     echo "   /var/log/samba"
 fi
 
-# 7. xrdp, and xorgxrdp with Trixie's mouse driver: the packages
+# 7. xrdp, and xorgxrdp with Trixie's changes: the packages
 # trixie-xrdp-build made, shipped for each architecture (arm64/ and armhf/
 # in FOLDER, usr/local/share/trixie/xrdp), installed as they are and held
 # at their versions; nothing is built here. Then Trixie's libraries, built
@@ -779,7 +782,7 @@ done
 # held at these versions, as trixie-xrdp-build holds what it installs
 cat > /etc/apt/preferences.d/trixie-xrdp.new <<PIN
 # trixie-xrdp-build
-# xrdp and xorgxrdp, the latter with Trixie.apk's changes to its mouse driver,
+# xrdp and xorgxrdp, the latter with Trixie.apk's changes to its drivers,
 # made by trixie-xrdp-build and installed from the image's source
 # (contrib/image/tools/to-initd.sh). Run trixie-xrdp-build for newer versions.
 Package: xorgxrdp

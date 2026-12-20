@@ -193,7 +193,7 @@ Built for the image, and loaded for as long as the program named runs.
 | Library | Loaded by | Purpose |
 | --- | --- | --- |
 | `xrdpmouse_drv.so` | The X server | The desktop's mouse and touch screen, with Trixie's patch for smooth scrolling and two-finger pinches ([xorgxrdp](xorgxrdp/README.md)) |
-| `xrdpkeyb_drv.so`, `xrdpdev_drv.so`, `libxorgxrdp.so` | The X server | xorgxrdp's keyboard, its screen, and what its drivers share. From the same build (`trixie-xrdp-build`) |
+| `xrdpkeyb_drv.so`, `xrdpdev_drv.so`, `libxorgxrdp.so` | The X server | xorgxrdp's keyboard, its screen, and what its drivers share, with Trixie's patch for faster H.264 frames. From the same build (`trixie-xrdp-build`) |
 | `module-xrdp-sink.so`, `module-xrdp-source.so` | PulseAudio | Carry the desktop's sound to the RDP client, and its microphone back. There are two copies: PulseAudio's module folder, and `/var/lib/xrdp-pulseaudio-installer` |
 | `libalac.so.0` | `shairport-sync` | Apple's lossless sound format, for AirPlay |
 

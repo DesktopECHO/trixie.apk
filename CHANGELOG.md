@@ -8,6 +8,7 @@
 - The panel is at the top left of the screen, fully visible, each time a computer connects.
 - What is chosen at Install to start with Android is turned on once the install has worked, where it was turned on before the download.
 - Android app windows have a thin light outline around them and their title bar, like the desktop's other windows, so they stand out on a dark desktop.
+- Resource/Device Info's power chart goes up to its highest value, where it stopped at 15 W, and its percentage charts show no figures.
 
 ### Fixed
 - Pi-hole, AirPlay and the desktop's browser work on the local network on Android 17.

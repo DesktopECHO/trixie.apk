@@ -32,7 +32,7 @@ OUT="${HERE}/out"
 VERSION=51.0
 SHA256=c67bf0c4f1d7c865ef4e3fa8997a228e160d8884e70aaf0856af19ac81d4090f
 # the package's own number: raise it for a change to debian/
-REVISION=7
+REVISION=9
 RUST=1.93.0
 IMAGE=${IMAGE:-docker.io/library/debian:trixie}
 [ $# -gt 0 ] || set -- arm64 armhf

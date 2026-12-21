@@ -9,8 +9,8 @@ Description: Device Info page, pinned devices, five-minute charts
  battery figures and the battery protection's limits, which its charts draw
  as dim lines. Its charts cover twelve hours, a sample a minute that the app
  keeps (/run/trixie/battery-history), and are yellow where the battery charged.
- The power's goes up to 15 W, with more than that at its top. Every page's charts
- name the value at their top. The pages are wider: half as much is left empty
+ The power's goes up to its highest value, as the charts with no limit do. Every
+ page's charts name the value at their top, but for those of a percentage. The pages are wider: half as much is left empty
  beside them.
  Its Power Usage is what the device uses, plugged in or not: what the kernel
  measures of the USB input, less what the battery takes of it. Where it does not
@@ -1548,7 +1548,7 @@ Forwarded: not-needed
  }
 --- a/src/ui/pages/battery.rs
 +++ b/src/ui/pages/battery.rs
-@@ -4,14 +4,18 @@ use log::trace;
+@@ -4,14 +4,16 @@ use log::trace;
  use std::fmt::Write;
  
  use crate::config::DEVLOPMENT_BUILD;
@@ -1564,45 +1564,43 @@ Forwarded: not-needed
  pub const TAB_ID_PREFIX: &str = "battery";
  
 +/// The top of the power's graph, in watts; more than that stays there
-+const POWER_SCALE: f64 = 15.0;
-+
  mod imp {
      use std::cell::{Cell, RefCell};
  
-@@ -34,19 +38,25 @@ mod imp {
+@@ -34,19 +36,25 @@ mod imp {
          #[template_child]
          pub power_usage: TemplateChild<ResGraphBox>,
          #[template_child]
 -        pub health: TemplateChild<adw::ActionRow>,
 +        pub status: TemplateChild<adw::ActionRow>,
-+        #[template_child]
-+        pub protection: TemplateChild<adw::ActionRow>,
          #[template_child]
 -        pub design_capacity: TemplateChild<adw::ActionRow>,
-+        pub limits_row: TemplateChild<adw::PreferencesRow>,
++        pub protection: TemplateChild<adw::ActionRow>,
          #[template_child]
 -        pub charge_cycles: TemplateChild<adw::ActionRow>,
++        pub limits_row: TemplateChild<adw::PreferencesRow>,
+         #[template_child]
+-        pub technology: TemplateChild<adw::ActionRow>,
 +        pub limits: TemplateChild<gtk::Scale>,
 +        pub shown_limits: Cell<Option<(i64, i64)>>,
 +        pub history: RefCell<BatteryHistory>,
          #[template_child]
--        pub technology: TemplateChild<adw::ActionRow>,
+-        pub manufacturer: TemplateChild<adw::ActionRow>,
 +        pub temperature: TemplateChild<adw::ActionRow>,
          #[template_child]
--        pub manufacturer: TemplateChild<adw::ActionRow>,
+-        pub model_name: TemplateChild<adw::ActionRow>,
 +        pub current: TemplateChild<adw::ActionRow>,
          #[template_child]
--        pub model_name: TemplateChild<adw::ActionRow>,
-+        pub voltage: TemplateChild<adw::ActionRow>,
-         #[template_child]
 -        pub device: TemplateChild<adw::ActionRow>,
++        pub voltage: TemplateChild<adw::ActionRow>,
++        #[template_child]
 +        pub power_source: TemplateChild<adw::ActionRow>,
 +        #[template_child]
 +        pub charge_switches: TemplateChild<adw::ActionRow>,
  
          #[property(get)]
          uses_meter: Cell<bool>,
-@@ -91,13 +101,17 @@ mod imp {
+@@ -91,13 +99,17 @@ mod imp {
              Self {
                  charge: Default::default(),
                  power_usage: Default::default(),
@@ -1627,7 +1625,7 @@ Forwarded: not-needed
                  uses_meter: Cell::new(true),
                  main_graph_color: glib::Bytes::from_static(&super::ResBattery::MAIN_GRAPH_COLOR),
                  icon: RefCell::new(ThemedIcon::new("battery-symbolic").into()),
-@@ -201,43 +215,21 @@ impl ResBattery {
+@@ -201,43 +213,21 @@ impl ResBattery {
          );
          imp.set_tab_id(&tab_id);
  
@@ -1676,7 +1674,7 @@ Forwarded: not-needed
  
          imp.set_tab_detail_string(&battery.sysfs_path.file_name().unwrap().to_string_lossy());
      }
-@@ -252,44 +244,129 @@ impl ResBattery {
+@@ -252,44 +242,127 @@ impl ResBattery {
  
          let mut usage_labels = UsageLabels::default();
  
@@ -1742,15 +1740,14 @@ Forwarded: not-needed
          }
  
 +        imp.power_usage.set_title_label(&power_title);
-+        imp.power_usage
-+            .add_power_point(battery_data.power_usage, None);
-+        imp.power_usage.graph().set_locked_max_y(Some(POWER_SCALE));
          imp.power_usage
 -            .add_power_point(battery_data.power_usage.ok(), None);
-+            .graph()
-+            .set_scale(|watts| format!("{watts}\u{202f}W"));
++            .add_power_point(battery_data.power_usage, None);
++        // scaled to the highest value, as the other charts without a limit are
++        imp.power_usage.graph().set_locked_max_y(None);
 +        imp.power_usage.graph().set_visible(power_measured);
-+
+ 
+-        self.set_tab_usage_labels(usage_labels);
 +        let details = &battery_data.details;
 +
 +        imp.status
@@ -1768,8 +1765,7 @@ Forwarded: not-needed
 +                .map(|(high, low)| (low as f64 / 100.0, high as f64 / 100.0));
 +            imp.charge.graph().set_limits(graph_limits);
 +        }
- 
--        self.set_tab_usage_labels(usage_labels);
++
 +        // the charge, with marks where charging pauses and resumes
 +        imp.limits_row.set_visible(details.limits.is_some());
 +        imp.limits
@@ -2279,14 +2275,20 @@ Forwarded: not-needed
              }
          }
      }
-@@ -82,10 +113,44 @@ mod imp {
+@@ -82,10 +113,50 @@ mod imp {
              let cr: gtk::cairo::Context = snapshot.append_cairo(&bounds);
              let backend = CairoBackend::new(&cr, (width, height)).unwrap();
              self.plot_graph(backend).unwrap();
 +            drop(cr);
 +
 +            let y_max = self.y_max();
-+            if let Some(scale) = self.scale.get().filter(|_| y_max > f64::EPSILON) {
++            // a percentage's graph names no value: its top is always 100 %
++            let percentage = self.max_y.get() == Some(1.0);
++            if let Some(scale) = self
++                .scale
++                .get()
++                .filter(|_| y_max > f64::EPSILON && !percentage)
++            {
 +                let obj = self.obj();
 +                let layout = obj.create_pango_layout(Some(&scale(y_max)));
 +                let x = width as f32 - layout.pixel_size().0 as f32 - SCALE_INSET;
@@ -2324,7 +2326,7 @@ Forwarded: not-needed
          pub fn plot_graph<'a, DB>(&self, backend: DB) -> Result<(), Box<dyn Error + 'a>>
          where
              DB: DrawingBackend + 'a,
-@@ -93,25 +158,14 @@ mod imp {
+@@ -93,25 +164,14 @@ mod imp {
              let data_points = self.data_points.borrow();
              let color = self.graph_color.get();
  
@@ -2353,7 +2355,7 @@ Forwarded: not-needed
  
              if SETTINGS.show_graph_grids() {
                  chart
-@@ -122,16 +176,41 @@ mod imp {
+@@ -122,16 +182,41 @@ mod imp {
                      .draw()?;
              }
  
@@ -2405,7 +2407,7 @@ Forwarded: not-needed
  
              root.present()?;
              Ok(())
-@@ -170,24 +249,56 @@ impl ResGraph {
+@@ -170,24 +255,56 @@ impl ResGraph {
          self.queue_draw_if_not_suspended();
      }
  
@@ -2468,7 +2470,7 @@ Forwarded: not-needed
          data_points.push_back(data);
          self.queue_draw_if_not_suspended();
      }
-@@ -196,20 +307,31 @@ impl ResGraph {
+@@ -196,20 +313,31 @@ impl ResGraph {
          self.imp().data_points.borrow().iter().copied().collect()
      }
  
@@ -2510,7 +2512,7 @@ Forwarded: not-needed
      }
  
      pub fn queue_draw_if_not_suspended(&self) {
-@@ -225,3 +347,22 @@ impl ResGraph {
+@@ -225,3 +353,22 @@ impl ResGraph {
          }
      }
  }

@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.0.4] - Unreleased
+
+### Changed
+- Chromium shows web pages dark, also those without a dark theme of their own. To turn it off, set `chrome://flags/#enable-force-dark` to Disabled.
+
 ## [2.0.3] - 2026-12-21
 
 ### Changed

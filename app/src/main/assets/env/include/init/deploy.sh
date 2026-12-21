@@ -255,6 +255,7 @@ init_install()
     if [ -d "${CHROOT_DIR}/etc/chromium.d" ]; then
         init_copy "${INIT_FILES}/common/etc/chromium.d/trixie-defaults" /etc/chromium.d/trixie-defaults 644 || return 1
         init_copy "${INIT_FILES}/common/etc/chromium.d/trixie-touch" /etc/chromium.d/trixie-touch 644 || return 1
+        init_copy "${INIT_FILES}/common/etc/chromium.d/trixie-dark" /etc/chromium.d/trixie-dark 644 || return 1
         # The address bar's right-click menu keeps its short names through an
         # update of Chromium (trixie-chromium-menu).
         init_copy "${INIT_FILES}/common/etc/apt/apt.conf.d/90trixie-chromium-menu" \

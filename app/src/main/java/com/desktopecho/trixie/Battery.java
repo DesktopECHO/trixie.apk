@@ -3,7 +3,10 @@ package com.desktopecho.trixie;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.database.Cursor;
+import android.net.Uri;
 import android.os.BatteryManager;
+import android.provider.Settings;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -54,6 +57,61 @@ public class Battery {
     }
 
     /**
+     * The device's own charge limit, while it is turned on: LineageOS's
+     * charging control in its limit mode (its other modes only have the
+     * battery full at a set time), or the "Limit to 80%" of Pixels and of ROMs
+     * with their settings. Android has no common way to ask; other makers'
+     * limits are not known here.
+     *
+     * @return percent, or 0 when there is none, or it is off
+     */
+    public static int ownLimit(Context c) {
+        if ("1".equals(lineage(c, "charging_control_enabled"))
+                && "3".equals(lineage(c, "charging_control_mode"))) {
+            int limit = 80;
+            try {
+                limit = Integer.parseInt(lineage(c, "charging_control_charging_limit"));
+            } catch (NumberFormatException e) {
+                // never set: LineageOS's own default
+            }
+            if (limit > 0 && limit < 100) return limit;
+        }
+        try {
+            if (Settings.Secure.getInt(c.getContentResolver(), "charge_optimization_mode", 0) == 1)
+                return 80;
+        } catch (RuntimeException e) {
+            // kept from apps
+        }
+        return 0;
+    }
+
+    /** One of LineageOS's system settings, empty where there is none. */
+    private static String lineage(Context c, String name) {
+        try (Cursor row = c.getContentResolver().query(
+                Uri.parse("content://lineagesettings/system"), new String[]{"value"},
+                "name=?", new String[]{name}, null)) {
+            if (row != null && row.moveToFirst() && row.getString(0) != null)
+                return row.getString(0);
+        } catch (RuntimeException e) {
+            // no LineageOS, or not up yet
+        }
+        return "";
+    }
+
+    /**
+     * Battery protection's checkbox while the user has not touched it: off
+     * where the device limits charging itself, so the two are not in each
+     * other's way, and on again once it does not. Their choice stays.
+     */
+    public static void settle(Context c) {
+        boolean off = PrefStore.isBatteryLeftOff(c);
+        if (PrefStore.isBatterySet(c) && !off) return;
+        boolean own = ownLimit(c) > 0;
+        if (own == off) return;
+        PrefStore.leaveBatteryOff(c, own);
+    }
+
+    /**
      * Starts battery protection when it is on and not running yet; the script
      * itself leaves when one runs.
      */
@@ -72,7 +130,9 @@ public class Battery {
 
     private static void start(Context c, final boolean update) {
         final Context app = c.getApplicationContext();
-        if (!present(app) || !PrefStore.isBatteryOn(app)) return;
+        if (!present(app)) return;
+        settle(app);
+        if (!PrefStore.isBatteryOn(app)) return;
         final String bin = PrefStore.getBinDir(app);
         new Thread(() -> {
             String script = bin + "/trixie-battery";

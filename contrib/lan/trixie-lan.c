@@ -14,6 +14,11 @@
  * Android's own and the container's; apps keep what the user gave them, and
  * the protection stays on for them.
  *
+ * Only entries that are there are changed, never one added: Android keeps its
+ * own copy of the entries it made, and its system process crashes on another
+ * one when an app is uninstalled. It makes the entries for the uids up to
+ * 2303, where the container's are.
+ *
  * Android empties the table when it starts, so this runs at each start of the
  * container, as root. A table that is not as known here is left alone.
  *
@@ -108,11 +113,11 @@ static int allow_uids(void)
 	for (id = 0; id * PER_CHUNK < APPS; id++) {
 		int new = 0;
 
-		/* a chunk that is missing is one with no bit set */
+		/* one that is missing stays so (see above) */
 		if (entry(BPF_MAP_LOOKUP_ELEM, fd, id, chunk) < 0) {
 			if (errno != ENOENT)
 				return failed(UIDS);
-			memset(chunk, 0, sizeof(chunk));
+			continue;
 		}
 		for (uid = id * PER_CHUNK; uid < (id + 1) * PER_CHUNK && uid < APPS; uid++) {
 			uint64_t bit = (uint64_t)LOCAL_NETWORK << (uid % PER_BLOCK * BITS);

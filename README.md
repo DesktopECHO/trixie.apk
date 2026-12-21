@@ -1,4 +1,4 @@
-# <img width="40" height="40" alt="image" src="https://github.com/user-attachments/assets/c9933895-5972-4fa2-b535-8fa96969759c" /> Trixie.apk 
+# <img width="40" height="40" alt="image" src="https://github.com/user-attachments/assets/c9933895-5972-4fa2-b535-8fa96969759c" /> · Trixie.apk 
 
 <img alt="The desktop on a phone: the menu, the file manager, htop, Chromium and an Android app" src="fastlane/metadata/android/en-US/images/phoneScreenshots/6-xfce-mobile.png" />
 
@@ -21,7 +21,7 @@
    - **Desktop** also opens the desktop once Android has started
    - **Trixie.apk Launcher** switches to Debian/Xfce as the primary way you interact with your device, booting it straight into Xfce.
  - Android apps are able to run side-by-side in windows on the desktop (Android 10 and newer)
- - Battery protection keeps the charge low, between two levels you can customize (default is 30% to 50%) 
+ - Battery protection keeps the charge low, between two levels you can customize (default is 30% to 50%). It is off by default where the device's own charge limit is on
  - Microphone and speakers (audio in/out) both work
  - AirPlay 2 (shairport-sync) makes any device-attached speaker visible to Apple devices on your network
  - Run Android Studio on-device (requires at least 6GB RAM)
@@ -73,6 +73,10 @@
 <img width="800" alt="The desktop with its menu open" src="fastlane/metadata/android/en-US/images/phoneScreenshots/1-menu-fire-hd-8.png" />
 
 <img width="800" alt="Resource/Device Info on the battery page" src="fastlane/metadata/android/en-US/images/phoneScreenshots/5-resources-fire-hd-8.png" />
+
+## Feedback:
+
+Trixie.apk does not sent back telemetry of any kind, which makes it difficult to know how installations go for end-users.  You can submit reports about your install experience on the [Discussions](https://github.com/DesktopECHO/trixie.apk/discussions) page.  Be sure to include your device's make and model.  The feedback is apprecitated!  
 
 ## Troubleshooting:
 

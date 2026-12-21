@@ -1,0 +1,7 @@
+# Web pages are dark: Chromium draws a page that has no dark theme of its own
+# in dark colours, and leaves its photos as they are. On some sites that are
+# dark already (YouTube), it darkens their light buttons too. To turn it off,
+# set "Auto Dark Mode for Web Contents" to Disabled in
+# chrome://flags/#enable-force-dark.
+CHROMIUM_FLAGS="$CHROMIUM_FLAGS --enable-features=WebContentsForceDark"
+export CHROMIUM_FLAGS

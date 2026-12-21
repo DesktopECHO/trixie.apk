@@ -22,6 +22,7 @@ public class SettingsActivity extends AppCompatActivity {
                 .commit();
 
         // Restore from conf file
+        com.desktopecho.trixie.Battery.settle(this);
         PrefStore.restoreSettings(this);
     }
 

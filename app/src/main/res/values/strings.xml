@@ -28,6 +28,8 @@
     <string name="status_battery_paused">Charging paused</string>
     <string name="status_battery_off">Protection off</string>
     <string name="status_battery_on">Protection on: charges to %1$d%%, resumes at %2$d%%</string>
+    <string name="status_battery_own">Protection off: this device limits charging to %1$d%% itself</string>
+    <string name="status_battery_cannot">This device can\'t pause charging</string>
     <string name="status_battery_not_running">Protection is not running</string>
     <string name="status_cores">%d cores</string>
     <string name="status_span_minutes">%d min</string>
@@ -188,6 +190,7 @@
     <string name="dialog_battery_min">Minimum charge (%)</string>
     <string name="summary_battery_max">%1$s%%, charging resumes at %2$s%%</string>
     <string name="summary_battery_max_off">Off</string>
+    <string name="summary_battery_own">Off: this device already limits charging to %1$d%%</string>
     <string name="summary_battery_none">This device has no battery</string>
 
     <string name="services_preferences">Services</string>

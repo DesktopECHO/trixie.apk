@@ -380,6 +380,40 @@ public class PrefStore {
         return SETTINGS.get(c, "battery_on").equals("true");
     }
 
+    /** The user, or the settings screen for them, has set battery protection. */
+    static boolean isBatterySet(Context c) {
+        return SETTINGS.isSet(c, "battery_on");
+    }
+
+    /**
+     * Battery protection is off because the device limits charging itself,
+     * not by the user's choice (Battery.settle)
+     *
+     * @param c context
+     * @return true if so
+     */
+    static boolean isBatteryLeftOff(Context c) {
+        return c.getSharedPreferences(getSettingsSharedName(), Context.MODE_PRIVATE)
+                .getBoolean("battery_left_off", false);
+    }
+
+    /** Turns battery protection off for that reason, or on again; also in cli.conf. */
+    static void leaveBatteryOff(Context c, boolean off) {
+        android.content.SharedPreferences.Editor edit =
+                c.getSharedPreferences(getSettingsSharedName(), Context.MODE_PRIVATE).edit();
+        if (off) edit.putBoolean("battery_on", false).putBoolean("battery_left_off", true);
+        // its default, on, as nobody has set it
+        else edit.remove("battery_on").remove("battery_left_off");
+        edit.apply();
+        dumpSettings(c);
+    }
+
+    /** The user turned battery protection on or off: it stays so. */
+    public static void batteryChosen(Context c) {
+        c.getSharedPreferences(getSettingsSharedName(), Context.MODE_PRIVATE).edit()
+                .remove("battery_left_off").apply();
+    }
+
     /**
      * Battery protection's maximum charge, as set
      *

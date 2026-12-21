@@ -159,7 +159,9 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
         BatteryPreference battery = findPreference("battery_on");
         if (battery == null || !battery.isEnabled()) return;
         int max = number(PrefStore.getBatteryMax(getContext()), 50);
-        battery.setSummaryOff(R.string.summary_battery_max_off);
+        int own = Battery.ownLimit(getContext());
+        battery.setSummaryOff(own > 0 ? getString(R.string.summary_battery_own, own)
+                : getString(R.string.summary_battery_max_off));
         battery.setSummaryOn(getString(R.string.summary_battery_max, String.valueOf(max),
                 PrefStore.getBatteryMin(getContext())));
     }
@@ -324,6 +326,7 @@ public class SettingsFragment extends PreferenceFragmentCompat implements
         setSummary(pref, true);
         switch (key) {
             case "battery_on":
+                PrefStore.batteryChosen(getContext());
                 PrefStore.dumpSettings(getContext());
                 // on again: started (off, it ends by itself)
                 Battery.start(getContext());

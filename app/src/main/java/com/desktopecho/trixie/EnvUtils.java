@@ -469,6 +469,9 @@ public class EnvUtils {
 
         // start services
         execServices(c, new String[]{"telnetd"}, "start");
+        // battery protection, where it was not running or could not start
+        // while its programs were being replaced
+        Battery.start(c);
 
         return true;
     }

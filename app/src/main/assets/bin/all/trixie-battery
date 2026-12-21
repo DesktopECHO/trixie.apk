@@ -529,11 +529,43 @@ switches()
     } | awk '!seen[$0]++'
 }
 
-# A file worth trying as a switch: one that holds a number or a word for on
-# and off, or reads empty (ACC's filter); MediaTek's command files hold a
-# report.
+# mode_w FILE: the file's mode lets someone write to it.
+mode_w()
+{
+    case "$(ls -lL "$1" 2>/dev/null)" in
+    ??w*|?????w*|????????w*) return 0 ;;
+    esac
+    return 1
+}
+
+# writable FILE: it can be written, or its driver refuses that by itself. A
+# power supply's driver without the function that sets a property (a Fire 7's
+# battery) has only read-only ones, and on older kernels (3.10) writing to
+# one all the same crashes the device. A read-only property beside one that
+# can be written is another matter: that driver has the function, and some
+# take a value (the switch a Razer Phone 2 needs). uevent is the kernel's own,
+# and can be written in every supply.
+writable()
+{
+    mode_w "$1" && return 0
+    _wd=$(readlink -f "${1%/*}")
+    case "${_wd%/*}" in
+    */power_supply) ;;
+    *) return 0 ;;
+    esac
+    for _wf in "${_wd}"/*; do
+        [ -f "${_wf}" ] && [ "${_wf##*/}" != uevent ] || continue
+        mode_w "${_wf}" && return 0
+    done
+    return 1
+}
+
+# A file worth trying as a switch: one that is safe to write (writable), and
+# that holds a number or a word for on and off, or reads empty (ACC's filter);
+# MediaTek's command files hold a report.
 switch_file_ok()
 {
+    writable "${1%|*}" || return 1
     command_file "$1" && return 0
     v=$(read_value "$1") || return 0
     case "${v}" in
@@ -559,7 +591,7 @@ current_switches()
         "${PS}"/*/ac_input "${PS}"/*/ac_charge "${PS}"/*/hv_charge "${PS}"/*/dcp_charge \
         "${PS}"/*/sdp_input "${PS}"/*/sdp_charge "${PS}"/*/so_limit_charge \
         /sys/class/qcom-battery/restrict*_cur*; do
-        [ -f "${f}" ] || continue
+        [ -f "${f}" ] && writable "${f}" || continue
         case "${f}" in
         *parallel*|*/bq[0-9]*/current_max) continue ;;
         esac
@@ -673,12 +705,13 @@ write()
     case "$1" in
     *"|"*) reg_write "$1" "$2"; return ;;
     esac
-    chmod u+w "$1" 2>/dev/null
     # A file already so is left alone: some refuse their own value (Pixel's
     # charge_stop_level), or act on any write (QSC).
     if ! command_file "$1" && [ "$(read_value "$1")" = "$2" ]; then
         return 0
     fi
+    writable "$1" || return 1
+    chmod u+w "$1" 2>/dev/null
     printf '%s\n' "$2" >"$1" 2>/dev/null || return 1
     back=
     command_file "$1" || back=$(read_value "$1")
@@ -1240,6 +1273,10 @@ do_status()
     for k in I D; do
         [ -f "${STATE}/switch-${k}" ] && echo "Switch ${k}: $(cat "${STATE}/switch-${k}")"
     done
+    # none found, though every one was tried
+    if [ -f "${STATE}/none" ] && [ ! -f "${STATE}/switch-I" ] && [ ! -f "${STATE}/switch-D" ]; then
+        echo "Switch: none"
+    fi
     if [ -f "${STATE}/off" ]; then
         echo "Charging: paused ($(cat "${STATE}/active" 2>/dev/null))"
     else
@@ -1253,11 +1290,13 @@ script_stamp()
     ls -l --full-time "$0" 2>/dev/null || ls -l "$0" 2>/dev/null
 }
 
-# The app is installed: its files are there. Its process need not run: Android
-# ends it at times, and an update replaces it.
+# The app is installed: its settings are there. Its process need not run:
+# Android ends it at times, and an update replaces it. Not its programs: an
+# update deletes them and puts them back, and one seen missing meanwhile
+# ended this script for good.
 app_installed()
 {
-    [ -f "$0" ] && [ -x "${BIN}/busybox" ]
+    [ -f "${CONF}" ]
 }
 
 # The device kept awake while a charger is in or charging is paused: asleep,
@@ -1293,10 +1332,16 @@ daemon()
     find_battery || exit 0
     mkdir -p "${RUN}" "${STATE}"
     read_settings
-    [ "${LIMIT}" = true ] || exit 0
     claim || exit 0
     trap 'resume; asleep_ok; rm -f "${PIDFILE}"; exit 0' TERM INT HUP
     recover
+    # Turned off while a newer script took over: what the old one had paused
+    # charges again (recover).
+    if [ "${LIMIT}" != true ]; then
+        asleep_ok
+        rm -f "${PIDFILE}"
+        exit 0
+    fi
     stamp=$(script_stamp)
     log "started: capacity $(capacity)%, $(status)"
     hot=
@@ -1322,7 +1367,8 @@ daemon()
             exit 0
         fi
         # A newer script (the app was updated) takes over, from this state.
-        if [ "$(script_stamp)" != "${stamp}" ]; then
+        # An update makes busybox executable last, when everything is there.
+        if [ -s "$0" ] && [ -x "${BIN}/busybox" ] && [ "$(script_stamp)" != "${stamp}" ]; then
             log "the app's script changed: restarting"
             # The file stays: the new script runs as this same process, and
             # without it one the app starts meanwhile would run as well.

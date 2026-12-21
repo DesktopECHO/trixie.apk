@@ -826,7 +826,7 @@ public class StatusActivity extends AppCompatActivity {
     //   Battery: 35%, Charging, 36 °C, current 62
     //   Protection: on, charging pauses at 50% and resumes at 30%  (or "off")
     //   Running: yes
-    //   Switch D: PATH ON OFF
+    //   Switch D: PATH ON OFF  (or "Switch: none", when none stops charging)
     //   Charging: allowed  (or "paused (...)")
     // or "No battery". The voltage and the power's source are Android's.
 
@@ -928,7 +928,7 @@ public class StatusActivity extends AppCompatActivity {
         if (batteryLevel == null) return;
         int level = -1, pause = -1, resume = -1;
         String state = "", running = "", charging = "";
-        boolean on = false;
+        boolean on = false, cannot = false;
         StringBuilder switches = new StringBuilder();
         for (String raw : lines.split("\n")) {
             String line = raw.trim();
@@ -950,6 +950,8 @@ public class StatusActivity extends AppCompatActivity {
                 running = line.substring(9);
             } else if (line.startsWith("Charging: ")) {
                 charging = line.substring(10);
+            } else if (line.equals("Switch: none")) {
+                cannot = true;
             } else if (line.startsWith("Switch ")) {
                 if (switches.length() > 0) switches.append('\n');
                 switches.append(line);
@@ -979,12 +981,15 @@ public class StatusActivity extends AppCompatActivity {
                 android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         batteryState.setText(s);
         String rule;
-        if (!on) rule = getString(R.string.status_battery_off);
+        int own = com.desktopecho.trixie.Battery.ownLimit(this);
+        if (!on) rule = own > 0 ? getString(R.string.status_battery_own, own)
+                : getString(R.string.status_battery_off);
+        else if (cannot) rule = getString(R.string.status_battery_cannot);
         else if (pause >= 0 && resume >= 0) rule = getString(R.string.status_battery_on, pause, resume);
         else rule = "";
         if (on && running.equals("no")) rule += "\n" + getString(R.string.status_battery_not_running);
         batteryRule.setText(rule);
-        batteryGraph.limits(on ? resume : -1, on ? pause : -1);
+        batteryGraph.limits(on && !cannot ? resume : -1, on && !cannot ? pause : -1);
         batterySwitches.setText(switches);
         batterySwitches.setVisibility(switches.length() > 0 ? View.VISIBLE : View.GONE);
 

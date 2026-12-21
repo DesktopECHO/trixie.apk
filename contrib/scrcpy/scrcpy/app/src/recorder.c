@@ -199,13 +199,18 @@ sc_recorder_process_header(struct sc_recorder *recorder) {
         sc_cond_wait(&recorder->cond, &recorder->mutex);
     }
 
-    if (recorder->stopped && recorder->video
-            && sc_vecdeque_is_empty(&recorder->video_queue)) {
-        // If the recorder is stopped, don't process anything if there are not
-        // at least video packets
-        sc_mutex_unlock(&recorder->mutex);
-        LOGW("Recording stopped before headers were processed");
-        return false;
+    if (recorder->stopped) {
+        struct sc_recorder_queue *main_queue = recorder->video
+                                             ? &recorder->video_queue
+                                             : &recorder->audio_queue;
+        if (sc_vecdeque_is_empty(main_queue)) {
+            // If the recorder is stopped, don't process anything if there are
+            // not at least video packets (or audio packets if video is
+            // disabled).
+            sc_mutex_unlock(&recorder->mutex);
+            LOGW("Recording stopped before headers were processed");
+            return false;
+        }
     }
 
     AVPacket *video_pkt = NULL;
@@ -391,12 +396,13 @@ sc_recorder_process_packets(struct sc_recorder *recorder) {
                                              - video_pkt_previous->pts;
 
                 bool ok = sc_recorder_write_video(recorder, video_pkt_previous);
-                av_packet_free(&video_pkt_previous);
                 if (!ok) {
                     LOGE("Could not record video packet");
                     error = true;
                     goto end;
                 }
+
+                av_packet_free(&video_pkt_previous);
             }
 
             video_pkt_previous = video_pkt;
@@ -420,18 +426,17 @@ sc_recorder_process_packets(struct sc_recorder *recorder) {
     }
 
     // Write the last video packet
-    AVPacket *last = video_pkt_previous;
-    if (last) {
+    if (video_pkt_previous) {
         // assign an arbitrary duration to the last packet
-        last->duration = 100000;
-        bool ok = sc_recorder_write_video(recorder, last);
+        video_pkt_previous->duration = 100000;
+        bool ok = sc_recorder_write_video(recorder, video_pkt_previous);
         if (!ok) {
             // failing to write the last frame is not very serious, no
             // future frame may depend on it, so the resulting file
             // will still be valid
             LOGW("Could not record last packet");
         }
-        av_packet_free(&last);
+        av_packet_free(&video_pkt_previous);
     }
 
     int ret = av_write_trailer(recorder->ctx);
@@ -447,18 +452,16 @@ end:
     if (audio_pkt) {
         av_packet_free(&audio_pkt);
     }
+    if (video_pkt_previous) {
+        av_packet_free(&video_pkt_previous);
+    }
 
     return !error;
 }
 
 static bool
 sc_recorder_record(struct sc_recorder *recorder) {
-    bool ok = sc_recorder_open_output_file(recorder);
-    if (!ok) {
-        return false;
-    }
-
-    ok = sc_recorder_process_packets(recorder);
+    bool ok = sc_recorder_process_packets(recorder);
     sc_recorder_close_output_file(recorder);
     return ok;
 }
@@ -647,6 +650,10 @@ sc_recorder_audio_packet_sink_open(struct sc_packet_sink *sink,
     assert(!recorder->audio_init);
 
     sc_mutex_lock(&recorder->mutex);
+    if (recorder->stopped) {
+        sc_mutex_unlock(&recorder->mutex);
+        return false;
+    }
 
     AVStream *stream = avformat_new_stream(recorder->ctx, NULL);
     if (!stream) {
@@ -828,10 +835,16 @@ error_free_filename:
 
 bool
 sc_recorder_start(struct sc_recorder *recorder) {
-    bool ok = sc_thread_create(&recorder->thread, run_recorder,
-                               "scrcpy-recorder", recorder);
+    bool ok = sc_recorder_open_output_file(recorder);
+    if (!ok) {
+        return false;
+    }
+
+    ok = sc_thread_create(&recorder->thread, run_recorder,
+                          "scrcpy-recorder", recorder);
     if (!ok) {
         LOGE("Could not start recorder thread");
+        sc_recorder_close_output_file(recorder);
         return false;
     }
 

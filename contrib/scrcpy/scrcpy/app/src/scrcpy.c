@@ -8,12 +8,6 @@
 #include <string.h>
 #include <SDL3/SDL.h>
 
-#ifdef _WIN32
-// not needed here, but winsock2.h must never be included AFTER windows.h
-# include <winsock2.h>
-# include <windows.h>
-#endif
-
 #include "audio_player.h"
 #include "controller.h"
 #include "decoder.h"
@@ -110,25 +104,6 @@ struct scrcpy {
     struct sc_timeout timeout;
 };
 
-#ifdef _WIN32
-static BOOL WINAPI windows_ctrl_handler(DWORD ctrl_type) {
-    if (ctrl_type == CTRL_C_EVENT || ctrl_type == CTRL_BREAK_EVENT) {
-        sc_push_event(SDL_EVENT_QUIT);
-        return TRUE;
-    }
-    return FALSE;
-}
-
-static void
-sdl_configure_ctrl_c_windows(void) {
-    // Clean up properly on Ctrl+C on Windows
-    bool ok = SetConsoleCtrlHandler(windows_ctrl_handler, TRUE);
-    if (!ok) {
-        LOGW("Could not set Ctrl+C handler");
-    }
-}
-#endif // _WIN32
-
 static enum scrcpy_exit_code
 event_loop(struct scrcpy *s, bool has_screen) {
     SDL_Event event;
@@ -137,7 +112,9 @@ event_loop(struct scrcpy *s, bool has_screen) {
             case SC_EVENT_DEVICE_DISCONNECTED:
                 LOGW("Device disconnected");
                 if (has_screen) {
-                    sc_screen_handle_event(&s->screen, &event);
+                    if (!sc_screen_handle_event(&s->screen, &event)) {
+                        return SCRCPY_EXIT_FAILURE;
+                    }
                 }
                 return SCRCPY_EXIT_DISCONNECTED;
             case SC_EVENT_DEMUXER_ERROR:
@@ -167,7 +144,9 @@ event_loop(struct scrcpy *s, bool has_screen) {
                 return SCRCPY_EXIT_SUCCESS;
             default:
                 if (has_screen) {
-                    sc_screen_handle_event(&s->screen, &event);
+                    if (!sc_screen_handle_event(&s->screen, &event)) {
+                        return SCRCPY_EXIT_FAILURE;
+                    }
                 }
                 break;
         }
@@ -316,30 +295,6 @@ scrcpy_generate_scid(void) {
 }
 
 static void
-init_sdl_gamepads(void) {
-    // Trigger a SDL_EVENT_GAMEPAD_ADDED event for all gamepads already
-    // connected
-    int count;
-    SDL_JoystickID *joysticks = SDL_GetJoysticks(&count);
-    if (!joysticks) {
-        LOGE("Could not list joysticks: %s", SDL_GetError());
-        return;
-    }
-
-    for (int i = 0; i < count; ++i) {
-        SDL_JoystickID joystick = joysticks[i];
-        if (SDL_IsGamepad(joystick)) {
-            SDL_Event event;
-            event.gdevice.type = SDL_EVENT_GAMEPAD_ADDED;
-            event.gdevice.which = joystick;
-            SDL_PushEvent(&event);
-        }
-    }
-
-    SDL_free(joysticks);
-}
-
-static void
 set_terminal_title_with_prefix(const char *value) {
     char title[128];
     memcpy(title, "scrcpy - ", 9);
@@ -405,25 +360,34 @@ sc_new_display_dpi(const char *new_display) {
 
 enum scrcpy_exit_code
 scrcpy(struct scrcpy_options *options) {
-    static struct scrcpy scrcpy;
 #ifndef NDEBUG
+    // In DEBUG mode, allocate the struct on the heap so that LSAN detects leaks
+    struct scrcpy *s = malloc(sizeof(*s));
+    if (!s) {
+        LOG_OOM();
+        return SCRCPY_EXIT_FAILURE;
+    }
     // Detect missing initializations
-    memset(&scrcpy, 42, sizeof(scrcpy));
-#endif
+    memset(s, 42, sizeof(*s));
+# else
+    static struct scrcpy scrcpy;
     struct scrcpy *s = &scrcpy;
+#endif
+
+    enum scrcpy_exit_code ret = SCRCPY_EXIT_FAILURE;
 
     // Minimal SDL initialization
     if (!SDL_Init(SDL_INIT_EVENTS)) {
         LOGE("Could not initialize SDL: %s", SDL_GetError());
-        return SCRCPY_EXIT_FAILURE;
+        goto release;
     }
 
     atexit(SDL_Quit);
 
-    enum scrcpy_exit_code ret = SCRCPY_EXIT_FAILURE;
-
     bool server_started = false;
     bool file_pusher_initialized = false;
+    // Trixie.apk: before any "goto end", which tests it
+    struct sc_keyboard_gamepad *kg = NULL;
     bool recorder_initialized = false;
     bool recorder_started = false;
 #ifdef HAVE_V4L2
@@ -494,6 +458,7 @@ scrcpy(struct scrcpy_options *options) {
         .cuttlefish_display = options->cuttlefish_display,
         .raw_frames = options->raw_frames,
         .new_display = options->new_display,
+        .vd_name = options->vd_name,
         .display_ime_policy = options->display_ime_policy,
         .video = device_video,
         .audio = options->audio,
@@ -536,11 +501,11 @@ scrcpy(struct scrcpy_options *options) {
         .on_disconnected = sc_server_on_disconnected,
     };
     if (!sc_server_init(&s->server, &params, &cbs, NULL)) {
-        return SCRCPY_EXIT_FAILURE;
+        goto release;
     }
 
 #ifdef _WIN32
-    sdl_configure_ctrl_c_windows();
+    sc_set_windows_ctrl_c_handler();
 #endif
 
     // Set hints before starting the server thread to avoid race conditions in
@@ -595,8 +560,12 @@ scrcpy(struct scrcpy_options *options) {
     }
 
     if (options->gamepad_input_mode != SC_GAMEPAD_INPUT_MODE_DISABLED) {
-        if (!SDL_Init(SDL_INIT_GAMEPAD)) {
-            LOGE("Could not initialize SDL gamepad: %s", SDL_GetError());
+        // Detect the joysticks while the server is starting, but do not
+        // initialize the gamepad subsystem yet, so that the
+        // SDL_EVENT_GAMEPAD_ADDED events are not discarded by
+        // await_for_server()
+        if (!SDL_Init(SDL_INIT_JOYSTICK)) {
+            LOGE("Could not initialize SDL joystick: %s", SDL_GetError());
             goto end;
         }
     }
@@ -616,6 +585,16 @@ scrcpy(struct scrcpy_options *options) {
     }
 
     LOGD("Server connected");
+
+    if (options->gamepad_input_mode != SC_GAMEPAD_INPUT_MODE_DISABLED) {
+        // On initialization, SDL posts an SDL_EVENT_GAMEPAD_ADDED event for
+        // each gamepad already connected. Initialize the gamepad subsystem only
+        // after await_for_server(), which would otherwise discard these events
+        if (!SDL_Init(SDL_INIT_GAMEPAD)) {
+            LOGE("Could not initialize SDL gamepad: %s", SDL_GetError());
+            goto end;
+        }
+    }
 
     // It is necessarily initialized here, since the device is connected
     struct sc_server_info *info = &s->server.info;
@@ -700,8 +679,9 @@ scrcpy(struct scrcpy_options *options) {
     struct sc_key_processor *kp = NULL;
     struct sc_mouse_processor *mp = NULL;
     struct sc_gamepad_processor *gp = NULL;
-    struct sc_keyboard_gamepad *kg = NULL;
     struct sc_gamepad_focus *gf = NULL;
+
+    bool text_input = false;
 
     if (options->control) {
         static const struct sc_controller_callbacks controller_cbs = {
@@ -741,6 +721,7 @@ scrcpy(struct scrcpy_options *options) {
             ok = sc_usb_select_device(&s->usb, serial, &usb_device);
             if (!ok) {
                 sc_usb_destroy(&s->usb);
+                sc_acksync_destroy(&s->acksync);
                 goto end;
             }
 
@@ -820,6 +801,7 @@ aoa_complete:
                                  options->key_inject_mode,
                                  options->forward_key_repeat);
             kp = &s->keyboard_sdk.key_processor;
+            text_input = options->key_inject_mode != SC_KEY_INJECT_MODE_RAW;
         } else if (options->keyboard_input_mode
                 == SC_KEYBOARD_INPUT_MODE_UHID) {
             bool ok = sc_keyboard_uhid_init(&s->keyboard_uhid, &s->controller);
@@ -895,6 +877,7 @@ aoa_complete:
             .kg = kg,
             .gf = gf,
             .mouse_bindings = options->mouse_bindings,
+            .text_input = text_input,
             .legacy_paste = options->legacy_paste,
             .clipboard_autosync = options->clipboard_autosync,
             .shortcut_mods = options->shortcut_mods,
@@ -1127,11 +1110,6 @@ aoa_complete:
         timeout_started = true;
     }
 
-    if (options->control
-            && options->gamepad_input_mode != SC_GAMEPAD_INPUT_MODE_DISABLED) {
-        init_sdl_gamepads();
-    }
-
     if (kg) {
         sc_keyboard_gamepad_plug(kg);
     }
@@ -1292,9 +1270,6 @@ end:
             sc_gamepad_aoa_destroy(&s->gamepad_aoa);
         }
     }
-    if (acksync) {
-        sc_acksync_destroy(acksync);
-    }
 #endif
 
     if (video_decoder_initialized) {
@@ -1323,6 +1298,10 @@ end:
         sc_cf_source_destroy(&s->cf_source);
     }
 #endif
+    if (file_pusher_initialized) {
+        sc_file_pusher_join(&s->file_pusher);
+        sc_file_pusher_destroy(&s->file_pusher);
+    }
 
     if (controller_started) {
         sc_controller_join(&s->controller);
@@ -1331,6 +1310,13 @@ end:
         sc_controller_destroy(&s->controller);
     }
 
+#ifdef HAVE_USB
+    if (acksync) {
+        // Must be destroyed after the controller is joined
+        sc_acksync_destroy(acksync);
+    }
+#endif
+
     if (recorder_started) {
         sc_recorder_join(&s->recorder);
     }
@@ -1338,16 +1324,17 @@ end:
         sc_recorder_destroy(&s->recorder);
     }
 
-    if (file_pusher_initialized) {
-        sc_file_pusher_join(&s->file_pusher);
-        sc_file_pusher_destroy(&s->file_pusher);
-    }
-
     if (server_started) {
         sc_server_join(&s->server);
     }
 
     sc_server_destroy(&s->server);
+
+release:
+#ifndef NDEBUG
+    // In DEBUG mode, the struct is dynamically allocated
+    free(s);
+#endif
 
     return ret;
 }

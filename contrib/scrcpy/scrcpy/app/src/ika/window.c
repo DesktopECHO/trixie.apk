@@ -32,12 +32,17 @@
 #define SC_WINDOW_CORNER_FULLSCREEN_HEIGHT_RATIO 0.01f
 #define SC_WINDOW_CLICK_DELAY SC_TICK_FROM_MS(220)
 #define SC_WINDOW_CLICK_MOVE_TOLERANCE 8.0f
-#define SC_WINDOW_BORDER 2
+// Trixie.apk: at display content scale 1, scaled on HiDPI displays
+#define SC_WINDOW_BORDER 1
 // Until the background color of the content is known
 #define SC_WINDOW_BORDER_GRAY 0x33
 // Percentage of the way from the background color to white (dark background)
 // or black (light background)
 #define SC_WINDOW_BORDER_CONTRAST 18
+// Trixie.apk: under the window's own title bar, percentage of the way from
+// the bar's colour to white: the outline libadwaita draws around its windows
+// (white at 7% opacity), so that the window stands out from a dark desktop
+#define SC_WINDOW_BORDER_TITLEBAR_LIGHTEN 7
 
 // xdg_surface.set_window_geometry, see xdg-shell.xml
 #define SC_XDG_SURFACE_SET_WINDOW_GEOMETRY 3
@@ -2133,11 +2138,17 @@ sc_ika_window_render_border(struct sc_ika_window *iw, SDL_Renderer *renderer) {
     }
 
     SDL_Rect content = sc_ika_window_get_content_pixel_rect(iw);
-    if (content.w < 2 * SC_WINDOW_BORDER || content.h < 2 * SC_WINDOW_BORDER) {
+    // Trixie.apk: around the window's own title bar too
+    if (iw->bar) {
+        content.y -= iw->titlebar.height_px;
+        content.h += iw->titlebar.height_px;
+    }
+    float scale = MAX(sc_ika_window_get_content_scale(iw->window), 1);
+    const float t = (int) (SC_WINDOW_BORDER * scale + 0.5f);
+    if (content.w < 2 * t || content.h < 2 * t) {
         return;
     }
 
-    const float t = SC_WINDOW_BORDER;
     float x = content.x;
     float y = content.y;
     float w = content.w;
@@ -2148,12 +2159,17 @@ sc_ika_window_render_border(struct sc_ika_window *iw, SDL_Renderer *renderer) {
         {x, y + t, t, h - 2 * t},
         {x + w - t, y + t, t, h - 2 * t},
     };
-    // Trixie.apk: under its own title bar the border has the bar's colour,
-    // the active one's or the inactive one's, so that the two frame the
-    // window as one, as the window manager's borders do
+    // Trixie.apk: under its own title bar the border is a lighter shade of
+    // the bar's colour, the active one's or the inactive one's
     const uint8_t *color = iw->border_color;
+    uint8_t light[3];
     if (sc_ika_titlebar_enabled(&iw->titlebar)) {
-        color = iw->titlebar.color[iw->titlebar.active ? 0 : 1];
+        const uint8_t *bar = iw->titlebar.color[iw->titlebar.active ? 0 : 1];
+        for (unsigned i = 0; i < 3; ++i) {
+            light[i] = bar[i] + ((0xFF - bar[i]) * SC_WINDOW_BORDER_TITLEBAR_LIGHTEN
+                                 + 50) / 100;
+        }
+        color = light;
     }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
     SDL_SetRenderDrawColor(renderer, color[0], color[1], color[2], 0xFF);

@@ -1,6 +1,6 @@
 # Ika changes to scrcpy
 
-This is [scrcpy] 5.0.1 with the changes that make it Ika's display client:
+This is [scrcpy] 5.1 with the changes that make it Ika's display client:
 the desktop console, which shows the Cuttlefish main display, and the app
 windows of `ika app`, which show Cuttlefish displays added for them. Ika's
 options are described here, not in `scrcpy.1` or the shell completion.
@@ -154,7 +154,8 @@ Flex-display windows are shown 1:1, so their textures have no mipmaps.
 
 - **Borderless windows** (the console): resize edges, 4 px outside the
   content and 16 px along it at the corners, none when the window opened
-  fullscreen; a 2 px border whose color follows the theme; a drag area in the
+  fullscreen; a 1 px border (scaled on HiDPI displays) whose color follows the
+  theme; a drag area in the
   top-left corner, 5% of the screen's width by 2.5% of its height.
 - **Every window:** a quick click in the top-left corner (under 220 ms and
   8 px) leaves fullscreen or maximized, and never reaches Android; a minimum
@@ -284,8 +285,10 @@ Android device whose apps it shows (`contrib/scrcpy/README.md` there):
   cut to the window, with the window's background around it in a larger
   window. A frame of the size asked for ends the hold 100 ms later, with no
   fade, and a resize with no mouse button held is asked for at once.
-- Under its own title bar the window's border has the bar's colour instead
-  of a shade of the theme's background. The window manager moves the window
+- Under its own title bar the window's border goes around the bar too, and is
+  the bar's colour 7% of the way to white, as libadwaita outlines its windows,
+  instead of a shade of the theme's background, so that it stands out from a
+  dark desktop. The window manager moves the window
   by that bar (the hit test answers `SDL_HITTEST_DRAGGABLE` there, off its
   buttons), so it does what it does for its own title bars: out of
   maximize, a half of the screen at the left or right edge, maximized at

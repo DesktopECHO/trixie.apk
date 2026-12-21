@@ -7,6 +7,7 @@
 - Short Wi-Fi pauses no longer stop the remote desktop's picture.
 - The panel is at the top left of the screen, fully visible, each time a computer connects.
 - What is chosen at Install to start with Android is turned on once the install has worked, where it was turned on before the download.
+- Android app windows have a thin light outline around them and their title bar, like the desktop's other windows, so they stand out on a dark desktop.
 
 ### Fixed
 - Pi-hole, AirPlay and the desktop's browser work on the local network on Android 17.

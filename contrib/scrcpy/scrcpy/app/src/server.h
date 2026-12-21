@@ -57,6 +57,7 @@ struct sc_server_params {
     uint8_t cuttlefish_display;
     bool raw_frames;
     const char *new_display;
+    const char *vd_name;
     enum sc_display_ime_policy display_ime_policy;
     bool video;
     bool audio;

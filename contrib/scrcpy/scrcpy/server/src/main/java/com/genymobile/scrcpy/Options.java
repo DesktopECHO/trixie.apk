@@ -71,6 +71,7 @@ public class Options {
     private NewDisplay newDisplay;
     private boolean vdDestroyContent = true;
     private boolean vdSystemDecorations = true;
+    private String vdName = "scrcpy";
     private boolean flexDisplay;
     private int flexDisplayDpi;
 
@@ -278,6 +279,10 @@ public class Options {
 
     public boolean getVDSystemDecorations() {
         return vdSystemDecorations;
+    }
+
+    public String getVDName() {
+        return vdName;
     }
 
     public boolean getKeepActive() {
@@ -558,6 +563,12 @@ public class Options {
                     break;
                 case "vd_system_decorations":
                     options.vdSystemDecorations = Boolean.parseBoolean(value);
+                    break;
+                case "vd_name":
+                    if (value.isEmpty()) {
+                        throw new IllegalArgumentException("vd_name must not be empty");
+                    }
+                    options.vdName = value;
                     break;
                 case "flex_display":
                     options.flexDisplay = Boolean.parseBoolean(value);

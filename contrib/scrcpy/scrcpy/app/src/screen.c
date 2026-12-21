@@ -110,7 +110,8 @@ sc_screen_ensure_texture(struct sc_screen *screen) {
     }
     screen->tex_stale = false;
     if (screen->frame->buf[0]
-            && !sc_texture_update(&screen->tex, screen->frame)) {
+            && (!sc_texture_prepare(&screen->tex, screen->frame)
+                || !sc_texture_update(&screen->tex, screen->frame))) {
         LOGW("Could not update texture");
     }
 }
@@ -687,8 +688,9 @@ sc_screen_render(struct sc_screen *screen, bool update_content_rect) {
 
 end:
     SDL_SetRenderViewport(renderer, NULL);
-    sc_ika_window_render_border(&screen->ika_window, renderer);
+    // Trixie.apk: the border after the title bar, as it frames both
     sc_ika_window_render_titlebar(&screen->ika_window, renderer);
+    sc_ika_window_render_border(&screen->ika_window, renderer);
     sc_sdl_render_present(renderer);
 }
 
@@ -1083,10 +1085,13 @@ sc_screen_init(struct sc_screen *screen,
                      params->exact_frames);
     }
 
-    ok = SDL_StartTextInput(screen->window);
-    if (!ok) {
-        LOGE("Could not enable text input: %s", SDL_GetError());
-        goto error_destroy_texture;
+    if (params->text_input) {
+        assert(params->kp && params->kp->ops->process_text);
+        ok = SDL_StartTextInput(screen->window);
+        if (!ok) {
+            LOGE("Could not enable text input: %s", SDL_GetError());
+            goto error_destroy_texture;
+        }
     }
 
     screen->icon_tex = NULL;
@@ -1332,6 +1337,11 @@ sc_screen_destroy(struct sc_screen *screen) {
 #ifndef NDEBUG
     assert(!screen->open);
 #endif
+#ifdef CONTINUOUS_RESIZING_WORKAROUND
+    if (screen->video) {
+        SDL_RemoveEventWatch(event_watcher, screen);
+    }
+#endif
     if (screen->disconnect_started) {
         sc_disconnect_destroy(&screen->disconnect);
     }
@@ -1342,13 +1352,18 @@ sc_screen_destroy(struct sc_screen *screen) {
     sc_ika_window_destroy(&screen->ika_window);
     sc_texture_destroy(&screen->tex);
     av_frame_free(&screen->frame);
+    if (screen->resume_frame) {
+        av_frame_free(&screen->resume_frame);
+    }
+    sc_frame_buffer_destroy(&screen->fb);
 #ifdef SC_DISPLAY_FORCE_OPENGL_CORE_PROFILE
     SDL_GL_DestroyContext(screen->gl_context);
 #endif
+    // Hardware frames may depend on resources owned by the renderer, so all
+    // frames must be released before this point
     SDL_DestroyRenderer(screen->renderer);
     SDL_DestroyWindow(screen->window);
     sc_fps_counter_destroy(&screen->fps_counter);
-    sc_frame_buffer_destroy(&screen->fb);
     sc_mutex_destroy(&screen->mutex);
 
     SDL_Event event;
@@ -1591,9 +1606,15 @@ sc_screen_apply_frame(struct sc_screen *screen, bool can_resize) {
     if (screen->wl_direct.enabled) {
         screen->tex_stale = true;
     } else {
-        bool ok = sc_texture_update(&screen->tex, frame);
+        bool ok = sc_texture_prepare(&screen->tex, frame);
         if (!ok) {
             return false;
+        }
+
+        ok = sc_texture_update(&screen->tex, frame);
+        if (!ok) {
+            // Not fatal (for example on Windows with D3D9 while minimized)
+            LOGW("Could not update the texture");
         }
     }
 
@@ -1854,7 +1875,7 @@ sc_screen_set_theme_background(struct sc_screen *screen, uint32_t color) {
     }
 }
 
-void
+bool
 sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
     // The compositor's releases of the frames shown directly
     sc_wl_direct_dispatch(&screen->wl_direct);
@@ -1877,20 +1898,21 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
             }
 
             sc_screen_render(screen, false);
-            return;
+            return true;
         }
         case SC_EVENT_NEW_FRAME: {
             bool ok = sc_screen_update_frame(screen);
             if (!ok) {
-                LOGE("Frame update failed\n");
+                LOGE("Frame update failed");
+                return false;
             }
-            return;
+            return true;
         }
         case SDL_EVENT_WINDOW_EXPOSED:
             screen->window_occluded = false;
             sc_screen_update_window_hidden(screen);
             sc_screen_render(screen, true);
-            return;
+            return true;
         case SDL_EVENT_WINDOW_OCCLUDED:
             screen->window_occluded = true;
             sc_screen_update_window_hidden(screen);
@@ -1911,11 +1933,11 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
                 };
                 sc_flex_on_display_ready(&screen->flex, size);
             }
-            return;
+            return true;
         case SC_EVENT_THEME_BACKGROUND:
             sc_screen_set_theme_background(screen,
                 (uint32_t) (uintptr_t) event->user.data1);
-            return;
+            return true;
         case SC_EVENT_APP_AWAY: {
             // Trixie.apk: the display is empty, most often because its app
             // has just ended: the window goes at once, rather than show an
@@ -1923,7 +1945,7 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
             // the display gets an activity after all.
             bool away = (uintptr_t) event->user.data1;
             if (!screen->window_shown || away == screen->app_away) {
-                return;
+                return true;
             }
             screen->app_away = away;
             LOGD("App %s", away ? "away: window hidden" : "back: window shown");
@@ -1932,13 +1954,13 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
             } else {
                 sc_sdl_show_window(screen->window);
             }
-            return;
+            return true;
         }
         case SC_EVENT_GAMEKB_TIMER:
             if (screen->im.kg) {
                 sc_keyboard_gamepad_timer_on_event(screen->im.kg);
             }
-            return;
+            return true;
         case SC_EVENT_FLEX_TIMER:
             if (screen->flex_display && sc_flex_on_timer(&screen->flex)
                     && screen->window_shown) {
@@ -1962,15 +1984,15 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
                 // Resizing has settled: make the window size even
                 sc_ika_window_snap_even(&screen->ika_window);
             }
-            return;
+            return true;
         case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
             sc_ika_window_update_min_size(&screen->ika_window);
-            return;
+            return true;
         case SDL_EVENT_WINDOW_SHOWN:
             screen->window_hidden = false;
             sc_screen_update_window_hidden(screen);
             sc_ika_window_on_changed(&screen->ika_window);
-            return;
+            return true;
         case SDL_EVENT_WINDOW_MAXIMIZED:
             screen->window_minimized = false;
             sc_screen_update_window_hidden(screen);
@@ -1980,13 +2002,13 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
             if (screen->flex_display) {
                 sc_flex_on_window_state_changed(&screen->flex);
             }
-            return;
+            return true;
 // If defined, then the actions are already performed by the event watcher
 #ifndef CONTINUOUS_RESIZING_WORKAROUND
         case SDL_EVENT_WINDOW_RESIZED:
         case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
             sc_screen_on_resize(screen, &event->window);
-            return;
+            return true;
 #endif
         case SDL_EVENT_WINDOW_RESTORED:
             screen->window_minimized = false;
@@ -2001,7 +2023,7 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
                 apply_pending_resize(screen);
                 sc_screen_render(screen, true);
             }
-            return;
+            return true;
         case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
             LOGD("Switched to fullscreen mode");
             assert(screen->video);
@@ -2009,7 +2031,7 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
             if (screen->flex_display) {
                 sc_flex_on_window_state_changed(&screen->flex);
             }
-            return;
+            return true;
         case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
             LOGD("Switched to windowed mode");
             assert(screen->video);
@@ -2021,13 +2043,13 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
                 apply_pending_resize(screen);
                 sc_screen_render(screen, true);
             }
-            return;
+            return true;
         case SC_EVENT_DEVICE_DISCONNECTED:
             assert(!screen->disconnected);
             screen->disconnected = true;
             if (!screen->window_shown) {
                 // No window open
-                return;
+                return true;
             }
 
             sc_input_manager_handle_event(&screen->im, event);
@@ -2046,7 +2068,7 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
                 screen->disconnect_started = true;
             }
 
-            return;
+            return true;
     }
 
     if (screen->video
@@ -2057,7 +2079,7 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
                 && screen->window_shown) {
             sc_screen_render(screen, false);
         }
-        return;
+        return true;
     }
     if (sc_ika_window_titlebar_dirty(&screen->ika_window)
             && screen->window_shown) {
@@ -2088,7 +2110,7 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
     if (sc_screen_is_relative_mode(screen)
             && sc_screen_handle_mouse_capture_event(screen, event)) {
         // The mouse capture handler consumed the event
-        return;
+        return true;
     }
 
     if (!sc_screen_is_relative_mode(screen)
@@ -2102,7 +2124,7 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
             case SDL_EVENT_KEY_DOWN:
             case SDL_EVENT_KEY_UP:
                 if (sc_screen_handle_mouse_capture_event(screen, event)) {
-                    return;
+                    return true;
                 }
                 break;
             default:
@@ -2111,6 +2133,7 @@ sc_screen_handle_event(struct sc_screen *screen, const SDL_Event *event) {
     }
 
     sc_input_manager_handle_event(&screen->im, event);
+    return true;
 }
 
 void
@@ -2177,9 +2200,21 @@ sc_screen_handle_disconnection(struct sc_screen *screen) {
     }
 }
 
+bool
+sc_screen_content_contains(struct sc_screen *screen, float x, float y) {
+    // screen->rect is relative to the content, inside the window margin
+    x -= sc_ika_window_get_margin(&screen->ika_window);
+    y -= sc_ika_window_get_content_top(&screen->ika_window);
+
+    SDL_FRect *r = &screen->rect;
+    return x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h;
+}
+
 struct sc_point
 sc_screen_convert_window_to_frame_coords(struct sc_screen *screen,
-                                         int32_t x, int32_t y) {
+                                         float wx, float wy) {
+    int32_t x = wx;
+    int32_t y = wy;
     assert(screen->video);
 
     enum sc_orientation orientation = screen->orientation;

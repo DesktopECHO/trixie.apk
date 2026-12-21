@@ -1,27 +1,21 @@
 # Changelog
 
-## [Unreleased]
-
 ## [2.0.3] - 2026-12-21
 
 ### Changed
 - The images have Debian's latest updates, including Samba 4.25.4.
-- Install asks for the user name and password, and has a fourth choice, Disable autostart. The password is also Pi-hole's. Debian no longer makes up a password and shows it once.
-- Install shows the download's size and the free space, puts its parts side by side on wide screens, and one after the other on small ones such as the Rabbit R1's.
-- The console says "OK." before anything has run.
-- Remote desktop is faster: more frames a second for a computer that connects, on every device.
-- Short Wi-Fi pauses no longer stop the remote desktop's picture.
-- The panel is at the top left of the screen, fully visible, each time a computer connects.
-- What is chosen at Install to start with Android is turned on once the install has worked, where it was turned on before the download.
-- Android app windows have a thin light outline around them and their title bar, like the desktop's other windows, so they stand out on a dark desktop.
-- Resource/Device Info's power chart goes up to its highest value, where it stopped at 15 W, and its percentage charts show no figures.
-
+- Install asks for the user name and password, and adds a fourth choice, Disable autostart. Users are now prompted to create a username and password at deployment time.
+- Install indicates the download's size and free space.
+- Remote desktop perofrmance improvements.
+- Android app windows have a thin light outline around them and their title bar, like the desktop's other windows.
+- Resource/Device Info's power chart goes up to its highest value rather than a 15 W maximum.
+  
 ### Fixed
-- Pi-hole, AirPlay and the desktop's browser work on the local network on Android 17.
-- Chromium's window is drawn with the GPU on Android 17, where it could stay empty.
-- Automatic start, Home and the buttons no longer start the container while it is being installed.
-- An install that was cut short, as by a restart of the phone, is not started, and the app asks to install again.
-- Resource/Device Info names the GPU and display drivers where the kernel's first graphics card is an empty one, as on the Rabbit R1, where it showed "faux_driver".
+- Tweaks to allow accessing the local network on Android 17.
+- Chromium's window is drawn with the GPU on Android 17.
+- Automatic start no longer unintentionally starts the container while it is being installed.
+- An install that was cut short/corrupted is not started, and the app asks to install again.
+- Resource/Device Info properly names the GPU and display drivers.
 - Programs that draw with desktop OpenGL (glxgears, glxinfo, About Xfce) no longer crash on the Rabbit R1 and other PowerVR phones: the images carry the libhybris build that has this fix.
 
 ## [2.0.2] - 2026-12-19

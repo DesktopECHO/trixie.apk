@@ -1,0 +1,5 @@
+- Install asks for the user name and password, and can turn off autostart
+- Remote desktop is faster, and short Wi-Fi pauses no longer stop it
+- Android app windows have a thin outline
+- Fixes for Android 17: Pi-hole, AirPlay and the browser on the local network, Chromium drawn with the GPU
+- Fixes: an install cut short is not started; OpenGL programs no longer crash on PowerVR phones such as the Rabbit R1

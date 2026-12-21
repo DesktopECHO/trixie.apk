@@ -2,7 +2,10 @@
 
 ## [Unreleased]
 
+## [2.0.3] - 2026-12-21
+
 ### Changed
+- The images have Debian's latest updates, including Samba 4.25.4.
 - Install asks for the user name and password, and has a fourth choice, Disable autostart. The password is also Pi-hole's. Debian no longer makes up a password and shows it once.
 - Install shows the download's size and the free space, puts its parts side by side on wide screens, and one after the other on small ones such as the Rabbit R1's.
 - The console says "OK." before anything has run.

@@ -133,6 +133,10 @@ def kernel_module(*devices):
         driver = "/sys/class/%s/device/driver" % device
         if not os.path.exists(driver):
             continue
+        # a card with no hardware behind it (the kernel's "faux" bus) is
+        # not the display
+        if "/bus/faux/" in os.path.realpath(driver):
+            continue
         module = driver + "/module"
         name = os.path.basename(os.path.realpath(module if os.path.exists(module) else driver))
         known = {"mali": "mali_kbase", "mali-utgard": "mali"}.get(name)
@@ -142,9 +146,28 @@ def kernel_module(*devices):
     return None
 
 
+# drivers of a GPU that is a card of its own, apart from the display's
+GPU_DRIVERS = ("pvrsrvkm", "powervr", "panfrost", "panthor", "lima")
+
+
+def drm_cards(gpu):
+    """The kernel's graphics cards, in order: the GPU's or the others."""
+    try:
+        names = sorted((n for n in os.listdir("/sys/class/drm") if re.fullmatch(r"card\d+", n)),
+                       key=lambda n: int(n[4:]))
+    except OSError:
+        return []
+    found = []
+    for n in names:
+        driver = os.path.basename(os.path.realpath("/sys/class/drm/%s/device/driver" % n))
+        if (driver in GPU_DRIVERS) == gpu:
+            found.append("drm/" + n)
+    return found
+
+
 GPU_NAME = gpu_name()
-GPU_MODULE = kernel_module("kgsl/kgsl-3d0", "misc/mali0", "misc/mali")
-DISPLAY_MODULE = kernel_module("drm/card0", "graphics/fb0")
+GPU_MODULE = kernel_module("kgsl/kgsl-3d0", "misc/mali0", "misc/mali", *drm_cards(True))
+DISPLAY_MODULE = kernel_module(*drm_cards(False), "graphics/fb0")
 
 
 def gpu_path():

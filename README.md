@@ -42,40 +42,37 @@
 - Trixie.apk will ask to install Debian. Enter a user name and password, and choose what happens when Android starts (**Server**, **Desktop**, **Launcher** or **Disable autostart**).
 - Tap **Install** and it will download the filesystem image and start the Debian container.
 
-<img width="800" alt="The Install question" src="fastlane/metadata/android/en-US/images/phoneScreenshots/3-install-fire-hd-8.png" />
+<img width="800" alt="The Install dialog" src="fastlane/metadata/android/en-US/images/phoneScreenshots/3-install-fire-7.png" />
 
-- To change the host name (based on the device's Android codename) before deployment, tap **Cancel** and open **Container setup** in the menu (**≡**, top left). Set your preferences and tap the **Install** button.
-- Debian starts up when the deployment is complete. Use your password for Remote Desktop, SSH, sudo and Pi-hole logins.
+- When the deployment is complete, container services start up and the system is ready for use.  Your password is set for Remote Desktop, SSH, and Pi-hole access.
 
-<img width="800" alt="The app after an install, with the password covered" src="fastlane/metadata/android/en-US/images/phoneScreenshots/4-app-fire-hd-8.png" />
+- Tap **Desktop** to open the Xfce desktop environment.  It will open automatically if **Desktop** or **Launcher** was selected at install.
 
-- With **Server**, tap **Desktop** to open the Xfce desktop. It will open on its own if you selected **Desktop** or **Trixie.apk launcher**.
+## Post-Deployment:
 
-- Note the the bottom of the launcher menu has buttons for settings, shutdown, and reboot.  To prevent accidental activation a long-press is needed to trigger one of the buttons.
+### The app
+
+- The bar at the top shows the device's host name and address, with a lamp that turns green when Trixie is ready.
+- To open or reconnect the desktop, tap the blue **Desktop** button below the console.  The button turns gray when the desktop session is not available.
+- The container **Start** / **Stop** button is next to the **Desktop** button.  To restart, long-press **Stop**.
+- Administrative options are in the menu (**≡**), at the top left: **App settings** and **Container setup**, **Android settings**, and under **Maintenance** are **Install**, **Configure**, **Export** and **Status**.
+- **Status** shows graphs of the last five minutes of processor, memory, storage and network activity.  Battery history shows a graph of the charge level over the last 12 hours (yellow when it is charging) along with temperature, current, voltage and power source.
+- **Export** writes the container as an archive, by default `/sdcard/Documents/trixie.tar.gz` (`/data/local/tmp/` where Documents cannot be written); the name's ending (`.tar.gz`, `.tar.bz2` or `.tar.xz`) says how it is packed.
+
+<img width="800" alt="The app's menu" src="fastlane/metadata/android/en-US/images/phoneScreenshots/4-app-menu-fire-7.png" />
+
+<img width="800" alt="Status, with battery protection" src="fastlane/metadata/android/en-US/images/phoneScreenshots/7-status-fire-7.png" />
+
+### The desktop
+
+- At the bottom right of the app menu are the _Settings_, _Shutdown_, and _Reboot_ buttons.  To prevent accidental activation, a long-press is needed to select one of these options.
+- To open the deployment console, click **Back to Trixie.apk**
+- To manage Pi-hole, tap the icon in the app menu named **Pi-hole Admin**.  Enter your password and tap **Log in**.
+- **Resource/Device Info** displays statistics like the app's **Status**, as well as a task manager displaying running apps and processes, along with a kill button when needed.
 
 <img width="800" alt="The desktop with its menu open" src="fastlane/metadata/android/en-US/images/phoneScreenshots/1-menu-fire-hd-8.png" />
 
-## Post-Deployment:
- 
-- The bar at the top shows the device's host name and address, with an indicator lamp that turns green when Trixie is ready.
-
-- The container Start / Stop button is located at the bottom of the console.  Hold **STOP** to trigger a restart instead.
-
-- To open or reconnect the desktop, tap the wide **Desktop** button below the console.  The button will appear dimmed when the desktop session is not available.  Before anything is installed the same button reads **Install**.
-
-- Everything else is in the menu (**≡**), at the top left: **App settings** and **Container setup**, **Android settings**, and under **Maintenance** **Install**, **Configure**, **Export** and **Status**.
-
-- **Status** shows graphs of the last five minutes of processor, memory, storage and network activity.  Battery history shows a graph of the charge level over the last 12 hours (yellow when it is charging) along with temperature, current, voltage and power source.
-
-- On the desktop, **Resource/Device Info** displays similar statistics about the device, as well as a task manager displaying running apps and processes, along with a kill button when needed.  
- 
 <img width="800" alt="Resource/Device Info on the battery page" src="fastlane/metadata/android/en-US/images/phoneScreenshots/5-resources-fire-hd-8.png" />
-
-- **Export** writes the container as an archive, by default `/sdcard/Documents/trixie.tar.gz` (`/data/local/tmp/` where Documents cannot be written); the name's ending (`.tar.gz`, `.tar.bz2` or `.tar.xz`) says how it is packed.
-
-- To switch from Xfce to Android, click **Back to Trixie.apk** in the app menu.
-
-- To manage Pi-hole, tap the icon in the app menu named **Pi-hole Admin**.  Enter your password and tap **Log in**.
 
 ## Troubleshooting:
 

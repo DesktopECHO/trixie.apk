@@ -19,6 +19,7 @@
 - Automatic start, Home and the buttons no longer start the container while it is being installed.
 - An install that was cut short, as by a restart of the phone, is not started, and the app asks to install again.
 - Resource/Device Info names the GPU and display drivers where the kernel's first graphics card is an empty one, as on the Rabbit R1, where it showed "faux_driver".
+- Programs that draw with desktop OpenGL (glxgears, glxinfo, About Xfce) no longer crash on the Rabbit R1 and other PowerVR phones: the images carry the libhybris build that has this fix.
 
 ## [2.0.2] - 2026-12-19
 

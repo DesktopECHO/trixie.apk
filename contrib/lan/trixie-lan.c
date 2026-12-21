@@ -7,23 +7,19 @@
  * ACCESS_LOCAL_NETWORK. The container's uids are no apps of Android's and
  * cannot be given it: Pi-hole answered only on the phone itself, and the
  * desktop's browser did not reach the router. Android's filter is a BPF
- * program in the kernel which reads two tables (packages/modules/
- * Connectivity, bpf/progs/netd.c and netd.h):
+ * program in the kernel, which reads the permission from a table
+ * (packages/modules/Connectivity, bpf/progs/netd.c and netd.h):
+ * uid_permission_chunk_map, seven bits for each uid, the lowest of them
+ * ACCESS_LOCAL_NETWORK. This gives that bit to the uids below 10000, which are
+ * Android's own and the container's; apps keep what the user gave them, and
+ * the protection stays on for them.
  *
- *  - permission_propagation_enabled_map, one value: whether the permission
- *    counts. Off, the protection is off for the whole phone, but for apps
- *    Android lists as blocked. Android 17's second update (QPR2) no longer
- *    has it.
- *  - uid_permission_chunk_map: seven bits for each uid, the lowest of them
- *    ACCESS_LOCAL_NETWORK. Where the first table is gone, the uids below
- *    10000, which are Android's own and the container's, get that bit here;
- *    apps keep what the user gave them.
+ * Android empties the table when it starts, so this runs at each start of the
+ * container, as root. A table that is not as known here is left alone.
  *
- * Android sets both tables again when it starts, so this runs at each start
- * of the container, as root. A table that is not as known here is left alone.
- *
- * Exit status: 0 changed, 1 nothing to do (no such protection, or it is off
- * already), 2 could not be changed (the reason is on stderr).
+ * Exit status: 0 changed, 1 nothing to do (no such protection, or the uids
+ * have the permission already), 2 could not be changed (the reason is on
+ * stderr).
  */
 #include <errno.h>
 #include <linux/bpf.h>
@@ -34,7 +30,6 @@
 #include <unistd.h>
 
 #define TABLES "/sys/fs/bpf/netd_shared/"
-#define SWITCH TABLES "map_netd_permission_propagation_enabled_map"
 #define UIDS TABLES "map_netd_uid_permission_chunk_map"
 
 #define BITS 7			/* a uid's permissions */
@@ -93,21 +88,6 @@ static int entry(int cmd, int fd, uint32_t key, void *value)
 	return bpf(cmd, &attr);
 }
 
-static int switch_off(void)
-{
-	uint8_t on;
-	int fd = table(SWITCH, BPF_MAP_TYPE_ARRAY, sizeof(on));
-
-	if (fd < 0 || entry(BPF_MAP_LOOKUP_ELEM, fd, 0, &on) < 0)
-		return failed(SWITCH);
-	if (!on)
-		return 1;
-	on = 0;
-	if (entry(BPF_MAP_UPDATE_ELEM, fd, 0, &on) < 0)
-		return failed(SWITCH);
-	return 0;
-}
-
 static int allow_uids(void)
 {
 	uint64_t chunk[BLOCKS];
@@ -152,13 +132,8 @@ static int allow_uids(void)
 	return changed ? 0 : 1;
 }
 
-int main(int argc, char **argv)
+int main(void)
 {
-	/* "uids": as where the switch is gone, to try that on a phone that has it */
-	int uids = argc > 1 && strcmp(argv[1], "uids") == 0;
-
-	if (!uids && access(SWITCH, F_OK) == 0)
-		return switch_off();
 	if (access(UIDS, F_OK) == 0)
 		return allow_uids();
 	return 1;

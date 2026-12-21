@@ -1208,10 +1208,10 @@ container_unlock()
 # local_network_allow: from Android 17 on, Android keeps every uid without its
 # local network permission off the local network, and the container's uids are
 # no apps that could have it: Pi-hole answered only on the phone itself.
-# trixie-lan turns that protection off, for the whole phone, or where Android
-# no longer has the switch, allows the uids below the apps'. Android sets it
-# again when it starts, so this is part of every start. Says nothing on a
-# phone without the protection, or where it is off already.
+# trixie-lan gives the uids below the apps' that permission in Android's table;
+# apps keep the protection. Android empties the table when it starts, so this
+# is part of every start. Says nothing on a phone without the protection, or
+# where the uids have the permission already.
 local_network_allow()
 {
     local err rc
@@ -1219,10 +1219,10 @@ local_network_allow()
     err=$("${ENV_DIR}/bin/trixie-lan" 2>&1)
     rc=$?
     case "${rc}" in
-    0) msg "Turning off Android's local network protection ... done" ;;
+    0) msg "Giving the container the local network ... done" ;;
     1) ;;
     *)
-        msg "Turning off Android's local network protection ... fail"
+        msg "Giving the container the local network ... fail"
         msg "    ${err}"
         msg "    Other devices may not reach the container's services."
     ;;

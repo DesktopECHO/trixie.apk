@@ -1,9 +1,18 @@
 # Changelog
 
-## [2.0.4] - Unreleased
+## [2.0.4] - 2026-12-21
 
 ### Changed
+- Battery protection starts out off where the device's own charge limit is on (LineageOS, Pixel), and App settings and Status say so.
+- Status says when a device can't pause charging.
 - Chromium shows web pages dark, also those without a dark theme of their own. To turn it off, set `chrome://flags/#enable-force-dark` to Disabled.
+- The images have Debian's latest updates and Pi-hole 6.7.
+
+### Fixed
+- Uninstalling an app on Android 17 no longer restarts Android while Debian runs.
+- Battery protection no longer restarts a Fire 7.
+- Battery protection keeps running when the app is updated.
+- Charging no longer stays paused when battery protection is turned off during an update of the app.
 
 ## [2.0.3] - 2026-12-21
 

@@ -1,0 +1,4 @@
+- Uninstalling an app on Android 17 no longer restarts Android while Debian runs
+- Battery protection no longer restarts a Fire 7, and keeps running when the app is updated
+- Battery protection starts out off where the device's own charge limit is on
+- Chromium shows web pages dark

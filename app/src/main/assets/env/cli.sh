@@ -179,9 +179,9 @@ trusted_digest()
 {
     case "$1" in
     "$(release_image)")
-        echo 4e2049a2789f3b8725d189bcf59cf76fe9005c74e3f7205f7d596d23f98ed029 ;;
+        echo 97efe2a6ecbff588efb8897f8d637fc98891c892944b286f58a6abcc6a15ef5e ;;
     "$(release_image 32)")
-        echo 287fe873d23a50d9b2d633b6b12a3bd55a32e653ed297367a8f6b311e481c032 ;;
+        echo 0d635a9bf0535f452255a8783b47bba4e28fec5af9d65ba43f05a2411d88ad88 ;;
     esac
 }
 

@@ -39,7 +39,18 @@ do_configure()
         # (it came from another device) gets this device's host name here.
         chroot_exec -u root usermod -c "'${GECOS_STRING}'" "${USER_NAME}"
     fi
-    echo "${USER_NAME}:${USER_PASSWORD}" | chroot_exec -u root chpasswd
+    # The password, as Install's dialog asked for it: in the settings as
+    # b64:BASE64, as it may hold any character; older settings have it as it
+    # is. A new container's first start (/etc/trixie/boot) also makes it
+    # Pi-hole's, and removes the file it finds it in.
+    { printf '%s\n' "${USER_NAME}"; printf '%s\n' "${USER_PASSWORD}"; } |
+        chroot_exec /bin/sh -c 'IFS= read -r name; IFS= read -r pw
+            case "${pw}" in b64:*) pw=$(printf "%s" "${pw#b64:}" | base64 -d) ;; esac
+            printf "%s:%s\n" "${name}" "${pw}" | chpasswd
+            if [ ! -f /etc/trixie/first-run-done ]; then
+                mkdir -p /var/lib/trixie
+                (umask 077; printf "%s" "${pw}" > /var/lib/trixie/first-password)
+            fi'
     chroot_exec -u root chown -R "${USER_NAME}:${USER_NAME}" "$(user_home "${USER_NAME}")"
     return 0
 }

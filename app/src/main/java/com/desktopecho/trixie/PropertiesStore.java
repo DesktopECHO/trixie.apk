@@ -21,6 +21,9 @@ class PropertiesStore extends ParamUtils {
     private static final Pattern RELEASE_IMAGE = Pattern.compile(
             "^https://github\\.com/DesktopECHO/trixie\\.apk/releases/(latest/download|download/[^/]+)/(trixie|trixie32)\\.tar\\.xz$");
 
+    // How the settings file holds the user's password (fixOutputParam)
+    private static final String PASSWORD_MARK = "b64:";
+
     PropertiesStore() {
         super(name, params);
     }
@@ -56,6 +59,11 @@ class PropertiesStore extends ParamUtils {
         switch (key) {
             case "user_password":
                 if (value.isEmpty()) value = PrefStore.generatePassword();
+                // the settings file is read by the shell: a password may hold
+                // any character, as b64:BASE64 it holds none it would read
+                // (core/profile decodes it)
+                value = PASSWORD_MARK + android.util.Base64.encodeToString(
+                        value.getBytes(java.nio.charset.StandardCharsets.UTF_8), android.util.Base64.NO_WRAP);
                 break;
             case "host_name":
                 value = PrefStore.hostName(value);
@@ -85,6 +93,16 @@ class PropertiesStore extends ParamUtils {
     public String fixInputParam(Context c, String key, String value) {
         if (value != null) {
             switch (key) {
+                case "user_password":
+                    if (value.startsWith(PASSWORD_MARK)) {
+                        try {
+                            value = new String(android.util.Base64.decode(value.substring(PASSWORD_MARK.length()),
+                                    android.util.Base64.DEFAULT), java.nio.charset.StandardCharsets.UTF_8);
+                        } catch (IllegalArgumentException e) {
+                            // not one of ours: as it is
+                        }
+                    }
+                    break;
                 case "source_path":
                     value = currentSourcePath(c, value);
                     break;

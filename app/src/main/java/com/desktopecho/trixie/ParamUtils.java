@@ -31,7 +31,7 @@ class ParamUtils {
             String line;
             while ((line = br.readLine()) != null) {
                 if (!line.startsWith("#") && !line.isEmpty()) {
-                    String[] pair = line.split("=");
+                    String[] pair = line.split("=", 2);  // a value may hold "="
                     String key = pair[0];
                     String value = pair[1];
                     map.put(key, value.replaceAll("\"", ""));

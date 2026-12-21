@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A note in Install's dialog: the download and the free space, or (in
+     amber) that the Debian there is replaced -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#1A808080" />
+    <corners android:radius="10dp" />
+</shape>

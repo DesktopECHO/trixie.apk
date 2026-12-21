@@ -213,6 +213,30 @@
     <!-- INSTALL -->
     <string name="title_install_dialog">Install</string>
     <string name="message_install_dialog">Start Debian 13 (Trixie) install?</string>
+    <string name="install_title">Install Debian 13</string>
+    <string name="install_account">Your account</string>
+    <string name="install_password">Password</string>
+    <string name="install_show_password">Show password</string>
+    <string name="install_account_note">For remote desktop, SSH\nand Pi-hole\'s admin page.</string>
+    <string name="install_startup">When Android starts</string>
+    <string name="install_mode_server">Server</string>
+    <string name="install_mode_desktop">Desktop</string>
+    <string name="install_mode_launcher">Launcher</string>
+    <string name="install_mode_off">Disable autostart</string>
+    <string name="install_mode_server_short">Starts with Android. Tap Desktop to open the GUI.</string>
+    <string name="install_mode_desktop_short">Starts with Android and opens the desktop.</string>
+    <string name="install_mode_launcher_short">Debian and Xfce are your Android home screen.</string>
+    <string name="install_mode_off_summary">Debian starts only when you tap Start.</string>
+    <string name="install_replaces">This will replace an existing Debian deployment.</string>
+    <string name="install_next">Next</string>
+    <string name="install_back">Back</string>
+    <string name="install_install">Install</string>
+    <string name="install_download">Download: %1$s</string>
+    <string name="install_download_unknown">Download: ~400 MB</string>
+    <string name="install_free">Device Free: %1$s</string>
+    <string name="install_image">Image: %1$s</string>
+    <string name="install_error_name">Use lowercase letters, digits, - or _, starting with a letter.</string>
+    <string name="install_error_taken">Debian already uses that name. Try another.</string>
     <string name="message_install_download">This downloads a Debian image of about 400 MB from Trixie.apk releases on GitHub.</string>
     <!-- CONFIGURE -->
     <string name="title_configure_dialog">Configure</string>
@@ -320,7 +344,7 @@
     <string name="status_stopped">Stopped</string>
     <string name="status_not_installed">Not installed</string>
     <string name="status_working">Working…</string>
-    <string name="help_text">This application lets you download, install, and manage a Debian Linux container on Android</string>
+    <string name="help_text">OK.</string>
     <!-- ABOUT -->
     <string name="about_text">This application lets you download, install, and manage a Debian Linux container on Android.\n\nFor more information visit the <a href="https://github.com/desktopecho/trixie.apk">project page</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2026 DesktopECHO, GPLv3.</string>
     <string name="service_notification_channel_name">Services</string>
@@ -329,5 +353,5 @@
     <!-- Trixie Launcher -->
     <string name="desktop_notification_channel_name">Desktop notifications</string>
     <string name="launcher_title">Trixie.apk Launcher</string>
-    <string name="summary_launcher_preference">Trixie.apk replaces the Android launcher and Debian Linux with Xfce becomes the primary method of working with this device.</string>
+    <string name="summary_launcher_preference">Trixie.apk becomes Android\'s default launcher, and you interact with this device through Xfce on Debian.</string>
 </resources>

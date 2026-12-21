@@ -162,14 +162,16 @@ do_start() {
 	  chown root:xrdp /etc/xrdp/key.pem
 	  chmod 440 /etc/xrdp/key.pem
 
-          PASSWORD="$(xkcdpass -C first -n 2 -d-)"
-          printf "$PRI_USER:%s\n" "$PASSWORD" | chpasswd  >>/tmp/p4a.log 2>&1
-          /usr/local/bin/pihole setpassword "$PASSWORD" >>/tmp/p4a.log 2>&1
-          echo "$PASSWORD" > /var/tmp/p4a
+          # Pi-hole's password is the user's, which Install's dialog asked
+          # for (core/profile leaves it here).
+          if [ -s /var/lib/trixie/first-password ]; then
+            /usr/local/bin/pihole setpassword "$(cat /var/lib/trixie/first-password)" >>/tmp/p4a.log 2>&1
+          fi
           # Pi-hole is updated once every service runs (/etc/trixie/local).
           touch /var/tmp/pihole-update
           touch /etc/trixie/first-run-done
         fi
+        rm -f /var/lib/trixie/first-password
 
         # Some devices have hidepid=2 set
         mount -o remount,rw,hidepid=0 /proc

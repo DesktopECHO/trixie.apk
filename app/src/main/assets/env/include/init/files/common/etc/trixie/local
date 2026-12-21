@@ -100,24 +100,6 @@ do_start() {
           /usr/local/sbin/trixie-android-apps >/dev/null 2>&1 </dev/null &
         fi
 
-        if [ -f /var/tmp/p4a ] ; then
-           P4A=`cat /var/tmp/p4a`
-           rm /var/tmp/p4a
-           # On Android's clipboard too: the app takes it from a file only
-           # root can read, and removes it (receiver/ActionReceiver.java), so
-           # it is in no command line and no broadcast.
-           printf '%s' "$P4A" | unchroot sh -c 'umask 077; cat > /data/data/com.desktopecho.trixie/files/.password && am broadcast -n com.desktopecho.trixie/.receiver.ActionReceiver -a com.desktopecho.trixie.BROADCAST_ACTION --ez password true' >/dev/null 2>&1
-           echo '_______________________________________________'
-           echo
-           echo " IMPORTANT: RDP/SSH/Pi-hole admin password is"
-           echo "            shown below ONCE, record it now!"
-           echo
-           echo "            --> $P4A <--"
-           echo '_______________________________________________'
-           echo
-           P4A=" "
-        fi
-
 	if [ -x /etc/rc.local ]; then
 	        [ "$VERBOSE" != no ] && log_begin_msg "Running local boot scripts (/etc/rc.local)"
 		/etc/rc.local

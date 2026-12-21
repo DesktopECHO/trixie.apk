@@ -107,9 +107,13 @@ public class ExecService extends JobIntentService {
                     // before there is a whole container to start, or Home and
                     // Android's boot would start one that is not.
                     String autostart = intent.getStringExtra("autostart");
-                    if (autostart != null)
-                        TrixieLauncher.setAutostart(getApplicationContext(), true, autostart,
+                    // "off": Install's dialog said not to start with Android
+                    if (autostart != null) {
+                        boolean on = !InstallDialog.OFF.equals(autostart);
+                        TrixieLauncher.setAutostart(getApplicationContext(), on,
+                                on ? autostart : PrefStore.getAutostartMode(getApplicationContext()),
                                 PrefStore.getAutostartDelay(getApplicationContext()));
+                    }
                     // After successful deployment, start the debian instance
                     EnvUtils.cli(getApplicationContext(), "start",
                             "-m -d " + PrefStore.getStartDesktop(getApplicationContext()));

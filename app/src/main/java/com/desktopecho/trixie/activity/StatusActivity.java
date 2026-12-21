@@ -449,7 +449,8 @@ public class StatusActivity extends AppCompatActivity {
             lines(canvas, max);
             canvas.restore();
             names.draw(canvas, span, names.inset, names.inset / 2);
-            names.scale(canvas, fixedMax > 0 ? (int) fixedMax + "%" : rate(max), getWidth());
+            // a percentage's top is plain; a rate's is named
+            if (fixedMax <= 0) names.scale(canvas, rate(max), getWidth());
         }
 
         /** The value at the graph's top. */
@@ -1062,7 +1063,7 @@ public class StatusActivity extends AppCompatActivity {
             boolean limits = low >= 0 && high > low;
             names.ground(canvas, w, h);
             // the limits' names, and the scale's, have the graph's end to themselves
-            if (limits) w -= names.text.measureText("100%") + 2 * names.inset;
+            if (limits) w -= names.text.measureText(high + "%") + 2 * names.inset;
             for (int i = 1; i < 4; i++) canvas.drawLine(0, h * i / 4f, w, h * i / 4f, grid);
             long now = android.os.SystemClock.elapsedRealtime();
             // a stretch for each time it charged or did not, from the last
@@ -1094,8 +1095,7 @@ public class StatusActivity extends AppCompatActivity {
                 // edge, the names are moved and the lines' ends slant to them
                 float lowY = y(low, h), highY = y(high, h);
                 float tall = names.digit() + 4 * d, edge = names.digit() / 2 + 2 * d;
-                // the top of the scale has its name there too
-                float first = high < 100 ? edge + tall : edge;
+                float first = edge;
                 float more = Math.max(0, tall - (lowY - highY)) / 2;
                 float highAt = Math.max(first, highY - more);
                 float lowAt = Math.min(h - edge, Math.max(highAt + tall, lowY + more));
@@ -1107,9 +1107,6 @@ public class StatusActivity extends AppCompatActivity {
                 canvas.drawLine(w, highY, end, highAt, limit);
                 names.centred(canvas, low + "%", w + names.inset, lowAt);
                 names.centred(canvas, high + "%", w + names.inset, highAt);
-                if (high < 100) names.centred(canvas, "100%", w + names.inset, edge);
-            } else {
-                names.scale(canvas, "100%", w);
             }
             names.draw(canvas, span, names.inset, names.inset / 2);
         }

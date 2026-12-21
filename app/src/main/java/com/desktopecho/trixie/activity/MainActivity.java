@@ -87,6 +87,8 @@ public class MainActivity extends AppCompatActivity {
     private boolean containerUp = false;
     private boolean desktopUp = false;
     private boolean installed = true;
+    // Install's dialog, while it is open; a turn of the screen shows it again
+    private com.desktopecho.trixie.InstallDialog installDialog;
     private boolean changingAtLook = false;
     private String address;
 
@@ -242,8 +244,18 @@ public class MainActivity extends AppCompatActivity {
 
     private void enable(View button, boolean enabled) {
         button.setEnabled(enabled);
-        // neither the icon nor the button's own colour has a grey
+        // neither the icon nor the button's own colour has a grey: dim it,
+        // and take out most of its colour
         button.setAlpha(enabled ? 1.0f : 0.4f);
+        if (enabled) {
+            button.setLayerType(View.LAYER_TYPE_NONE, null);
+        } else {
+            android.graphics.ColorMatrix m = new android.graphics.ColorMatrix();
+            m.setSaturation(0.3f);
+            android.graphics.Paint p = new android.graphics.Paint();
+            p.setColorFilter(new android.graphics.ColorMatrixColorFilter(m));
+            button.setLayerType(View.LAYER_TYPE_HARDWARE, p);
+        }
     }
 
     // The icon before the button's label; white on the coloured button,
@@ -386,6 +398,9 @@ public class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        if (installDialog != null) {
+            if (isChangingConfigurations()) installDialog.keepForTurn();
+        }
         desktopGone = true;
         com.desktopecho.trixie.HomeChooser.leave(this);
         stateHandler.removeCallbacks(stateLook);
@@ -547,6 +562,8 @@ public class MainActivity extends AppCompatActivity {
 
         waitForRoot();
         askForHome(getIntent());
+        // Install's dialog was open as the screen turned
+        if (com.desktopecho.trixie.InstallDialog.carried()) containerDeploy();
     }
 
     @Override
@@ -983,43 +1000,13 @@ public class MainActivity extends AppCompatActivity {
      * Container deploy action
      */
     private void containerDeploy() {
-        float density = getResources().getDisplayMetrics().density;
-        // What starts with Android (App settings' Automatic start): what it is
-        // set to, or Server while it is off.
-        final com.desktopecho.trixie.StartupChoice startup = new com.desktopecho.trixie.StartupChoice(this,
-                PrefStore.isAutostart(this) ? PrefStore.getAutostartMode(this) : PrefStore.AUTOSTART_SERVER);
-        // What is about to be downloaded; an image the user chose as the
-        // Source path needs no such word.
-        String question = getString(R.string.message_install_dialog);
-        if (PrefStore.isReleaseImage(this))
-            question = getString(R.string.message_install_download) + "\n\n" + question;
-        // The message and the list scroll together where the screen is too
-        // short for both, so the buttons are always there.
-        android.widget.TextView message = new android.widget.TextView(this);
-        androidx.core.widget.TextViewCompat.setTextAppearance(message,
-                androidx.appcompat.R.style.TextAppearance_AppCompat_Subhead);
-        message.setText(question);
-        message.setPadding((int) (4 * density), 0, (int) (4 * density), (int) (8 * density));
-        android.widget.LinearLayout layout = new android.widget.LinearLayout(this);
-        layout.setOrientation(android.widget.LinearLayout.VERTICAL);
-        layout.setPadding((int) (20 * density), (int) (16 * density), (int) (20 * density), 0);
-        layout.addView(message);
-        layout.addView(startup);
-        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
-        scroll.addView(layout);
-        new AlertDialog.Builder(this)
-                .setTitle(R.string.title_install_dialog)
-                .setView(scroll)
-                .setCancelable(false)
-                .setPositiveButton(android.R.string.yes,
-                        (dialog, id) -> {
-                            clearForDeploy();
-                            EnvUtils.installService(getApplicationContext(), startup.mode());
-                            showButtons();
-                        })
-                .setNegativeButton(android.R.string.no,
-                        (dialog, id) -> dialog.cancel())
-                .show();
+        if (installDialog != null && installDialog.isShowing()) return;
+        installDialog = new com.desktopecho.trixie.InstallDialog(this, autostart -> {
+            clearForDeploy();
+            EnvUtils.installService(getApplicationContext(), autostart);
+            showButtons();
+        });
+        installDialog.show();
     }
 
     /**

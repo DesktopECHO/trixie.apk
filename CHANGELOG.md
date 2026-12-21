@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Changed
+- Install asks for the user name and password, and has a fourth choice, Disable autostart. The password is also Pi-hole's. Debian no longer makes up a password and shows it once.
+- Install shows the download's size and the free space, puts its parts side by side on wide screens, and one after the other on small ones such as the Rabbit R1's.
+- The console says "OK." before anything has run.
 - Remote desktop is faster: more frames a second for a computer that connects, on every device.
 - Short Wi-Fi pauses no longer stop the remote desktop's picture.
 - The panel is at the top left of the screen, fully visible, each time a computer connects.

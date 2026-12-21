@@ -39,14 +39,13 @@
 
 - Install [trixie.apk](https://github.com/DesktopECHO/trixie.apk/releases/latest/download/trixie.apk) and open the app.  
 - Tap **Allow** if asked for permission to access files or run as root.
-- Trixie.apk will ask to install Debian and let you choose your startup method (Server/Desktop/Launcher).
-- Tap **OK** and it will download the filesystem image and start the Debian contaner.
+- Trixie.apk will ask to install Debian. Enter a user name and password, and choose what happens when Android starts (**Server**, **Desktop**, **Launcher** or **Disable autostart**).
+- Tap **Install** and it will download the filesystem image and start the Debian container.
 
 <img width="800" alt="The Install question" src="fastlane/metadata/android/en-US/images/phoneScreenshots/3-install-fire-hd-8.png" />
 
-- If you want to change the default user name (android) or host name (based on the device's Android codename) before deployment, tap **Cancel** and open **Container setup** in the menu (**≡**, top left). Set your preferences and tap the **Install** button.
-- Debian starts-up when the deployment is complete and displays a generated password in the console. Use it for Remote Desktop, SSH and Pi-hole logins.
-- **Note**: The password appears only once, so make sure you record it.  It is also copied to Android's clipboard so you can paste it into the password field of the Pi-hole managemenmt page.
+- To change the host name (based on the device's Android codename) before deployment, tap **Cancel** and open **Container setup** in the menu (**≡**, top left). Set your preferences and tap the **Install** button.
+- Debian starts up when the deployment is complete. Use your password for Remote Desktop, SSH, sudo and Pi-hole logins.
 
 <img width="800" alt="The app after an install, with the password covered" src="fastlane/metadata/android/en-US/images/phoneScreenshots/4-app-fire-hd-8.png" />
 
@@ -76,7 +75,7 @@
 
 - To switch from Xfce to Android, click **Back to Trixie.apk** in the app menu.
 
-- To manage Pi-hole, tap the icon in the app menu named **Pi-hole Admin**.  Paste the clipboard's contents into the password field and tap **Log in**.
+- To manage Pi-hole, tap the icon in the app menu named **Pi-hole Admin**.  Enter your password and tap **Log in**.
 
 ## Troubleshooting:
 

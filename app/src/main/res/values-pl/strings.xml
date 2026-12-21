@@ -273,7 +273,7 @@
     <string name="status_stopped">Zatrzymany</string>
     <string name="status_not_installed">Nie zainstalowano</string>
     <string name="status_working">Trwa…</string>
-    <string name="help_text">Ta aplikacja pozwala pobrać i zainstalować kontener Debian Linux na Androidzie oraz nim zarządzać</string>
+    <string name="help_text">OK.</string>
     <!-- ABOUT -->
     <string name="about_text">Ta aplikacja pozwala pobrać i zainstalować kontener Debian Linux na Androidzie oraz nim zarządzać.\n\nAby uzyskać więcej informacji, odwiedź <a href="https://github.com/desktopecho/trixie.apk">stronę projektu</a>.\n\n&#169; 2012&#8211;2019 Anton Skshidlevsky, GPLv3.\n&#169; 2021&#8211;2026 DesktopECHO, GPLv3.</string>
     <string name="service_notification_channel_name">Usługi</string>

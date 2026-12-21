@@ -729,6 +729,27 @@ public class PrefStore {
         return cleanHostName(PROPERTIES.get(c, "host_name"));
     }
 
+    /** The container's user, as Properties has it (Install's dialog sets it). */
+    public static String getUserName(Context c) {
+        return PROPERTIES.get(c, "user_name");
+    }
+
+    /**
+     * The user and password Install's dialog was given, for the next deploy:
+     * the user also gets the privileged groups, as Container setup gives them,
+     * and the settings file is written now, as the deploy reads it.
+     */
+    public static void setAccount(Context c, String name, String password) {
+        // as text, whatever they are: set() keeps "true" and "false" as switches
+        c.getSharedPreferences(PropertiesStore.name, Context.MODE_PRIVATE).edit()
+                .putString("user_name", name)
+                .putString("user_password", password)
+                .putString("privileged_users",
+                        c.getString(R.string.privileged_users).replace("android", name))
+                .commit();
+        PROPERTIES.dump(c, getPropertiesConfFile(c));
+    }
+
     private static String cleanHostName(String value) {
         if (value == null || value.trim().isEmpty()) value = android.os.Build.DEVICE;
         if (value == null) value = "";
@@ -863,6 +884,11 @@ public class PrefStore {
      */
     public static boolean isReleaseImage(Context c) {
         return PROPERTIES.isReleaseImage(c);
+    }
+
+    /** Where Install takes the image from (Container setup's Source path). */
+    public static String getSourcePath(Context c) {
+        return PROPERTIES.get(c, "source_path").trim();
     }
 
     /**

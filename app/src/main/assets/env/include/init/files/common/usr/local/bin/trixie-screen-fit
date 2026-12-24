@@ -503,15 +503,30 @@ black_wallpaper() {
 }
 black_wallpaper
 
+# trixie-fb draws the windows, as xfwm4's compositor did, and from xfwm4's
+# settings: which windows have a shadow, how dark it is, the window theme,
+# which says how far it is from the window, and how solid frames, popups,
+# inactive windows and windows being moved or resized are. It starts before
+# the session's settings service and cannot ask it, so it is told here, in a
+# property of the root window, now and whenever one of them changes.
+compositor_settings() {
+	xprop -root -f _TRIXIE_XFWM4_SETTINGS 8s -set _TRIXIE_XFWM4_SETTINGS "$(
+		xfconf-query -c xfwm4 -lv 2>/dev/null |
+		sed -n 's#^/general/\(theme\|[a-z]*_opacity\|box_[a-z]*\|shadow_delta_[a-z]*\|show_[a-z]*_shadow\)  *\(.*\)$#\1=\2#p'
+	)" 2>/dev/null
+}
+
 own_theme
 snap_edges
 xfconf-query -c xfwm4 -m 2>/dev/null |
 while read -r line
 do
 	case "${line}" in
-	*/general/theme) own_theme ;;
+	*/general/theme) own_theme; compositor_settings ;;
+	*/general/*_opacity|*/general/box_*|*/general/shadow_*|*/general/show_*_shadow) compositor_settings ;;
 	esac
 done &
+compositor_settings
 
 xfconf-query -c xfce4-panel -m 2>/dev/null |
 while read -r line

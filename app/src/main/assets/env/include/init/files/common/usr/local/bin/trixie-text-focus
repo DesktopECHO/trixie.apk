@@ -1906,6 +1906,14 @@ class MenuWindow:
         self.resize_asked = None
         self.resize_timer = 0
         self.cover_atom = x.XInternAtom(self.dpy, b"_TRIXIE_COVER_UP", 0)
+        # trixie-fb's, where it draws the windows: the compositor's
+        # selection, and on the window that owns it the pixmap the screen's
+        # picture is in
+        x.XGetSelectionOwner.restype = ctypes.c_ulong
+        x.XGetSelectionOwner.argtypes = [vp, ctypes.c_ulong]
+        self.compositor_atom = x.XInternAtom(
+            self.dpy, b"_NET_WM_CM_S%d" % x.XDefaultScreen(self.dpy), 0)
+        self.picture_atom = x.XInternAtom(self.dpy, b"_TRIXIE_FB_PICTURE", 0)
         self.event = (ctypes.c_long * 24)()
         self.watching = False
         # before what else waits, so the menu is moved up without delay
@@ -2198,10 +2206,17 @@ class MenuWindow:
         clock, their low 32 bits), or None."""
         return self.said(self.cover_atom)
 
-    def said(self, atom):
+    def screen_picture(self):
+        """What to copy for the screen as it is, windows and all: the
+        pixmap trixie-fb draws them into, which is ahead of the screen
+        while the app shows it, or else the root window."""
+        owner = self.x.XGetSelectionOwner(self.dpy, self.compositor_atom)
+        return owner and self.said(self.picture_atom, owner) or self.root
+
+    def said(self, atom, window=None):
         kind, fmt = ctypes.c_ulong(), ctypes.c_int()
         count, after, data = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_void_p()
-        if self.x.XGetWindowProperty(self.dpy, self.root, atom, 0, 1, 0,
+        if self.x.XGetWindowProperty(self.dpy, window or self.root, atom, 0, 1, 0,
                                      self.XA_CARDINAL, ctypes.byref(kind), ctypes.byref(fmt),
                                      ctypes.byref(count), ctypes.byref(after),
                                      ctypes.byref(data)) != 0 or not data.value:
@@ -2498,7 +2513,8 @@ class MenuWindow:
                                                             self.x.XDefaultScreen(self.dpy)))
         gc = self.x.XCreateGC(self.dpy, self.root, 0, None)
         self.x.XSetSubwindowMode(self.dpy, gc, 1)
-        self.x.XCopyArea(self.dpy, self.root, picture, gc, 0, 0, width, height, 0, 0)
+        self.x.XCopyArea(self.dpy, self.screen_picture(), picture, gc, 0, 0,
+                         width, height, 0, 0)
         self.x.XFreeGC(self.dpy, gc)
         self.x.XSetWindowBackgroundPixmap(self.dpy, self.picture_window, picture)
         self.x.XFreePixmap(self.dpy, picture)

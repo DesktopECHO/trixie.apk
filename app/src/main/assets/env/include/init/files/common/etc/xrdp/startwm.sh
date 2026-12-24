@@ -194,10 +194,14 @@ turnip)
         ;;
 esac
 
-# The desktop's picture goes to Trixie.apk's own client through shared
-# memory when that client is on the screen (trixie-fb says how); to any
-# other client xrdp sends it, as it does when /etc/nofb is there.
-[ -x /usr/local/bin/trixie-fb ] && [ ! -e /etc/nofb ] &&
+# trixie-fb draws the desktop's windows, in place of Xfce's compositor
+# (trixie-xfwm4 starts xfwm4 without it), unless /etc/nocompositor is
+# there. The picture goes to Trixie.apk's own client through shared memory
+# when that client is on the screen (trixie-fb says how); to any other
+# client xrdp sends it, as it does when /etc/nofb is there. With both files
+# there it has nothing to do.
+[ -x /usr/local/bin/trixie-fb ] &&
+        { [ ! -e /etc/nofb ] || [ ! -e /etc/nocompositor ]; } &&
         /usr/local/bin/trixie-fb >/dev/null 2>&1 &
 
 # Default config. Not exec'd: once the session ends, as when the user logs

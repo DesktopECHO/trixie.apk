@@ -30,7 +30,8 @@ The app brings these files at every start (its `init` component, from
     /usr/local/bin/trixie-scale, trixie-scale-inputs, trixie-screen-fit,
         trixie-text-focus, trixie-fit-dialog, trixie-fit-window,
         trixie-place-window, trixie-turn-windows, trixie-qt,
-        trixie-session-sound, trixie-fb, chromium-fs, chromium-mfs
+        trixie-session-sound, trixie-fb, trixie-xfwm4, chromium-fs,
+        chromium-mfs
                                       (the desktop session's scripts)
     /usr/local/bin/qterminal, qt6ct, x-terminal-emulator (links to trixie-qt)
     /usr/local/bin/trixie-xrdp-build  (builds and installs the newest
@@ -112,7 +113,7 @@ over root's own files, `.bashrc` and `.profile` included), sets the frame timing
 `gfx.toml`, takes the two `@reboot` loops out of `/etc/crontab`, makes
 unfocused windows and windows being moved or resized opaque (xfwm4's
 `inactive_opacity`, `move_opacity` and `resize_opacity` in `/etc/skel`),
-removes `fastcompmgr` (a second compositor: xfwm4 composites) with its
+removes `fastcompmgr` (a second compositor: `trixie-fb` composites) with its
 session entry, the session entry `Shairport Exit.desktop` and the
 translations, installs
 Pi-hole's unit, removes the `/dev/null` masks of the five services the init
@@ -442,8 +443,10 @@ Xfce
 ----
 
 `etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-session.xml` is Debian's
-file with its start order changed. `xfwm4`, `xfsettingsd`, `xfce4-panel`
-and `xfdesktop` all have priority 15, so they start together: in Debian's
+file with its start order changed, and with `trixie-xfwm4` in place of
+`xfwm4`: it starts xfwm4 without its compositor, as `trixie-fb` draws the
+windows (`contrib/fb/README.md`). The window manager, `xfsettingsd`,
+`xfce4-panel` and `xfdesktop` all have priority 15, so they start together: in Debian's
 order each waits for the one before it, which made the panel 3 seconds
 later on a slow device. `Thunar --daemon` has priority 40, so it starts
 after them and the wallpaper does not wait for the file manager. The app

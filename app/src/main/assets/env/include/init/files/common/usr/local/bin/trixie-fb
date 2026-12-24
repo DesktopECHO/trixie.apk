@@ -1,7 +1,8 @@
 #!/usr/bin/python3
-# Hands the desktop's picture to Trixie.apk's desktop client through shared
-# memory, so the client shows it without xrdp encoding it and the client
-# decoding it. Run at the start of a desktop session (/etc/xrdp/startwm.sh).
+# Draws the desktop's windows, as its compositor, and hands the picture to
+# Trixie.apk's desktop client through shared memory, so the client shows it
+# without xrdp encoding it and the client decoding it. Run at the start of
+# a desktop session (/etc/xrdp/startwm.sh).
 #
 # The client listens on the abstract Unix socket "trixie-fb" while its
 # session is on the screen. This connects to it, once a second until it
@@ -25,16 +26,29 @@
 #                                      file descriptor of memory it made
 #                       ACK            the FRAME is on the screen
 #
-# The X server tells which part of the screen changed (DAMAGE) and copies
-# the rows that changed into shared memory (MIT-SHM). That memory is a file
-# in memory this makes (memfd, or a file without a name in /dev/shm on a
-# kernel before 3.17), which the X server and the client both map: the X
-# server writes the rows where the client reads them. Where that cannot be,
-# the X server writes them to a segment of its own, and this copies them to
-# memory the client made. The next FRAME is sent only after the ACK
-# of the one before, so the client never reads rows that are being written,
-# and what changes meanwhile goes in one FRAME. The pixels stay as X has
-# them (blue, green, red, unused); the client reorders them as it draws.
+# The picture is in shared memory (MIT-SHM): a file in memory this makes
+# (memfd, or a file without a name in /dev/shm on a kernel before 3.17),
+# which the X server and the client both map, so the X server writes where
+# the client reads. Where that cannot be, the X server writes to a segment
+# of its own, and this copies the rows that changed to memory the client
+# made. The next FRAME is sent only after the ACK of the one before, so the
+# client never reads rows that are being written, and what changes
+# meanwhile goes in one FRAME. The pixels stay as X has them (blue, green,
+# red, unused); the client reorders them as it draws.
+#
+# This is also the desktop's compositor (Composer, below): the X server
+# keeps each window in memory of its own and draws the windows that
+# changed straight into the shared picture, once. Xfce's window manager is
+# started with its own compositor off (trixie-xfwm4). With Xfce's
+# compositor every frame was copied three times: window to its picture,
+# that to the screen, and the screen to the shared memory.
+# "touch /etc/nocompositor" gives the windows back to Xfce's compositor at
+# the next session: the X server then tells which part of the screen
+# changed (DAMAGE) and copies those rows off the screen into the shared
+# memory, as it also does when another compositor runs already.
+# Windows keep the shadows Xfce's compositor drew and are as see-through
+# as it made them, from xfwm4's settings, which trixie-screen-fit passes on
+# in a property of the root window.
 #
 # A picture that changed over half the screen 40 times or more in the last
 # second, with no key, button, pointer or touch in that second, is sent 30
@@ -46,12 +60,15 @@
 # While frames arrive this way the client asks xrdp to send it no picture
 # (RDP's Suppress Output); the keyboard, the pointer, sound and the
 # clipboard stay with xrdp. When nothing listens, as when the desktop is
-# used from another computer, this does nothing but try to connect.
-# "touch /etc/nofb" keeps the picture with xrdp.
+# used from another computer, this draws the windows on the screen, which
+# xrdp sends, and tries to connect. "touch /etc/nofb" keeps the picture
+# with xrdp.
 
 import ctypes
+import math
 import mmap
 import os
+import re
 import select
 import socket
 import collections
@@ -62,13 +79,14 @@ import time
 NAME = "\0trixie-fb"
 APP_UID = "/etc/trixie/app-uid"
 OFF = "/etc/nofb"
+NO_COMPOSITOR = "/etc/nocompositor"
 
 MAGIC = 0x31424654  # "TFB1"
 MSG = struct.Struct("<6I")
 HELLO, FRAME, PING = 1, 2, 3
 MEM, ACK, MAPPED = 1, 2, 3
 
-XA_CARDINAL = 6
+XA_CARDINAL, XA_WINDOW = 6, 33
 RETRY = 1.0         # seconds between tries to connect
 PING_EVERY = 2.0    # seconds without a message to the client
 ACK_WAIT = 5.0      # seconds the client may take to show a frame
@@ -84,6 +102,11 @@ SETTLE = 1.0        # seconds without input before a fast picture is capped
 # of the size before until then.
 QUIET = 0.12
 MOST = 0.6
+# While a client is shown the picture, the screen itself gets what changed
+# once the picture has been still for ROOT_REST seconds, and ROOT_EVERY
+# seconds after a change at the latest.
+ROOT_REST = 0.05
+ROOT_EVERY = 0.1
 
 # Xlib's numbers
 ZPIXMAP = 2
@@ -98,6 +121,31 @@ XI_RAW_EVENTS = (13, 14, 15, 16, 17, 22, 23, 24)
 XI_RAW_DOWN = {13: "key", 15: "button", 22: "touch"}
 XI_RAW_UP = {14: "key", 16: "button", 24: "touch"}
 DAMAGE_REPORT_NON_EMPTY = 3
+# the compositor's
+SUBSTRUCTURE_NOTIFY_MASK = 1 << 19
+PROPERTY_CHANGE_MASK = 1 << 22
+SHAPE_NOTIFY_MASK = 1
+CREATE_NOTIFY, DESTROY_NOTIFY, UNMAP_NOTIFY, MAP_NOTIFY = 16, 17, 18, 19
+REPARENT_NOTIFY, CIRCULATE_NOTIFY, PROPERTY_NOTIFY = 21, 26, 28
+INPUT_ONLY, IS_VIEWABLE = 2, 2
+REDIRECT_MANUAL = 1
+INCLUDE_INFERIORS, CP_SUBWINDOW_MODE = 1, 1 << 8
+PICT_TYPE_DIRECT, PICT_OP_SRC, PICT_OP_OVER = 1, 1, 3
+WINDOW_REGION_BOUNDING = 0
+OPAQUE = 0xffffffff
+PROP_MODE_REPLACE = 0
+XA_ATOM, CP_REPEAT, PICT_STANDARD_A8, SHAPE_BOUNDING = 4, 1, 2, 0
+
+# Shadows are xfwm4's: a black copy of the window's rectangle with its edge
+# blurred over SHADOW_EDGE pixels (a Gaussian blur of radius 12), half of it
+# outside the window.
+SHADOW_RADIUS = 12
+SHADOW_EDGE = (int(math.ceil(SHADOW_RADIUS * 3)) + 1) & ~1
+# xfwm4's settings: its own, what the user changed, and the window theme's
+XFWM4_DEFAULTS = "/usr/share/xfwm4/defaults"
+XFWM4_STORED = "xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml"
+WINDOW_TYPES = ("DESKTOP", "DOCK", "TOOLBAR", "MENU", "DIALOG", "NORMAL",
+                "UTILITY", "SPLASH", "NOTIFICATION")
 IPC_PRIVATE, IPC_CREAT, IPC_RMID = 0, 0o1000, 0
 
 
@@ -142,6 +190,82 @@ class XIEventMask(ctypes.Structure):
 class XRectangle(ctypes.Structure):
     _fields_ = [("x", ctypes.c_short), ("y", ctypes.c_short),
                 ("width", ctypes.c_ushort), ("height", ctypes.c_ushort)]
+
+
+class XWindowAttributes(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_int), ("y", ctypes.c_int),
+                ("width", ctypes.c_int), ("height", ctypes.c_int),
+                ("border_width", ctypes.c_int), ("depth", ctypes.c_int),
+                ("visual", ctypes.c_void_p), ("root", ctypes.c_ulong),
+                ("c_class", ctypes.c_int), ("bit_gravity", ctypes.c_int),
+                ("win_gravity", ctypes.c_int), ("backing_store", ctypes.c_int),
+                ("backing_planes", ctypes.c_ulong),
+                ("backing_pixel", ctypes.c_ulong), ("save_under", ctypes.c_int),
+                ("colormap", ctypes.c_ulong), ("map_installed", ctypes.c_int),
+                ("map_state", ctypes.c_int), ("all_event_masks", ctypes.c_long),
+                ("your_event_mask", ctypes.c_long),
+                ("do_not_propagate_mask", ctypes.c_long),
+                ("override_redirect", ctypes.c_int), ("screen", ctypes.c_void_p)]
+
+
+class XRenderDirectFormat(ctypes.Structure):
+    _fields_ = [(name, ctypes.c_short) for name in (
+        "red", "redMask", "green", "greenMask", "blue", "blueMask", "alpha",
+        "alphaMask")]
+
+
+class XRenderPictFormat(ctypes.Structure):
+    _fields_ = [("id", ctypes.c_ulong), ("type", ctypes.c_int),
+                ("depth", ctypes.c_int), ("direct", XRenderDirectFormat),
+                ("colormap", ctypes.c_ulong)]
+
+
+class XRenderPictureAttributes(ctypes.Structure):
+    _fields_ = [("repeat", ctypes.c_int), ("alpha_map", ctypes.c_ulong),
+                ("alpha_x_origin", ctypes.c_int),
+                ("alpha_y_origin", ctypes.c_int),
+                ("clip_x_origin", ctypes.c_int), ("clip_y_origin", ctypes.c_int),
+                ("clip_mask", ctypes.c_ulong),
+                ("graphics_exposures", ctypes.c_int),
+                ("subwindow_mode", ctypes.c_int), ("poly_edge", ctypes.c_int),
+                ("poly_mode", ctypes.c_int), ("dither", ctypes.c_ulong),
+                ("component_alpha", ctypes.c_int)]
+
+
+class XRenderColor(ctypes.Structure):
+    _fields_ = [("red", ctypes.c_ushort), ("green", ctypes.c_ushort),
+                ("blue", ctypes.c_ushort), ("alpha", ctypes.c_ushort)]
+
+
+class TwoWindows(ctypes.Structure):
+    # The start of the events about windows. FIRST and SECOND are, for a
+    # new window, the window it is in and the window; for a property, the
+    # window and the property; for DAMAGE's, the window and the damage; for
+    # a shape, the window; for the others, the window that was asked about
+    # and the window.
+    _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong),
+                ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+                ("first", ctypes.c_ulong), ("second", ctypes.c_ulong)]
+
+
+class XConfigureEvent(ctypes.Structure):
+    _fields_ = TwoWindows._fields_ + [
+        ("x", ctypes.c_int), ("y", ctypes.c_int), ("width", ctypes.c_int),
+        ("height", ctypes.c_int), ("border_width", ctypes.c_int),
+        ("above", ctypes.c_ulong), ("override_redirect", ctypes.c_int)]
+
+
+class XShapeEvent(ctypes.Structure):
+    _fields_ = [("type", ctypes.c_int), ("serial", ctypes.c_ulong),
+                ("send_event", ctypes.c_int), ("display", ctypes.c_void_p),
+                ("window", ctypes.c_ulong), ("kind", ctypes.c_int),
+                ("x", ctypes.c_int), ("y", ctypes.c_int),
+                ("width", ctypes.c_uint), ("height", ctypes.c_uint),
+                ("time", ctypes.c_ulong), ("shaped", ctypes.c_int)]
+
+
+class XReparentEvent(ctypes.Structure):
+    _fields_ = TwoWindows._fields_ + [("parent", ctypes.c_ulong)]
 
 
 def libraries():
@@ -207,6 +331,1123 @@ class Gone(Exception):
     """The client closed the connection, or went silent."""
 
 
+class Window:
+    """A window right under the root window, as the compositor keeps it."""
+
+    def __init__(self):
+        self.x = self.y = self.width = self.height = self.border = 0
+        self.mapped = False
+        self.drawn = False      # not one that only takes input
+        self.alpha = False      # its pixels say how solid they are
+        self.picture = self.damage = 0
+        self.region = 0         # where it is on the screen, once asked for
+        self.above = None
+        # _NET_WM_WINDOW_OPACITY as last set, on the window or on the
+        # program's window inside it (a window manager's frame); None when
+        # neither has it
+        self.asked = None
+        # what says whether it has a shadow
+        self.override = False   # the window manager leaves it alone
+        self.shaped = False     # it has a shape of its own
+        self.client = 0         # the program's window inside it, and its:
+        self.kind = ""          # "dock", "desktop" or another type
+        self.fullscreen = self.below = self.maximized = False
+        self.framed = False     # the window manager drew a frame around it
+        self.sides = (0, 0, 0, 0)   # that frame's left, right, top, bottom
+        self.client_shaped = False
+        # what else says how solid it is
+        self.locked = False     # the program keeps it as solid as it asked
+        self.steps = 0          # times it moved or changed size in one drag
+        self.dragged = ""       # "move" or "resize" while the user does that
+        self.shade = None       # its shadow, once drawn
+
+
+class Composer:
+    """Draws the windows, in place of the window manager's compositor.
+
+    The X server keeps every window under the root window off the screen
+    (Composite, manual) and tells what changes in each (DAMAGE). What
+    changed is drawn again by the X server (RENDER) into one picture: the
+    solid windows from the top one down, each only where no window above
+    covers it, then black where no window is, then the windows that let
+    others show through, from the bottom one up. A window is as solid as
+    _NET_WM_WINDOW_OPACITY says: the value last set on it or on the
+    program's window inside it, as Xfce's compositor takes it. xfwm4's
+    settings make it less so, as they did there (opacity): a window that
+    is not the active one, one the user moves or resizes, a popup window,
+    and a window's frame apart from what is in it.
+
+    While a client is shown the picture, it is a pixmap in the memory the
+    client reads (MIT-SHM): the X server writes each window once, where the
+    client reads it, and nothing is copied off the screen. The screen
+    itself, which xrdp sends to a computer and a screenshot reads, gets
+    what changed copied to it once the picture has been still for
+    ROOT_REST, and ROOT_EVERY after a change at the latest. With no client
+    the picture is a pixmap of the X server's, copied to the screen at
+    once.
+
+    A program that wants the screen as it is this moment copies the
+    picture's pixmap: its number is the property _TRIXIE_FB_PICTURE of the
+    window that owns the selection _NET_WM_CM_S<screen>.
+
+    Windows have the shadows xfwm4's compositor gave them, under the same
+    windows and from the same settings (shadowed, read_settings): they are
+    drawn over what is below a window, before the window itself where it
+    lets others show through."""
+
+    def __init__(self, grabber):
+        self.g = grabber
+        self.x11, self.xext = grabber.x11, grabber.xext
+        self.xfixes, self.xdamage = grabber.xfixes, grabber.xdamage
+        self.dpy, self.root = grabber.dpy, grabber.root
+        c_int, c_uint, c_long, c_ulong = (ctypes.c_int, ctypes.c_uint,
+                                          ctypes.c_long, ctypes.c_ulong)
+        ptr, pint = ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)
+        pulong = ctypes.POINTER(c_ulong)
+        self.xrender = ctypes.CDLL("libXrender.so.1")
+        self.xcomposite = ctypes.CDLL("libXcomposite.so.1")
+
+        def sig(lib, name, restype, *argtypes):
+            f = getattr(lib, name)
+            f.restype = restype
+            f.argtypes = list(argtypes)
+
+        x11, xext, xfixes = self.x11, self.xext, self.xfixes
+        xrender, xcomposite = self.xrender, self.xcomposite
+        sig(x11, "XQueryTree", c_int, ptr, c_ulong, pulong, pulong,
+            ctypes.POINTER(pulong), ctypes.POINTER(c_uint))
+        sig(x11, "XGetWindowAttributes", c_int, ptr, c_ulong,
+            ctypes.POINTER(XWindowAttributes))
+        sig(x11, "XGetWindowProperty", c_int, ptr, c_ulong, c_ulong, c_long,
+            c_long, c_int, c_ulong, pulong, pint, pulong, pulong,
+            ctypes.POINTER(ptr))
+        sig(x11, "XCreateSimpleWindow", c_ulong, ptr, c_ulong, c_int, c_int,
+            c_uint, c_uint, c_uint, c_ulong, c_ulong)
+        sig(x11, "XDestroyWindow", c_int, ptr, c_ulong)
+        sig(x11, "XSetSelectionOwner", c_int, ptr, c_ulong, c_ulong, c_ulong)
+        sig(x11, "XGetSelectionOwner", c_ulong, ptr, c_ulong)
+        sig(x11, "XCreatePixmap", c_ulong, ptr, c_ulong, c_uint, c_uint,
+            c_uint)
+        sig(x11, "XFreePixmap", c_int, ptr, c_ulong)
+        sig(xext, "XShmCreatePixmap", c_ulong, ptr, c_ulong, ptr,
+            ctypes.POINTER(XShmSegmentInfo), c_uint, c_uint, c_uint)
+        sig(xext, "XShapeQueryExtension", c_int, ptr, pint, pint)
+        sig(xext, "XShapeSelectInput", None, ptr, c_ulong, c_ulong)
+        sig(xext, "XShapeQueryExtents", c_int, ptr, c_ulong, pint, pint, pint,
+            ctypes.POINTER(c_uint), ctypes.POINTER(c_uint), pint, pint, pint,
+            ctypes.POINTER(c_uint), ctypes.POINTER(c_uint))
+        sig(xrender, "XRenderFindStandardFormat",
+            ctypes.POINTER(XRenderPictFormat), ptr, c_int)
+        sig(xcomposite, "XCompositeQueryExtension", c_int, ptr, pint, pint)
+        sig(xcomposite, "XCompositeRedirectSubwindows", None, ptr, c_ulong,
+            c_int)
+        sig(xcomposite, "XCompositeUnredirectSubwindows", None, ptr, c_ulong,
+            c_int)
+        sig(xrender, "XRenderQueryExtension", c_int, ptr, pint, pint)
+        sig(xrender, "XRenderFindVisualFormat",
+            ctypes.POINTER(XRenderPictFormat), ptr, ptr)
+        sig(xrender, "XRenderCreatePicture", c_ulong, ptr, c_ulong,
+            ctypes.POINTER(XRenderPictFormat), c_ulong,
+            ctypes.POINTER(XRenderPictureAttributes))
+        sig(xrender, "XRenderFreePicture", None, ptr, c_ulong)
+        sig(xrender, "XRenderCreateSolidFill", c_ulong, ptr,
+            ctypes.POINTER(XRenderColor))
+        sig(xrender, "XRenderComposite", None, ptr, c_int, c_ulong, c_ulong,
+            c_ulong, c_int, c_int, c_int, c_int, c_int, c_int, c_uint, c_uint)
+        sig(xrender, "XRenderFillRectangle", None, ptr, c_int, c_ulong,
+            ctypes.POINTER(XRenderColor), c_int, c_int, c_uint, c_uint)
+        sig(xfixes, "XFixesCreateRegionFromWindow", c_ulong, ptr, c_ulong,
+            c_int)
+        sig(xfixes, "XFixesDestroyRegion", None, ptr, c_ulong)
+        sig(xfixes, "XFixesSetRegion", None, ptr, c_ulong,
+            ctypes.POINTER(XRectangle), c_int)
+        sig(xfixes, "XFixesCopyRegion", None, ptr, c_ulong, c_ulong)
+        sig(xfixes, "XFixesUnionRegion", None, ptr, c_ulong, c_ulong, c_ulong)
+        sig(xfixes, "XFixesIntersectRegion", None, ptr, c_ulong, c_ulong,
+            c_ulong)
+        sig(xfixes, "XFixesSubtractRegion", None, ptr, c_ulong, c_ulong,
+            c_ulong)
+        sig(xfixes, "XFixesTranslateRegion", None, ptr, c_ulong, c_int, c_int)
+        sig(xfixes, "XFixesSetPictureClipRegion", None, ptr, c_ulong, c_int,
+            c_int, c_ulong)
+        a, b = c_int(), c_int()
+        if (not xcomposite.XCompositeQueryExtension(self.dpy, ctypes.byref(a),
+                                                    ctypes.byref(b)) or
+                not xrender.XRenderQueryExtension(self.dpy, ctypes.byref(a),
+                                                  ctypes.byref(b))):
+            raise OSError("the X server lacks Composite or RENDER")
+        # a window whose shape changes is drawn again
+        self.shape_event = None
+        if xext.XShapeQueryExtension(self.dpy, ctypes.byref(a),
+                                     ctypes.byref(b)):
+            self.shape_event = a.value
+        screen = grabber.screen
+        self.depth = x11.XDefaultDepth(self.dpy, screen)
+        self.format = xrender.XRenderFindVisualFormat(
+            self.dpy, x11.XDefaultVisual(self.dpy, screen))
+        self.opacity_atom = x11.XInternAtom(self.dpy,
+                                            b"_NET_WM_WINDOW_OPACITY", 0)
+        self.clients_atom = x11.XInternAtom(self.dpy, b"_NET_CLIENT_LIST", 0)
+        self.manager_atom = x11.XInternAtom(self.dpy,
+                                            b"_NET_WM_CM_S%d" % screen, 0)
+        self.picture_atom = x11.XInternAtom(self.dpy, b"_TRIXIE_FB_PICTURE",
+                                            0)
+        atom = lambda name: x11.XInternAtom(self.dpy, name, 0)
+        self.settings_atom = atom(b"_TRIXIE_XFWM4_SETTINGS")
+        self.state_atom = atom(b"_NET_WM_STATE")
+        self.fullscreen_atom = atom(b"_NET_WM_STATE_FULLSCREEN")
+        self.below_atom = atom(b"_NET_WM_STATE_BELOW")
+        self.maximized_atoms = (atom(b"_NET_WM_STATE_MAXIMIZED_VERT"),
+                                atom(b"_NET_WM_STATE_MAXIMIZED_HORZ"))
+        self.type_atom = atom(b"_NET_WM_WINDOW_TYPE")
+        self.types = {atom(b"_NET_WM_WINDOW_TYPE_" + name.encode()):
+                      name.lower() for name in WINDOW_TYPES}
+        self.extents_atom = atom(b"_NET_FRAME_EXTENTS")
+        self.active_atom = atom(b"_NET_ACTIVE_WINDOW")
+        self.locked_atom = atom(b"_NET_WM_WINDOW_OPACITY_LOCKED")
+        self.alpha_format = xrender.XRenderFindStandardFormat(
+            self.dpy, PICT_STANDARD_A8)
+        # how dark a shadow is across its blurred edge, from outside in:
+        # xfwm4's table
+        blur = [math.exp(-(i - SHADOW_EDGE // 2) ** 2 /
+                         (2.0 * SHADOW_RADIUS * SHADOW_RADIUS))
+                for i in range(SHADOW_EDGE)]
+        self.blur = [v / sum(blur) for v in blur]
+        self.edge = [min(sum(self.blur[SHADOW_EDGE - i:]), 1.0)
+                     for i in range(SHADOW_EDGE + 1)]
+        self.settings = None    # xfwm4's, once read
+        self.focus = 0          # the active program's window
+        self.drags = False      # some window moved while a button was down
+        make = lambda: xfixes.XFixesCreateRegion(self.dpy, None, 0)
+        self.dirty = make()         # what is to be drawn again
+        self.late = make()          # what the screen has yet to get
+        self.clip, self.scratch = make(), make()
+        self.black = XRenderColor(0, 0, 0, 0xffff)
+        self.active = False
+        self.owner = 0
+        self.windows = {}       # by window: those right under the root
+        self.order = []         # from the bottom one up
+        self.inside = {}        # by program's window: the frame it is in
+        self.masks = {}         # by how solid: a picture of that
+        self.stale = False      # the order has to be asked for again
+        self.pending = False    # something is to be drawn
+        self.fresh = False      # and came with the events just read
+        self.width = self.height = 0
+        self.pixmap = self.buffer = self.screen_picture = 0
+        self.shared = False     # the picture is in a client's memory
+        self.late_since = None  # when the screen fell behind the picture
+        self.drawn_at = 0.0
+
+    def start(self):
+        """Takes the windows off the screen and draws them from now on.
+        False when that is turned off (NO_COMPOSITOR) or another compositor
+        runs, as the window manager's."""
+        x11, dpy = self.x11, self.dpy
+        if (os.path.exists(NO_COMPOSITOR) or
+                x11.XGetSelectionOwner(dpy, self.manager_atom)):
+            return False
+        x11.XSync(dpy, 0)
+        self.g.x_error = False
+        self.xcomposite.XCompositeRedirectSubwindows(dpy, self.root,
+                                                     REDIRECT_MANUAL)
+        x11.XSync(dpy, 0)
+        if self.g.x_error:
+            return False
+        # Programs draw windows with parts that show through, and the
+        # window manager leaves its own compositor off, while this
+        # selection has an owner.
+        self.owner = x11.XCreateSimpleWindow(dpy, self.root, -1, -1, 1, 1, 0,
+                                             0, 0)
+        x11.XSetSelectionOwner(dpy, self.manager_atom, self.owner, 0)
+        how = XRenderPictureAttributes()
+        how.subwindow_mode = INCLUDE_INFERIORS
+        self.screen_picture = self.xrender.XRenderCreatePicture(
+            dpy, self.root, self.format, CP_SUBWINDOW_MODE, ctypes.byref(how))
+        self.active = True
+        self.g.watch_root()
+        self.windows, self.order, self.inside = {}, [], {}
+        self.read_settings()
+        self.focus = self.focused()
+        self.own_picture()
+        self.look()
+        self.adopt()
+        return True
+
+    def own_picture(self):
+        """The picture is a pixmap of the X server's, as large as the
+        screen, and all of it is drawn again."""
+        self.drop_picture()
+        self.width, self.height = self.g.size()
+        self.pixmap = self.x11.XCreatePixmap(self.dpy, self.root, self.width,
+                                             self.height, self.depth)
+        self.buffer = self.xrender.XRenderCreatePicture(
+            self.dpy, self.pixmap, self.format, 0, None)
+        self.shared = False
+        self.tell()
+        self.all()
+
+    def share(self, segment, width, height):
+        """The picture is a pixmap in SEGMENT, memory a client reads. False
+        when the X server makes none there."""
+        x11, dpy = self.x11, self.dpy
+        x11.XSync(dpy, 0)
+        self.g.x_error = False
+        pixmap = self.xext.XShmCreatePixmap(
+            dpy, self.root, segment.shmaddr, ctypes.byref(segment), width,
+            height, self.depth)
+        picture = self.xrender.XRenderCreatePicture(dpy, pixmap, self.format,
+                                                    0, None)
+        x11.XSync(dpy, 0)
+        if self.g.x_error:
+            return False
+        self.drop_picture()
+        self.pixmap, self.buffer = pixmap, picture
+        self.width, self.height = width, height
+        self.shared = True
+        self.tell()
+        self.all()
+        return True
+
+    def unshare(self):
+        """Before the client's memory goes: the picture is the X server's
+        own again."""
+        if self.active and self.shared:
+            self.own_picture()
+
+    def resized(self):
+        """The screen has a new size."""
+        if (self.active and not self.shared and
+                self.g.size() != (self.width, self.height)):
+            self.own_picture()
+
+    def tell(self):
+        """Says which pixmap the picture is."""
+        self.x11.XChangeProperty(
+            self.dpy, self.owner, self.picture_atom, XA_CARDINAL, 32,
+            PROP_MODE_REPLACE, ctypes.byref(ctypes.c_ulong(self.pixmap)), 1)
+
+    def drop_picture(self):
+        if self.buffer:
+            self.xrender.XRenderFreePicture(self.dpy, self.buffer)
+            self.x11.XFreePixmap(self.dpy, self.pixmap)
+            self.buffer = self.pixmap = 0
+
+    def all(self):
+        """All of the picture is drawn again."""
+        rect = XRectangle(0, 0, min(self.width, 65535),
+                          min(self.height, 65535))
+        self.xfixes.XFixesSetRegion(self.dpy, self.dirty, ctypes.byref(rect),
+                                    1)
+        self.pending = self.fresh = True
+
+    def read_opacity(self, window):
+        """How solid the window asks to be, of OPAQUE; None when it does
+        not say."""
+        kind, form = ctypes.c_ulong(), ctypes.c_int()
+        count, left = ctypes.c_ulong(), ctypes.c_ulong()
+        data = ctypes.c_void_p()
+        value = None
+        if (self.x11.XGetWindowProperty(
+                self.dpy, window, self.opacity_atom, 0, 1, 0, XA_CARDINAL,
+                ctypes.byref(kind), ctypes.byref(form), ctypes.byref(count),
+                ctypes.byref(left), ctypes.byref(data)) == 0 and data):
+            if form.value == 32 and count.value == 1:
+                value = ctypes.cast(
+                    data, ctypes.POINTER(ctypes.c_ulong))[0] & 0xffffffff
+            self.x11.XFree(data)
+        return value
+
+    def read_numbers(self, window, atom, kind, most):
+        """The property's 32-bit values, at most MOST; [] without it."""
+        found, form = ctypes.c_ulong(), ctypes.c_int()
+        count, left = ctypes.c_ulong(), ctypes.c_ulong()
+        data = ctypes.c_void_p()
+        values = []
+        if (self.x11.XGetWindowProperty(
+                self.dpy, window, atom, 0, most, 0, kind, ctypes.byref(found),
+                ctypes.byref(form), ctypes.byref(count), ctypes.byref(left),
+                ctypes.byref(data)) == 0 and data):
+            if form.value == 32:
+                values = list(ctypes.cast(
+                    data, ctypes.POINTER(ctypes.c_ulong))[:count.value])
+            self.x11.XFree(data)
+        return values
+
+    def read_text(self, window, atom):
+        """The property's text; None without it."""
+        found, form = ctypes.c_ulong(), ctypes.c_int()
+        count, left = ctypes.c_ulong(), ctypes.c_ulong()
+        data = ctypes.c_void_p()
+        text = None
+        if (self.x11.XGetWindowProperty(
+                self.dpy, window, atom, 0, 4096, 0, 0, ctypes.byref(found),
+                ctypes.byref(form), ctypes.byref(count), ctypes.byref(left),
+                ctypes.byref(data)) == 0 and data):
+            if form.value == 8:
+                text = ctypes.string_at(data, count.value).decode(
+                    "utf-8", "replace")
+            self.x11.XFree(data)
+        return text
+
+    def read_settings(self):
+        """xfwm4's settings for shadows and for how solid windows are, as
+        xfwm4 takes them: its own, then what the user changed, then the
+        window theme's. What the user changed is in the session's settings
+        service, which this cannot ask: trixie-screen-fit puts it in the
+        root window's property _TRIXIE_XFWM4_SETTINGS, at the session's
+        start and at each change; until then it is taken from the file the
+        service keeps. True when they are not what they were."""
+        def lines(path):
+            found = {}
+            try:
+                with open(path, errors="replace") as f:
+                    for line in f:
+                        key, mark, value = line.strip().partition("=")
+                        if mark and not key.startswith("#"):
+                            found[key.strip()] = value.strip()
+            except OSError:
+                pass
+            return found
+
+        home = os.path.expanduser("~")
+        data_home = os.environ.get("XDG_DATA_HOME") or os.path.join(
+            home, ".local", "share")
+        values = lines(XFWM4_DEFAULTS)
+        told = self.read_text(self.root, self.settings_atom)
+        if told is not None:
+            for line in told.splitlines():
+                key, mark, value = line.partition("=")
+                if mark:
+                    values[key.strip()] = value.strip()
+        else:
+            config = os.environ.get("XDG_CONFIG_HOME") or os.path.join(
+                home, ".config")
+            try:
+                with open(os.path.join(config, XFWM4_STORED),
+                          errors="replace") as f:
+                    values.update(re.findall(
+                        r'<property name="(\w+)" type="\w+" value="([^"]*)"/>',
+                        f.read()))
+            except OSError:
+                pass
+        # the window theme's folder, as xfwm4 looks for it
+        theme = values.get("theme") or "Default"
+        places = [theme] if os.path.isabs(theme) else [
+            os.path.join(folder, theme, "xfwm4") for folder in
+            [os.path.join(home, ".themes"), os.path.join(data_home, "themes")]
+            + [os.path.join(folder, "themes") for folder in (os.environ.get(
+                "XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":")
+               if folder] + ["/usr/share/themes"]]
+        places.append("/usr/share/themes/Default/xfwm4")
+        for place in places:
+            if os.path.isfile(os.path.join(place, "themerc")):
+                values.update(lines(os.path.join(place, "themerc")))
+                break
+
+        def number(key, least=-32768, most=32767, unset=0):
+            try:
+                return max(least, min(most, int(values.get(key, unset))))
+            except ValueError:
+                return unset
+
+        part = lambda key: number(key, 0, 100, 100)
+
+        on = lambda key: values.get(key, "").lower() == "true"
+        settings = {
+            "frame": on("show_frame_shadow"), "dock": on("show_dock_shadow"),
+            "popup": on("show_popup_shadow"),
+            # a shadow is that much wider and higher than its window, and
+            # that far from being centred under it
+            "wider": number("shadow_delta_width") + number("shadow_delta_x"),
+            "higher": number("shadow_delta_height") + number("shadow_delta_y"),
+            "x": -(SHADOW_EDGE // 2) - number("shadow_delta_x"),
+            "y": -(SHADOW_EDGE // 2) - number("shadow_delta_y"),
+            "dark": number("shadow_opacity", 0, 100) *
+            part("frame_opacity") / 10000.0,
+            # how solid, of 100: a window's frame, a window that is not the
+            # active one, one being moved or resized, a popup window
+            "solid_frame": part("frame_opacity"),
+            "solid_inactive": part("inactive_opacity"),
+            "solid_move": part("move_opacity"),
+            "solid_resize": part("resize_opacity"),
+            "solid_popup": part("popup_opacity"),
+            # xfwm4 moves or resizes an outline, not the window
+            "outline_move": on("box_move"), "outline_resize": on("box_resize")}
+        changed = settings != self.settings
+        self.settings = settings
+        return changed
+
+    def read_hints(self, w, which=None):
+        """What the program's window in W says that decides its shadow:
+        WHICH property of it, or all."""
+        client = w.client
+        if which in (None, self.state_atom):
+            state = self.read_numbers(client, self.state_atom, XA_ATOM, 64)
+            w.fullscreen = self.fullscreen_atom in state
+            w.below = self.below_atom in state
+            w.maximized = all(a in state for a in self.maximized_atoms)
+        if which in (None, self.type_atom):
+            kinds = [self.types[a] for a in self.read_numbers(
+                client, self.type_atom, XA_ATOM, 64) if a in self.types]
+            w.kind = kinds[0] if kinds else ""
+        if which in (None, self.extents_atom):
+            sides = self.read_numbers(client, self.extents_atom, XA_CARDINAL,
+                                      4)
+            w.sides = tuple(sides) if len(sides) == 4 else (0, 0, 0, 0)
+            w.framed = any(w.sides)
+        if which in (None, self.locked_atom):
+            # only that it is there counts
+            w.locked = bool(self.read_numbers(client, self.locked_atom, 0, 1))
+
+    def focused(self):
+        """The active program's window, as the window manager says; 0 when
+        none is."""
+        found = self.read_numbers(self.root, self.active_atom, XA_WINDOW, 1)
+        return found[0] if found else 0
+
+    def opacity(self, w):
+        """How solid the window is, of OPAQUE, by xfwm4's rules. A window
+        that is not a program's (a popup): what it asks for, or else
+        xfwm4's setting for popups. A program's window: what it asks for,
+        or all, less by xfwm4's settings for a window being moved, one
+        being resized, and one that is not the active one, unless it is
+        the desktop, a panel, a utility or a splash window; all of that
+        only when the program does not lock it."""
+        s = self.settings
+        if not w.client:
+            if w.asked is not None:
+                return w.asked
+            return int(s["solid_popup"] / 100.0 * OPAQUE)
+        solid = OPAQUE if w.asked is None else w.asked
+        if w.locked:
+            return solid
+        times, of = 1, 1
+        if w.dragged == "move":
+            times, of = times * s["solid_move"], of * 100
+        if w.dragged == "resize":
+            times, of = times * s["solid_resize"], of * 100
+        if (w.client != self.focus and
+                w.kind not in ("desktop", "dock", "utility", "splash")):
+            times, of = times * s["solid_inactive"], of * 100
+        return (solid * times // of) & 0xffffffff
+
+    def refocus(self):
+        """Another window is the active one: the two are drawn again where
+        that changes how solid they are."""
+        old, self.focus = self.focus, self.focused()
+        if old == self.focus or self.settings["solid_inactive"] == 100:
+            return
+        for client in (old, self.focus):
+            w = self.windows.get(self.inside.get(client))
+            if w is not None and w.mapped:
+                self.change(w)
+
+    def drag(self, w, resized):
+        """The window moved or changed size (RESIZED) while a mouse button
+        or a finger is down: from the second time on, the user is moving
+        or resizing it, as far as this can tell (xfwm4 does not say). Not
+        when xfwm4 moves an outline in place of the window."""
+        w.steps += 1
+        self.drags = True
+        if w.steps < 2:
+            return
+        kind = "resize" if resized else "move"
+        if self.settings["outline_" + kind]:
+            kind = ""
+        if kind != w.dragged:
+            before = self.opacity(w)
+            w.dragged = kind
+            if self.opacity(w) != before and w.mapped:
+                self.change(w)
+
+    def released(self):
+        """No mouse button or finger is down any more."""
+        if not self.drags:
+            return
+        self.drags = False
+        for w in self.windows.values():
+            if w.steps:
+                before = self.opacity(w)
+                w.steps, w.dragged = 0, ""
+                if self.opacity(w) != before and w.mapped:
+                    self.change(w)
+
+    def has_shape(self, window):
+        """True when the window has a shape of its own."""
+        if self.shape_event is None:
+            return False
+        i, u = ctypes.c_int, ctypes.c_uint
+        shaped, other = i(), i()
+        a, b, c, d, e, f, g, h = i(), i(), u(), u(), i(), i(), u(), u()
+        r = ctypes.byref
+        return bool(self.xext.XShapeQueryExtents(
+            self.dpy, window, r(shaped), r(a), r(b), r(c), r(d), r(other),
+            r(e), r(f), r(g), r(h)) and shaped.value)
+
+    def shadowed(self, w):
+        """True when the window has a shadow, by xfwm4's rules: a popup
+        window that neither has a shape nor says how solid its pixels are
+        nor covers the screen; a program's window that is not maximized,
+        fullscreen, kept below the others or the desktop, and has a frame,
+        or else neither a shape nor pixels that say how solid they are; a
+        panel or dock that is not fullscreen or kept below and has no
+        shape. Each kind when xfwm4's setting for it is on."""
+        s = self.settings
+        if w.override:
+            return (s["popup"] and not (w.alpha or w.shaped) and
+                    not (w.x <= 0 and w.y <= 0 and
+                         w.width + 2 * w.border >= self.width and
+                         w.height + 2 * w.border >= self.height))
+        if not w.client:
+            return s["frame"] and not w.alpha
+        if w.fullscreen or w.below or w.kind == "desktop":
+            return False
+        if w.kind == "dock":
+            return s["dock"] and not w.client_shaped
+        return (s["frame"] and not w.maximized and
+                (w.framed or not (w.alpha or w.client_shaped)))
+
+    def shadow_box(self, w):
+        """Where the window's shadow is (x, y, width, height); None when it
+        has none."""
+        if not self.shadowed(w):
+            return None
+        s = self.settings
+        width = w.width + 2 * w.border + SHADOW_EDGE + s["wider"]
+        height = w.height + 2 * w.border + SHADOW_EDGE + s["higher"]
+        if width < 1 or height < 1 or not s["dark"]:
+            return None
+        return w.x + s["x"], w.y + s["y"], min(width, 32767), min(height,
+                                                                  32767)
+
+    def strip(self, values, across):
+        """A picture one pixel high (ACROSS) or wide that is as solid along
+        it as VALUES say, of 255, and goes on in the other direction."""
+        dpy, count = self.dpy, len(values)
+        pixmap = self.x11.XCreatePixmap(dpy, self.root, count if across else 1,
+                                        1 if across else count, 8)
+        how = XRenderPictureAttributes()
+        how.repeat = 1
+        picture = self.xrender.XRenderCreatePicture(
+            dpy, pixmap, self.alpha_format, CP_REPEAT, ctypes.byref(how))
+        self.x11.XFreePixmap(dpy, pixmap)
+        start = 0
+        for i in range(1, count + 1):
+            if i == count or values[i] != values[start]:
+                colour = XRenderColor(0, 0, 0, values[start] * 257)
+                if across:
+                    box = start, 0, i - start, 1
+                else:
+                    box = 0, start, 1, i - start
+                self.xrender.XRenderFillRectangle(
+                    dpy, PICT_OP_SRC, picture, ctypes.byref(colour), *box)
+                start = i
+        return picture
+
+    def shade(self, w, box):
+        """The window's shadow for that place: (how it was made, a picture
+        across, a picture down), which give its darkness when multiplied.
+        None when it is too faint to see."""
+        size = w.width + 2 * w.border, w.height + 2 * w.border
+        dark = self.settings["dark"] * self.opacity(w) / OPAQUE
+        made = box[2], box[3], size, int(dark * 10000)
+        if w.shade is not None and w.shade[0] == made:
+            return w.shade if w.shade[1] else None
+        self.unshade(w)
+        table = min(box[2], box[3]) // 2 >= SHADOW_EDGE
+
+        def along(length, span):
+            # how dark from one end to the other: the blurred edge at both
+            # ends, and all of it between; where the shadow is too short for
+            # two edges, what the blur makes of a window SPAN long
+            line = [1.0] * length
+            if length // 2 >= SHADOW_EDGE:
+                edge = self.edge[:SHADOW_EDGE]
+            else:
+                edge = [min(sum(self.blur[
+                    max(SHADOW_EDGE - i, 0):
+                    max(min(span + SHADOW_EDGE - i, SHADOW_EDGE), 0)]), 1.0)
+                    for i in range((length + 1) // 2)]
+            for i, value in enumerate(edge):
+                line[i] = line[length - 1 - i] = value
+            return line
+
+        across = [int(v * 255) for v in along(box[2], size[0])]
+        if table:
+            # xfwm4 keeps 25 steps of darkness
+            step = int(dark * 25 + 1e-9)
+            down = [int(v * 255) * step // 25 for v in along(box[3], size[1])]
+        else:
+            down = [int(v * dark * 255) for v in along(box[3], size[1])]
+        if not any(across) or not any(down):
+            w.shade = made, 0, 0
+            return None
+        w.shade = made, self.strip(across, True), self.strip(down, False)
+        return w.shade
+
+    def unshade(self, w):
+        if w.shade is not None and w.shade[1]:
+            self.xrender.XRenderFreePicture(self.dpy, w.shade[1])
+            self.xrender.XRenderFreePicture(self.dpy, w.shade[2])
+        w.shade = None
+
+    def children(self, window):
+        """(the windows in WINDOW from the bottom one up, the window it is
+        in), or None when it is gone."""
+        root, parent = ctypes.c_ulong(), ctypes.c_ulong()
+        children = ctypes.POINTER(ctypes.c_ulong)()
+        count = ctypes.c_uint()
+        if not self.x11.XQueryTree(self.dpy, window, ctypes.byref(root),
+                                   ctypes.byref(parent),
+                                   ctypes.byref(children),
+                                   ctypes.byref(count)):
+            return None
+        ids = [children[i] for i in range(count.value)]
+        if children:
+            self.x11.XFree(children)
+        return ids, parent.value
+
+    def look(self):
+        """Asks for the windows under the root window, in their order."""
+        self.stale = False
+        found = self.children(self.root)
+        if found is None:
+            return
+        ids = found[0]
+        for window in ids:
+            self.add(window)
+        there = set(ids)
+        for window in [w for w in self.windows if w not in there]:
+            self.forget(window, False)
+        self.order = [w for w in ids if w in self.windows]
+
+    def adopt(self):
+        """The programs' windows that the window manager put in frames
+        before this started: how solid each asks to be."""
+        kind, form = ctypes.c_ulong(), ctypes.c_int()
+        count, left = ctypes.c_ulong(), ctypes.c_ulong()
+        data = ctypes.c_void_p()
+        if (self.x11.XGetWindowProperty(
+                self.dpy, self.root, self.clients_atom, 0, 4096, 0, XA_WINDOW,
+                ctypes.byref(kind), ctypes.byref(form), ctypes.byref(count),
+                ctypes.byref(left), ctypes.byref(data)) != 0 or not data):
+            return
+        clients = []
+        if form.value == 32:
+            clients = list(ctypes.cast(
+                data, ctypes.POINTER(ctypes.c_ulong))[:count.value])
+        self.x11.XFree(data)
+        for client in clients:
+            frame = client
+            while frame and frame not in self.windows:
+                found = self.children(frame)
+                frame = found[1] if found else 0
+            if frame and frame != client:
+                self.framed(client, frame)
+
+    def framed(self, client, frame):
+        """CLIENT, a program's window, is in FRAME, the window manager's:
+        the frame is as solid as the program asks its window to be."""
+        self.inside[client] = frame
+        self.x11.XSelectInput(self.dpy, client, PROPERTY_CHANGE_MASK)
+        if self.shape_event is not None:
+            self.xext.XShapeSelectInput(self.dpy, client, SHAPE_NOTIFY_MASK)
+        w = self.windows.get(frame)
+        if w is not None:
+            if w.mapped:
+                self.change(w)
+            w.client = client
+            self.read_hints(w)
+            w.client_shaped = self.has_shape(client)
+            w.asked = self.read_opacity(client)
+            if w.mapped:
+                self.change(w)
+
+    def unframed(self, client):
+        """CLIENT is no longer in a frame, or gone."""
+        w = self.windows.get(self.inside.pop(client, None))
+        if w is not None and w.client == client:
+            if w.mapped:
+                self.change(w)
+            w.client = 0
+            w.kind, w.framed, w.client_shaped = "", False, False
+            w.fullscreen = w.below = w.maximized = False
+            w.sides, w.locked, w.steps, w.dragged = (0, 0, 0, 0), False, 0, ""
+            if w.mapped:
+                self.change(w)
+
+    def add(self, window):
+        if window in self.windows or window == self.owner:
+            return
+        x11, dpy = self.x11, self.dpy
+        attributes = XWindowAttributes()
+        if not x11.XGetWindowAttributes(dpy, window, ctypes.byref(attributes)):
+            return
+        w = Window()
+        w.x, w.y = attributes.x, attributes.y
+        w.width, w.height = attributes.width, attributes.height
+        w.border = attributes.border_width
+        self.windows[window] = w
+        self.stale = True
+        if attributes.c_class == INPUT_ONLY:
+            return
+        w.drawn = True
+        w.mapped = attributes.map_state == IS_VIEWABLE
+        form = self.xrender.XRenderFindVisualFormat(dpy, attributes.visual)
+        w.alpha = bool(form and form.contents.type == PICT_TYPE_DIRECT and
+                       form.contents.direct.alphaMask)
+        w.override = bool(attributes.override_redirect)
+        w.shaped = self.has_shape(window)
+        how = XRenderPictureAttributes()
+        how.subwindow_mode = INCLUDE_INFERIORS
+        w.picture = self.xrender.XRenderCreatePicture(
+            dpy, window, form, CP_SUBWINDOW_MODE, ctypes.byref(how))
+        w.damage = self.xdamage.XDamageCreate(dpy, window,
+                                              DAMAGE_REPORT_NON_EMPTY)
+        x11.XSelectInput(dpy, window, PROPERTY_CHANGE_MASK)
+        if self.shape_event is not None:
+            self.xext.XShapeSelectInput(dpy, window, SHAPE_NOTIFY_MASK)
+        w.asked = self.read_opacity(window)
+        if w.mapped:
+            self.change(w)
+
+    def forget(self, window, gone=True):
+        """GONE: the window is, and what it had with it."""
+        w = self.windows.pop(window, None)
+        if w is None:
+            return
+        self.stale = True
+        if w.drawn and w.mapped:
+            self.change(w)
+        self.moved(w)
+        self.unshade(w)
+        if w.drawn and not gone:
+            self.xdamage.XDamageDestroy(self.dpy, w.damage)
+            self.xrender.XRenderFreePicture(self.dpy, w.picture)
+        if gone:
+            for client in [c for c, f in self.inside.items() if f == window]:
+                del self.inside[client]
+
+    def moved(self, w):
+        """Where the window is on the screen is asked for again."""
+        if w.region:
+            self.xfixes.XFixesDestroyRegion(self.dpy, w.region)
+            w.region = 0
+
+    def region_of(self, window, w):
+        """Where the window is on the screen: its shape."""
+        if not w.region:
+            w.region = self.xfixes.XFixesCreateRegionFromWindow(
+                self.dpy, window, WINDOW_REGION_BOUNDING)
+            # without its border, which is not in its picture, and not past
+            # the window, where a shape may go
+            inner = XRectangle(0, 0, min(w.width, 65535),
+                               min(w.height, 65535))
+            self.xfixes.XFixesSetRegion(self.dpy, self.scratch,
+                                        ctypes.byref(inner), 1)
+            self.xfixes.XFixesIntersectRegion(self.dpy, w.region, w.region,
+                                              self.scratch)
+            self.xfixes.XFixesTranslateRegion(self.dpy, w.region,
+                                              w.x + w.border, w.y + w.border)
+        return w.region
+
+    def change(self, w):
+        """All of the window and its shadow is to be drawn again, or what
+        was under them."""
+        if not w.drawn:
+            return
+        clamp = lambda v: max(-32768, min(32767, v))
+        boxes = [(w.x, w.y, w.width + 2 * w.border, w.height + 2 * w.border),
+                 self.shadow_box(w)]
+        for box in boxes:
+            if box is None:
+                continue
+            rect = XRectangle(clamp(box[0]), clamp(box[1]),
+                              min(box[2], 65535), min(box[3], 65535))
+            self.xfixes.XFixesSetRegion(self.dpy, self.scratch,
+                                        ctypes.byref(rect), 1)
+            self.xfixes.XFixesUnionRegion(self.dpy, self.dirty, self.dirty,
+                                          self.scratch)
+        self.pending = self.fresh = True
+
+    def event(self, kind, raw):
+        """Takes one event of the X server's. True when it is the screen's
+        new size."""
+        if kind == self.g.damage_event:
+            e = TwoWindows.from_buffer(raw)
+            w = self.windows.get(e.first)
+            if w is not None and w.drawn:
+                self.xdamage.XDamageSubtract(self.dpy, w.damage, 0,
+                                             self.scratch)
+                if w.mapped:
+                    self.xfixes.XFixesTranslateRegion(
+                        self.dpy, self.scratch, w.x + w.border,
+                        w.y + w.border)
+                    self.xfixes.XFixesUnionRegion(self.dpy, self.dirty,
+                                                  self.dirty, self.scratch)
+                    self.pending = self.fresh = True
+            return False
+        if kind == PROPERTY_NOTIFY:
+            e = TwoWindows.from_buffer(raw)
+            if e.first == self.root:
+                if e.second == self.settings_atom and self.read_settings():
+                    self.all()
+                elif e.second == self.active_atom:
+                    self.refocus()
+                return False
+            if e.second == self.opacity_atom:
+                w = self.windows.get(e.first)
+                if w is None:
+                    w = self.windows.get(self.inside.get(e.first))
+                if w is not None:
+                    w.asked = self.read_opacity(e.first)
+                    self.change(w)
+            elif e.second in (self.state_atom, self.type_atom,
+                              self.extents_atom, self.locked_atom):
+                w = self.windows.get(self.inside.get(e.first))
+                if w is not None and w.client == e.first:
+                    if w.mapped:
+                        self.change(w)
+                    self.read_hints(w, e.second)
+                    if w.mapped:
+                        self.change(w)
+            return False
+        if kind == CONFIGURE_NOTIFY:
+            e = XConfigureEvent.from_buffer(raw)
+            if e.second == self.root:
+                return True
+            w = self.windows.get(e.second)
+            if w is None or e.first != self.root:
+                return False
+            if w.mapped:
+                self.change(w)
+            resized = (w.width, w.height) != (e.width, e.height)
+            if (w.client and self.g.dragging() and
+                    (resized or (w.x, w.y) != (e.x, e.y))):
+                self.drag(w, resized)
+            w.x, w.y, w.width, w.height = e.x, e.y, e.width, e.height
+            w.border = e.border_width
+            self.moved(w)
+            if w.mapped:
+                self.change(w)
+            if e.above != w.above:
+                w.above = e.above
+                self.stale = True
+            return False
+        e = TwoWindows.from_buffer(raw)
+        if kind == self.shape_event:
+            shape = XShapeEvent.from_buffer(raw)
+            w = self.windows.get(e.first)
+            inner = w is None
+            if inner:
+                # a program's window in a frame
+                w = self.windows.get(self.inside.get(e.first))
+            if w is not None and (not inner or w.client == e.first):
+                if w.mapped:
+                    self.change(w)
+                if shape.kind == SHAPE_BOUNDING and inner:
+                    w.client_shaped = bool(shape.shaped)
+                elif shape.kind == SHAPE_BOUNDING:
+                    w.shaped = bool(shape.shaped)
+                if not inner:
+                    self.moved(w)
+                if w.mapped:
+                    self.change(w)
+        elif kind == CREATE_NOTIFY:
+            if e.first == self.root:
+                self.add(e.second)
+        elif kind == DESTROY_NOTIFY:
+            self.unframed(e.second)
+            self.forget(e.second)
+        elif kind == MAP_NOTIFY:
+            w = self.windows.get(e.second)
+            if w is not None and e.first == self.root:
+                w.mapped = True
+                self.change(w)
+        elif kind == UNMAP_NOTIFY:
+            w = self.windows.get(e.second)
+            if w is not None and e.first == self.root and w.mapped:
+                self.change(w)
+                w.mapped = False
+        elif kind == REPARENT_NOTIFY:
+            parent = XReparentEvent.from_buffer(raw).parent
+            self.stale = True
+            if parent == self.root:
+                self.unframed(e.second)
+                self.add(e.second)
+            else:
+                self.forget(e.second, False)
+                self.framed(e.second, parent)
+        elif kind == CIRCULATE_NOTIFY:
+            self.stale = True
+            w = self.windows.get(e.second)
+            if w is not None and w.mapped:
+                self.change(w)
+        return False
+
+    def mask(self, opacity):
+        """A picture that is as solid as OPACITY all over."""
+        level = opacity >> 16
+        mask = self.masks.get(level)
+        if mask is None:
+            if len(self.masks) > 64:
+                for old in self.masks.values():
+                    self.xrender.XRenderFreePicture(self.dpy, old)
+                self.masks = {}
+            mask = self.xrender.XRenderCreateSolidFill(
+                self.dpy, ctypes.byref(XRenderColor(0, 0, 0, level)))
+            self.masks[level] = mask
+        return mask
+
+    def draw(self):
+        """Draws what changed into the picture: the rectangle around it
+        (x, y, width, height), or None when nothing did."""
+        dpy, xfixes, xrender = self.dpy, self.xfixes, self.xrender
+        if self.stale:
+            self.look()
+        self.pending = False
+        bounds, count = XRectangle(), ctypes.c_int()
+        rects = xfixes.XFixesFetchRegionAndBounds(
+            dpy, self.dirty, ctypes.byref(count), ctypes.byref(bounds))
+        if rects:
+            self.x11.XFree(rects)
+        x, y = max(bounds.x, 0), max(bounds.y, 0)
+        width = min(bounds.x + bounds.width, self.width) - x
+        height = min(bounds.y + bounds.height, self.height) - y
+        if count.value == 0 or width <= 0 or height <= 0:
+            xfixes.XFixesSetRegion(dpy, self.dirty, None, 0)
+            return None
+        xfixes.XFixesCopyRegion(dpy, self.clip, self.dirty)
+        xfixes.XFixesUnionRegion(dpy, self.late, self.late, self.dirty)
+        xfixes.XFixesSetRegion(dpy, self.dirty, None, 0)
+        outside = lambda bx, by, bw, bh: (bx >= x + width or by >= y + height
+                                          or bx + bw <= x or by + bh <= y)
+        new = lambda: xfixes.XFixesCreateRegion(dpy, None, 0)
+        frame_part = self.settings["solid_frame"]
+        through = []
+        for window in reversed(self.order):
+            w = self.windows.get(window)
+            if w is None or not w.drawn or not w.mapped:
+                continue
+            solid = self.opacity(w)
+            if solid == 0:
+                continue
+            hit = not outside(w.x, w.y, w.width + 2 * w.border,
+                              w.height + 2 * w.border)
+            cast = self.shadow_box(w)
+            shade = None
+            if cast is not None and not outside(*cast):
+                shade = self.shade(w, cast)
+            if not hit and shade is None:
+                continue
+            region = self.region_of(window, w)
+            # what of it is drawn later, where no solid window above covers
+            # it: (where, how solid)
+            seen, under = [], 0
+            if hit and w.client and w.framed and frame_part < 100:
+                # a frame that lets others show through: it later, and
+                # what is in it now when that is solid, as xfwm4 does
+                left, right, top, bottom = w.sides
+                inner = XRectangle(
+                    max(-32768, min(32767, w.x + w.border + left)),
+                    max(-32768, min(32767, w.y + w.border + top)),
+                    max(min(w.width - left - right, 65535), 0),
+                    max(min(w.height - top - bottom, 65535), 0))
+                middle, edge = new(), new()
+                xfixes.XFixesSetRegion(dpy, middle, ctypes.byref(inner), 1)
+                xfixes.XFixesIntersectRegion(dpy, middle, middle, region)
+                xfixes.XFixesIntersectRegion(dpy, edge, self.clip, region)
+                xfixes.XFixesSubtractRegion(dpy, edge, edge, middle)
+                seen.append((edge, solid * frame_part // 100))
+                if w.alpha or solid != OPAQUE:
+                    xfixes.XFixesIntersectRegion(dpy, middle, middle,
+                                                 self.clip)
+                    seen.append((middle, solid))
+                else:
+                    xfixes.XFixesIntersectRegion(dpy, self.scratch, self.clip,
+                                                 middle)
+                    xfixes.XFixesSetPictureClipRegion(dpy, self.buffer, 0, 0,
+                                                      self.scratch)
+                    xrender.XRenderComposite(
+                        dpy, PICT_OP_SRC, w.picture, 0, self.buffer, 0, 0, 0,
+                        0, w.x + w.border, w.y + w.border, w.width, w.height)
+                    xfixes.XFixesSubtractRegion(dpy, self.clip, self.clip,
+                                                middle)
+                    xfixes.XFixesDestroyRegion(dpy, middle)
+            elif hit and (w.alpha or solid != OPAQUE):
+                whole = new()
+                xfixes.XFixesIntersectRegion(dpy, whole, self.clip, region)
+                seen.append((whole, solid))
+            elif hit:
+                xfixes.XFixesIntersectRegion(dpy, self.scratch, self.clip,
+                                             region)
+                xfixes.XFixesSetPictureClipRegion(dpy, self.buffer, 0, 0,
+                                                  self.scratch)
+                xrender.XRenderComposite(
+                    dpy, PICT_OP_SRC, w.picture, 0, self.buffer, 0, 0, 0, 0,
+                    w.x + w.border, w.y + w.border, w.width, w.height)
+                xfixes.XFixesSubtractRegion(dpy, self.clip, self.clip, region)
+            if shade is not None:
+                # its shadow later too: where no solid window above covers
+                # it, and not under the window itself
+                under = new()
+                xfixes.XFixesSubtractRegion(dpy, under, self.clip, region)
+            if seen or under:
+                through.append((w, seen, under, cast, shade))
+        xfixes.XFixesSetPictureClipRegion(dpy, self.buffer, 0, 0, self.clip)
+        xrender.XRenderFillRectangle(dpy, PICT_OP_SRC, self.buffer,
+                                     ctypes.byref(self.black), 0, 0,
+                                     self.width, self.height)
+        for w, seen, under, cast, shade in reversed(through):
+            if under:
+                # black, as solid as the two pictures multiplied say
+                xfixes.XFixesSetPictureClipRegion(dpy, self.buffer, 0, 0,
+                                                  under)
+                xrender.XRenderComposite(
+                    dpy, PICT_OP_OVER, shade[1], shade[2], self.buffer, 0, 0,
+                    0, 0, cast[0], cast[1], cast[2], cast[3])
+                xfixes.XFixesDestroyRegion(dpy, under)
+            for where, solid in seen:
+                if solid:
+                    xfixes.XFixesSetPictureClipRegion(dpy, self.buffer, 0, 0,
+                                                      where)
+                    xrender.XRenderComposite(
+                        dpy, PICT_OP_OVER, w.picture,
+                        0 if solid == OPAQUE else self.mask(solid),
+                        self.buffer, 0, 0, 0, 0, w.x + w.border,
+                        w.y + w.border, w.width, w.height)
+                xfixes.XFixesDestroyRegion(dpy, where)
+        # all of it is in the picture before a client is told
+        self.x11.XSync(dpy, 0)
+        self.drawn_at = time.monotonic()
+        if self.late_since is None:
+            self.late_since = self.drawn_at
+        return x, y, width, height
+
+    def to_screen(self):
+        """Copies to the screen what it has yet to get of the picture."""
+        if self.late_since is None:
+            return
+        self.late_since = None
+        self.xfixes.XFixesSetPictureClipRegion(self.dpy, self.screen_picture,
+                                               0, 0, self.late)
+        self.xrender.XRenderComposite(
+            self.dpy, PICT_OP_SRC, self.buffer, 0, self.screen_picture, 0, 0,
+            0, 0, 0, 0, self.width, self.height)
+        self.xfixes.XFixesSetRegion(self.dpy, self.late, None, 0)
+        self.x11.XFlush(self.dpy)
+
+    def screen_due(self, now):
+        """Seconds until the screen gets what changed while a client is
+        shown the picture; None when it has it all."""
+        if self.late_since is None:
+            return None
+        due = self.late_since + ROOT_EVERY
+        if not self.pending:
+            due = min(due, self.drawn_at + ROOT_REST)
+        return max(due - now, 0.0)
+
+
 class Grabber:
     def __init__(self):
         (self.x11, self.xext, self.xdamage, self.xfixes,
@@ -244,6 +1485,13 @@ class Grabber:
         # dissolve from one window to another (trixie-dialogs.c) draws its
         # next step then, and has none on a device that takes too long.
         self.shown = self.x11.XInternAtom(self.dpy, b"_TRIXIE_FB_SHOWN", 0)
+        self.serving = False
+        # draws the windows, where it can
+        try:
+            self.composer = Composer(self)
+            self.composer.start()
+        except (OSError, AttributeError):
+            self.composer = None
 
     def xcb_libraries(self):
         """What attaching memory by its file descriptor takes, or None."""
@@ -308,6 +1556,11 @@ class Grabber:
             self.held.add((down, detail))
         else:
             self.held.discard((up, detail))
+
+    def dragging(self):
+        """True while a mouse button, not the wheel, or a finger is down."""
+        return any(kind == "touch" or (kind == "button" and what in (1, 2, 3))
+                   for kind, what in self.held)
 
     def input_age(self, now):
         """Seconds since the user did something: none while something is
@@ -424,26 +1677,74 @@ class Grabber:
         self.x11.XFree(self.image)
         self.image = self.segment = None
 
+    def composing(self):
+        return self.composer is not None and self.composer.active
+
+    def watch_root(self):
+        """Asks for what this needs to hear of the root window: its size
+        while a client is served, and its windows when this draws them."""
+        mask = 0
+        if self.serving or self.composing():
+            mask |= STRUCTURE_NOTIFY_MASK
+        if self.composing():
+            # and xfwm4's settings and the active window, which are
+            # properties of it
+            mask |= SUBSTRUCTURE_NOTIFY_MASK | PROPERTY_CHANGE_MASK
+        self.x11.XSelectInput(self.dpy, self.root, mask)
+
     def events(self):
         """Reads what the X server sent: (something changed, a new size?)."""
         changed = resized = False
+        composer = self.composer if self.composing() else None
+        if composer is not None:
+            composer.fresh = False
         while self.x11.XPending(self.dpy):
             self.x11.XNextEvent(self.dpy, self.event)
             kind = struct.unpack_from("i", self.event)[0]
-            if kind == self.damage_event:
-                changed = True
-            elif kind == GENERIC_EVENT:
+            if kind == GENERIC_EVENT:
                 self.last_input = time.monotonic()
                 self.note_held()
+                if composer is not None and not self.dragging():
+                    composer.released()
+            elif composer is not None:
+                if (kind == self.damage_event and
+                        TwoWindows.from_buffer(self.event).first == self.root):
+                    # the screen's own, for the rows copied off it
+                    changed = True
+                elif composer.event(kind, self.event):
+                    resized = True
+            elif kind == self.damage_event:
+                changed = True
             elif kind == CONFIGURE_NOTIFY:
                 resized = True
         return changed, resized
+
+    def idle(self, seconds):
+        """Waits that long. With no client to show the picture, the
+        windows are drawn on the screen meanwhile."""
+        if not self.composing():
+            time.sleep(seconds)
+            return
+        composer = self.composer
+        end = time.monotonic() + seconds
+        while True:
+            if self.events()[1]:
+                composer.resized()
+            if composer.pending and composer.draw():
+                composer.to_screen()
+            self.x11.XFlush(self.dpy)
+            left = end - time.monotonic()
+            if left <= 0:
+                return
+            if not self.x11.XPending(self.dpy):
+                select.select([self.xfd], [], [], left)
 
     def serve(self, sock):
         """Sends the picture until the client goes, or the X server does."""
         damage = self.xdamage.XDamageCreate(self.dpy, self.root,
                                             DAMAGE_REPORT_NON_EMPTY)
-        self.x11.XSelectInput(self.dpy, self.root, STRUCTURE_NOTIFY_MASK)
+        self.serving = True
+        self.watch_root()
         try:
             resized = False
             while True:
@@ -452,18 +1753,23 @@ class Grabber:
         except (Gone, OSError):
             pass
         finally:
-            self.x11.XSelectInput(self.dpy, self.root, 0)
+            self.serving = False
+            self.watch_root()
             self.xdamage.XDamageDestroy(self.dpy, damage)
+            if self.composer is not None:
+                self.composer.unshare()
             self.detach()
             self.unshare()
             self.x11.XSync(self.dpy, 0)
-            self.events()
 
     def serve_size(self, sock, damage, resized=False):
         """Sends the picture for as long as the screen keeps its size.
         RESIZED: it just took this size, and draws itself again (QUIET)."""
         width, height = self.size()
         row = width * 4
+        composer = self.composer if self.composing() else None
+        if composer is not None:
+            composer.unshare()
         self.detach()
         fd = self.share(width, height)
         send(sock, HELLO, width, height, fd=fd)
@@ -479,6 +1785,11 @@ class Grabber:
             target = ctypes.addressof(ctypes.c_char.from_buffer(memory))
         image = ximage.contents
         base = segment.shmaddr
+        # The windows are drawn into that memory. Where the X server makes
+        # no pixmap of it, they are drawn on the screen as with no client,
+        # and the rows that change there are copied off it.
+        direct = composer is not None and composer.share(segment, width,
+                                                         height)
         bounds, count = XRectangle(), ctypes.c_int()
         try:
             whole = True        # all of the screen goes in the next frame
@@ -493,10 +1804,21 @@ class Grabber:
             quiet = min(sent + QUIET, latest)
             while True:
                 more, resized = self.events()
+                if direct:
+                    more = composer.fresh
+                elif composer is not None:
+                    if resized:
+                        composer.resized()
+                    if composer.pending and composer.draw():
+                        composer.to_screen()
                 changed = changed or more
                 if resized and self.size() != (width, height):
                     return
                 now = time.monotonic()
+                if direct:
+                    due = composer.screen_due(now)
+                    if due is not None and due <= 0:
+                        composer.to_screen()
                 if self.input_age(now) < SETTLE:
                     not_before = 0.0
                 if whole and more:
@@ -505,7 +1827,11 @@ class Grabber:
                     quiet = 0.0
                 if (waiting is None and (whole or changed) and
                         now >= not_before and now >= quiet):
-                    if whole:
+                    if direct:
+                        if whole:
+                            composer.all()
+                        x, y, w, h = composer.draw() or (0, 0, 0, 0)
+                    elif whole:
                         self.xdamage.XDamageSubtract(self.dpy, damage, 0, 0)
                         x, y, w, h = 0, 0, width, height
                     else:
@@ -523,18 +1849,23 @@ class Grabber:
                     if w > 0 and h > 0:
                         # The rows that changed, at the screen's full width:
                         # they are one piece of memory here and there.
-                        image.height = h
-                        if target is None:
-                            image.data = base + y * row
-                        self.x_error = False
-                        self.xext.XShmGetImage(self.dpy, self.root,
-                                               ximage, 0, y, ALL_PLANES)
-                        if self.x_error:
-                            # the screen changed size under it
-                            return
-                        if target is not None:
-                            ctypes.memmove(target + y * row, image.data,
-                                           h * row)
+                        if direct:
+                            if target is not None:
+                                ctypes.memmove(target + y * row,
+                                               base + y * row, h * row)
+                        else:
+                            image.height = h
+                            if target is None:
+                                image.data = base + y * row
+                            self.x_error = False
+                            self.xext.XShmGetImage(self.dpy, self.root,
+                                                   ximage, 0, y, ALL_PLANES)
+                            if self.x_error:
+                                # the screen changed size under it
+                                return
+                            if target is not None:
+                                ctypes.memmove(target + y * row, image.data,
+                                               h * row)
                         send(sock, FRAME, x, y, w, h)
                         sent = waiting = time.monotonic()
                         # a fast picture: over half the screen, many times
@@ -560,18 +1891,22 @@ class Grabber:
                     send(sock, PING)
                     sent = now
                 self.x11.XFlush(self.dpy)
+                if waiting is None and (changed or whole):
+                    # held back for the slower rate; input ends that. Or the
+                    # first frame, for the desktop to draw itself.
+                    wait = max(max(not_before, quiet) - now, 0)
+                else:
+                    wait = PING_EVERY / 2
+                if direct:
+                    due = composer.screen_due(now)
+                    if due is not None:
+                        wait = min(wait, due)
                 if self.x11.XPending(self.dpy):
                     readable = [sock] if waiting is not None else []
                     readable = select.select(readable, [], [], 0)[0]
-                elif waiting is None and (changed or whole):
-                    # held back for the slower rate; input ends that. Or the
-                    # first frame, for the desktop to draw itself.
-                    readable = select.select(
-                        [self.xfd, sock], [], [],
-                        max(max(not_before, quiet) - now, 0))[0]
                 else:
                     readable = select.select([self.xfd, sock], [], [],
-                                             PING_EVERY / 2)[0]
+                                             wait)[0]
                 if sock in readable:
                     kind = receive(sock)[1]
                     if kind == ACK:
@@ -584,6 +1919,8 @@ class Grabber:
                                 32, 0, ctypes.byref(took), 1)
                             began = None
         finally:
+            if composer is not None:
+                composer.unshare()
             if memory is not None:
                 memory.close()
 
@@ -710,14 +2047,14 @@ def main():
     grabber = Grabber()
     while True:
         # ends with the X server: Xlib stops the program when it is gone
-        grabber.events()
+        grabber.idle(0)
         sock = connect()
         if sock is None:
-            time.sleep(RETRY)
+            grabber.idle(RETRY)
             continue
         with sock:
             grabber.serve(sock)
-        time.sleep(RETRY)
+        grabber.idle(RETRY)
 
 
 if __name__ == "__main__":

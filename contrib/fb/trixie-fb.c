@@ -225,6 +225,31 @@ static inline uint32_t rgbx(uint32_t p)
 #define TILE_AHEAD 8
 
 /*
+ * The rectangles of the last two frames, in the buffer. A lock of part of a
+ * buffer has Android first copy into it, from the one shown, what changed
+ * since it was last drawn: where buffers are not cached (the RK3288's)
+ * reading them is slow, 50 ms after a whole new screen. The memory has all
+ * of the picture, so those rectangles are asked for as well and drawn from
+ * it, which only writes to the buffer. Under the lock.
+ */
+#define RECENT 2
+static ARect recent[RECENT];
+
+static void add_rect(ARect* to, const ARect* r)
+{
+	if (r->right <= r->left || r->bottom <= r->top)
+		return;
+	if (r->left < to->left)
+		to->left = r->left;
+	if (r->top < to->top)
+		to->top = r->top;
+	if (r->right > to->right)
+		to->right = r->right;
+	if (r->bottom > to->bottom)
+		to->bottom = r->bottom;
+}
+
+/*
  * Draws the rectangle, or more when the surface asks for more (its buffer
  * may be two frames old). X's pixels are blue, green, red, unused in
  * memory; the surface's are red, green, blue, unused. Under the lock.
@@ -266,8 +291,13 @@ static int draw(int32_t x, int32_t y, int32_t w, int32_t h)
 	dirty.right += ox;
 	dirty.top += oy;
 	dirty.bottom += oy;
+	const ARect mine = dirty;
+	for (int i = 0; i < RECENT; i++)
+		add_rect(&dirty, &recent[i]);
 	if (ANativeWindow_lock(window, &buffer, &dirty) != 0)
 		return 0;
+	memmove(recent + 1, recent, sizeof(recent) - sizeof(recent[0]));
+	recent[0] = mine;
 
 	uint32_t* bits = buffer.bits;
 	const size_t stride = (size_t)buffer.stride;
@@ -310,12 +340,16 @@ static int draw(int32_t x, int32_t y, int32_t w, int32_t h)
 	bits += (size_t)oy * stride + (size_t)ox;
 	if (t == 0)
 	{
+		/* a row is made here and written to the buffer in one go, which is
+		 * more than twice as fast where the buffer is not cached */
+		static uint32_t line[MAX_SIDE];
 		for (int32_t row = top; row < bottom; row++)
 		{
 			const uint32_t* src = pixels + (size_t)row * width + left;
 			uint32_t* dst = bits + (size_t)row * stride + left;
 			for (int32_t i = 0; i < right - left; i++)
-				dst[i] = rgbx(src[i]);
+				line[i] = rgbx(src[i]);
+			memcpy(dst, line, (size_t)(right - left) * 4);
 		}
 	}
 	else if (t == 2)
@@ -383,6 +417,7 @@ static void set_geometry(void)
 		                         TRANSFORM_ROTATE_90 };
 	int t = rotation;
 
+	memset(recent, 0, sizeof(recent));
 	if (!window)
 		return;
 	/* a window that cannot be told gets its buffers upright on the screen */

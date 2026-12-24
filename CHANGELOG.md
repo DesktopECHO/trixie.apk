@@ -8,6 +8,7 @@
 - Less battery use while nothing plays: the sound output sleeps when it is silent.
 - The app's own desktop no longer receives a second, silent copy of the sound.
 - Remote desktop from a computer shows more frames a second where the device's video encoder is the limit: about a third more on an RK3288.
+- The desktop is smoother on the device's own screen: a scrolling window went from 48 to 59 frames a second on a OnePlus Nord N200.
 
 ### Fixed
 - `trixie shell` on a running Debian no longer restarts the GPU renderer and the video encoder: programs drawing with the GPU keep running, and a computer connected by remote desktop keeps the device's encoder.

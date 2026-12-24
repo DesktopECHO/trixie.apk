@@ -409,6 +409,7 @@ extern void g_printerr(const char *format, ...);
 #endif
 extern void *gdk_x11_get_default_xdisplay(void);
 extern unsigned long XInternAtom(void *display, const char *name, int only_if_exists);
+extern unsigned long XGetSelectionOwner(void *display, unsigned long selection);
 extern int XChangeProperty(void *display, unsigned long window, unsigned long property,
                            unsigned long type, int format, int mode, const void *data, int count);
 extern int XDeleteProperty(void *display, unsigned long window, unsigned long property);
@@ -3804,6 +3805,35 @@ static void below_window(void *display)
                   0, foot + rows);
 }
 
+/* What to copy for the screen as it is: the pixmap trixie-fb draws the
+ * windows into, where it is the compositor, which is ahead of the screen
+ * while the app shows that pixmap; or else the root window. trixie-fb has
+ * the pixmap's number on the window that owns the compositor's selection. */
+static unsigned long screen_drawable(void *display, int screen)
+{
+    static unsigned long selection, atom;
+    unsigned long owner, type, items, left, pixmap = 0;
+    unsigned char *data = (void *)0;
+    char name[] = "_NET_WM_CM_S0";
+    int format;
+
+    if (selection == 0) {
+        if (screen > 0 && screen < 10)
+            name[sizeof name - 2] = (char)('0' + screen);
+        selection = XInternAtom(display, name, 0);
+        atom = XInternAtom(display, "_TRIXIE_FB_PICTURE", 0);
+    }
+    owner = XGetSelectionOwner(display, selection);
+    if (owner != 0 &&
+        XGetWindowProperty(display, owner, atom, 0, 1, 0, XA_CARDINAL, &type, &format, &items,
+                           &left, &data) == 0 && data != (void *)0) {
+        if (type == XA_CARDINAL && format == 32 && items == 1)
+            pixmap = *(unsigned long *)(void *)data;
+        XFree(data);
+    }
+    return pixmap != 0 ? pixmap : XDefaultRootWindow(display);
+}
+
 /* The picture of the screen put over it, for a change of KIND that AWAITED
  * (a window's number) is part of. With a cover up already, the change it
  * waits for is this one from now on: what it shows is still what was there
@@ -3839,7 +3869,7 @@ static void cover_up(int kind, unsigned long awaited)
         /* The screen as the compositor painted it, with an alpha channel
          * (all of it opaque), as the cover's window has. */
         shown.subwindow_mode = 1; /* IncludeInferiors */
-        screen_picture = wnck.picture(display, root,
+        screen_picture = wnck.picture(display, screen_drawable(display, screen),
                                       wnck.visual_format(display, XDefaultVisual(display, screen)),
                                       1UL << 8 /* CPSubwindowMode */, &shown);
         cover.pixmap = XCreatePixmap(display, root, (unsigned int)cover.width,

@@ -16,6 +16,7 @@ XFree
 XFreeColormap
 XFreeGC
 XFreePixmap
+XGetSelectionOwner
 XGetWindowAttributes
 XGetWindowProperty
 XGrabKey

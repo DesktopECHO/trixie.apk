@@ -741,10 +741,10 @@ def files():
             ["/etc/trixie/display-scale", "/usr/share/trixie-init/build"]:
         if os.path.isfile(x):
             report.add(name, x, read(x, 4000))
-    for x in ("novirgl", "nofb"):
+    for x, what in (("novirgl", "the GPU"), ("nofb", "the fast path for the picture"),
+                    ("nocompositor", "trixie-fb's compositor: Xfce's draws the windows")):
         if os.path.exists("/etc/" + x):
-            report.find("NOTE", "/etc/%s is there, which turns off %s" % (
-                x, "the GPU" if x == "novirgl" else "the fast path for the picture"))
+            report.find("NOTE", "/etc/%s is there, which turns off %s" % (x, what))
     unchroot = read("/usr/sbin/unchroot") or read("/sbin/unchroot")
     was = re.search(r"^export BOOTCLASSPATH=(.*)$", unchroot, re.M)
     now = re.search(r"(?:^|\0)BOOTCLASSPATH=([^\0]*)", read("/proc/1/environ"))
@@ -967,7 +967,7 @@ def desktop():
             running.add(comm(pid))
             running.update(os.path.basename(a) for a in read("/proc/%s/cmdline" % pid).split("\0")[:3])
     expected = ["xfwm4", "xfdesktop", "xfce4-panel", "xfsettingsd", "trixie-text-focus", "devilspie2", "trixie-screen-fit"]
-    if not os.path.exists("/etc/nofb"):
+    if not (os.path.exists("/etc/nofb") and os.path.exists("/etc/nocompositor")):
         expected.append("trixie-fb")
     gone = [p for p in expected if p not in running]
     report.add(name, "The desktop's own programs", "running: %s\nnot running: %s" % (

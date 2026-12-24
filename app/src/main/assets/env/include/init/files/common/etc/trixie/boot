@@ -72,7 +72,24 @@ screen_put() {
 # Android is asked at each one, all at once; trixie-init starts the session
 # when the answers are there (/run/trixie/screen-asked is gone).
 screen_ask() {
-        answers="$(unchroot sh -c 'wm density & wm size & echo "Font: $(settings get system font_scale)" & wait; echo "Default: $(getprop ro.sf.lcd_density)"' 2>/dev/null)"
+        # The window manager's report has all three: its first display's
+        # size and density ("init=", and "base=" when changed in Android's
+        # settings) and the font size (the first number of its
+        # configuration). It is not Java, so it takes a tenth of a second
+        # where "wm" and "settings" take a second each, beside the start.
+        answers="$(unchroot sh -c 'dumpsys window' 2>/dev/null | sed -n '
+                /^ *init=[0-9]*x[0-9]* [0-9]*dpi/ {
+                        h
+                        s/^ *init=\([0-9]*x[0-9]*\) \([0-9]*\)dpi.*/Physical size: \1\nPhysical density: \2/p
+                        g
+                        s/.* base=\([0-9]*x[0-9]*\) \([0-9]*\)dpi.*/Override size: \1\nOverride density: \2/p
+                }
+                s/^ *m\(Global\|Cur\)Configuration={\([0-9][0-9.]*\) .*/Font: \2/p')"
+        # Older and other Androids: Android's own commands.
+        case "$answers" in *"Physical density: "*) ;; *) answers= ;; esac
+        case "$answers" in *"Font: "*) ;; *) answers= ;; esac
+        [ -n "$answers" ] ||
+          answers="$(unchroot sh -c 'wm density & wm size & echo "Font: $(settings get system font_scale)" & wait; echo "Default: $(getprop ro.sf.lcd_density)"' 2>/dev/null)"
         answer() { printf '%s\n' "$answers" | sed -n "s/^$1: *\([0-9][0-9x.]*\).*/\1/p" | head -n 1; }
         # The density: the one Android uses, so a "Display size" set in
         # Android's settings counts. Android's own value when wm has none.
@@ -194,6 +211,17 @@ do_start() {
         # the app keeps in /var/lib/trixie/soc as it starts the container.
         # The last start's answer is there until this one's is.
         aside cpu_name
+        # xrdp-sesman waits for a new session's X server with xrdp's waitforx,
+        # which looks once a second; trixie-waitforx looks every 50 ms.
+        # xrdp's stays beside it as waitforx.distrib, also when xrdp is
+        # upgraded.
+        for f in /usr/lib/*/xrdp/waitforx; do
+          [ -e "$f" ] || [ -e "$f.distrib" ] || continue
+          [ "$(readlink "$f")" != /usr/local/sbin/trixie-waitforx ] || continue
+          [ -n "$(dpkg-divert --list "$f")" ] ||
+            dpkg-divert --local --quiet --rename --divert "$f.distrib" --add "$f" || continue
+          ln -sf /usr/local/sbin/trixie-waitforx "$f"
+        done
         # nqptp runs as its own user and binds ports below 1024.
         /sbin/setcap 'cap_net_bind_service=+ep' /usr/local/bin/nqptp
         # Pi-hole's FTL runs as its own user and gets what it may do from its

@@ -1,0 +1,7 @@
+# hostnamectl and the desktop ask for org.freedesktop.hostname1. Debian's
+# file asks systemd to start systemd-hostnamed; there is no systemd in the
+# container, so the bus starts it itself, as it does any other service.
+[D-BUS Service]
+Name=org.freedesktop.hostname1
+Exec=/usr/lib/systemd/systemd-hostnamed
+User=root

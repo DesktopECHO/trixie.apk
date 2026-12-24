@@ -1261,8 +1261,17 @@ container_shell()
 {
     container_mounted || container_mount || return 1
 
+    # The core components make a container that is not running ready for
+    # the command. One that runs has had their start, and a second one would
+    # stop and start again what they keep running (the GPU's renderer, the
+    # H.264 encoder) under the programs that use it: there only the motd is
+    # brought up to date.
     DO_ACTION='do_start'
-    component_exec core
+    if container_running; then
+        component_exec core/motd
+    else
+        component_exec core
+    fi
 
     USER="root"
     SHELL="$(user_shell $USER)"

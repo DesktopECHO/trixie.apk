@@ -19,6 +19,7 @@
  *      buffer is too small (Linux 2.6.39; not every file system has file
  *      handles),
  *   3. the mount in /proc/self/mountinfo with the file's device number,
+ *      from the table an earlier call read when it has the device,
  *   4. failing all of those, a number made from the device number, with
  *      bit 62 set so it is never a real mount ID.
  *
@@ -87,6 +88,7 @@ struct statx {
 #define NR_CLOSE 57
 #define NR_OPENAT 56
 #define NR_NAME_TO_HANDLE_AT 264
+#define NR_READLINKAT 78
 #define NR_STATX 291
 
 static long sys5(long n, long a, long b, long c, long d, long e)
@@ -108,6 +110,7 @@ static long sys5(long n, long a, long b, long c, long d, long e)
 #define NR_CLOSE 6
 #define NR_OPENAT 322
 #define NR_NAME_TO_HANDLE_AT 370
+#define NR_READLINKAT 332
 #define NR_STATX 397
 
 static long sys5(long n, long a, long b, long c, long d, long e)
@@ -276,6 +279,130 @@ static int mnt_id_mountinfo(u32 major, u32 minor, u64 *id)
 	return found;
 }
 
+/* 3, from the mount table an earlier call read. A program that looks up
+ * many paths read the whole table each time: the X server, through
+ * libudev, does thousands of times as it starts, and on a slow device the
+ * kernel takes about a millisecond to write the table out. The table read
+ * last is kept (each device with its last mount, as above) with the mount
+ * namespace it was read in, and is read again when the namespace differs
+ * or the device is not in it, so a mount made since is found. A call while
+ * another thread or a signal handler is in here reads the table itself. */
+#define KEPT_MAX 256
+
+static struct {
+	u32 major, minor;
+	u64 id;
+} kept[KEPT_MAX];
+static int kept_n = -1;
+static char kept_ns[64];
+static long kept_ns_len = -1;
+static char kept_busy;
+
+/* Reads the whole table into kept[]; -1 when it cannot or it is too long. */
+static int kept_read(void)
+{
+	char buf[1024];
+	u64 v = 0, mid = 0, maj = 0;
+	int f, field = 0, skip = 0, n_kept = 0, j;
+	long n, i;
+
+	kept_n = -1;
+	f = sys_open(AT_FDCWD, "/proc/self/mountinfo", O_RDONLY | O_CLOEXEC);
+	if (f < 0)
+		return -1;
+	while ((n = sys5(NR_READ, f, (long)buf, sizeof(buf), 0, 0)) > 0) {
+		for (i = 0; i < n; i++) {
+			char c = buf[i];
+
+			if (c == '\n') {
+				field = 0;
+				v = 0;
+				skip = 0;
+			} else if (skip) {
+				continue;
+			} else if (c >= '0' && c <= '9') {
+				v = v * 10 + (u64)(c - '0');
+			} else if (field == 0 && c == ' ') {
+				mid = v;
+				v = 0;
+				field = 1;
+			} else if (field == 1 && c == ' ') {
+				v = 0;
+				field = 2;
+			} else if (field == 2 && c == ':') {
+				maj = v;
+				v = 0;
+				field = 3;
+			} else {
+				if (field == 3 && c == ' ') {
+					for (j = 0; j < n_kept; j++)
+						if (kept[j].major == maj && kept[j].minor == v)
+							break;
+					if (j == KEPT_MAX) {
+						sys_close(f);
+						return -1;
+					}
+					kept[j].major = (u32)maj;
+					kept[j].minor = (u32)v;
+					kept[j].id = mid;
+					if (j == n_kept)
+						n_kept++;
+				}
+				skip = 1;
+			}
+		}
+	}
+	sys_close(f);
+	if (n < 0)
+		return -1;
+	kept_n = n_kept;
+	return 0;
+}
+
+static int kept_find(u32 major, u32 minor, u64 *id)
+{
+	int j;
+
+	for (j = 0; j < kept_n; j++) {
+		if (kept[j].major == major && kept[j].minor == minor) {
+			*id = kept[j].id;
+			return 0;
+		}
+	}
+	return -1;
+}
+
+static int mnt_id_kept(u32 major, u32 minor, u64 *id)
+{
+	char ns[64];
+	long len, i;
+	int same, r = -1;
+
+	if (__atomic_test_and_set(&kept_busy, __ATOMIC_ACQUIRE))
+		return mnt_id_mountinfo(major, minor, id);
+
+	len = sys5(NR_READLINKAT, AT_FDCWD, (long)"/proc/self/ns/mnt", (long)ns, sizeof(ns), 0);
+	if (len < 0)
+		len = 0;
+	same = kept_n >= 0 && len == kept_ns_len;
+	for (i = 0; same && i < len; i++)
+		same = ns[i] == kept_ns[i];
+
+	if (same)
+		r = kept_find(major, minor, id);
+	if (r != 0 && kept_read() == 0) {
+		for (i = 0; i < len; i++)
+			kept_ns[i] = ns[i];
+		kept_ns_len = len;
+		r = kept_find(major, minor, id);
+	} else if (r != 0) {
+		r = mnt_id_mountinfo(major, minor, id);
+	}
+
+	__atomic_clear(&kept_busy, __ATOMIC_RELEASE);
+	return r;
+}
+
 static u64 mount_id(int dirfd, const char *path, int flags, const struct statx *sx)
 {
 	int empty = !path || !*path, fd;
@@ -301,7 +428,7 @@ static u64 mount_id(int dirfd, const char *path, int flags, const struct statx *
 			  &id) == 0)
 		return id;
 
-	if (mnt_id_mountinfo(sx->stx_dev_major, sx->stx_dev_minor, &id) == 0)
+	if (mnt_id_kept(sx->stx_dev_major, sx->stx_dev_minor, &id) == 0)
 		return id;
 
 	return (1ull << 62) | ((u64)sx->stx_dev_major << 32) | sx->stx_dev_minor;

@@ -4,9 +4,13 @@
 
 ### Changed
 - The desktop opens about 3 to 4 seconds sooner on slower devices.
+- The desktop opens up to 2 more seconds sooner on devices with older Linux kernels (3.x and 4.x).
 - Less battery use while nothing plays: the sound output sleeps when it is silent.
 - The app's own desktop no longer receives a second, silent copy of the sound.
 - Remote desktop from a computer shows more frames a second where the device's video encoder is the limit: about a third more on an RK3288.
+
+### Fixed
+- `trixie shell` on a running Debian no longer restarts the GPU renderer and the video encoder: programs drawing with the GPU keep running, and a computer connected by remote desktop keeps the device's encoder.
 
 ## [2.0.4] - 2026-12-21
 

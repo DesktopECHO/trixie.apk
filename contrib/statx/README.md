@@ -15,7 +15,9 @@ on have 3.10 to 5.4.
 and, when the caller asked for the mount ID and the kernel left it out,
 finds it as systemd did before 262: from `/proc/self/fdinfo` (Linux 3.15),
 then `name_to_handle_at()`, then the mount in `/proc/self/mountinfo` with
-the file's device number. Every other call gets the C library's answer
+the file's device number. It keeps the last table it read, and reads it
+again only for a device the table lacks or in another mount namespace: the X
+server asks thousands of times as it starts. Every other call gets the C library's answer
 unchanged. The image has it, as `/usr/local/lib/libtrixie-statx.so`; the
 init component (`app/src/main/assets/env/include/init/deploy.sh`) lists it
 in the container's `/etc/ld.so.preload` at every start when the kernel is

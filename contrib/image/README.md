@@ -240,8 +240,8 @@ mark of the first start, and what the app wrote for the device
 entries and icons, which are the device's own apps
 (`/usr/local/share/applications/android-*.desktop`,
 `/usr/local/share/trixie-android`; `trixie-android-apps` writes them again
-on the next device). Export right after it: `trixie shell` writes
-the device's name and address into the container again. The user comes back with
+on the next device). Export right after it: `trixie shell` into a stopped
+container writes the device's name and address into it again. The user comes back with
 Install or Configure in Trixie.apk, so a start on the same device needs one
 of the two first.
 
@@ -430,11 +430,13 @@ Never `chmod` or `chown` `/etc/systemd/system/*`: the masks are links to
 D-Bus
 -----
 
-`/usr/share/dbus-1/system.d/trixie-init.conf` (the trixie-init package's) cuts the time D-Bus waits for a bus service
-to start from 25 seconds to a tenth of a second. Debian's `dbus.service` passes such
-requests to systemd, and with no systemd nobody answers: without this file
-the X server waits the full 25 seconds for the login service every time a
-desktop session starts.
+Debian's `dbus.service` passes requests to start a bus service to systemd.
+There is no systemd, so `android-systemd-dbus` answers them: initd starts
+the unit, or D-Bus hears at once that it can't (a masked unit). The
+trixie-init package's `/usr/share/dbus-1/system.d/trixie-init.conf` cuts
+the time D-Bus waits for a service from 25 seconds to 10. The app's
+`/usr/local/share/dbus-1/system-services/org.freedesktop.hostname1.service`
+has D-Bus start `systemd-hostnamed` itself, for `hostnamectl`.
 
 Xfce
 ----
@@ -1057,10 +1059,11 @@ its name in the Whisker menu (`whisker_spaced`: the icon view's `spacing`).
 The desktop looks the same on every phone: the image's settings are made for
 the moto e20's 280 dpi, and on another screen every size is scaled by
 density/280. `/etc/trixie/boot` reads, at every start, in the background and without changing
-anything in Android, the screen's density (`wm density`) and short side
-(`wm size`), both as Android uses them, so a "Display size" set in Android's
-settings counts, and Android's font size (`settings get system font_scale`),
-and writes them to `/run/trixie/density`, `width` and `font-scale`. On a
+anything in Android, the screen's density and short side, both as Android
+uses them, so a "Display size" set in Android's settings counts, and
+Android's font size, all from `dumpsys window` (on an Android whose report
+lacks them, from `wm density`, `wm size` and `settings get system
+font_scale`, which take a second each on a slow device), and writes them to `/run/trixie/density`, `width` and `font-scale`. On a
 narrow screen the scale is held down so that the desktop stays at least 600
 pixels wide at 280 dpi. On a phone (a short side under 3.5 inches) it is
 raised so that the desktop is at most 672 pixels wide at 280 dpi, as on a
@@ -1426,7 +1429,10 @@ desktop's session is up by then: the app's
 (`android-systemd-logind`, `android-pulseaudio`), right after the system bus
 and before the other services, and starts the desktop user's session with no
 client (`xrdp-sesrun`), so its X server and Xfce start while the database,
-Nextcloud and Pi-hole do. The client then joins that session at once (xrdp's
+Nextcloud and Pi-hole do. xrdp-sesman learns that the X server is ready
+from `/usr/local/sbin/trixie-waitforx`, which looks every 50 ms; xrdp's own
+waitforx, which looks once a second, is moved aside by `/etc/trixie/boot`
+(`dpkg-divert`, to `waitforx.distrib`). The client then joins that session at once (xrdp's
 `Policy=Default` gives a user the session they have at the same colour
 depth) at its own size. On the OnePlus N200 the panel is up 7 seconds after
 initd, and the desktop shows as the app opens it, 13 seconds in. That client logs in by itself as the user with uid 1100: xrdp

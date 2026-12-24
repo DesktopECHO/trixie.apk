@@ -29,6 +29,12 @@ them is done:
   - Power and sleep targets (poweroff.target, suspend.target...): ignored,
     so that nothing stops the phone through logind.
 
+It also answers the bus's own requests to systemd to start a bus service
+that is not running (a D-Bus service file with SystemdService=): initd's
+systemctl starts that unit, or, where that fails (a unit that is masked or
+missing), the bus is told at once, as systemd tells it, instead of waiting
+for an answer that never comes.
+
 Only root may change anything; anyone may read. A unit that was never
 started is "no such unit", which logind takes as not active. After a restart
 the scopes that still hold processes are taken back as running. Run by
@@ -65,6 +71,7 @@ MANAGER = "org.freedesktop.systemd1.Manager"
 UNIT = "org.freedesktop.systemd1.Unit"
 PROPS = "org.freedesktop.DBus.Properties"
 NO_SUCH_UNIT = "org.freedesktop.systemd1.NoSuchUnit"
+ACTIVATOR = "org.freedesktop.systemd1.Activator"
 # The scopes go in the unified cgroup2 tree, or on a kernel without one
 # (before 4.5) in the older hierarchy named "systemd", which
 # trixie-journal-setup mounts there; libtrixie-pidfd.so shows systemd's
@@ -624,9 +631,46 @@ def handle(conn, msg):
     return False
 
 
+def activation_failed(conn, name, text):
+    try:
+        conn.emit_signal("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                         ACTIVATOR, "ActivationFailure",
+                         GLib.Variant("(sss)", (name, NO_SUCH_UNIT, text)))
+    except GLib.Error as exc:
+        log("activation of %s: %s" % (name, exc))
+
+
+def activate(conn, name):
+    """The bus asks for UNIT to be started, so that its bus service runs."""
+    def done(proc, result):
+        try:
+            _, _, err = proc.communicate_utf8_finish(result)
+        except GLib.Error as exc:
+            err = str(exc)
+        if not proc.get_successful():
+            text = (err or "").strip() or "initd did not start %s" % name
+            log("activation of %s failed: %s" % (name, text))
+            activation_failed(conn, name, text)
+    try:
+        proc = Gio.Subprocess.new(
+            ["systemctl", "start", name],
+            Gio.SubprocessFlags.STDOUT_SILENCE | Gio.SubprocessFlags.STDERR_PIPE)
+        proc.communicate_utf8_async(None, None, done)
+    except GLib.Error as exc:
+        activation_failed(conn, name, str(exc))
+    return False
+
+
 def on_message(conn, msg, incoming, own):
     # In GDBus's own thread: the call is handed to the main loop, in order,
     # where asking the bus who the caller is cannot block GDBus.
+    if (incoming and not USER
+            and msg.get_message_type() == Gio.DBusMessageType.SIGNAL
+            and msg.get_sender() == "org.freedesktop.DBus"
+            and msg.get_interface() == ACTIVATOR
+            and msg.get_member() == "ActivationRequest"):
+        GLib.idle_add(activate, conn, msg.get_body().unpack()[0])
+        return None
     if (incoming and msg.get_message_type() == Gio.DBusMessageType.METHOD_CALL
             and msg.get_destination() in (NAME, own)
             and msg.get_interface() != "org.freedesktop.DBus.Peer"):

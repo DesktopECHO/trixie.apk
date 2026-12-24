@@ -95,14 +95,19 @@ do_start()
     # As core/virgl's renderer: beside the start, without its output.
     ( exec >/dev/null 2>&1 3>&- </dev/null; h264_keep "${name}" ) &
     echo $! > "${H264_PIDFILE}"
-    while [ ! -S "${CHROOT_DIR}${H264_SOCKET}" ] && [ ${tries} -lt 25 ]
-    do
-        sleep 0.2
-        tries=$((tries + 1))
-    done
-    [ -S "${CHROOT_DIR}${H264_SOCKET}" ] || return 0
-    echo "${name}" > "${CHROOT_DIR}${H264_RUN}/ok"
-    chmod 644 "${CHROOT_DIR}${H264_RUN}/ok"
+    # The mark once the helper takes connections, also beside the start:
+    # xrdp looks for it only when a computer connects.
+    (
+        exec >/dev/null 2>&1 3>&- </dev/null
+        while [ ! -S "${CHROOT_DIR}${H264_SOCKET}" ] && [ ${tries} -lt 25 ]
+        do
+            sleep 0.2
+            tries=$((tries + 1))
+        done
+        [ -S "${CHROOT_DIR}${H264_SOCKET}" ] || exit 0
+        echo "${name}" > "${CHROOT_DIR}${H264_RUN}/ok"
+        chmod 644 "${CHROOT_DIR}${H264_RUN}/ok"
+    ) &
     return 0
 }
 

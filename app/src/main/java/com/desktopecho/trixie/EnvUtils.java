@@ -499,6 +499,10 @@ public class EnvUtils {
             bw.write("    done\n");
             bw.write("    exec su -c \"$cmd\"\n");
             bw.write("fi\n");
+            // What the container calls this device in /etc/machine-info: a
+            // tablet from a screen 600 dp wide up, as Android counts one.
+            int sw = c.getResources().getConfiguration().smallestScreenWidthDp;
+            bw.write("TRIXIE_CHASSIS=" + (sw >= 600 ? "tablet" : "handset") + "\n");
             bw.write("ENV_DIR=\"" + PrefStore.getEnvDir(c) + "\"\n");
             bw.write(". \"${ENV_DIR}/cli.sh\"\n");
             return true;

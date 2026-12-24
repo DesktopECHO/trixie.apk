@@ -237,6 +237,15 @@ init_install()
         /usr/local/share/desktop-directories/trixie-android.directory 644 || return 1
     init_copy "${INIT_FILES}/common/usr/local/share/icons/hicolor/256x256/apps/trixie-android.png" \
         /usr/local/share/icons/hicolor/256x256/apps/trixie-android.png 644 || return 1
+    # The hostname service (org.freedesktop.hostname1), started by the bus.
+    init_copy "${INIT_FILES}/common/usr/local/share/dbus-1/system-services/org.freedesktop.hostname1.service" \
+        /usr/local/share/dbus-1/system-services/org.freedesktop.hostname1.service 644 || return 1
+    # The chassis it reports, handset or tablet (the app's TRIXIE_CHASSIS),
+    # where /etc/machine-info names none.
+    if [ -n "${TRIXIE_CHASSIS}" ] && ! grep -q '^CHASSIS=' "${CHROOT_DIR}/etc/machine-info" 2>/dev/null; then
+        echo "CHASSIS=${TRIXIE_CHASSIS}" >> "${CHROOT_DIR}/etc/machine-info" || return 1
+        chmod 644 "${CHROOT_DIR}/etc/machine-info"
+    fi
     # The menu's "Device Info" (trixie-status).
     init_copy "${INIT_FILES}/common/usr/local/share/applications/trixie-status.desktop" \
         /usr/local/share/applications/trixie-status.desktop 644 || return 1

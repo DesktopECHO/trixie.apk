@@ -1,0 +1,57 @@
+#!/bin/sh
+# trixie-waitforx -d DISPLAY: how xrdp-sesman learns that a new session's X
+# server is ready, in place of xrdp's own waitforx, which /etc/trixie/boot
+# moves aside (dpkg-divert) and links here. It does the same, with the same
+# messages and exit codes, but looks every 50 ms where xrdp's looks once a
+# second: on a slow device the desktop waited up to two seconds for nothing.
+#
+# Ready is the X server taking connections and its screen having an output
+# (xorgxrdp makes one just after it starts). 10 seconds for each; exit 0
+# ready, 1 no output, 3 no X server.
+PATH=/usr/bin:/bin
+# Without xrandr, xrdp's own, which /etc/trixie/boot left beside the link.
+command -v xrandr >/dev/null || for f in /usr/lib/*/xrdp/waitforx.distrib; do [ -x "$f" ] && exec "$f" "$@"; done
+
+display=
+while getopts d: opt; do
+	case "${opt}" in
+	d) display="${OPTARG}" ;;
+	*) echo "<E>Usage: $0 -d display"; exit 1 ;;
+	esac
+done
+[ -n "${display}" ] || { echo "<E>Usage: $0 -d display"; exit 1; }
+
+# The X server's socket: no program is started to look until it is there.
+number="${display#*:}"
+socket="/tmp/.X11-unix/X${number%%.*}"
+
+n=0
+echo "<D>Opening display ${display}"
+opened() {
+	out="$(xrandr -d "${display}" -q 2>&1)" && return 0
+	case "${out}" in *"RandR extension missing"*) return 0 ;; esac
+	return 1
+}
+until [ -S "${socket}" ] && opened; do
+	n=$((n + 1))
+	[ "${n}" -lt 200 ] || { echo "<E>Unable to open display ${display}"; exit 3; }
+	sleep 0.05
+done
+echo "<D>Opened display ${display}"
+
+n=0
+while :; do
+	case "${out}" in
+	*"RandR extension missing"*)
+		echo "<I>RandR not supported on display ${display}"
+		exit 0 ;;
+	esac
+	if printf '%s\n' "${out}" | grep -q '^[^ ].* \(dis\)\{0,1\}connected'; then
+		echo "<D>Display ${display} ready"
+		exit 0
+	fi
+	n=$((n + 1))
+	[ "${n}" -lt 200 ] || { echo "<E>Unable to find any RandR outputs"; exit 1; }
+	sleep 0.05
+	out="$(xrandr -d "${display}" -q 2>&1)"
+done

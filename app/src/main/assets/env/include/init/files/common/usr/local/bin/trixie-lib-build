@@ -32,7 +32,8 @@
 #             kernel older than 5.1 (contrib/time64); armhf only
 #   touch     libtrixie-touch.so, which keeps the mouse moves the X server
 #             makes of a touch from Chromium, and has Chromium draw a
-#             window that opens, as a menu (contrib/touch)
+#             window that opens, as a menu, and fit a narrow screen
+#             (contrib/touch)
 #   hybris    libtrixie-hybris.so, which leaves out libhybris's lines about
 #             Android libraries it did not find (contrib/hybris-log)
 #   clip      libtrixie-clip.so, which has xrdp answer every program that

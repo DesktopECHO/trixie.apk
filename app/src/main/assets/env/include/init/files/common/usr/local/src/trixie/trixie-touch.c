@@ -1,6 +1,7 @@
 /*
  * libtrixie-touch.so: a touch in Chromium is a touch alone, a window of
- * Chromium's is drawn as it opens, and its tooltips do not show.
+ * Chromium's is drawn as it opens and fits a narrow screen, and its tooltips
+ * do not show.
  *
  * As a finger goes down on the desktop's touch screen (contrib/xorgxrdp),
  * the X server sends the window there a mouse move to that place, marked as
@@ -31,6 +32,15 @@
  * the windows that get this type in mind, and where Chromium asks to show
  * one, the X server gets a request that does nothing (NoOperation) of the
  * same length, so the count of requests stays right.
+ *
+ * A window of Chromium's is never narrower than 500 pixels at a scale of 1,
+ * and Chromium takes its scale from the desktop's text size (GTK's
+ * gtk-xft-dpi, times GTK's own scale). With a larger font size in Android
+ * that is more than a phone's screen: at 1.15 on a moto e20, 774 pixels of
+ * 720, and the Back button was cut off. Chromium asks GTK for the text size
+ * with g_object_get(), as it starts and when the setting changes, so this
+ * library gives that too, and answers with no more than fits the screen's
+ * short side. Text elsewhere on the desktop keeps its size.
  *
  * /etc/chromium.d/trixie-touch lists it in LD_PRELOAD. Programs that
  * Chromium starts get that list too: in those, every event goes through as
@@ -106,6 +116,12 @@ struct image {
 
 struct cookie {
     u32 sequence;
+};
+
+/* xcb_screen_iterator_t; a screen starts with its root window. */
+struct screens {
+    const u32 *root;
+    int left, index;
 };
 
 #define EXPOSE 12
@@ -384,4 +400,101 @@ EXPORT u32 xcb_send_request(void *connection, int flags, struct part *part,
     sequence = send(connection, flags, part, request);
     *opcode = MAP_WINDOW;
     return sequence;
+}
+
+/* The narrowest window of Chromium's at a scale of 1, with some room for how
+ * it rounds, and the text size that is a scale of 1, as GTK counts it. */
+#define NARROWEST 504
+#define TEXT_AT_1 (96 * 1024)
+
+/* The screen's short side in pixels, asked on a connection of its own; 0
+ * where the X server does not say. */
+static u32 short_side(void)
+{
+    void *(*connect)(const char *, int *) = dlsym(RTLD_DEFAULT, "xcb_connect");
+    int (*failed)(void *) = dlsym(RTLD_DEFAULT, "xcb_connection_has_error");
+    void (*disconnect)(void *) = dlsym(RTLD_DEFAULT, "xcb_disconnect");
+    const u8 *(*get_setup)(void *) = dlsym(RTLD_DEFAULT, "xcb_get_setup");
+    struct screens (*get_screens)(const u8 *) =
+        dlsym(RTLD_DEFAULT, "xcb_setup_roots_iterator");
+    struct cookie (*get_size)(void *, u32) = dlsym(RTLD_DEFAULT, "xcb_get_geometry");
+    struct geometry *(*size_reply)(void *, struct cookie, void *) =
+        dlsym(RTLD_DEFAULT, "xcb_get_geometry_reply");
+    struct geometry *size;
+    struct screens screens;
+    u32 side = 0;
+    void *x;
+
+    if (!connect || !failed || !disconnect || !get_setup || !get_screens || !get_size ||
+        !size_reply)
+        return 0;
+    x = connect(0, 0);
+    if (!failed(x)) {
+        screens = get_screens(get_setup(x));
+        size = screens.root ? size_reply(x, get_size(x, *screens.root), 0) : 0;
+        if (size)
+            side = size->width < size->height ? size->width : size->height;
+        free(size);
+    }
+    disconnect(x);
+    return side;
+}
+
+/* GTK's whole-number scale; 1 where it does not say. */
+static int gtk_scale(void)
+{
+    void *(*get_display)(void) = dlsym(RTLD_DEFAULT, "gdk_display_get_default");
+    void *(*get_monitor)(void *, int) = dlsym(RTLD_DEFAULT, "gdk_display_get_monitor");
+    int (*get_scale)(void *) = dlsym(RTLD_DEFAULT, "gdk_monitor_get_scale_factor");
+    void *display, *monitor;
+    int scale = 0;
+
+    if (get_display && get_monitor && get_scale && (display = get_display()) &&
+        (monitor = get_monitor(display, 0)))
+        scale = get_scale(monitor);
+    return scale > 0 ? scale : 1;
+}
+
+/* The text size Chromium gets for the desktop's: the same, or the largest
+ * its windows fit the screen with. */
+static int fitting(int text)
+{
+    u32 side = short_side(), scale = gtk_scale(), most;
+
+    /* no division: armhf has it in a library */
+    for (most = 0; side >= scale; side -= scale)
+        most += TEXT_AT_1 / NARROWEST;
+    return most && (u32) text > most ? (int) most : text;
+}
+
+static int is_text_size(const char *name)
+{
+    static const char text_size[] = "gtk-xft-dpi";
+    u32 i;
+
+    for (i = 0; name && i < sizeof(text_size) && name[i] == text_size[i]; i++)
+        ;
+    return i == sizeof(text_size);
+}
+
+EXPORT void g_object_get(void *object, const char *name, ...)
+{
+    static void (*get)(void *, const char *, __builtin_va_list);
+    __builtin_va_list list;
+    int *text;
+
+    if (!get)
+        get = dlsym(RTLD_DEFAULT, "g_object_get_valist");
+    if (!get)
+        return;
+    __builtin_va_start(list, name);
+    get(object, name, list);
+    __builtin_va_end(list);
+    if (!is_text_size(name) || !in_chromium())
+        return;
+    __builtin_va_start(list, name);
+    text = __builtin_va_arg(list, int *);
+    if (text && *text > 0)              /* -1: GTK's default */
+        *text = fitting(*text);
+    __builtin_va_end(list);
 }

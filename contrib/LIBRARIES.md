@@ -1,7 +1,7 @@
 Shared libraries (.so) in Trixie.apk
 ====================================
 
-Every `.so` file that Trixie.apk 2.0 and its container images bring, what each
+Every `.so` file that Trixie.apk and its container images bring, what each
 is for, and when it is loaded. "arm64" and "armhf" are the container's
 architecture: the programs in it are all 64-bit or all 32-bit, whatever the
 kernel is.
@@ -136,7 +136,7 @@ named here.
 | --- | --- | --- | --- |
 | `libtrixie-dialogs.so` | Every GTK 3 program of the desktop | As it starts (`GTK_MODULES`, set by `startwm.sh`) | Keeps a dialog from being seen until it is in its place, makes file dialogs, menus and the panel fit a finger, and shows a program in the panel as it starts |
 | `libtrixie-settings.so` | Xfce's Settings window | As it opens (`LD_PRELOAD`, set by `/usr/local/bin/xfce4-settings-manager`) | Larger icons in two or three columns |
-| `libtrixie-touch.so` | Chromium | As it starts (`LD_PRELOAD`, set by `/etc/chromium.d/trixie-touch`) | Keeps the mouse moves made up from a touch out of pages, has new menus drawn at once, and hides tooltips |
+| `libtrixie-touch.so` | Chromium | As it starts (`LD_PRELOAD`, set by `/etc/chromium.d/trixie-touch`) | Keeps the mouse moves made up from a touch out of pages, has new menus drawn at once, hides tooltips, and keeps its window no wider than the screen |
 | `libtrixie-clip.so` | `xrdp-chansrv`, which carries the clipboard | For the whole session (`LD_PRELOAD` in `sesman.ini`) | Answers every program that asks for the clipboard, one at a time, so that a paste is not lost |
 | `libtrixie-h264.so` | The `xrdp` that serves other computers | As it starts (`LD_PRELOAD`, set by `trixie-xrdp`) | Its H.264 from the device's own encoder, through `trixie-h264` (contrib/h264), where the device has one that works |
 | `libtrixie-hybris.so` | The session's programs, in Hybris mode | With `libtrixie-tlspad.so`, below | Leaves out libhybris's harmless "library not found" lines |

@@ -1,3 +1,4 @@
+g_object_get
 xcb_poll_for_event
 xcb_poll_for_queued_event
 xcb_send_request

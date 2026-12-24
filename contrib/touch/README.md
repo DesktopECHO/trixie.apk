@@ -63,3 +63,20 @@ the lists of a page's fields have other types and open as before.
 Seen with Chromium 150 on a OnePlus Nord N200 (arm64) and a Fire 7 (armhf):
 of 18 times the pointer rested on a page or a button, 18 and 17 showed a
 tooltip without this, and none with it.
+
+A window that fits a narrow screen
+----------------------------------
+
+A window of Chromium's is never narrower than 500 pixels at a scale of 1, and
+Chromium takes its scale from the desktop's text size (`Xft/DPI`), times
+GTK's own scale. The desktop's text follows Android's font size. On a moto
+e20 with a font size of 1.15 the window was 774 pixels wide on a screen of
+720, so its sides were cut off, the Back button with them.
+
+Chromium asks GTK for the text size (`gtk-xft-dpi`) with GLib's
+`g_object_get()`, as it starts and each time the setting changes. The library
+has a function of that name, which answers Chromium with no more than fits
+the short side of the screen. So Chromium is drawn a little smaller there (8%
+on that moto e20), and only there. Other programs keep the size the user
+chose, and Chromium follows when the session moves to a computer's screen and
+back.

@@ -45,4 +45,18 @@ else
 	echo "trixie-xrdp: no xrdp for the app's own client." >&2
 fi
 export XRDP_GFX_FRAMES_IN_FLIGHT="${XRDP_GFX_FRAMES_IN_FLIGHT:-8}"
+# Other computers get H.264 from the device's own encoder where it has one
+# that works (libtrixie-h264.so, contrib/h264), and from x264 otherwise.
+if [ -f /usr/local/lib/libtrixie-h264.so ]; then
+	export LD_PRELOAD="/usr/local/lib/libtrixie-h264.so${LD_PRELOAD:+ ${LD_PRELOAD}}"
+	# That encoder takes each frame in while it still encodes the one before,
+	# where the X server's driver knows of it (xorgxrdp with Trixie.apk's
+	# changes from +trixie3 on, which looks for the encoder's mark): the
+	# driver then names the frame before's areas too and sends the last frame
+	# once more, as each frame's picture reaches the computer a frame late.
+	if [ -z "${TRIXIE_H264_AHEAD:-}" ] &&
+		grep -qF /run/trixie-h264/ok /usr/lib/xorg/modules/libxorgxrdp.so 2>/dev/null; then
+		export TRIXIE_H264_AHEAD=1
+	fi
+fi
 exec /usr/sbin/xrdp "$@" --nodaemon

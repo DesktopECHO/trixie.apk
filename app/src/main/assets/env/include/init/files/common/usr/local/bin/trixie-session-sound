@@ -114,6 +114,10 @@ printf '%s\n' "${tcp}" | while read -r index args; do
 done
 /usr/libexec/pulseaudio-module-xrdp/load_pa_modules.sh
 pactl set-default-sink android
+# An output with nothing to play sleeps after three seconds. Without this
+# "android-remote" keeps "xrdp-sink" busy sending silence all the time.
+pactl list short modules | awk '$2 == "module-suspend-on-idle" { found = 1 } END { exit !found }' ||
+	pactl load-module module-suspend-on-idle timeout=3 >/dev/null
 for index in $(pactl list short modules | awk '$2 == "module-remap-sink" && /sink_name=android-remote/ { print $1 }'); do
 	pactl unload-module "${index}"
 done

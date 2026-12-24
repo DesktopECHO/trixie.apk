@@ -11,7 +11,7 @@
 #   sudo trixie-xrdp-build [--keep]
 #
 # It takes both from the container's apt sources (trixie-backports has the
-# newest), builds xorgxrdp with Debian's packaging as version VERSION+trixie2,
+# newest), builds xorgxrdp with Debian's packaging as version VERSION+trixie3,
 # keeps the packages in /var/local/trixie-xrdp, and holds the two versions
 # with /etc/apt/preferences.d/trixie-xrdp, whose first line is
 # "# trixie-xrdp-build", so an upgrade does not replace the driver.
@@ -76,7 +76,7 @@ echo "== Updating apt's lists"
 apt-get update -q
 XRDP=$(newest xrdp)
 XORGXRDP=$(newest xorgxrdp)
-LOCAL="${XORGXRDP}+trixie2"
+LOCAL="${XORGXRDP}+trixie3"
 echo "== xrdp ${XRDP}, xorgxrdp ${XORGXRDP}"
 
 apt-mark showmanual | sort > "${MANUAL}"
@@ -524,7 +524,15 @@ cat > "${WORK}/trixie.patch" <<'EOF'
  
 --- a/module/rdpClientCon.c
 +++ b/module/rdpClientCon.c
-@@ -107,6 +107,8 @@
+@@ -34,6 +34,7 @@
+ #include <sys/ipc.h>
+ #include <sys/shm.h>
+ #include <limits.h>
++#include <unistd.h>
+ 
+ /* this should be before all X11 .h files */
+ #include <xorg-server.h>
+@@ -107,6 +108,8 @@
  static void
  rdpScheduleDeferredUpdate(rdpClientCon *clientCon);
  static void
@@ -533,7 +541,7 @@ cat > "${WORK}/trixie.patch" <<'EOF'
  rdpClientConProcessClientInfoMonitors(rdpPtr dev, rdpClientCon *clientCon);
  static int
  rdpSendMemoryAllocationComplete(rdpPtr dev, rdpClientCon *clientCon);
-@@ -217,6 +219,7 @@
+@@ -217,6 +220,7 @@
      LLOGLN(0, ("rdpClientConGotConnection:"));
      clientCon = g_new0(rdpClientCon, 1);
      clientCon->shmemstatus = SHM_UNINITIALIZED;
@@ -541,7 +549,23 @@ cat > "${WORK}/trixie.patch" <<'EOF'
      clientCon->updateRetries = 0;
      clientCon->dev = dev;
      clientCon->shmemfd = -1;
-@@ -422,6 +425,7 @@
+@@ -276,6 +280,7 @@
+ 
+     clientCon->dirtyRegion = rdpRegionCreate(NullBox, 0);
+     clientCon->shmRegion = rdpRegionCreate(NullBox, 0);
++    clientCon->lateRegion = rdpRegionCreate(NullBox, 0);
+ 
+     return 0;
+ }
+@@ -409,6 +414,7 @@
+ 
+     rdpRegionDestroy(clientCon->dirtyRegion);
+     rdpRegionDestroy(clientCon->shmRegion);
++    rdpRegionDestroy(clientCon->lateRegion);
+     if (clientCon->updateTimer != NULL)
+     {
+         TimerCancel(clientCon->updateTimer);
+@@ -422,6 +428,7 @@
                          clientCon->shmemfd,
                          clientCon->shmem_bytes);
      }
@@ -549,10 +573,12 @@ cat > "${WORK}/trixie.patch" <<'EOF'
      free(clientCon);
      return 0;
  }
-@@ -690,6 +694,55 @@
-     return 0;
- }
+@@ -688,8 +695,85 @@
+     }
  
+     return 0;
++}
++
 +/******************************************************************************/
 +/* Trixie.apk: for H.264 in the graphics pipeline there are two pictures, so
 +   one can be captured while xrdp still encodes the other. xrdp gets the file
@@ -589,8 +615,8 @@ cat > "${WORK}/trixie.patch" <<'EOF'
 +            clientCon->shmemfd2 = fd;
 +        }
 +    }
-+}
-+
+ }
+ 
 +/******************************************************************************/
 +/* whether the pictures there are wait for xrdp */
 +static Bool
@@ -602,10 +628,38 @@ cat > "${WORK}/trixie.patch" <<'EOF'
 +    return clientCon->rect_id > clientCon->rect_id_ack + ahead;
 +}
 +
++/******************************************************************************/
++/* Trixie.apk: whether xrdp's H.264 comes from the device's own encoder
++   (libtrixie-h264.so in xrdp, see contrib/h264), which is there while
++   /run/trixie-h264/ok is. That encoder takes a frame in while it still
++   encodes the one before, so xrdp sends each frame's picture with the next
++   frame. Two things keep the screen right then. The areas a frame names for
++   the client are its own and the frame's before, whose picture may come
++   with it: that is so for every client with H.264, whatever encodes. And
++   after the last change one more frame follows, which brings the last
++   picture out: it names the last frame's areas and captures only a corner
++   of them again, so its picture is the same and the encoder need not
++   encode it. A client that has had such frames keeps them, also while the
++   mark is away, as it is for a moment when the app starts trixie-h264
++   again. */
++static Bool
++rdpClientConPicturesLate(rdpClientCon *clientCon)
++{
++    if (clientCon->client_info.capture_code != CC_GFX_A2)
++    {
++        return FALSE;
++    }
++    if (!clientCon->picturesLate && access("/run/trixie-h264/ok", F_OK) == 0)
++    {
++        clientCon->picturesLate = TRUE;
++    }
++    return clientCon->picturesLate;
++}
++
  /**************************************************************************//**
   * Allocate shared memory
   *
-@@ -711,6 +764,7 @@
+@@ -711,6 +795,7 @@
                 clientCon->shmemfd));
          return;
      }
@@ -613,7 +667,7 @@ cat > "${WORK}/trixie.patch" <<'EOF'
      if (clientCon->shmemptr != NULL)
      {
          g_free_unmap_fd(clientCon->shmemptr,
-@@ -828,6 +882,7 @@
+@@ -828,6 +913,7 @@
  
      LLOGLN(0, ("    msFrameInterval %ld", (long)dev->msFrameInterval));
      rdpClientConAllocateSharedMemory(clientCon, bytes);
@@ -621,7 +675,88 @@ cat > "${WORK}/trixie.patch" <<'EOF'
  
      if (clientCon->client_info.capture_format != 0)
      {
-@@ -2931,7 +2986,7 @@
+@@ -2854,14 +2940,41 @@
+ {
+     RegionPtr cap_dirty;
+     RegionPtr cap_dirty_save;
++    RegionPtr before;
+     BoxPtr rects;
+     BoxRec rect;
+     int num_rects;
++    Bool late;
++    Bool again;
+ 
+     cap_dirty = rdpRegionCreate(cap_rect, 0);
+     LLOGLN(10, ("rdpCapRect: cap_rect x1 %d y1 %d x2 %d y2 %d",
+                cap_rect->x1, cap_rect->y1, cap_rect->x2, cap_rect->y2));
+     rdpRegionIntersect(cap_dirty, cap_dirty, clientCon->dirtyRegion);
++    /* Trixie.apk: what the frame before changed here (see
++       rdpClientConPicturesLate) */
++    late = rdpClientConPicturesLate(clientCon);
++    again = FALSE;
++    before = rdpRegionCreate(cap_rect, 0);
++    rdpRegionIntersect(before, before, clientCon->lateRegion);
++    rdpRegionSubtract(clientCon->lateRegion, clientCon->lateRegion, before);
++    if (late && !rdpRegionNotEmpty(cap_dirty) && rdpRegionNotEmpty(before))
++    {
++        /* nothing has changed since: a frame that brings that frame's
++           picture out, with a corner of it captured again */
++        rect = REGION_RECTS(before)[0];
++        if (rect.x2 > rect.x1 + 16)
++        {
++            rect.x2 = rect.x1 + 16;
++        }
++        if (rect.y2 > rect.y1 + 16)
++        {
++            rect.y2 = rect.y1 + 16;
++        }
++        rdpRegionDestroy(cap_dirty);
++        cap_dirty = rdpRegionCreate(&rect, 0);
++        again = TRUE;
++    }
+     num_rects = REGION_NUM_RECTS(cap_dirty);
+     if (num_rects > MAX_CAPTURE_RECTS)
+     {
+@@ -2889,6 +3002,26 @@
+                 clientCon->send_key_frame[mon] = 0;
+                 id->flags = (enum xrdp_encoder_flags)
+                             ((int)id->flags | KEY_FRAME_REQUESTED);
++            }
++            if (clientCon->client_info.capture_code == CC_GFX_A2)
++            {
++                if (rdpRegionNotEmpty(before))
++                {
++                    /* cap_dirty is the monitor's own by now */
++                    rdpRegionTranslate(before, -id->left, -id->top);
++                    rdpRegionUnion(cap_dirty, cap_dirty, before);
++                    if (REGION_NUM_RECTS(cap_dirty) > 4 * MAX_CAPTURE_RECTS)
++                    {
++                        rect = *rdpRegionExtents(cap_dirty);
++                        rdpRegionDestroy(cap_dirty);
++                        cap_dirty = rdpRegionCreate(&rect, 0);
++                    }
++                }
++                if (!again)
++                {
++                    rdpRegionUnion(clientCon->lateRegion,
++                                   clientCon->lateRegion, cap_dirty_save);
++                }
+             }
+             rdpClientConSendPaintRectShmFd(clientCon->dev, clientCon, id,
+                                            cap_dirty, rects, num_rects);
+@@ -2897,8 +3030,11 @@
+         else
+         {
+             LLOGLN(0, ("rdpCapRect: rdpCapture failed"));
++            rdpRegionUnion(clientCon->lateRegion, clientCon->lateRegion,
++                           before);
+         }
+     }
++    rdpRegionDestroy(before);
+     rdpRegionSubtract(clientCon->dirtyRegion, clientCon->dirtyRegion,
+                       cap_dirty_save);
+     rdpRegionDestroy(cap_dirty);
+@@ -2931,7 +3067,7 @@
                 clientCon->shmemstatus, clientCon->rect_id, clientCon->rect_id_ack));
          return 0;
      }
@@ -630,7 +765,7 @@ cat > "${WORK}/trixie.patch" <<'EOF'
          /* do not allow captures until we have the client_info */
          clientCon->client_info.size == 0)
      {
-@@ -2960,7 +3015,7 @@
+@@ -2960,7 +3096,7 @@
          while (monitor_index < monitor_count)
          {
              // Did we get anything from the last monitor?
@@ -639,7 +774,18 @@ cat > "${WORK}/trixie.patch" <<'EOF'
              {
                  LLOGLN(10, ("rdpDeferredUpdateCallback: reschedule rect_id %d "
                         "rect_id_ack %d",
-@@ -3090,6 +3145,11 @@
+@@ -2990,7 +3126,9 @@
+             clientCon->dirtyRegion = rdpRegionCreate(NullBox, 0);
+         }
+     }
+-    if (rdpRegionNotEmpty(clientCon->dirtyRegion))
++    if (rdpRegionNotEmpty(clientCon->dirtyRegion) ||
++        (rdpRegionNotEmpty(clientCon->lateRegion) &&
++         rdpClientConPicturesLate(clientCon)))
+     {
+         rdpScheduleDeferredUpdate(clientCon);
+     }
+@@ -3090,6 +3228,11 @@
      id->pixels = dev->pfbMemory;
      id->shmem_pixels = clientCon->shmemptr;
      id->shmem_fd = clientCon->shmemfd;
@@ -653,7 +799,7 @@ cat > "${WORK}/trixie.patch" <<'EOF'
      id->shmem_lineBytes = clientCon->shmem_lineBytes;
 --- a/module/rdpClientCon.h
 +++ b/module/rdpClientCon.h
-@@ -108,6 +108,8 @@
+@@ -108,9 +108,13 @@
  
      uint8_t *shmemptr;
      int shmemfd;
@@ -662,6 +808,11 @@ cat > "${WORK}/trixie.patch" <<'EOF'
      int shmem_bytes;
      int shmem_lineBytes;
      RegionPtr shmRegion;
++    RegionPtr lateRegion; /* Trixie: what the last H.264 frame changed */
++    Bool picturesLate; /* Trixie: see rdpClientConPicturesLate */
+     int rect_id;
+     int rect_id_ack;
+     enum shared_memory_status shmemstatus;
 --- a/module/rdpSimd.c
 +++ b/module/rdpSimd.c
 @@ -317,6 +317,111 @@
@@ -807,6 +958,8 @@ patch -p1 -F 3 < "${WORK}/trixie.patch"
 	echo "    fed by the session (Trixie.apk)."
 	echo "  * H.264: convert the picture's colours with NEON, and capture a"
 	echo "    frame while xrdp still encodes the one before."
+	echo "  * H.264 from the device's own encoder: name the frame before's"
+	echo "    areas too, and send the last frame once more."
 	echo
 	echo " -- Trixie.apk <root@localhost>  $(date -R)"
 	echo

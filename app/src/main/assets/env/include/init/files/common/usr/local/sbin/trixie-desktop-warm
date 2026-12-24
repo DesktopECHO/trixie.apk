@@ -51,21 +51,19 @@ has_session()
 }
 
 # The screen's size as it is turned now, from Android (as root): its
-# display's size in the input service's view of it, or else its size
-# ("wm size") turned by its rotation there.
+# display's size in the input service's view of it, or else in the window
+# manager's.
 screen_size()
 {
 	command -v unchroot >/dev/null 2>&1 || return 0
 	view="$(unchroot sh -c 'dumpsys input' 2>/dev/null | grep -m1 'Viewport INTERNAL')"
 	s="$(echo "${view}" | sed -n 's/.*deviceSize=\[\([0-9]*\), *\([0-9]*\)\].*/\1x\2/p')"
-	if [ -z "${s}" ]; then
-		wm="$(unchroot sh -c 'wm size' 2>/dev/null)"
-		s="$(echo "${wm}" | sed -n 's/^Override size: *\([0-9]*x[0-9]*\).*/\1/p')"
-		[ -n "${s}" ] || s="$(echo "${wm}" | sed -n 's/^Physical size: *\([0-9]*x[0-9]*\).*/\1/p')"
-		case "$(echo "${view}" | sed -n 's/.*orientation=\([0-9]\).*/\1/p')" in
-		1|3) s="${s#*x}x${s%x*}" ;;
-		esac
-	fi
+	# Older Android has no such viewport: the window manager's size of the
+	# first display, as it is turned now. "wm size" would say the same but
+	# starts Java, which takes a second on a slow device.
+	[ -n "${s}" ] ||
+		s="$(unchroot sh -c 'dumpsys window displays' 2>/dev/null |
+			sed -n 's/.* cur=\([0-9]*x[0-9]*\) .*/\1/p' | head -n 1)"
 	echo "${s}"
 }
 

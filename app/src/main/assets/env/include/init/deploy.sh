@@ -244,6 +244,10 @@ init_install()
     # the other autostart entries after Xfce's programs.
     init_copy "${INIT_FILES}/common/etc/X11/Xsession.d/80trixie-gles" /etc/X11/Xsession.d/80trixie-gles 644 || return 1
     init_copy "${INIT_FILES}/common/etc/X11/Xsession.d/96trixie-early" /etc/X11/Xsession.d/96trixie-early 644 || return 1
+    # Xfce starts its window manager, settings, panel and desktop together
+    # (the image has the same file).
+    init_copy "${INIT_FILES}/common/etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-session.xml" \
+        /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-session.xml 644 || return 1
     # Chromium's Memory Saver on, at Maximum, and Google as its search
     # engine, as recommended policies the user can change in Chromium's
     # Settings.

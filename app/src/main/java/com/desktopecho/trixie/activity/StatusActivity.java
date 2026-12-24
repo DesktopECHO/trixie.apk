@@ -620,7 +620,10 @@ public class StatusActivity extends AppCompatActivity {
                 continue;
             }
             row.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-            row.addView(badge(state[1], stateColor(state[1])));
+            // core/h264 names its encoder: green for the device's own, yellow for x264
+            int tint = !state[0].equals("core/h264") ? stateColor(state[1])
+                    : ContextCompat.getColor(this, state[1].equals("x264") ? R.color.statusBusy : R.color.statusRunning);
+            row.addView(badge(state[1], tint));
             card.addView(row);
         }
         // a list (the mounted parts): each a chip

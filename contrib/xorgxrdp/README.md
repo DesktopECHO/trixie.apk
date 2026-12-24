@@ -71,6 +71,18 @@ on the device's processor. The change has two parts for it, the same on
   unchanged. It takes one more picture of memory (4 MB for 1920x1080) while a
   computer is connected; without that memory there is one picture, as before.
 
+- Where xrdp's H.264 comes from the device's own encoder (`contrib/h264`,
+  while `/run/trixie-h264/ok` is there), that encoder takes a frame in while
+  it still encodes the one before, and xrdp sends each frame's picture with
+  the next frame. The driver makes up for it (`module/rdpClientCon.c`): the
+  areas a frame names for the computer are its own and the frame's before
+  (with every encoder, as it costs nothing), and after the last change one
+  more frame follows, which names the last frame's areas and brings its
+  picture out. For that frame the driver captures only a corner again, 16
+  pixels wide, so its picture is the same and nothing is encoded for it.
+  Once a connection has had such frames it keeps them, also while the mark
+  is away for a moment, as when the app starts `trixie-h264` again.
+
 RemoteFX, which the app's own client falls back to, is as it was.
 
 xrdp waits when the computer has not confirmed its last frames. Its own number
@@ -113,7 +125,7 @@ xrdp=VERSION`); make them again after a change to the driver.
 `/usr/local/bin/trixie-xrdp-build`, which the app
 installs and which carries the change, builds the newest xorgxrdp the
 container's apt sources have (trixie-backports) with it, in the container,
-with Debian's packaging, as version `VERSION+trixie2`, and installs it with
+with Debian's packaging, as version `VERSION+trixie3`, and installs it with
 the newest xrdp. It keeps the package in `/var/local/trixie-xrdp` and writes
 `/etc/apt/preferences.d/trixie-xrdp`, whose first line is
 `# trixie-xrdp-build`, holding those two versions, so an upgrade does not

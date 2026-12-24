@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- The desktop opens about 3 to 4 seconds sooner on slower devices.
+- Less battery use while nothing plays: the sound output sleeps when it is silent.
+- The app's own desktop no longer receives a second, silent copy of the sound.
+- Remote desktop from a computer shows more frames a second where the device's video encoder is the limit: about a third more on an RK3288.
+
 ## [2.0.4] - 2026-12-21
 
 ### Changed

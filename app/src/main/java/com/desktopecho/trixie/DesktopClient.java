@@ -83,15 +83,16 @@ public class DesktopClient {
         flags.setMenuAnimations(false);
         flags.setDesktopComposition(false);
 
-        // Sound plays on the device, and the device's storage reaches the
-        // desktop. So does the microphone, when the app may record: the
-        // container's start hook grants that (/etc/trixie/boot), and the
-        // client never stops to ask.
+        // The device's storage reaches the desktop. So does the microphone,
+        // when the app may record: the container's start hook grants that
+        // (/etc/trixie/boot), and the client never stops to ask.
         BookmarkBase.AdvancedSettings advanced = bookmark.getAdvancedSettings();
         // RDP's own security, which that xrdp has without
         // encryption: the client does not ask for TLS first.
         advanced.setSecurity(1);
-        advanced.setRedirectSound(0);
+        // No sound over this connection: the app plays the desktop's sound
+        // itself (SoundPlayer), so here it would only be silence.
+        advanced.setRedirectSound(2);
         advanced.setRedirectMicrophone(ContextCompat.checkSelfPermission(context,
                 Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED);
         advanced.setRedirectSDCard(true);

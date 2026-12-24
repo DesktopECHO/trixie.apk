@@ -179,7 +179,7 @@ these exceptions, in `arm64/` and `armhf/`:
   trixie-scrcpy, and apt brings libadwaita from Debian.
 - `arm64/usr/local/share/trixie/xrdp/` and `armhf/usr/local/share/trixie/xrdp/`
   hold xrdp (Debian's, from trixie-backports) and xorgxrdp with Trixie's
-  changes (`VERSION+trixie2`), made by `trixie-xrdp-build` in a Debian
+  changes (`VERSION+trixie3`), made by `trixie-xrdp-build` in a Debian
   container of each architecture (see `contrib/xorgxrdp/README.md`).
   `to-initd.sh` installs both with apt, holds their versions in
   `/etc/apt/preferences.d/trixie-xrdp`, and keeps the two files at
@@ -338,6 +338,14 @@ runs `trixie-session-sound --move` for the streams playing when the session
 moves to another screen. It ends with the session's X server, as PulseAudio
 outlives it.
 
+An output with nothing to play sleeps after three seconds
+(`module-suspend-on-idle`, loaded by `android-pulseaudio.service`, and by
+`trixie-session-sound` where an older image's unit does not). Without it the
+remote session's output kept `xrdp-sink` sending silence all the time, which
+cost a quarter to half a core on every device while nothing played. Trixie.apk's
+own client asks for no sound from xrdp: the app plays the container's sound
+itself.
+
 The trixie-init package's `systemd-journald.service` runs systemd's journal,
 so `journalctl` works in the container: `journalctl -f`, `-t NAME`, `-p err`,
 `--since`. A link in `/etc/systemd/system` puts it in the place of systemd's
@@ -432,9 +440,12 @@ Xfce
 ----
 
 `etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfce4-session.xml` is Debian's
-file with one number changed: `Thunar --daemon` has priority 40 instead of
-30, so it starts after `xfdesktop` and the wallpaper does not wait for the
-file manager.
+file with its start order changed. `xfwm4`, `xfsettingsd`, `xfce4-panel`
+and `xfdesktop` all have priority 15, so they start together: in Debian's
+order each waits for the one before it, which made the panel 3 seconds
+later on a slow device. `Thunar --daemon` has priority 40, so it starts
+after them and the wallpaper does not wait for the file manager. The app
+installs the same file at each start (its `deploy.sh`).
 
 The desktop's wallpaper is black, with no picture: `trixie-screen-fit`
 sets xfdesktop's `image-style` and `color-style` to 0 and `rgba1` to black

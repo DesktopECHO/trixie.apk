@@ -72,6 +72,9 @@ rm -rf /var/log/journal/*
 rm -rf /var/tmp/*
 rm -rf /var/lib/dbus/machine-id
 rm -rf /etc/machine-id
+# The kind of device (handset or tablet): the app writes it at a start where
+# the file names none, so the image must not name the one it was cut on.
+rm -f /etc/machine-info
 rm -rf /var/cache/apt/*
 rm -rf /var/lib/apt/*
 # The copies Debian keeps of the package lists, made again each day.

@@ -8,8 +8,9 @@ it: a tap beside the menu's button cannot power the device off, and there
 is no small dialog to hit. It counts 30 seconds down and then goes ahead,
 as its one button does at once (the screen's width when the device is
 held upright). Its icon is large, midway between the top of the screen and
-the line that counts down, with the button under that. A tap anywhere else cancels, as Escape does, and goes back
-to the Whisker menu, opened again, where the button was pressed. It does not fade in: it is there at once.
+the line that counts down, with the button under that. A tap anywhere
+else cancels, as Escape does, and goes back to the Whisker menu, where the
+button was pressed.
 
 Nothing comes over it and it cannot be put away. Its window is not the
 window manager's (override-redirect), so it has no place in the stacking
@@ -23,9 +24,11 @@ trixie-text-focus leaves the Whisker menu closed then.
 import os
 import subprocess
 import sys
+import threading
+import time
 
-# It is there at once: without Trixie's GTK module, which would have its
-# window dissolve in and out as other windows do.
+# Without Trixie's GTK module, which would have its window dissolve in and
+# out as other windows do.
 os.environ.pop("GTK_MODULES", None)
 
 import gi
@@ -48,6 +51,11 @@ ASK = {
 }
 HINT = "Tap anywhere else to cancel"
 SECONDS = 30
+FADE_IN = 0.3
+WORDS_FADE = 0.2
+BLACK_FADE = 0.4
+FADE_STEP_MS = 16
+MENU_WAIT = 3
 CSS = b"""
 window.trixie-power { background-color: rgba(0, 0, 0, 0.9); }
 window.trixie-power label.question { font-size: 208%; color: white; }
@@ -58,9 +66,47 @@ window.trixie-power button { font-size: 169%; padding: 0.8em 1.6em; min-width: 1
 
 def menu_again():
     """The Whisker menu, opened: its command closes an open one."""
-    shown = subprocess.run(["xwininfo", "-name", "Whisker Menu"], capture_output=True, text=True)
-    if "IsViewable" not in shown.stdout:
+    def said(*command):
+        return subprocess.run(command, capture_output=True, text=True).stdout
+
+    if "IsViewable" not in said("xwininfo", "-name", "Whisker Menu"):
         subprocess.Popen(["xfce4-popup-whiskermenu"])
+    until = time.monotonic() + MENU_WAIT
+    while time.monotonic() < until:
+        if "IsViewable" in said("xwininfo", "-name", "Whisker Menu"):
+            opacity = said("xprop", "-name", "Whisker Menu", "-notype",
+                           "_NET_WM_WINDOW_OPACITY").rpartition("= ")[2].strip()
+            if not opacity.isdigit() or int(opacity) == 0xffffffff:
+                return
+        time.sleep(0.03)
+
+
+class Fade:
+    def __init__(self, what, level):
+        self.what, self.timer = what, 0
+        self.set(level)
+
+    def set(self, level):
+        self.level = level
+        self.what.set_opacity(level)
+        Gdk.Display.get_default().sync()
+
+    def to(self, goal, seconds, then=None):
+        if self.timer:
+            GLib.source_remove(self.timer)
+        began, start = time.monotonic(), self.level
+
+        def step():
+            done = min((time.monotonic() - began) / seconds, 1.0)
+            self.set(start + (goal - start) * done * done * (3 - 2 * done))
+            if done < 1.0:
+                return True
+            self.timer = 0
+            if then:
+                then()
+            return False
+
+        self.timer = GLib.timeout_add(FADE_STEP_MS, step, priority=GLib.PRIORITY_DEFAULT_IDLE)
 
 
 def main():
@@ -140,13 +186,19 @@ def main():
     fill()
     screen.connect("size-changed", fill)
 
-    answer = {"go": False, "left": SECONDS}
+    answer = {"go": False, "left": SECONDS, "given": False}
 
     def close(go_on):
+        if answer["given"]:
+            return True
+        answer["given"] = True
         answer["go"] = go_on
         Gtk.main_quit()
+        return True
 
     def tick():
+        if answer["given"]:
+            return False
         answer["left"] -= 1
         if answer["left"] <= 0:
             close(True)
@@ -155,7 +207,7 @@ def main():
                        else (counting % 1).replace("seconds", "second"))
         return True
 
-    timer = GLib.timeout_add_seconds(1, tick)
+    GLib.timeout_add_seconds(1, tick)
 
     go.connect("clicked", lambda *_: close(True))
     # a tap or a click anywhere but on the button cancels: the button keeps
@@ -165,12 +217,14 @@ def main():
     window.connect("delete-event", lambda *_: close(False))
     window.connect("key-press-event",
                    lambda _w, event: close(False) if event.keyval == Gdk.KEY_Escape else None)
+    window.realize()
+    own = window.get_window()
+    black, words = Fade(own, 0.0), Fade(box, 1.0)
     window.show_all()
 
     # Over everything, with the pointer and the keyboard, for as long as it
     # asks: raised again and again, and the grab taken again if another
     # window's (an open menu's) kept it from being taken at first
-    own = window.get_window()
     seat = own.get_display().get_default_seat()
     grabbed = {"yes": False}
 
@@ -191,19 +245,47 @@ def main():
 
     mark(True)
     on_top()
+
+    clock = own.get_frame_clock()
+
+    def painted(*_):
+        clock.disconnect(first)
+        if not answer["given"]:
+            black.to(1.0, FADE_IN)
+
+    first = clock.connect("after-paint", painted)
+    window.queue_draw()
     raiser = GLib.timeout_add(RAISE_MS, on_top)
     Gtk.main()
-    GLib.source_remove(raiser)
-    if answer["left"] > 0:
-        GLib.source_remove(timer)
-    mark(False)
     seat.ungrab()
+    if not answer["go"]:
+        waits = {"words", "menu"}
+
+        def over(what):
+            waits.discard(what)
+            if not waits:
+                own.raise_()
+                black.to(0.0, BLACK_FADE, Gtk.main_quit)
+            return False
+
+        def open_menu():
+            try:
+                menu_again()
+            finally:
+                GLib.idle_add(over, "menu")
+
+        GLib.source_remove(raiser)
+        raiser = GLib.timeout_add(30, lambda: own.raise_() or True)
+        words.to(0.0, WORDS_FADE, lambda: over("words"))
+        threading.Thread(target=open_menu, daemon=True).start()
+        Gtk.main()
+    GLib.source_remove(raiser)
+    mark(False)
     window.destroy()
     while Gtk.events_pending():
         Gtk.main_iteration()
 
     if not answer["go"]:
-        menu_again()
         return 0
     return subprocess.call(["sudo", "-n", "/usr/local/sbin/trixie-power", how])
 

@@ -127,7 +127,10 @@
 # bar, the window manager's or one the window draws itself (_TRIXIE_TITLE_BAR),
 # of the window in front there, and "title N 0"
 # anywhere else: a finger moved from a title bar drags the window at once,
-# where elsewhere it scrolls. The window manager takes a maximized window
+# where elsewhere it scrolls. "title N 2" is for the buttons at the Whisker
+# menu's foot, which want a held finger (_TRIXIE_HOLDS): the client
+# right-clicks as soon as the hold is felt, where elsewhere it waits to see
+# whether the finger drags. The window manager takes a maximized window
 # out of maximize as it is dragged, as it does for a mouse.
 #
 # Android's Back sends "back" (once the client has closed Android's keyboard,
@@ -980,7 +983,8 @@ def on_reply(fd, condition, s):
             client_size = size
             keep_size(*client_size)
         elif len(words) == 4 and words[0] == "at" and all(w.isdigit() for w in words[1:]):
-            title = window_fit.title_at(int(words[2]), int(words[3]))
+            title = window_fit.title_at(int(words[2]), int(words[3])) or \
+                (2 if window_fit.holds_at(int(words[2]), int(words[3])) else 0)
             try:
                 s.sendall(("title %s %d\n" % (words[1], title)).encode())
             except OSError:
@@ -2833,6 +2837,7 @@ class WindowFit:
         # the height of a title bar a window draws itself across its top
         # (an Android app's window, android-app), in pixels
         self.OWN_TITLE_BAR = atom("_TRIXIE_TITLE_BAR")
+        self.HOLDS = atom("_TRIXIE_HOLDS")
         self.CLASS = atom("WM_CLASS")
         # set on the window this keeps above the keyboard: trixie-fit-dialog
         # leaves it alone while it is there
@@ -3015,6 +3020,21 @@ class WindowFit:
         if not window:
             return 0
         return 1
+
+    def holds_at(self, px, py):
+        """Whether one of the buttons at the open Whisker menu's foot is at
+        that place on the screen (_TRIXIE_HOLDS, by trixie-dialogs.c)."""
+        menu = menu_window.window if menu_window.mapped else 0
+        if not menu:
+            return False
+        r = ctypes.byref
+        wx, wy, child = ctypes.c_int(), ctypes.c_int(), ctypes.c_ulong()
+        if not self.x.XTranslateCoordinates(self.dpy, self.root, menu, px, py, r(wx), r(wy),
+                                            r(child)):
+            return False
+        places = self.longs(menu, self.HOLDS)
+        return any(x <= wx.value < x + w and y <= wy.value < y + h
+                   for x, y, w, h in zip(*[iter(places)] * 4))
 
     def title_window(self, px, py):
         """The window whose title bar is at that place on the screen, or 0:
@@ -4870,6 +4890,15 @@ class MenuHome:
                 return True
         return False
 
+    @staticmethod
+    def about_to_ask():
+        try:
+            return subprocess.run(["pgrep", "-u", str(os.getuid()), "-f",
+                                   "trixie-power-ask (off|restart)$"],
+                                  capture_output=True, timeout=5).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
     def look(self):
         try:
             self.looked()
@@ -4906,6 +4935,8 @@ class MenuHome:
             return
         if now - self.asked_at < self.ASKED_S:
             # asked for: it toggles, and a second request would close it
+            return
+        if self.about_to_ask():
             return
         log("no program's window: the menu opens")
         self.asked_at = now

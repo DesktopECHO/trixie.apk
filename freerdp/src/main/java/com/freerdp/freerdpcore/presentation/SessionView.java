@@ -100,6 +100,10 @@ public class SessionView extends View
 	private TitleBarAsker titleBarAsker;
 	private int titleBarAsked;
 	private boolean downOnTitleBar;
+	// The finger is on a button that wants it held, as those at the Whisker
+	// menu's foot: a long press right-clicks at once there, as nothing there
+	// can be dragged.
+	private boolean downOnHolds;
 
 	public void setTitleBarAsker(TitleBarAsker asker)
 	{
@@ -229,13 +233,17 @@ public class SessionView extends View
 			fingerMode = FINGER_MOUSE;
 	}
 
-	/** The desktop's answer to question ID: the finger is on a title bar, or not. */
-	public void onTitleBar(int id, boolean titleBar)
+	/** The desktop's answer to question ID: the finger is on a title bar, on a
+	 * button that wants it held, or on neither. */
+	public void onTitleBar(int id, boolean titleBar, boolean holds)
 	{
 		if (id == titleBarAsked)
 		{
 			downOnTitleBar = titleBar;
+			downOnHolds = holds;
 			titleBarAnswered = true;
+			if (holds)
+				gestureListener.holdAnswered();
 		}
 	}
 
@@ -810,6 +818,7 @@ public class SessionView extends View
 					fingerVelocity = VelocityTracker.obtain();
 				fingerVelocity.clear();
 				downOnTitleBar = false;
+				downOnHolds = false;
 				titleBarAsked++;
 				titleBarAnswered = true;
 				if (titleBarAsker != null && event.getPointerCount() == 1)
@@ -1097,6 +1106,9 @@ public class SessionView extends View
 		// first (a long press), and drags, or right-clicks when lifted.
 		boolean scrollInProgress = false;
 		boolean heldForDrag = false;
+		// where that finger is held, on the desktop
+		private int heldX;
+		private int heldY;
 		private float scrollLastX;
 		private float scrollLastY;
 		private final int touchSlopSquare;
@@ -1139,23 +1151,37 @@ public class SessionView extends View
 		// touch does nothing, so the finger can be lifted or moved off.
 		public void onLongPress(MotionEvent e)
 		{
-			if (fingerScroll)
+			MotionEvent mappedEvent = mapTouchEvent(e);
+			heldX = (int)mappedEvent.getX();
+			heldY = (int)mappedEvent.getY();
+			mappedEvent.recycle();
+			performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+			if (fingerScroll && !downOnHolds)
 			{
 				// One-finger scrolling: the finger now drags, or right-clicks
 				// when it is lifted without moving (onLongPressUp).
-				performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
 				heldForDrag = true;
 				return;
 			}
-			MotionEvent mappedEvent = mapTouchEvent(e);
+			rightClickHeld();
+		}
+
+		private void rightClickHeld()
+		{
 			sessionViewListener.onSessionViewBeginTouch();
-			sessionViewListener.onSessionViewRightTouch((int)mappedEvent.getX(),
-			                                            (int)mappedEvent.getY(), true);
-			sessionViewListener.onSessionViewRightTouch((int)mappedEvent.getX(),
-			                                            (int)mappedEvent.getY(), false);
-			mappedEvent.recycle();
-			performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+			sessionViewListener.onSessionViewRightTouch(heldX, heldY, true);
+			sessionViewListener.onSessionViewRightTouch(heldX, heldY, false);
 			longPressInProgress = true;
+		}
+
+		// The desktop said only after the hold was felt that the finger is on
+		// a button that wants it.
+		void holdAnswered()
+		{
+			if (!heldForDrag || dragInProgress)
+				return;
+			heldForDrag = false;
+			rightClickHeld();
 		}
 
 		public void onLongPressUp(MotionEvent e)

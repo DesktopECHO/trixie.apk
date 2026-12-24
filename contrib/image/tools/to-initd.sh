@@ -5,7 +5,7 @@
 # running). FOLDER holds this folder's files (contrib/image) at their paths.
 #
 # Turns Trixie's Debian image from its SysV start (init scripts, rc?.d links,
-# a boot script in /etc/init.d, loops in cron) into the one Trixie.apk 1.2
+# a boot script in /etc/init.d, loops in cron) into the one Trixie.apk
 # runs: initd with systemd units (the app brings initd, the hooks
 # /etc/trixie/boot and /etc/trixie/local, and Trixie's own scripts in
 # /usr/local/bin, /usr/local/sbin and /etc/xrdp/startwm.sh). It can be run

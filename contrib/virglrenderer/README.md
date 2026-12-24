@@ -15,12 +15,13 @@ newer, for armeabi-v7a and arm64-v8a.
 
     contrib/virglrenderer/build.sh /path/to/android-ndk-r28c [work folder]
 
-It downloads both, checks them against their SHA-256 sums, applies
+It downloads both, virglrenderer by the ID of its Git commit and libepoxy
+checked against its SHA-256 sum, applies
 `patches/`, builds with Meson and puts `virgl_test_server_android`,
 `virgl_render_server_android`, `libvirglrenderer.so` and `libepoxy.so` in
 `app/src/main/assets/bin/arm`
 and `arm_64`, and the licences in `app/src/main/assets/env/licenses/virglrenderer`.
-It needs Meson, Ninja, pkg-config and Python 3 with `yaml` (installed into
+It needs Git, Meson, Ninja, pkg-config and Python 3 with `yaml` (installed into
 the work folder when Python lacks it).
 
 The patches

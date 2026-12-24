@@ -760,10 +760,10 @@ public class SessionActivity extends AppCompatActivity
 			{
 				onDesktopFrontWindowHadKeyboard();
 			}
-			@Override public void onTitleBar(int id, boolean titleBar)
+			@Override public void onTitleBar(int id, boolean titleBar, boolean holds)
 			{
 				if (sessionView != null)
-					sessionView.onTitleBar(id, titleBar);
+					sessionView.onTitleBar(id, titleBar, holds);
 			}
 			@Override public void onPinch(int id, boolean touch, boolean held)
 			{

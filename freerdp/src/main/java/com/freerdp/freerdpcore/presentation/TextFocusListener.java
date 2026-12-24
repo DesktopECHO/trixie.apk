@@ -89,7 +89,8 @@ final class TextFocusListener
 		// the desktop's windows are in their places after a turn of the device
 		void onTurned();
 		// answer N to askTitleBar: that place is, or is not, a window's title bar,
-		void onTitleBar(int id, boolean titleBar);
+		// or (holds) it is a button that wants a held finger;
+		void onTitleBar(int id, boolean titleBar, boolean holds);
 		// answer N to askPinch: the window there takes touches, or not; N is
 		// -1 when the script went before it answered
 		// held: a finger held still there is the mouse after all (Chromium)
@@ -356,8 +357,9 @@ final class TextFocusListener
 			try
 			{
 				final int id = Integer.parseInt(word[1]);
-				final boolean titleBar = word.length > 2 && !word[2].equals("0");
-				ui.post(() -> callback.onTitleBar(id, titleBar));
+				final boolean titleBar = word.length > 2 && word[2].equals("1");
+				final boolean holds = word.length > 2 && word[2].equals("2");
+				ui.post(() -> callback.onTitleBar(id, titleBar, holds));
 			}
 			catch (NumberFormatException | ArrayIndexOutOfBoundsException e)
 			{

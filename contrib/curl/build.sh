@@ -102,8 +102,10 @@ for abi in arm64 arm; do
 
 	# OpenSSL: libraries only, without loadable modules, which a static
 	# program cannot load.
+	# clang sets __ANDROID_API__ itself: without -U, every file warns that it is
+	# set again.
 	(cd "${out}/openssl-${OPENSSL_VERSION}" &&
-		./Configure "${ossl}" -D__ANDROID_API__=${API} no-shared no-module no-tests \
+		./Configure "${ossl}" -U__ANDROID_API__ -D__ANDROID_API__=${API} no-shared no-module no-tests \
 			no-docs no-apps --prefix="${prefix}" --libdir=lib &&
 		make -j"${JOBS}" build_libs >/dev/null &&
 		make install_dev >/dev/null)

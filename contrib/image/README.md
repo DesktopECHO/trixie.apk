@@ -228,7 +228,8 @@ stopped one left running, removes the user
 with uid 1100, its home, its lines in `/etc/subuid` and `/etc/subgid` and
 the copies of the password files that still name it (`/etc/shadow-` and the
 like), Debian's copies of its package lists in `/var/backups`,
-the host keys, certificates, machine id, logs and apt's files, Pi-hole's
+the host keys, certificates, machine id, the kind of device in
+`/etc/machine-info` (the app writes it again at a start), logs and apt's files, Pi-hole's
 query log (with its `-wal` and `-shm`), its command-line password `cli_pw`
 the password's hash in `pihole.toml` (the first start sets a new one),
 and its copies (`gravity_old.db`, `gravity_backups`, `config_backups`), the
@@ -584,7 +585,8 @@ tablet. Pages are not changed.
 
 `/etc/chromium.d/trixie-touch`, which the app puts in the container at every
 start, has Chromium leave out the mouse moves the X server makes of touches,
-and show no tooltips (`contrib/touch`).
+show no tooltips, and keep its window no wider than the screen where
+Android's font size is large (`contrib/touch`).
 
 `etc/chromium.d/trixie-sandbox` adds `--no-sandbox` in the 32-bit (armhf)
 image. The phones that need it have kernels older than Linux 3.17, without
@@ -1023,7 +1025,10 @@ opened again. The three buttons at the menu's foot stand 8 pixels apart
 click is blocked, and the held finger, which the client sends as a right
 click, lets one click through. The client sends that right click as soon
 as the hold is felt, not when the finger is lifted, also with one-finger
-scrolling: `trixie-text-focus` tells it where the buttons are ("holds"). Going ahead runs
+scrolling: `trixie-dialogs.c` names the buttons' places on the menu's window
+(`_TRIXIE_HOLDS`), and `trixie-text-focus` tells the client that the finger
+is on one of them ("title N 2"). A mouse's left button held on one for half
+a second does the same, before it is let go. Going ahead runs
 `/usr/local/sbin/trixie-power` as root through `/etc/sudoers.d/trixie-power`.
 
 In the menu a program's name is 6 pixels below its icon (`whisker_icons` in

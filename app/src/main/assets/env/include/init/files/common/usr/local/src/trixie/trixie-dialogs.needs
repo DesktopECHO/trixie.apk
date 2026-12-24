@@ -260,3 +260,4 @@ g_strdup
 g_strstr_len
 g_type_is_a
 g_strcmp0
+g_source_remove

@@ -33,7 +33,10 @@ script downloads its sources at fixed versions and checks them against
 their SHA-256. Go, for initd, is Debian's (`golang-go`).
 
 A new version needs its tag, `versionCode` and `versionName` in
-`app/build.gradle`, `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`,
+`app/build.gradle`, the same version as `VERSION` in
+`app/src/main/assets/env/cli.sh` (what `trixie help` prints) and in
+`contrib/trixie-init/build.sh` (the init package's own),
+`fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`,
 a new entry under `Builds` here (F-Droid adds it by itself once the app
 is listed: `UpdateCheckMode: Tags`), the SHA-256 of the release's two
 images (`trixie.tar.xz`, `trixie32.tar.xz`) in `trusted_digest` in

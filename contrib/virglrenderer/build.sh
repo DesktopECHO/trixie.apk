@@ -8,18 +8,18 @@
 #
 # NDK is an Android NDK, r28 or newer; WORK (default ./build-virglrenderer)
 # holds the downloads and the builds. The sources are checked against the
-# SHA-256 sums below. Puts virgl_test_server_android,
+# commit ID and the SHA-256 sum below. Puts virgl_test_server_android,
 # virgl_render_server_android (Venus, the Vulkan side), libvirglrenderer.so
 # and libepoxy.so in app/src/main/assets/bin, and the licences in
 # app/src/main/assets/env/licenses/virglrenderer.
-# Needs curl, meson, ninja, pkg-config and Python 3; Python's yaml module is
+# Needs curl, git, meson, ninja, pkg-config and Python 3; Python's yaml module is
 # installed into WORK when Python lacks it.
 
 set -e
 
 API=21
 VIRGL_VERSION=1.3.0
-VIRGL_SHA256=56170f8caa1bb642a2624b649e3bcca095ec2834814e5c308efc8a85a709e4ce
+VIRGL_COMMIT=ca50e008863837e094747a69974dde3ae148aeaa # the tag virglrenderer-1.3.0
 EPOXY_VERSION=1.5.10
 EPOXY_SHA256=a7ced37f4102b745ac86d6a70a9da399cc139ff168ba6b8002b4d8d43c900c15
 
@@ -48,9 +48,16 @@ download() { # file, address, SHA-256
 	fi
 }
 
-download "virglrenderer-${VIRGL_VERSION}.tar.gz" \
-	"https://gitlab.freedesktop.org/virgl/virglrenderer/-/archive/virglrenderer-${VIRGL_VERSION}/virglrenderer-virglrenderer-${VIRGL_VERSION}.tar.gz" \
-	"${VIRGL_SHA256}"
+# virglrenderer comes from its Git repository, whose commit ID says what is in
+# it: its server packs the archives it offers anew at times, and their SHA-256
+# changes.
+virgl="${WORK}/virglrenderer-${VIRGL_COMMIT}.git"
+if ! git -C "${virgl}" cat-file -e "${VIRGL_COMMIT}^{tree}" 2>/dev/null; then
+	rm -rf "${virgl}"
+	git init -q --bare "${virgl}"
+	git -C "${virgl}" fetch -q --depth 1 \
+		https://gitlab.freedesktop.org/virgl/virglrenderer.git "${VIRGL_COMMIT}"
+fi
 download "libepoxy-${EPOXY_VERSION}.tar.gz" \
 	"https://github.com/anholt/libepoxy/archive/refs/tags/${EPOXY_VERSION}.tar.gz" \
 	"${EPOXY_SHA256}"
@@ -78,8 +85,9 @@ for abi in arm64 arm; do
 	src="${dir}/virglrenderer-virglrenderer-${VIRGL_VERSION}"
 	prefix="${dir}/prefix"
 	rm -rf "${dir}"
-	mkdir -p "${dir}"
-	tar -xzf "${WORK}/virglrenderer-${VIRGL_VERSION}.tar.gz" -C "${dir}"
+	mkdir -p "${src}"
+	git -C "${virgl}" archive -o "${dir}/virglrenderer.tar" "${VIRGL_COMMIT}"
+	tar -xf "${dir}/virglrenderer.tar" -C "${src}"
 	tar -xzf "${WORK}/libepoxy-${EPOXY_VERSION}.tar.gz" -C "${dir}"
 	mv "${dir}/libepoxy-${EPOXY_VERSION}" "${src}/libepoxy"
 	# Termux's patches name its prefix as @TERMUX_PREFIX@; here it is the

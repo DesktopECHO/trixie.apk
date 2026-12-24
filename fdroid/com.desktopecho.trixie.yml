@@ -74,9 +74,29 @@ Builds:
       - ../contrib/build-all.sh $$NDK$$ ../build-contrib
     ndk: r28c
 
+  - versionName: 2.0.5
+    versionCode: 205
+    commit: 2.0.5
+    subdir: app
+    submodules: true
+    sudo:
+      - apt-get update
+      - apt-get install -y bzip2 cmake gcc gcc-aarch64-linux-gnu gcc-arm-linux-gnueabihf
+        golang-go libc6-dev make meson ninja-build patch perl pkg-config python3 python3-yaml
+        xz-utils
+    gradle:
+      - yes
+    rm:
+      - contrib/freerdp/FreeRDP/libfreerdp/codec/test
+    scandelete:
+      - contrib/image
+    build:
+      - ../contrib/build-all.sh $$NDK$$ ../build-contrib
+    ndk: r28c
+
 AllowedAPKSigningKeys: 9a76c340fcd4eea56c6a47c274cb1de7cb5ea63be865c2859678bcca4fbc4121
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags
-CurrentVersion: 2.0.4
-CurrentVersionCode: 204
+CurrentVersion: 2.0.5
+CurrentVersionCode: 205

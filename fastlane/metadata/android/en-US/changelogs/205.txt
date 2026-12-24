@@ -1,0 +1,5 @@
+- The desktop is smoother on the device's own screen
+- Remote desktop from a computer shows more frames a second
+- The desktop opens sooner on slower devices
+- Less battery use while nothing plays
+- Chromium's window fits the screen where Android's font size is large

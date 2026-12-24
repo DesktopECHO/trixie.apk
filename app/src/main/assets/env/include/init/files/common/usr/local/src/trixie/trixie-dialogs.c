@@ -210,6 +210,7 @@ extern void *g_object_ref(void *object);
 extern void g_object_unref(void *object);
 extern void g_object_set_data(void *object, const char *key, void *data);
 extern void *g_object_get_data(void *object, const char *key);
+extern int g_source_remove(unsigned int id);
 extern unsigned int g_timeout_add(unsigned int milliseconds, int (*function)(void *), void *data);
 extern int gtk_window_get_type_hint(void *window);
 extern int gtk_window_get_window_type(void *window);
@@ -1909,10 +1910,11 @@ static int whisker_menu(void *widget)
 /* The three buttons at the Whisker menu's foot (Xfce's settings, restart,
  * power off) take the mouse's right button, which is a finger held still in
  * Trixie.apk's client, or its left button held on them for half a second
- * (right_event), and nothing else: a tap beside the search field, or
- * one that missed the list's last row, lands on them. What the menu does on
- * a button's "clicked" is blocked; a press of the right button unblocks it
- * for one "clicked" of its own.
+ * (right_event), and nothing else: a tap beside the search field, or one
+ * that missed the list's last row, lands on them. They act while the finger
+ * or the button is still down. What the menu does on a button's "clicked" is
+ * blocked; a press of the right button unblocks it for one "clicked" of its
+ * own.
  *
  * The menu closes for its own button even while it is held open
  * (foot_going): what the button starts must not come up behind it. And
@@ -1956,32 +1958,95 @@ static void right_clicked(void *button)
 
 #define HOLD_MS 500u /* a left button held this long on a button at the menu's foot is a right click */
 
+/* The wait for the hold, from the mouse's left button going down on one of
+ * the buttons until it is let go or the pointer leaves the button. */
+static unsigned int foot_hold;
+static void *foot_held;
+
+/* HOLD_MS after the press, still held on the button. */
+static int held_long(void *button)
+{
+    foot_hold = 0;
+    right_clicked(button);
+    g_object_unref(button);
+    return 0;
+}
+
+/* No hold. */
+static void foot_let_go(void)
+{
+    if (foot_hold == 0)
+        return;
+    g_source_remove(foot_hold);
+    foot_hold = 0;
+    g_object_unref(foot_held);
+}
+
 static int right_event(void *button, const int *event, void *data)
 {
     (void)data;
     const struct button_event *e = (const struct button_event *)event;
-    static void *pressed;
-    static unsigned int pressed_at;
 
     if (*event == 4 /* GDK_BUTTON_PRESS */ && e->button == 3) {
         right_clicked(button);
         return 1;
     }
     /* a mouse has no finger to hold still: its left button held on the
-     * button for HOLD_MS and let go there does the same */
+     * button for HOLD_MS does the same, before it is let go */
     if (*event == 4 && e->button == 1) {
-        pressed = button;
-        pressed_at = e->time;
-    } else if (*event == 7 /* GDK_BUTTON_RELEASE */ && e->button == 1) {
-        int held = pressed == button && e->time - pressed_at >= HOLD_MS;
-
-        pressed = (void *)0;
-        if (held) {
-            right_clicked(button);
-            return 1;
-        }
+        foot_let_go();
+        foot_held = g_object_ref(button);
+        foot_hold = g_timeout_add(HOLD_MS, held_long, button);
+    } else if ((*event == 7 /* GDK_BUTTON_RELEASE */ && e->button == 1) ||
+               *event == 11 /* GDK_LEAVE_NOTIFY */) {
+        foot_let_go();
     }
     return 0;
+}
+
+/* Where the three buttons are, from the left, the top, their width and
+ * height for each, in the menu's window and the screen's pixels: named in
+ * the window's _TRIXIE_HOLDS. trixie-text-focus tells the client that a
+ * finger held there is to right-click at once, where it otherwise waits to
+ * see whether the finger drags. */
+static void foot_placed(void *button, void *allocation, void *data)
+{
+    void *top = gtk_widget_get_toplevel(button), *window;
+    struct list *all, *child;
+    unsigned long places[16];
+    int n = 0, scale, x, y;
+
+    (void)allocation;
+    (void)data;
+    if (!whisker_menu(top) || (window = gtk_widget_get_window(top)) == (void *)0)
+        return;
+    scale = gtk_widget_get_scale_factor(top);
+    all = gtk_container_get_children(gtk_widget_get_parent(button));
+    for (child = all; child != (void *)0 && n < 16; child = child->next) {
+        if (g_object_get_data(child->data, HELD) == (void *)0 ||
+            !gtk_widget_get_visible(child->data) ||
+            !gtk_widget_translate_coordinates(child->data, top, 0, 0, &x, &y) || x < 0 || y < 0)
+            continue;
+        places[n++] = (unsigned long)(x * scale);
+        places[n++] = (unsigned long)(y * scale);
+        places[n++] = (unsigned long)(gtk_widget_get_allocated_width(child->data) * scale);
+        places[n++] = (unsigned long)(gtk_widget_get_allocated_height(child->data) * scale);
+    }
+    g_list_free(all);
+    if (n > 0) {
+        void *display = gdk_x11_get_default_xdisplay();
+
+        XChangeProperty(display, gdk_x11_window_get_xid(window),
+                        XInternAtom(display, "_TRIXIE_HOLDS", 0), 6 /* XA_CARDINAL */, 32,
+                        0 /* PropModeReplace */, (const unsigned char *)places, n);
+    }
+}
+
+/* The menu's first layout can be before its window exists or before the
+ * buttons are known here: said again as they show. */
+static void foot_mapped(void *button, void *data)
+{
+    foot_placed(button, (void *)0, data);
 }
 
 static void whisker_hold(void *widget)
@@ -1996,6 +2061,12 @@ static void whisker_hold(void *widget)
                                     (void *)0, (void *)0, (void *)0);
     g_signal_connect_data(widget, "event", (void *)right_event, (void *)0, (void *)0, 0);
     g_signal_connect_data(widget, "hide", (void *)foot_hidden, (void *)0, (void *)0, 0);
+    g_signal_connect_data(widget, "size-allocate", (void *)foot_placed, (void *)0, (void *)0,
+                          1 /* G_CONNECT_AFTER */);
+    g_signal_connect_data(widget, "map", (void *)foot_mapped, (void *)0, (void *)0,
+                          1 /* G_CONNECT_AFTER */);
+    if (gtk_widget_get_mapped(widget))
+        foot_mapped(widget, (void *)0);
 }
 
 /* Android's Home, with Trixie.apk Launcher, is Super+Shift+Space: the

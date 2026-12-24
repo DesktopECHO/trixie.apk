@@ -65,6 +65,7 @@
 
 ### The desktop
 
+- Tap the triceratops to open the app menu, long-press it to show or hide the on-screen keyboard, and drag it to move it.
 - At the bottom right of the app menu are the _Settings_, _Shutdown_, and _Reboot_ buttons.  To prevent accidental activation, a long-press is needed to select one of these options.
 - To open the deployment console, click **Back to Trixie.apk**
 - To manage Pi-hole, tap the icon in the app menu named **Pi-hole Admin**.  Enter your password and tap **Log in**.

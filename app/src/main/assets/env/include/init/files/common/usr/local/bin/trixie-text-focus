@@ -66,14 +66,17 @@
 #
 # Settings' search field and the text editor's document get "field" alone
 # too, until they are tapped: those programs put the focus there as they open
-# (TAP_ONLY_APPS). So does Chromium, where a page or the address bar takes the
+# (TAP_ONLY_APPS), and so may a dialog of the panel's plugins. So does
+# Chromium, where a page or the address bar takes the
 # focus by itself: a tap in a field, or one that puts the focus in a field
 # of the same page, told by the fingers it gets as touches, or by the client's
 # "tap X Y" for the mouse, gets the "show" (Taps).
 #
 # The panel and its plugins only get "field": the Whisker menu puts the
 # focus in its search field when it opens and on its first result as a
-# search is typed, which neither opens nor closes the keyboard. The client
+# search is typed, which neither opens nor closes the keyboard. A tap that
+# puts the focus in a field of any of these gets the "show" at once (Taps):
+# the first tap opens the keyboard, in every program. The client
 # listens only while its session is on the screen; when nothing listens, as
 # when the desktop is used from another computer, the lines are dropped.
 # Chromium reports to the bus only with its accessibility switched on, which
@@ -284,6 +287,14 @@ menu_keyboard = False
 menu_turning = False
 # When this last closed the menu, as Whisker's wait to open it again counts.
 whisker_closed_at = 0.0
+# The menu was told to close and has not yet (it fades out first, which a
+# slow device takes most of a second for): when it was told, or 0. Whisker
+# takes no request to open it before it has closed and WHISKER_REOPEN has
+# passed, so the menu opens again only then (menu_unmapped).
+menu_closing_at = 0.0
+reopen_waiting = False
+# the longest a close is waited for
+CLOSE_WAIT = 2.0
 
 
 def log(message):
@@ -364,6 +375,7 @@ class Taps:
     went to something else first."""
 
     MOVED = 24      # desktop pixels: a finger that moved further is no tap
+    RECENT = 3      # s: how long an old device may take to tell of the focus
 
     def __init__(self):
         self.down = None    # the one finger down: its number and place
@@ -371,6 +383,12 @@ class Taps:
         self.field = None   # the field with the focus: x, y, width, height
         self.obj = None     # what is at that place
         self.page = None    # the page that has the focus
+        self.at_time = 0.0
+        self.window = 0     # the window in front as it was tapped
+        # a field of another program's that got the focus with no tap known
+        # yet, and when
+        self.quiet = None
+        self.quiet_time = 0.0
 
     def touch(self, words):
         """A finger's line: "d ID X Y", "m ID X Y" or "u ID"."""
@@ -388,7 +406,6 @@ class Taps:
             self.tap(*down[1:])
 
     def tap(self, x, y):
-        global last_sent
         if self.field:
             # where it is now: a page that puts the focus in a field as it
             # loads moves it as its pictures come, and one is scrolled
@@ -396,10 +413,44 @@ class Taps:
         if self.inside((x, y), self.field):
             # again, though "show" was the last line: the keyboard may have
             # been closed on the client since
-            last_sent = None
-            send("show")
-        else:
-            self.at = (x, y)
+            send_show()
+            return
+        self.at = (x, y)
+        self.at_time = time.monotonic()
+        self.window = self.front()
+        # the press moved the focus, which was told before the tap
+        if self.at_time - self.quiet_time < self.RECENT and self.inside(self.at, self.quiet):
+            self.at = self.quiet = None
+            send_show()
+
+    def opens(self, obj):
+        """Whether a tap put the focus in OBJ, a text field of a program
+        whose fields do not open the keyboard by themselves."""
+        at, self.at = self.at, None
+        self.quiet, self.quiet_time = extents(obj), time.monotonic()
+        if at and self.quiet_time - self.at_time < self.RECENT and \
+                self.inside(at, self.quiet) and self.same_window(obj):
+            self.quiet = None
+            return True
+        return False
+
+    @staticmethod
+    def front():
+        active = window_fit.longs(window_fit.root, window_fit.ACTIVE)
+        return active[0] if active else 0
+
+    def same_window(self, obj):
+        """Whether the tap was in OBJ's window, not on what opened it: the
+        text editor's icon in the menu is where its document then is. Its
+        window may have the focus before it is said to be in front, so its
+        program is looked at too."""
+        if self.front() != self.window:
+            return False
+        pid = window_fit.longs(self.window, window_fit.PID)
+        try:
+            return not pid or pid[0] == obj.get_process_id()
+        except GLib.Error:
+            return False
 
     def focus(self, obj, text):
         """OBJ, of Chromium's, has the focus now, and takes TEXT or not:
@@ -977,7 +1028,7 @@ def on_reply(fd, condition, s):
             size = (int(words[1]), int(words[2]))
             if size != client_size:
                 window_fit.screen_turns(size)
-            if size != client_size and menu_window.mapped and \
+            if size != client_size and (menu_window.mapped or menu_turning) and \
                     menu_window.root_size() not in (None, size, desktop_size(size)):
                 turning(size)
             client_size = size
@@ -1027,25 +1078,39 @@ def desktop_size(size):
 
 
 def turning(size):
-    """The screen is about to turn. The app shows nothing until the desktop
-    has its new size, so the menu is closed now, unseen, and the desktop
-    dimmed; the menu opens again at the new size once the desktop has it,
-    and fades in over the dimmed desktop. None of it is seen at the size of
-    the screen before."""
+    """The screen is about to turn. An open menu stays open and is resized
+    to the new screen once the desktop has it (resize_turned): closed and
+    opened again, it was not seen for a second and a half on a slow phone.
+    A menu closed for the last turn opens at the new size."""
     global menu_closed_at, menu_turning
     log("the screen turns to %dx%d" % size)
     try:
         open(MENU_TURNING, "w").close()
     except OSError:
         pass
-    if menu_window.mapped:
-        log("close the menu for the new screen")
-        menu_window.cover(True, picture=False)
-        menu_closed_at = time.monotonic()
+    if menu_turning or menu_closing_at:
+        # turned again before the menu opened again for the last turn, or
+        # while it closes: it opens at this size instead
+        log("the menu is closed for the screen already")
+        menu_closed_at = menu_closed_at or time.monotonic()
         menu_turning = True
-        close_menu()
         set_menu_size(*desktop_size(size))
+    elif menu_window.mapped:
+        log("resize the open menu for the new screen")
+        set_menu_size(*desktop_size(size))
+        menu_window.await_size(size, resize_turned)
+        return
     menu_window.await_size(size, turned)
+
+
+def resize_turned(size):
+    """The desktop has its new size: the open menu is given it where it is
+    (MenuWindow.wrong_size), and closed and opened again only if it does not
+    take it."""
+    if menu_window.mapped:
+        menu_window.wrong_size()
+    elif menu_closed_at:
+        turned(size)
 
 
 def turned(size):
@@ -1063,6 +1128,9 @@ def reopen_turned():
     """The keyboard, open as the screen turns, takes a new height for it: the
     menu then opens again once that has settled, above the keyboard
     (fit_menu)."""
+    if menu_window.await_timer:
+        # the screen is turning again: the menu opens once it has (turned)
+        return False
     if menu_turning and not room_timer:
         if keyboard_room > 0:
             set_menu_height(keyboard_room)
@@ -1467,12 +1535,24 @@ def menu_closed(window):
 def close_menu():
     """Closes the menu if it is open: it toggles, so a menu closed
     meanwhile would open again."""
-    global whisker_closed_at
+    global whisker_closed_at, menu_closing_at
     hold_menu(False)
     if menu_open():
         popup()
-        whisker_closed_at = time.monotonic()
+        whisker_closed_at = menu_closing_at = time.monotonic()
     return False
+
+
+def menu_unmapped():
+    """The menu has closed: one waiting to open again opens once Whisker
+    takes it."""
+    global whisker_closed_at, menu_closing_at, reopen_waiting
+    whisker_closed_at = time.monotonic()
+    menu_closing_at = 0.0
+    if reopen_waiting:
+        reopen_waiting = False
+        log("the menu has closed: it opens again")
+        GLib.timeout_add(int(WHISKER_REOPEN * 1000), reopen_menu)
 
 
 # The menu is held open: its own closing is refused (trixie-dialogs.c reads
@@ -1502,7 +1582,15 @@ REOPEN_ONCE = 1.0
 
 
 def reopen_menu():
-    global menu_closed_at, reopening_until, menu_turning, reopened_at
+    global menu_closed_at, reopening_until, menu_turning, reopened_at, reopen_waiting
+    if menu_closing_at and time.monotonic() - menu_closing_at < CLOSE_WAIT:
+        log("the menu is still closing: it opens again once closed")
+        reopen_waiting = True
+        return False
+    if time.monotonic() - whisker_closed_at < WHISKER_REOPEN:
+        GLib.timeout_add(int((whisker_closed_at + WHISKER_REOPEN - time.monotonic()) * 1000) + 1,
+                         reopen_menu)
+        return False
     menu_closed_at = 0.0
     menu_turning = False
     reopening_until = time.monotonic() + 1
@@ -1826,15 +1914,13 @@ class MenuWindow:
         self.await_timer = 0
         self.awaited = None
         self.fade_in_timer = 0
-        self.fade_in_step = 0
-        self.fade_in_steps = 0
         self.raised = False
         self.cover_window = 0
         self.picture_window = 0
         self.covered = False
         self.cover_timer = 0
         self.fade_timer = 0
-        self.fade_from = 0.0
+        self.undim_timer = 0
         x = ctypes.CDLL("libX11.so.6")
         vp, ul = ctypes.c_void_p, ctypes.c_ulong
         x.XOpenDisplay.restype = vp
@@ -1918,6 +2004,10 @@ class MenuWindow:
         self.compositor_atom = x.XInternAtom(
             self.dpy, b"_NET_WM_CM_S%d" % x.XDefaultScreen(self.dpy), 0)
         self.picture_atom = x.XInternAtom(self.dpy, b"_TRIXIE_FB_PICTURE", 0)
+        # trixie-fb's fades: _TRIXIE_FB_FADES on that window while it fades
+        # a window's _NET_WM_WINDOW_OPACITY changes over its _TRIXIE_FADE
+        self.fades_atom = x.XInternAtom(self.dpy, b"_TRIXIE_FB_FADES", 0)
+        self.fade_atom = x.XInternAtom(self.dpy, b"_TRIXIE_FADE", 0)
         self.event = (ctypes.c_long * 24)()
         self.watching = False
         # before what else waits, so the menu is moved up without delay
@@ -1991,6 +2081,7 @@ class MenuWindow:
         self.watch(False)
         log("menu window 0x%x" % self.window)
         self.no_shadow(self.window)
+        self.fade_over(self.window, self.FADE_IN)
         self.x.XSelectInput(self.dpy, self.window, self.STRUCTURE_NOTIFY_MASK)
         self.x.XFlush(self.dpy)
         if "IsViewable" in out:
@@ -2070,6 +2161,7 @@ class MenuWindow:
                 self.watch(False)
                 log("menu window 0x%x, as it opens" % window)
                 self.no_shadow(window)
+                self.fade_over(window, self.FADE_IN)
                 # not seen until it has been moved and laid out, as below
                 self.set(0.0)
             if not self.window and kind == self.MAP_NOTIFY and told == self.root:
@@ -2112,6 +2204,7 @@ class MenuWindow:
             elif kind == self.UNMAP_NOTIFY:
                 self.mapped = False
                 self.raised = False
+                menu_unmapped()
                 self.row_bar(False)
                 if self.fade_in_timer:
                     GLib.source_remove(self.fade_in_timer)
@@ -2188,16 +2281,9 @@ class MenuWindow:
             return False
         return True
 
-    # The menu fades in over this long (ms), a step at a time. Each step has
-    # the compositor blend the whole menu again and the client show it, so a
-    # step is as far from the last as the client takes of late to show the
-    # whole screen once it is drawn (the panel writes that on the root
-    # window as it dissolves one window into another), between
-    # FADE_GAP_LEAST and FADE_GAP_MOST, and there are as many as FADE_IN has
-    # room for. A client that takes longer than FADE_SLOW would show the
-    # fade as two pictures, each late: there the menu opens at once.
-    # FADE_GAP where no window has dissolved yet.
-    FADE_IN, FADE_GAP, FADE_GAP_LEAST, FADE_GAP_MOST, FADE_SLOW = 150, 50, 30, 75, 90
+    # The menu fades in over this long (ms). trixie-fb, the compositor,
+    # fades it, on every frame the client shows (fade_over).
+    FADE_IN = 150
 
     def shown(self):
         """How long the client takes of late to show the screen (ms), or
@@ -2230,32 +2316,32 @@ class MenuWindow:
         self.x.XFree(data)
         return value
 
-    def fade_in_start(self):
-        took = self.shown()
-        # at once too where it shows already: one found open
-        if self.level >= 1.0 or (took is not None and took > self.FADE_SLOW):
-            self.set(1.0)
-            self.cover(False)
-            menu_place()
-            focus_waited()
-            return
-        gap = self.FADE_GAP if took is None else \
-            min(max(took, self.FADE_GAP_LEAST), self.FADE_GAP_MOST)
-        self.fade_in_steps = max(self.FADE_IN // gap, 2)
-        self.fade_in_step = 1
-        self.set(1.0 / self.fade_in_steps)
-        self.fade_in_timer = GLib.timeout_add(gap, self.fade_in, priority=GLib.PRIORITY_HIGH)
+    def fades(self):
+        """Whether the compositor fades windows (trixie-fb)."""
+        owner = self.x.XGetSelectionOwner(self.dpy, self.compositor_atom)
+        return bool(owner) and self.said(self.fades_atom, owner) == 1
 
-    def fade_in(self):
-        if not self.mapped:
-            self.fade_in_timer = 0
-            return False
-        self.fade_in_step += 1
-        if self.fade_in_step < self.fade_in_steps:
-            self.set(self.fade_in_step / self.fade_in_steps)
-            return True
-        self.fade_in_timer = 0
+    def fade_over(self, window, ms):
+        """Has the compositor fade WINDOW over MS as its opacity changes."""
+        value = ctypes.c_ulong(ms)
+        self.x.XChangeProperty(self.dpy, window, self.fade_atom, self.XA_CARDINAL, 32, 0,
+                               ctypes.byref(value), 1)
+
+    def fade_in_start(self):
+        """The menu is in its place: it is shown, and fades in where the
+        compositor fades windows."""
+        at_once = self.level >= 1.0 or not self.fades()
         self.set(1.0)
+        if at_once:
+            self.faded_in()
+            return
+        self.fade_in_timer = GLib.timeout_add(self.FADE_IN, self.faded_in,
+                                              priority=GLib.PRIORITY_HIGH)
+
+    def faded_in(self):
+        self.fade_in_timer = 0
+        if not self.mapped:
+            return False
         self.cover(False)
         # asking the menu where its button is takes a tenth of a second on
         # an old device: once the menu shows, not before it starts to
@@ -2334,7 +2420,9 @@ class MenuWindow:
         if all(abs(a - b) <= desktop_scale() for a, b in zip(size, wanted)):
             self.resize_asked = None
             return False
-        if not reopen:
+        # a size other than the one asked last (the screen had not its new
+        # size yet when that was asked) is asked for as well, not given up on
+        if not reopen or self.resize_asked != wanted:
             if self.resize_asked != wanted or not self.resize_timer:
                 log("the menu is %dx%d, for %dx%d: resize it" % (size + wanted))
                 self.resize_asked = wanted
@@ -2472,16 +2560,16 @@ class MenuWindow:
         return self.x.XCreateWindow(self.dpy, self.root, 0, 0, width, height, 0, 0, 1, None,
                                     (1 << 1) | (1 << 9), ctypes.byref(attributes))
 
-    # The picture fades out over this long (ms), a step every FADE_STEP, to
-    # the desktop under a cover DIM black. It stops as the menu opens again:
-    # each step repaints the whole screen.
-    FADE, FADE_STEP, DIM = 250, 40, 0.9
+    # The picture fades out over this long (ms) to the desktop under a cover
+    # DIM black, which fades away over UNDIM as it is taken away: both by
+    # the compositor (fade_over); where it fades nothing, at once.
+    FADE, UNDIM, DIM = 250, 150, 0.9
 
     def cover(self, on, picture=True):
         """Covers the desktop with a picture of it as it is, the menu and
         all, which fades out to the desktop dimmed; or takes the cover away.
         Without PICTURE the desktop is only dimmed."""
-        for timer in ("cover_timer", "fade_timer"):
+        for timer in ("cover_timer", "fade_timer", "undim_timer"):
             if getattr(self, timer):
                 GLib.source_remove(getattr(self, timer))
                 setattr(self, timer, 0)
@@ -2489,7 +2577,11 @@ class MenuWindow:
             if self.covered:
                 self.covered = False
                 self.x.XUnmapWindow(self.dpy, self.picture_window)
-                self.x.XUnmapWindow(self.dpy, self.cover_window)
+                if self.fades():
+                    self.opacity(self.cover_window, 0.0)
+                    self.undim_timer = GLib.timeout_add(self.UNDIM, self.undimmed)
+                else:
+                    self.x.XUnmapWindow(self.dpy, self.cover_window)
                 self.x.XFlush(self.dpy)
             return False
         size = self.root_size()
@@ -2503,6 +2595,8 @@ class MenuWindow:
             self.x.XStoreName(self.dpy, self.cover_window, b"trixie-menu-cover")
             self.picture_window = self.override_window(width, height)
             self.x.XStoreName(self.dpy, self.picture_window, b"trixie-menu-picture")
+            self.fade_over(self.cover_window, self.UNDIM)
+            self.fade_over(self.picture_window, self.FADE)
         self.covered = True
         self.cover_timer = GLib.timeout_add(self.COVER_AT_MOST, self.cover, False)
         if not picture:
@@ -2531,9 +2625,16 @@ class MenuWindow:
         self.x.XMapRaised(self.dpy, self.cover_window)
         self.x.XMapRaised(self.dpy, self.picture_window)
         self.x.XClearWindow(self.dpy, self.picture_window)
+        # shown as it is mapped, then faded out by the compositor
+        self.opacity(self.picture_window, 0.0)
         self.x.XFlush(self.dpy)
-        self.fade_from = time.monotonic()
-        self.fade_timer = GLib.timeout_add(self.FADE_STEP, self.fade)
+        self.fade_timer = GLib.timeout_add(self.FADE, self.faded)
+        return False
+
+    def undimmed(self):
+        self.undim_timer = 0
+        self.x.XUnmapWindow(self.dpy, self.cover_window)
+        self.x.XFlush(self.dpy)
         return False
 
     def end_fade(self):
@@ -2543,16 +2644,11 @@ class MenuWindow:
             self.x.XUnmapWindow(self.dpy, self.picture_window)
             self.x.XFlush(self.dpy)
 
-    def fade(self):
-        level = 1.0 - (time.monotonic() - self.fade_from) * 1000 / self.FADE
-        if level <= 0.0:
-            self.fade_timer = 0
-            self.x.XUnmapWindow(self.dpy, self.picture_window)
-            self.x.XFlush(self.dpy)
-            return False
-        self.opacity(self.picture_window, level)
+    def faded(self):
+        self.fade_timer = 0
+        self.x.XUnmapWindow(self.dpy, self.picture_window)
         self.x.XFlush(self.dpy)
-        return True
+        return False
 
     def opacity(self, window, level):
         value = ctypes.c_ulong(int(level * 0xfffffffe))
@@ -2598,14 +2694,15 @@ class PanelFollow:
         # how much of the panel shows, where that is going, and the timers
         self.level = 1.0
         self.goal = 1.0
-        self.fading = 0
         self.shown_again = 0
+        self.fade_atom = x.XInternAtom(self.dpy, b"_TRIXIE_FADE", 0)
 
-    FADE_STEP, FADE_INTERVAL = 0.125, 25
+    # the panel fades out or in over this long (ms)
+    FADE = 200
 
     def fade(self, goal):
-        """Fades the panel out (0.0) or in (1.0), through the opacity Xfce's
-        compositor applies to a window, which has no fade of its own."""
+        """Fades the panel out (0.0) or in (1.0): the compositor fades it
+        (trixie-fb, _TRIXIE_FADE) as its opacity changes."""
         self.goal = goal
         if self.shown_again:
             GLib.source_remove(self.shown_again)
@@ -2613,8 +2710,7 @@ class PanelFollow:
         if goal < 1.0:
             # never left out: a client that went away mid-drag says no more
             self.shown_again = GLib.timeout_add_seconds(30, self.fade_in)
-        if not self.fading:
-            self.fading = GLib.timeout_add(self.FADE_INTERVAL, self.fade_step)
+        self.fade_step()
 
     def fade_in(self):
         self.shown_again = 0
@@ -2624,11 +2720,11 @@ class PanelFollow:
     def fade_step(self):
         if not self.current():
             self.find()
-        if self.level < self.goal:
-            self.level = min(self.level + self.FADE_STEP, self.goal)
-        else:
-            self.level = max(self.level - self.FADE_STEP, self.goal)
+        self.level = self.goal
         if self.window:
+            value = ctypes.c_ulong(self.FADE)
+            self.x.XChangeProperty(self.dpy, self.window, self.fade_atom, 6, 32, 0,
+                                   ctypes.byref(value), 1)
             if self.level >= 1.0:
                 self.x.XDeleteProperty(self.dpy, self.window, self.atom)
             else:
@@ -2636,10 +2732,7 @@ class PanelFollow:
                 self.x.XChangeProperty(self.dpy, self.window, self.atom, 6, 32, 0,
                                        ctypes.byref(value), 1)
             self.x.XFlush(self.dpy)
-        if self.level == self.goal:
-            self.fading = 0
-            return False
-        return True
+        return False
 
     def to(self, edge, left, top):
         if edge not in ("left", "top", "right", "bottom"):
@@ -2827,6 +2920,7 @@ class WindowFit:
         self.root = x.XDefaultRootWindow(self.dpy)
         atom = lambda name: x.XInternAtom(self.dpy, name.encode(), 0)
         self.ACTIVE = atom("_NET_ACTIVE_WINDOW")
+        self.PID = atom("_NET_WM_PID")
         self.WORKAREA = atom("_NET_WORKAREA")
         self.STATE = atom("_NET_WM_STATE")
         self.MAX_VERT = atom("_NET_WM_STATE_MAXIMIZED_VERT")
@@ -3900,7 +3994,23 @@ class WindowFit:
 
 
 def ignored(obj):
-    return app_name(obj) in IGNORED_APPS
+    """Whether OBJ is the panel's or its menus': not a dialog of theirs, as
+    the settings of a plugin, which is a window like any other program's."""
+    return app_name(obj) in IGNORED_APPS and not in_dialog(obj)
+
+
+def in_dialog(obj):
+    try:
+        while obj is not None:
+            role = obj.get_role()
+            if role in (Atspi.Role.DIALOG, Atspi.Role.FILE_CHOOSER):
+                return True
+            if role in (Atspi.Role.FRAME, Atspi.Role.WINDOW, Atspi.Role.APPLICATION):
+                return False
+            obj = obj.get_parent()
+    except GLib.Error:
+        pass
+    return False
 
 
 
@@ -4057,6 +4167,14 @@ def is_gone(obj):
         return True
 
 
+def send_show():
+    """Again, though "show" was the last line: the keyboard may have been
+    closed on the client since."""
+    global last_sent
+    last_sent = None
+    send("show")
+
+
 def on_focused(obj):
     global focused, menu_search, closing_until, text_focus_at
     text = takes_text(obj)
@@ -4070,7 +4188,8 @@ def on_focused(obj):
         # still. A window that has gone is FrontWindow's to see.
         log("focus %s, gone already: nothing changes" % describe(obj))
         return
-    if not text and not ignored(obj) and is_menu(obj):
+    panel = ignored(obj)
+    if not text and not panel and is_menu(obj):
         # A GTK program's right-click menu says it has the focus, as gedit's,
         # where Qt's and Chromium's do not. The text has it again as the menu
         # closes, and the keyboard stays as it is meanwhile.
@@ -4081,10 +4200,10 @@ def on_focused(obj):
         tapped = taps.focus(obj, text)
     else:
         taps.field = None
-    log("focus %s, takes text: %s, ignored: %s" % (describe(obj), text, ignored(obj)))
-    if not ignored(obj):
+    log("focus %s, takes text: %s, ignored: %s" % (describe(obj), text, panel))
+    if not panel:
         text_focus_at = time.monotonic() if text else 0.0
-    if ignored(obj):
+    if panel:
         # The panel's menu moves the focus by itself, into its search field
         # when it opens and to the first result as a search is typed: that
         # neither opens nor closes the keyboard. A tap in the field opens it;
@@ -4094,6 +4213,8 @@ def on_focused(obj):
             menu_search = obj
             send("kind text")
             field(obj, still=True)
+            if taps.opens(obj):
+                send_show()
         return
     if time.monotonic() < reopening_until:
         return
@@ -4113,8 +4234,10 @@ def on_focused(obj):
             # field of a page to the next
             if tapped or keyboard_room > 0:
                 send("show")
-        elif app_name(obj) not in TAP_ONLY_APPS:
+        elif app_name(obj) not in TAP_ONLY_APPS | IGNORED_APPS:
             send("show")
+        elif taps.opens(obj):
+            send_show()
         if keyboard_room > 0:
             GLib.timeout_add(200, refit)
     else:

@@ -21,6 +21,7 @@ grab), so nothing under it is reached while it asks. While it asks, its
 window's number is _TRIXIE_POWER_ASK on the root window and on itself:
 trixie-text-focus leaves the Whisker menu closed then.
 """
+import ctypes
 import os
 import subprocess
 import sys
@@ -54,7 +55,9 @@ SECONDS = 30
 FADE_IN = 0.3
 WORDS_FADE = 0.2
 BLACK_FADE = 0.4
-FADE_STEP_MS = 16
+# trixie-fb, the compositor, has the picture of the window this long at
+# most after it is asked to keep it (ms)
+DISSOLVE_MOST_MS = 1000
 MENU_WAIT = 3
 CSS = b"""
 window.trixie-power { background-color: rgba(0, 0, 0, 0.9); }
@@ -81,9 +84,68 @@ def menu_again():
         time.sleep(0.03)
 
 
+class Compositor:
+    """trixie-fb's fades, drawn on every frame the screen's viewer shows: a
+    window's _NET_WM_WINDOW_OPACITY changes over its _TRIXIE_FADE (ms), and
+    _TRIXIE_DISSOLVE (ms) has the window's picture as it is kept, the
+    property taken away once it is, and faded away over what the window
+    shows next. trixie-fb writes _TRIXIE_FB_FADES on the window that owns
+    the compositor's selection while it fades windows."""
+
+    def __init__(self):
+        x = ctypes.CDLL("libX11.so.6")
+        vp, ul = ctypes.c_void_p, ctypes.c_ulong
+        x.XOpenDisplay.restype = vp
+        x.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x.XInternAtom.restype = ul
+        x.XInternAtom.argtypes = [vp, ctypes.c_char_p, ctypes.c_int]
+        x.XGetSelectionOwner.restype = ul
+        x.XGetSelectionOwner.argtypes = [vp, ul]
+        x.XDefaultScreen.argtypes = [vp]
+        x.XGetWindowProperty.argtypes = [vp, ul, ul, ctypes.c_long, ctypes.c_long, ctypes.c_int,
+                                         ul, vp, vp, vp, vp, vp]
+        x.XChangeProperty.argtypes = [vp, ul, ul, ul, ctypes.c_int, ctypes.c_int, vp,
+                                      ctypes.c_int]
+        x.XFree.argtypes = [vp]
+        x.XFlush.argtypes = [vp]
+        self.x = x
+        self.dpy = x.XOpenDisplay(None)
+        atom = lambda name: x.XInternAtom(self.dpy, name, 0)
+        self.selection = atom(b"_NET_WM_CM_S%d" % x.XDefaultScreen(self.dpy))
+        self.fades_atom = atom(b"_TRIXIE_FB_FADES")
+        self.fade_atom = atom(b"_TRIXIE_FADE")
+        self.dissolve_atom = atom(b"_TRIXIE_DISSOLVE")
+
+    def fades(self):
+        owner = self.x.XGetSelectionOwner(self.dpy, self.selection)
+        if not owner:
+            return False
+        kind, fmt = ctypes.c_ulong(), ctypes.c_int()
+        count, after, data = ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_void_p()
+        r = ctypes.byref
+        if self.x.XGetWindowProperty(self.dpy, owner, self.fades_atom, 0, 1, 0, 6, r(kind),
+                                     r(fmt), r(count), r(after), r(data)) != 0 or not data.value:
+            return False
+        said = ctypes.cast(data, ctypes.POINTER(ctypes.c_ulong))[0] \
+            if fmt.value == 32 and count.value == 1 else 0
+        self.x.XFree(data)
+        return said == 1
+
+    def put(self, xid, atom, value):
+        number = ctypes.c_ulong(value)
+        self.x.XChangeProperty(self.dpy, xid, atom, 6, 32, 0, ctypes.byref(number), 1)
+        self.x.XFlush(self.dpy)
+
+
 class Fade:
-    def __init__(self, what, level):
-        self.what, self.timer = what, 0
+    """How opaque the question's window is (a GdkWindow), or what is in it
+    (a widget), and its fades, which the compositor draws where it can;
+    elsewhere it changes at once."""
+
+    def __init__(self, what, level, compositor, window):
+        self.what, self.compositor, self.window = what, compositor, window
+        self.timer = 0
+        self.waiting = None
         self.set(level)
 
     def set(self, level):
@@ -94,19 +156,46 @@ class Fade:
     def to(self, goal, seconds, then=None):
         if self.timer:
             GLib.source_remove(self.timer)
-        began, start = time.monotonic(), self.level
-
-        def step():
-            done = min((time.monotonic() - began) / seconds, 1.0)
-            self.set(start + (goal - start) * done * done * (3 - 2 * done))
-            if done < 1.0:
-                return True
             self.timer = 0
-            if then:
-                then()
-            return False
+        ms = int(seconds * 1000)
+        xid = self.window.get_window().get_xid()
+        done = lambda: self.done(then)
+        if not self.compositor.fades():
+            self.set(goal)
+            done()
+        elif isinstance(self.what, Gdk.Window):
+            self.compositor.put(xid, self.compositor.fade_atom, ms)
+            self.set(goal)
+            self.timer = GLib.timeout_add(ms, done)
+        else:
+            # what is in the window: the window as it is fades away over it
+            # once the compositor has its picture
+            def kept(*_):
+                if self.waiting is None:
+                    return False
+                self.window.disconnect(self.waiting[0])
+                GLib.source_remove(self.waiting[1])
+                self.waiting = None
+                self.set(goal)
+                self.timer = GLib.timeout_add(ms, done)
+                return False
 
-        self.timer = GLib.timeout_add(FADE_STEP_MS, step, priority=GLib.PRIORITY_DEFAULT_IDLE)
+            def gone(_window, event):
+                if event.atom.name() == "_TRIXIE_DISSOLVE" and \
+                        event.state == Gdk.PropertyState.DELETE:
+                    kept()
+                return False
+
+            self.window.add_events(Gdk.EventMask.PROPERTY_CHANGE_MASK)
+            self.waiting = (self.window.connect("property-notify-event", gone),
+                            GLib.timeout_add(DISSOLVE_MOST_MS, kept))
+            self.compositor.put(xid, self.compositor.dissolve_atom, ms)
+
+    def done(self, then):
+        self.timer = 0
+        if then:
+            then()
+        return False
 
 
 def main():
@@ -219,7 +308,9 @@ def main():
                    lambda _w, event: close(False) if event.keyval == Gdk.KEY_Escape else None)
     window.realize()
     own = window.get_window()
-    black, words = Fade(own, 0.0), Fade(box, 1.0)
+    compositor = Compositor()
+    black = Fade(own, 0.0, compositor, window)
+    words = Fade(box, 1.0, compositor, window)
     window.show_all()
 
     # Over everything, with the pointer and the keyboard, for as long as it

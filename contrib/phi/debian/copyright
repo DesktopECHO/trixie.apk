@@ -1,0 +1,10 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Phi
+Source: https://github.com/ziyagenc/phi
+
+Files: *
+Copyright: 2026 Ziya Genç
+           2026 DesktopECHO (the port to Xfce)
+License: GPL-3
+ On Debian systems, the full text of the GNU General Public License version 3
+ is in /usr/share/common-licenses/GPL-3.

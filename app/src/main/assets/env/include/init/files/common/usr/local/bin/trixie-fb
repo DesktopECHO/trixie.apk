@@ -133,6 +133,9 @@ INCLUDE_INFERIORS, CP_SUBWINDOW_MODE = 1, 1 << 8
 PICT_TYPE_DIRECT, PICT_OP_SRC, PICT_OP_OVER = 1, 1, 3
 WINDOW_REGION_BOUNDING = 0
 OPAQUE = 0xffffffff
+PICT_STANDARD_ARGB32 = 0
+# a fade's steps with no client to pace them (s)
+FADE_FRAME = 1 / 60.0
 PROP_MODE_REPLACE = 0
 XA_ATOM, CP_REPEAT, PICT_STANDARD_A8, SHAPE_BOUNDING = 4, 1, 2, 0
 
@@ -303,6 +306,7 @@ def libraries():
     sig(x11, "XInternAtom", c_ulong, ptr, ctypes.c_char_p, c_int)
     sig(x11, "XChangeProperty", c_int, ptr, c_ulong, c_ulong, c_ulong, c_int,
         c_int, ptr, c_int)
+    sig(x11, "XDeleteProperty", c_int, ptr, c_ulong, c_ulong)
     sig(x11, "XSetErrorHandler", ptr, ptr)
     sig(x11, "XGetEventData", c_int, ptr, ptr)
     sig(x11, "XFreeEventData", None, ptr, ptr)
@@ -360,6 +364,29 @@ class Window:
         self.steps = 0          # times it moved or changed size in one drag
         self.dragged = ""       # "move" or "resize" while the user does that
         self.shade = None       # its shadow, once drawn
+        # how it fades (fade_level): _TRIXIE_FADE, how long a change of how
+        # solid it is takes (ms; 0, at once), and how solid it is drawn
+        # (None: as solid as it is to be, from where it is shown)
+        self.fade_ms = 0
+        self.level = None
+        self.fade_from = self.fade_to = 0
+        self.fade_at = 0.0
+
+
+class Snapshot:
+    """A window as it was, drawn over the screen as it fades away."""
+
+    def __init__(self, x, y, width, height, pixmap, picture, level, ms):
+        self.x, self.y, self.width, self.height = x, y, width, height
+        self.pixmap, self.picture = pixmap, picture
+        self.level, self.ms = level, ms
+        self.start = time.monotonic()
+
+
+def eased(t):
+    """From 0 to 1 as T goes from 0 to 1, slowly at both ends."""
+    t = min(max(t, 0.0), 1.0)
+    return t * t * (3 - 2 * t)
 
 
 class Composer:
@@ -393,7 +420,20 @@ class Composer:
     Windows have the shadows xfwm4's compositor gave them, under the same
     windows and from the same settings (shadowed, read_settings): they are
     drawn over what is below a window, before the window itself where it
-    lets others show through."""
+    lets others show through.
+
+    Fades are drawn here, on every frame the client shows, not by the
+    programs a step at a time. A window with _TRIXIE_FADE (CARDINAL, ms)
+    goes from how solid it was to how solid _NET_WM_WINDOW_OPACITY now
+    says over that long, as it is shown at the client's pace; it is shown
+    as solid as it is as it is mapped, and a change after that fades. _TRIXIE_DISSOLVE (CARDINAL, ms)
+    set on a window has its picture as it is kept, the property taken away
+    once it is, and that picture drawn over everything where the window
+    was, fading away over that long: whatever the window shows next, or
+    the screen without it once it is hidden, comes through it. A program
+    changes or hides the window once the property is gone. The window that
+    owns the compositor's selection has _TRIXIE_FB_FADES (1) while this
+    draws the windows."""
 
     def __init__(self, grabber):
         self.g = grabber
@@ -505,6 +545,11 @@ class Composer:
         self.extents_atom = atom(b"_NET_FRAME_EXTENTS")
         self.active_atom = atom(b"_NET_ACTIVE_WINDOW")
         self.locked_atom = atom(b"_NET_WM_WINDOW_OPACITY_LOCKED")
+        self.fade_atom = atom(b"_TRIXIE_FADE")
+        self.dissolve_atom = atom(b"_TRIXIE_DISSOLVE")
+        self.fades_atom = atom(b"_TRIXIE_FB_FADES")
+        self.argb_format = xrender.XRenderFindStandardFormat(
+            self.dpy, PICT_STANDARD_ARGB32)
         self.alpha_format = xrender.XRenderFindStandardFormat(
             self.dpy, PICT_STANDARD_A8)
         # how dark a shadow is across its blurred edge, from outside in:
@@ -522,6 +567,9 @@ class Composer:
         self.dirty = make()         # what is to be drawn again
         self.late = make()          # what the screen has yet to get
         self.clip, self.scratch = make(), make()
+        self.drawing = make()       # what draw() draws
+        self.snapshots = []         # windows as they were, fading away
+        self.moving = False         # a fade is under way
         self.black = XRenderColor(0, 0, 0, 0xffff)
         self.active = False
         self.owner = 0
@@ -559,6 +607,9 @@ class Composer:
         self.owner = x11.XCreateSimpleWindow(dpy, self.root, -1, -1, 1, 1, 0,
                                              0, 0)
         x11.XSetSelectionOwner(dpy, self.manager_atom, self.owner, 0)
+        x11.XChangeProperty(dpy, self.owner, self.fades_atom, XA_CARDINAL, 32,
+                            PROP_MODE_REPLACE,
+                            ctypes.byref(ctypes.c_ulong(1)), 1)
         how = XRenderPictureAttributes()
         how.subwindow_mode = INCLUDE_INFERIORS
         self.screen_picture = self.xrender.XRenderCreatePicture(
@@ -1060,6 +1111,7 @@ class Composer:
             self.read_hints(w)
             w.client_shaped = self.has_shape(client)
             w.asked = self.read_opacity(client)
+            w.fade_ms = self.read_ms(client, self.fade_atom) or w.fade_ms
             if w.mapped:
                 self.change(w)
 
@@ -1108,8 +1160,76 @@ class Composer:
         if self.shape_event is not None:
             self.xext.XShapeSelectInput(dpy, window, SHAPE_NOTIFY_MASK)
         w.asked = self.read_opacity(window)
+        w.fade_ms = self.read_ms(window, self.fade_atom)
         if w.mapped:
             self.change(w)
+
+    def read_ms(self, window, atom):
+        """The property's one number (ms here), or 0."""
+        found = self.read_numbers(window, atom, XA_CARDINAL, 1)
+        return found[0] & 0xffffffff if found else 0
+
+    def fade_level(self, w, now):
+        """How solid the window is drawn NOW: on its way, as it fades, to
+        how solid it is to be."""
+        goal = self.opacity(w)
+        if not w.fade_ms or w.level is None or w.fade_ms > 5000:
+            w.level = w.fade_from = w.fade_to = goal
+            return goal
+        if goal != w.fade_to:
+            w.fade_from, w.fade_to, w.fade_at = w.level, goal, now
+        t = (now - w.fade_at) * 1000.0 / w.fade_ms
+        w.level = goal if t >= 1 else \
+            int(w.fade_from + (goal - w.fade_from) * eased(t))
+        return w.level
+
+    def snapshot(self, w, ms):
+        """Keeps the window's picture as it is, to fade away over MS."""
+        x11, xrender, dpy = self.x11, self.xrender, self.dpy
+        if not (w.drawn and w.mapped and w.width and w.height and
+                self.argb_format):
+            return
+        pixmap = x11.XCreatePixmap(dpy, self.root, w.width, w.height, 32)
+        picture = xrender.XRenderCreatePicture(dpy, pixmap, self.argb_format,
+                                               0, None)
+        xrender.XRenderComposite(dpy, PICT_OP_SRC, w.picture, 0, picture,
+                                 0, 0, 0, 0, 0, 0, w.width, w.height)
+        level = w.level if w.level is not None else self.opacity(w)
+        self.snapshots.append(Snapshot(w.x + w.border, w.y + w.border,
+                                       w.width, w.height, pixmap, picture,
+                                       level, max(ms, 1)))
+        self.moving = True
+
+    def box_changed(self, x, y, width, height):
+        rect = XRectangle(max(-32768, min(32767, x)),
+                          max(-32768, min(32767, y)),
+                          min(width, 65535), min(height, 65535))
+        self.xfixes.XFixesSetRegion(self.dpy, self.scratch,
+                                    ctypes.byref(rect), 1)
+        self.xfixes.XFixesUnionRegion(self.dpy, self.dirty, self.dirty,
+                                      self.scratch)
+        self.pending = self.fresh = True
+
+    def tick(self):
+        """What fades is to be drawn again: on every frame while it does."""
+        if not self.moving:
+            return
+        now = time.monotonic()
+        moving = False
+        for w in self.windows.values():
+            if (w.fade_ms and w.mapped and w.level is not None and
+                    w.level != self.opacity(w)):
+                self.change(w)
+                moving = True
+        for s in list(self.snapshots):
+            self.box_changed(s.x, s.y, s.width, s.height)
+            if (now - s.start) * 1000.0 >= s.ms + 40:
+                self.snapshots.remove(s)
+                self.xrender.XRenderFreePicture(self.dpy, s.picture)
+                self.x11.XFreePixmap(self.dpy, s.pixmap)
+            else:
+                moving = True
+        self.moving = moving
 
     def forget(self, window, gone=True):
         """GONE: the window is, and what it had with it."""
@@ -1195,12 +1315,25 @@ class Composer:
                 elif e.second == self.active_atom:
                     self.refocus()
                 return False
-            if e.second == self.opacity_atom:
+            if e.second in (self.opacity_atom, self.fade_atom,
+                            self.dissolve_atom):
                 w = self.windows.get(e.first)
                 if w is None:
                     w = self.windows.get(self.inside.get(e.first))
-                if w is not None:
+                if w is None:
+                    pass
+                elif e.second == self.fade_atom:
+                    w.fade_ms = self.read_ms(e.first, self.fade_atom)
+                elif e.second == self.dissolve_atom:
+                    ms = self.read_ms(e.first, self.dissolve_atom)
+                    if ms:
+                        self.snapshot(w, ms)
+                        self.x11.XDeleteProperty(self.dpy, e.first,
+                                                 self.dissolve_atom)
+                        self.x11.XFlush(self.dpy)
+                else:
                     w.asked = self.read_opacity(e.first)
+                    self.moving = self.moving or bool(w.fade_ms)
                     self.change(w)
             elif e.second in (self.state_atom, self.type_atom,
                               self.extents_atom, self.locked_atom):
@@ -1263,6 +1396,8 @@ class Composer:
             w = self.windows.get(e.second)
             if w is not None and e.first == self.root:
                 w.mapped = True
+                # shown as solid as it is now; a change after fades
+                w.level = w.fade_from = w.fade_to = self.opacity(w)
                 self.change(w)
         elif kind == UNMAP_NOTIFY:
             w = self.windows.get(e.second)
@@ -1317,7 +1452,9 @@ class Composer:
         if count.value == 0 or width <= 0 or height <= 0:
             xfixes.XFixesSetRegion(dpy, self.dirty, None, 0)
             return None
+        now = time.monotonic()
         xfixes.XFixesCopyRegion(dpy, self.clip, self.dirty)
+        xfixes.XFixesCopyRegion(dpy, self.drawing, self.dirty)
         xfixes.XFixesUnionRegion(dpy, self.late, self.late, self.dirty)
         xfixes.XFixesSetRegion(dpy, self.dirty, None, 0)
         outside = lambda bx, by, bw, bh: (bx >= x + width or by >= y + height
@@ -1329,8 +1466,8 @@ class Composer:
             w = self.windows.get(window)
             if w is None or not w.drawn or not w.mapped:
                 continue
-            solid = self.opacity(w)
-            if solid == 0:
+            solid = self.fade_level(w, now)
+            if solid >> 16 == 0:
                 continue
             hit = not outside(w.x, w.y, w.width + 2 * w.border,
                               w.height + 2 * w.border)
@@ -1417,6 +1554,17 @@ class Composer:
                         self.buffer, 0, 0, 0, 0, w.x + w.border,
                         w.y + w.border, w.width, w.height)
                 xfixes.XFixesDestroyRegion(dpy, where)
+        if self.snapshots:
+            # windows as they were, over everything, fading away
+            xfixes.XFixesSetPictureClipRegion(dpy, self.buffer, 0, 0,
+                                              self.drawing)
+            for s in self.snapshots:
+                solid = int(s.level * (1.0 - eased(
+                    (now - s.start) * 1000.0 / s.ms)))
+                if solid >> 16:
+                    xrender.XRenderComposite(
+                        dpy, PICT_OP_OVER, s.picture, self.mask(solid),
+                        self.buffer, 0, 0, 0, 0, s.x, s.y, s.width, s.height)
         # all of it is in the picture before a client is told
         self.x11.XSync(dpy, 0)
         self.drawn_at = time.monotonic()
@@ -1730,12 +1878,16 @@ class Grabber:
         while True:
             if self.events()[1]:
                 composer.resized()
+            composer.tick()
             if composer.pending and composer.draw():
                 composer.to_screen()
             self.x11.XFlush(self.dpy)
             left = end - time.monotonic()
             if left <= 0:
                 return
+            if composer.moving:
+                # the next step of a fade
+                left = min(left, FADE_FRAME)
             if not self.x11.XPending(self.dpy):
                 select.select([self.xfd], [], [], left)
 
@@ -1804,6 +1956,8 @@ class Grabber:
             quiet = min(sent + QUIET, latest)
             while True:
                 more, resized = self.events()
+                if composer is not None:
+                    composer.tick()
                 if direct:
                     more = composer.fresh
                 elif composer is not None:

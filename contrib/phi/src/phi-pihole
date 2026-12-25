@@ -1,0 +1,103 @@
+#!/bin/sh
+# phi-pihole WORD: this device's Pi-hole, for its page in the menu.
+#
+#     padd           the numbers for the button
+#     page           those, and all else the page shows, as one JSON object
+#     queries        the latest queries
+#     enable         blocking on
+#     disable        blocking off
+#     pause SECONDS  blocking off for a while
+#     lists          fetch the blocklists again, which takes minutes
+#
+# Run as root, by sudo (/etc/sudoers.d/whiskermenu-pi), so that the
+# desktop's user needs no password. It logs in as the pihole command does, with the
+# password Pi-hole makes for its own command line, and takes these words
+# and nothing else. The password and the session stay with root.
+export PATH=/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+umask 077
+usage() { echo "usage: phi-pihole padd|page|queries|enable|disable|pause SECONDS|lists" >&2; exit 2; }
+names= body= paths=dns/blocking
+case "$#:$1" in
+1:padd) paths=padd ;;
+1:page)
+	names='padd blocking history blocked clients'
+	paths='padd dns/blocking history stats/top_domains?blocked=true&count=5 stats/top_clients?count=5'
+	;;
+1:queries) paths='queries?length=50' ;;
+1:enable) body='{\"blocking\":true,\"timer\":null}' ;;
+1:disable) body='{\"blocking\":false,\"timer\":null}' ;;
+2:pause)
+	case "$2" in '' | *[!0-9]* | ??????*) usage ;; esac
+	body="{\\\"blocking\\\":false,\\\"timer\\\":$2}"
+	;;
+1:lists) exec pihole -g </dev/null >/dev/null 2>&1 ;;
+*) usage ;;
+esac
+# the session is kept, as Pi-hole allows 16 at a time
+state=/run/phi-pihole
+
+# webserver.port is like "80o,443os,[::]:80o": s is TLS, r only redirects
+find_url() {
+	secure=
+	for port in $(pihole-FTL --config webserver.port 2>/dev/null | tr ',' ' '); do
+		number=${port%%[a-z]*}
+		flags=${port#"${number}"}
+		case "${number}" in
+		'' | '['*) continue ;;
+		*:*) ;;
+		*) number="127.0.0.1:${number}" ;;
+		esac
+		case "${flags}" in
+		*r*) ;;
+		*s*) secure=${secure:-https://${number}} ;;
+		*) echo "http://${number}"; return ;;
+		esac
+	done
+	echo "${secure}"
+}
+
+# ask PATHS BODY: the answers, each with a line "@STATUS" after it, and status,
+# 200 if all are; what is secret goes by standard input
+ask() {
+	answer=$({
+		set -f
+		for path in $1; do echo "url = \"${url}/api/${path}\""; done
+		[ -z "${sid}" ] || echo "header = \"X-FTL-SID: ${sid}\""
+		[ -z "$2" ] || printf '%s\n' 'header = "Content-Type: application/json"' "data = \"$2\""
+	} | curl -K - -sk --noproxy '*' -m 5 -A phi -w '\n@%{http_code}\n')
+	status=$(printf '%s\n' "${answer}" | sed -n '/^@/{s/^@//;/^200$/!{p;q;};}')
+	[ -z "${answer}" ] || status=${status:-200}
+}
+
+# the answer, or for the page the answers by their names
+give() {
+	printf '%s\n' "${answer}" | awk -v names="${names}" '
+		BEGIN { n = split(names, name, " "); if (n) printf "{\"%s\":", name[i = 1] }
+		!/^@/ { print; next }
+		i && i < n { printf ",\"%s\":", name[++i] }
+		END { if (n) print "}" }'
+	exit 0
+}
+
+url= sid=
+[ ! -r "${state}/session" ] || { read -r url && read -r sid; } <"${state}/session"
+if [ -n "${url}" ]; then
+	ask "${paths}" "${body}"
+	[ "${status}" != 200 ] || give
+fi
+# the first time, or Pi-hole was started again
+sid=
+url=$(find_url)
+[ -n "${url}" ] || exit 1
+ask "${paths}" "${body}"
+if [ "${status}" = 401 ]; then
+	read -r password </etc/pihole/cli_pw || [ -n "${password}" ] || exit 1
+	ask auth "{\\\"password\\\":\\\"${password}\\\"}"
+	sid=$(printf '%s\n' "${answer}" | sed -n 's/.*"sid": *"\([^"]*\)".*/\1/p')
+	[ -n "${sid}" ] || exit 1
+	ask "${paths}" "${body}"
+fi
+[ "${status}" = 200 ] || exit 1
+mkdir -p "${state}"
+printf '%s\n' "${url}" "${sid}" >"${state}/session"
+give

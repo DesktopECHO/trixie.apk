@@ -31,11 +31,7 @@ XSelectInput
 XSync
 XUngrabKey
 XUngrabKeyboard
-cairo_create
-cairo_destroy
 cairo_paint_with_alpha
-cairo_set_source_surface
-cairo_surface_destroy
 g_file_get_contents
 g_free
 g_get_monotonic_time
@@ -55,7 +51,6 @@ g_signal_chain_from_overridden_handler
 g_signal_connect_data
 g_signal_connect_object
 g_signal_emit_by_name
-g_signal_handler_disconnect
 g_signal_handlers_block_matched
 g_signal_handlers_unblock_matched
 g_signal_lookup
@@ -67,11 +62,9 @@ g_type_class_ref
 g_type_from_name
 g_value_get_boxed
 g_value_get_object
-gdk_display_flush
 gdk_display_get_default
 gdk_event_get_keyval
 gdk_event_get_state
-gdk_frame_clock_get_frame_time
 gdk_screen_get_default
 gdk_screen_get_height
 gdk_screen_get_monitor_at_window
@@ -79,7 +72,6 @@ gdk_screen_get_monitor_workarea
 gdk_screen_get_rgba_visual
 gdk_screen_get_width
 gdk_window_add_filter
-gdk_window_create_similar_surface
 gdk_window_get_events
 gdk_window_get_frame_extents
 gdk_window_is_visible
@@ -192,8 +184,6 @@ gtk_tree_view_get_columns
 gtk_tree_view_get_model
 gtk_tree_view_get_type
 gtk_tree_view_set_activate_on_single_click
-gtk_widget_add_tick_callback
-gtk_widget_draw
 gtk_widget_get_allocated_height
 gtk_widget_get_allocated_width
 gtk_widget_get_ancestor
@@ -210,7 +200,6 @@ gtk_widget_get_visible
 gtk_widget_get_window
 gtk_widget_hide
 gtk_widget_is_ancestor
-gtk_widget_queue_draw
 gtk_widget_set_halign
 gtk_widget_set_margin_bottom
 gtk_widget_set_margin_end
@@ -261,3 +250,11 @@ g_strstr_len
 g_type_is_a
 g_strcmp0
 g_source_remove
+gtk_get_current_event
+gtk_get_event_widget
+gdk_event_free
+gdk_window_freeze_updates
+gdk_window_thaw_updates
+gtk_widget_add_events
+g_unsetenv
+g_getenv

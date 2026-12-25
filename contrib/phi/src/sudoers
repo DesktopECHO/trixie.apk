@@ -1,0 +1,7 @@
+# The desktop's user (uid 1100, whatever its name) sees this device's Pi-hole
+# in the menu, turns its blocking on and off, and has it update its lists
+# (whiskermenu-pi). The program takes only its own few words.
+#1100 ALL=(root) NOPASSWD: /usr/libexec/whiskermenu-pi/phi-pihole
+# It is asked every few seconds while its page is open: no line in the log and
+# no login session each time.
+Defaults!/usr/libexec/whiskermenu-pi/phi-pihole !syslog, !pam_session

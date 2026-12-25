@@ -71,17 +71,7 @@
 /* a menu is not made lower than this as the screen gets lower */
 #define MENU_LEAST_HEIGHT 120 /* pixels between a program's icon and its name in the Whisker menu (GTK's 0) */
 #define FADE_MS 150 /* the Whisker menu fades in and out in this long */
-#define FADE_GAP_US 50000 /* the dissolve of the menu's programs changed at most 20 times a second, on frames: each change has the X server blend them again */
-#define FADE_GAP_MS 50 /* between two steps of the menu's fade, where no window has dissolved into another yet */
-#define FADE_GAP_LEAST_MS 30
-#define FADE_GAP_MOST_MS 75
-#define FADE_SLOW_MS 90 /* a client that takes longer to show the screen gets no fade (COVER_SLOW_US) */
-#define FADE_STEP "trixie-dialogs-fade-step" /* the menu's fade out: the step it is at */
-#define FADE_STEPS "trixie-dialogs-fade-steps" /* of this many */
 #define XA_CARDINAL 6
-#define FADE_START "trixie-dialogs-fade-start" /* the frame a fade started on (microseconds, low bits; 0: not yet) */
-#define FADE_LAST "trixie-dialogs-fade-last" /* the frame its opacity last changed on */
-#define TICKING "trixie-dialogs-ticking" /* pane_tick called each frame */
 #define MEETING "trixie-dialogs-meeting" /* the Whisker menu's icon view, whose icons meet for a finger */
 #define HELD "trixie-dialogs-held" /* a button at the Whisker menu's foot, once it takes the right button only */
 #define REFUSED "trixie-dialogs-refused" /* the Whisker menu's view, while a tap does nothing: the signal */
@@ -194,6 +184,7 @@ struct iter {   /* GtkTreeIter */
 };
 
 extern unsigned long gtk_widget_get_type(void);
+extern void gtk_widget_add_events(void *widget, int events);
 extern unsigned long gtk_window_get_type(void);
 extern void *g_type_class_ref(unsigned long type);
 extern int g_type_check_instance_is_a(void *instance, unsigned long type);
@@ -347,14 +338,7 @@ extern unsigned long gtk_image_get_type(void);
 extern unsigned long gtk_toolbar_get_type(void);
 extern unsigned long gtk_grid_get_type(void);
 extern int gdk_window_is_visible(void *window);
-extern unsigned int gtk_widget_add_tick_callback(void *widget, void *callback, void *data, void *destroy);
-extern long long gdk_frame_clock_get_frame_time(void *clock);
-extern void *gdk_window_create_similar_surface(void *window, int content, int width, int height);
-extern void *cairo_create(void *surface);
-extern void cairo_destroy(void *cr);
-extern void cairo_set_source_surface(void *cr, void *surface, double x, double y);
 extern void cairo_paint_with_alpha(void *cr, double alpha);
-extern void cairo_surface_destroy(void *surface);
 extern void cairo_save(void *cr);
 extern void cairo_restore(void *cr);
 extern void cairo_new_sub_path(void *cr);
@@ -375,14 +359,13 @@ extern void *gtk_icon_theme_load_icon(void *theme, const char *name, int size, i
                                       void **error);
 extern void gtk_widget_get_allocation(void *widget, void *rectangle);
 extern void gtk_widget_queue_draw_area(void *widget, int x, int y, int width, int height);
-extern void gtk_widget_draw(void *widget, void *cr);
 extern int gtk_widget_get_allocated_height(void *widget);
-extern void gtk_widget_queue_draw(void *widget);
-extern void g_signal_handler_disconnect(void *instance, unsigned long id);
 extern int XQueryTree(void *display, unsigned long window, unsigned long *root,
                       unsigned long *parent, unsigned long **children, unsigned int *count);
 extern int XFree(void *data);
 extern void gdk_window_add_filter(void *window, void *function, void *data);
+extern void gdk_window_freeze_updates(void *window);
+extern void gdk_window_thaw_updates(void *window);
 extern int XFreePixmap(void *display, unsigned long pixmap);
 extern void *gdk_display_get_default(void);
 extern void gdk_x11_display_error_trap_push(void *display);
@@ -392,11 +375,13 @@ extern void *gdk_screen_get_rgba_visual(void *screen);
 extern void g_free(void *memory);
 extern char *g_strdup(const char *text);
 extern int g_strcmp0(const char *one, const char *other);
-extern void gdk_display_flush(void *display);
 extern char *gtk_widget_get_tooltip_text(void *widget);
 extern void *g_module_open(const char *name, int flags);
 extern int g_module_symbol(void *module, const char *name, void **symbol);
 extern long long g_get_monotonic_time(void);
+extern void *gtk_get_current_event(void);
+extern void *gtk_get_event_widget(void *event);
+extern void gdk_event_free(void *event);
 
 /* Built with -DTRIXIE_TRACE, the module writes when each step of a dissolve
  * or of the menu's fade happens on its program's standard error, a line
@@ -494,6 +479,8 @@ extern int gtk_tree_model_iter_next(void *model, struct iter *iter);
 extern unsigned long g_icon_get_type(void);
 extern int g_type_is_a(unsigned long type, unsigned long is);
 extern char *g_strstr_len(const char *text, long length, const char *needle);
+extern void g_unsetenv(const char *variable);
+extern const char *g_getenv(const char *variable);
 extern char *g_icon_to_string(void *icon);
 extern int gtk_tree_model_get_iter(void *model, struct iter *iter, void *path);
 extern int gtk_tree_model_get_n_columns(void *model);
@@ -2070,7 +2057,7 @@ static void whisker_hold(void *widget)
 }
 
 /* Android's Home, with Trixie.apk Launcher, is Super+Shift+Space: the
- * Whisker menu on its Favorites, with nothing in its search field, whether
+ * Whisker menu on the category last chosen, with nothing in its search field, whether
  * it was open or not, and at once.
  *
  * A shortcut of the desktop's would not do. With the menu open, a shortcut's
@@ -2086,8 +2073,7 @@ static void whisker_hold(void *widget)
  *   - With the menu open, the key is not grabbed, so nothing takes the
  *     menu's focus: the key comes to the menu, which has the keyboard, and
  *     is taken here before the menu sees a space typed into its search.
- * Either way the first category (Favorites) is chosen and the search field
- * emptied.
+ * Either way the search field is emptied.
  *
  * Another program's open menu (a window's menu, a program's own) has the
  * keyboard to itself, and neither of the two ways gets the key then. So the
@@ -2112,7 +2098,8 @@ static void whisker_find(void *container, void **entry, void **category, int dep
     g_list_free(children);
 }
 
-static void whisker_favorites(void *window)
+/* The search field emptied, and FAVORITES: the first category chosen. */
+static void whisker_reset(void *window, int favorites)
 {
     void *entry = (void *)0, *category = (void *)0;
     const char *text;
@@ -2123,8 +2110,13 @@ static void whisker_favorites(void *window)
         if (text != (void *)0 && *text != 0)
             gtk_entry_set_text(entry, "");
     }
-    if (category != (void *)0 && !gtk_toggle_button_get_active(category))
+    if (favorites && category != (void *)0 && !gtk_toggle_button_get_active(category))
         gtk_toggle_button_set_active(category, 1);
+}
+
+static void whisker_favorites(void *window)
+{
+    whisker_reset(window, 1);
 }
 
 /* The Whisker menu's window in this process, shown or not, or none. Whisker
@@ -2308,15 +2300,16 @@ static int keyboard_taken(void *display)
     return taken == 1; /* AlreadyGrabbed */
 }
 
-/* Home: the menu shown, on its Favorites. 1 when another program's menu had
- * the keyboard and was sent Escape: the menu is shown a moment later. */
+/* Home: the menu shown, on the category last chosen. 1 when another
+ * program's menu had the keyboard and was sent Escape: the menu is shown a
+ * moment later. */
 static int home_show(void)
 {
     void *window = whisker_window();
     void *display = gdk_x11_get_default_xdisplay();
 
     if (window != (void *)0 && gtk_widget_get_visible(window)) {
-        whisker_favorites(window);
+        whisker_reset(window, 0);
         return 0;
     }
     if (home.fake_key != (void *)0 && home.escape != 0 && display != (void *)0 &&
@@ -2572,6 +2565,68 @@ static int whisker_key(void *window, const int *event, void *data)
         return 0;
     if (*event == 8 && home.input == 0)
         whisker_favorites(window);
+    return 1;
+}
+
+/* The category last tapped in the menu: chosen again whenever Whisker
+ * chooses another itself, as it chooses Favorites as the menu opens and as
+ * it closes, and when the panel's button asks for the menu while it is held
+ * open. A category is chosen by a tap when the press or release that GTK is
+ * handling is on its button. */
+static void *last_category;
+static int category_restoring;
+
+static int category_back(void *window)
+{
+    category_restoring = 0;
+    if (last_category != (void *)0 && gtk_widget_get_toplevel(last_category) == window &&
+        gtk_widget_get_visible(last_category) && !gtk_toggle_button_get_active(last_category))
+        gtk_toggle_button_set_active(last_category, 1);
+    g_object_unref(window);
+    return 0;
+}
+
+static int category_tapped(void *button)
+{
+    void *event = gtk_get_current_event(), *widget;
+    int tapped = 0;
+
+    if (event != (void *)0) {
+        widget = gtk_get_event_widget(event);
+        tapped = widget != (void *)0 && (widget == button || gtk_widget_is_ancestor(widget, button));
+        gdk_event_free(event);
+    }
+    return tapped;
+}
+
+/* "toggled" of every toggle button: the categories' radio buttons, beside
+ * the window's first (Favorites), in the Whisker menu. */
+static int category_toggled(void *hint, unsigned int count, const void *values, void *data)
+{
+    void *button = g_value_get_object(values);
+    void *window, *entry = (void *)0, *first = (void *)0;
+
+    (void)hint; (void)count; (void)data;
+    if (button == (void *)0 || !gtk_toggle_button_get_active(button) ||
+        !g_type_check_instance_is_a(button, gtk_radio_button_get_type()))
+        return 1;
+    window = gtk_widget_get_toplevel(button);
+    if (!whisker_menu(window))
+        return 1;
+    whisker_find(window, &entry, &first, 16);
+    if (first == (void *)0 || gtk_widget_get_parent(first) != gtk_widget_get_parent(button))
+        return 1;
+    if (category_tapped(button)) {
+        if (last_category != button) {
+            if (last_category != (void *)0)
+                g_object_unref(last_category);
+            last_category = g_object_ref(button);
+        }
+    } else if (last_category != (void *)0 && button != last_category && !category_restoring &&
+               gtk_widget_get_visible(window) && g_object_get_data(window, FADING_OUT) == (void *)0) {
+        category_restoring = 1;
+        g_timeout_add(0, category_back, g_object_ref(window));
+    }
     return 1;
 }
 
@@ -2917,10 +2972,64 @@ static void watch_menu(void)
     g_type_class_ref(gtk_tree_view_get_type());
     chosen = g_signal_lookup("row-activated", gtk_tree_view_get_type());
     g_signal_add_emission_hook(chosen, 0, menu_activated, (void *)(unsigned long)chosen, (void *)0);
+    g_type_class_ref(gtk_toggle_button_get_type());
+    g_signal_add_emission_hook(g_signal_lookup("toggled", gtk_toggle_button_get_type()), 0,
+                               category_toggled, (void *)0, (void *)0);
+}
+
+/* A button for Pi-hole after the categories, where the package
+ * whiskermenu-pi (contrib/phi) is installed: its library makes it. */
+#define PHI "/usr/lib/whiskermenu-pi/libphi.so"
+
+static void whisker_phi(void *window)
+{
+    static void *library;
+    static int looked;
+    void (*sidebar)(void *menu, void *categories) = (void *)0;
+    void *entry = (void *)0, *category = (void *)0;
+
+    if (!looked) {
+        looked = 1;
+        library = g_module_open(PHI, 0);
+    }
+    whisker_find(window, &entry, &category, 16);
+    if (library != (void *)0 && category != (void *)0 &&
+        g_module_symbol(library, "phi_sidebar", (void **)&sidebar))
+        sidebar(window, gtk_widget_get_parent(category));
+}
+
+/* Whisker's lists ask for the wheel's steps and not its small parts (to
+ * select the program under the pointer as it turns), so the finger's drag,
+ * which turns the wheel in small parts, came to them as whole steps: the
+ * list jumped a row at a time. And GTK scrolls a program it selects fully
+ * into view, which stopped the list from coasting. The lists in WIDGET ask
+ * for the small parts too, and leave the wheel to their scrolled pane; the
+ * pointer's moves still select. */
+#define SMOOTH "trixie-smooth"
+static void smooth_lists(void *widget)
+{
+    if (g_type_check_instance_is_a(widget, gtk_icon_view_get_type()) ||
+        g_type_check_instance_is_a(widget, gtk_tree_view_get_type())) {
+        if (g_object_get_data(widget, SMOOTH) == (void *)0) {
+            g_object_set_data(widget, SMOOTH, (void *)1L);
+            gtk_widget_add_events(widget, 1 << 23 /* GDK_SMOOTH_SCROLL_MASK */);
+            g_signal_handlers_block_matched(widget, 1 /* by signal */,
+                                            g_signal_lookup("scroll-event", gtk_widget_get_type()), 0,
+                                            (void *)0, (void *)0, (void *)0);
+        }
+    } else if (g_type_check_instance_is_a(widget, gtk_container_get_type())) {
+        void *children = gtk_container_get_children(widget);
+        struct list *child;
+
+        for (child = children; child != (void *)0; child = child->next)
+            smooth_lists(child->data);
+        g_list_free(children);
+    }
 }
 
 static void whisker_opens(void *window)
 {
+    smooth_lists(window);
     watch_menu();
     if (g_object_get_data(window, FAVORED) == (void *)0) {
         g_object_set_data(window, FAVORED, (void *)1L);
@@ -2930,6 +3039,11 @@ static void whisker_opens(void *window)
     home_ungrab();
     unmark_button();
     whisker_favorites(window);
+    whisker_phi(window);
+    if (last_category != (void *)0 && !category_restoring) {
+        category_restoring = 1;
+        g_timeout_add(0, category_back, g_object_ref(window));
+    }
     if (g_object_get_data(window, "trixie-divider-tries") == (void *)0) {
         g_object_set_data(window, "trixie-divider-tries", (void *)5L);
         g_timeout_add(200, button_to_divider, g_object_ref(window));
@@ -2965,58 +3079,150 @@ static void whisker_spaced(void *widget)
 /* A window that has faded out: hidden. */
 static void faded_out(void *window)
 {
-    void *own;
-
     g_object_set_data(window, FADING_OUT, (void *)2L);
     gtk_widget_hide(window);
     g_object_set_data(window, FADING_OUT, (void *)0);
-    /* opaque when it next opens, where trixie-text-focus does not show it */
-    own = gtk_widget_get_window(window);
-    if (own != (void *)0)
-        gdk_window_set_opacity(own, 1.0);
 }
 
-/* The Whisker menu fades out as it closes (it fades in by trixie-text-focus,
- * which shows it once it has been placed): the window manager's compositor
- * has no fades, and draws a window as transparent as the window asks to be
- * (_NET_WM_WINDOW_OPACITY, which GDK sets). GTK takes a window away at once
- * as it is hidden, so the menu's window is kept as it is hidden
- * (hide_slowly, FADING_OUT 1), made less opaque a step at a time, then
- * hidden. Each step has the compositor blend the whole menu over what is
- * behind it again and the client show it, so a step is as far from the last
- * as the client takes of late to show the whole screen once it is drawn
- * (which the panel writes on the root window, _TRIXIE_FB_CYCLE, as it
- * dissolves one window into another), and there are as many as
- * FADE_MS has room for: a slow device takes fewer steps in the same time,
- * not longer. On a timer, not on GTK's frames: a busy panel draws none for
- * up to a second on an old ARM device.
- *
- * The time between two steps of a fade, in ms; 0 on a device too slow for
- * one, which would show it as two pictures, each late. */
-static int fade_gap(void)
-{
-    static unsigned long atom;
-    void *display = gdk_x11_get_default_xdisplay();
-    unsigned long type, items, left;
-    unsigned char *data = (void *)0;
-    long took = -1;
-    int format;
+/* Fades are the compositor's (trixie-fb): it draws them on every frame the
+ * screen's viewer shows, where a program changing a window's opacity a step
+ * at a time showed a few late pictures. _TRIXIE_DISSOLVE (ms) set on a
+ * window has trixie-fb keep a picture of it as it is, take the property
+ * away once it has, and draw the picture over everything where the window
+ * was, fading away: what the window shows next comes through it, or the
+ * screen without it, once it is hidden. The window is kept as it is until
+ * then: hidden only then (the Whisker menu as it closes, FADING_OUT 1), or
+ * not drawn until then (gdk_window_freeze_updates: the programs of a
+ * category picked, which dissolve into those of the next). With no such
+ * compositor, or none that answers by DISSOLVE_MOST_MS, it changes at once. */
+#define DISSOLVE_MOST_MS 1000
+#define DISSOLVING 8
 
-    if (atom == 0)
-        atom = XInternAtom(display, "_TRIXIE_FB_CYCLE", 0);
-    if (XGetWindowProperty(display, XDefaultRootWindow(display), atom, 0, 1, 0, XA_CARDINAL, &type,
-                           &format, &items, &left, &data) == 0 && data != (void *)0) {
-        if (type == XA_CARDINAL && format == 32 && items == 1)
-            took = (long)*(unsigned long *)(void *)data;
+static struct dissolving {
+    unsigned long xid; /* 0: free */
+    void *window;      /* the GtkWindow, held */
+    void *own;         /* its GdkWindow, frozen if FROZEN */
+    int frozen, hide;
+    unsigned int timer;
+} dissolving[DISSOLVING];
+static unsigned long dissolve_atom;
+
+/* Whether the compositor fades windows: trixie-fb writes _TRIXIE_FB_FADES on
+ * the window that owns its selection. */
+static int compositor_fades(void *display)
+{
+    static unsigned long selection, atom;
+    unsigned long owner, type, items, left;
+    unsigned char *data = (void *)0;
+    int format, fades = 0;
+
+    if (selection == 0) {
+        char name[] = "_NET_WM_CM_S0";
+        int screen = XDefaultScreen(display);
+
+        if (screen > 0 && screen < 10)
+            name[sizeof name - 2] = (char)('0' + screen);
+        selection = XInternAtom(display, name, 0);
+        atom = XInternAtom(display, "_TRIXIE_FB_FADES", 0);
+    }
+    owner = XGetSelectionOwner(display, selection);
+    if (owner != 0 &&
+        XGetWindowProperty(display, owner, atom, 0, 1, 0, XA_CARDINAL, &type, &format, &items,
+                           &left, &data) == 0 && data != (void *)0) {
+        fades = type == XA_CARDINAL && format == 32 && items == 1 &&
+                *(unsigned long *)(void *)data == 1;
         XFree(data);
     }
-    if (took < 0)
-        return FADE_GAP_MS;
-    if (took > FADE_SLOW_MS)
+    return fades;
+}
+
+static void dissolved(struct dissolving *d)
+{
+    void *window = d->window, *own = d->own;
+    int frozen = d->frozen, hide = d->hide;
+
+    if (d->timer != 0)
+        g_source_remove(d->timer);
+    d->xid = 0;
+    d->window = d->own = (void *)0;
+    d->timer = 0;
+    TR("dissolved", frozen, hide);
+    if (frozen)
+        gdk_window_thaw_updates(own);
+    if (hide)
+        faded_out(window);
+    g_object_unref(window);
+}
+
+static int dissolve_waited(void *data)
+{
+    struct dissolving *d = data;
+
+    d->timer = 0;
+    if (d->xid != 0)
+        dissolved(d);
+    return 0;
+}
+
+/* The compositor has its picture: the property is gone. */
+static int dissolve_event(void *xevent, void *event, void *data)
+{
+    const struct x_property_event *property = xevent;
+    int i;
+
+    (void)event; (void)data;
+    if (property->type == 28 /* PropertyNotify */ && property->atom == dissolve_atom &&
+        property->state == 1 /* PropertyDelete */)
+        for (i = 0; i < DISSOLVING; i++)
+            if (dissolving[i].xid != 0 && dissolving[i].xid == property->window)
+                dissolved(&dissolving[i]);
+    return 0; /* GDK_FILTER_CONTINUE */
+}
+
+/* WINDOW, a GtkWindow on the screen, dissolves into what it shows next, or,
+ * with HIDE, is hidden as it fades away. False when it does not: it
+ * changes, or is to be hidden, at once. */
+static int dissolve_window(void *window, int hide)
+{
+    void *display = gdk_x11_get_default_xdisplay();
+    void *own = window != (void *)0 ? gtk_widget_get_window(window) : (void *)0;
+    unsigned long xid, ms = FADE_MS;
+    struct dissolving *d = (void *)0;
+    static int filtered;
+    int i;
+
+    if (own == (void *)0 || !gdk_window_is_visible(own) || !compositor_fades(display))
         return 0;
-    if (took < FADE_GAP_LEAST_MS)
-        return FADE_GAP_LEAST_MS;
-    return took > FADE_GAP_MOST_MS ? FADE_GAP_MOST_MS : (int)took;
+    xid = gdk_x11_window_get_xid(own);
+    for (i = 0; i < DISSOLVING; i++) {
+        if (dissolving[i].xid == xid) {
+            /* the picture is being taken already */
+            dissolving[i].hide |= hide;
+            return 1;
+        }
+        if (dissolving[i].xid == 0 && d == (void *)0)
+            d = &dissolving[i];
+    }
+    if (d == (void *)0)
+        return 0;
+    if (!filtered) {
+        filtered = 1;
+        dissolve_atom = XInternAtom(display, "_TRIXIE_DISSOLVE", 0);
+        gdk_window_add_filter((void *)0, (void *)dissolve_event, (void *)0);
+    }
+    d->xid = xid;
+    d->window = g_object_ref(window);
+    d->own = own;
+    d->hide = hide;
+    d->frozen = !hide;
+    if (d->frozen)
+        gdk_window_freeze_updates(own);
+    XChangeProperty(display, xid, dissolve_atom, XA_CARDINAL, 32, 0 /* PropModeReplace */,
+                    (unsigned char *)&ms, 1);
+    XFlush(display);
+    d->timer = g_timeout_add(DISSOLVE_MOST_MS, dissolve_waited, d);
+    TR("dissolve", xid, hide);
+    return 1;
 }
 
 /* Whether the Whisker menu is held open: trixie-text-focus writes
@@ -3041,29 +3247,6 @@ static int menu_held(void)
     return held;
 }
 
-static int fade_step(void *window)
-{
-    void *own = gtk_widget_get_window(window);
-    long step = (long)g_object_get_data(window, FADE_STEP) + 1;
-    long steps = (long)g_object_get_data(window, FADE_STEPS);
-
-    if ((long)g_object_get_data(window, FADING_OUT) != 1) {
-        g_object_unref(window);
-        return 0;
-    }
-    if (own == (void *)0 || step >= steps) {
-        TR("menu-end", 1, step);
-        faded_out(window);
-        g_object_unref(window);
-        return 0;
-    }
-    g_object_set_data(window, FADE_STEP, (void *)step);
-    gdk_window_set_opacity(own, (double)(steps - step) / (double)steps);
-    gdk_display_flush(gdk_display_get_default());
-    TR("menu", step, steps);
-    return 1;
-}
-
 /* A window is hidden (GtkWindow's handler of "hide", in place of GTK's,
  * which it calls): the Whisker menu's, while it is on the screen, fades
  * first, and is hidden when it has faded; hidden again while it fades (the
@@ -3073,7 +3256,6 @@ static int fade_step(void *window)
  * (foot_going). */
 static void hide_slowly(void *window)
 {
-    void *own = gtk_widget_get_window(window);
     long fading = (long)g_object_get_data(window, FADING_OUT);
 
     if (fading == 0 && !foot_going && whisker_menu(window) && menu_held()) {
@@ -3086,120 +3268,25 @@ static void hide_slowly(void *window)
         return;
     }
     if (whisker_menu(window) && fading != 2) {
-        int gap = fading == 0 && own != (void *)0 && gdk_window_is_visible(own) ? fade_gap() : 0;
-
-        if (gap != 0) {
-            long steps = 2;
-
-            while ((steps + 1) * gap <= FADE_MS)
-                steps++;
-            g_object_set_data(window, FADING_OUT, (void *)1L);
-            g_object_set_data(window, FADE_STEP, (void *)1L);
-            g_object_set_data(window, FADE_STEPS, (void *)steps);
-            gdk_window_set_opacity(own, (double)(steps - 1) / (double)steps);
-            gdk_display_flush(gdk_display_get_default());
-            TR("menu", 1, steps);
-            g_timeout_add(gap, fade_step, g_object_ref(window));
-            return;
-        }
+        /* hidden again while it fades: it goes on fading */
         if (fading == 1)
             return;
+        if (dissolve_window(window, 1)) {
+            g_object_set_data(window, FADING_OUT, (void *)1L);
+            return;
+        }
     }
     g_signal_chain_from_overridden_handler(window);
 }
 
-/* The Whisker menu's programs dissolve as a category is picked: the ones
- * shown are copied (into an X pixmap, as the menu draws) before the menu
- * puts the new ones in, and drawn over them less opaque each time, for
- * FADE_MS, at most 20 changes a second, on frames, as the menu fades as it
- * opens. Not while the menu itself fades in or out, as it picks a category
- * then too. */
-#define DISSOLVE "trixie-dialogs-dissolve" /* the programs as they were */
-#define DISSOLVE_ALPHA "trixie-dialogs-dissolve-alpha" /* how opaque, in 1/1000 */
-#define DISSOLVE_DRAW "trixie-dialogs-dissolve-draw" /* the draw handler */
-#define CAIRO_CONTENT_COLOR_ALPHA 0x3000
-
-static int dissolve_draw(void *pane, void *cr, void *data)
-{
-    void *old = g_object_get_data(pane, DISSOLVE);
-
-    (void)data;
-    if (old != (void *)0) {
-        cairo_set_source_surface(cr, old, 0.0, 0.0);
-        cairo_paint_with_alpha(cr, (long)g_object_get_data(pane, DISSOLVE_ALPHA) / 1000.0);
-    }
-    return 0;
-}
-
-static void dissolve_end(void *pane)
-{
-    void *old = g_object_get_data(pane, DISSOLVE);
-
-    if (old != (void *)0)
-        cairo_surface_destroy(old);
-    g_object_set_data(pane, DISSOLVE, (void *)0);
-    if (g_object_get_data(pane, DISSOLVE_DRAW) != (void *)0)
-        g_signal_handler_disconnect(pane, (unsigned long)g_object_get_data(pane, DISSOLVE_DRAW));
-    g_object_set_data(pane, DISSOLVE_DRAW, (void *)0);
-}
-
-static int pane_tick(void *pane, void *clock, void *data)
-{
-    unsigned long now = (unsigned long)gdk_frame_clock_get_frame_time(clock);
-    unsigned long start = (unsigned long)g_object_get_data(pane, FADE_START);
-
-    (void)data;
-    if (g_object_get_data(pane, DISSOLVE) == (void *)0) {
-        g_object_set_data(pane, TICKING, (void *)0);
-        return 0;
-    }
-    if (start == 0) {
-        g_object_set_data(pane, FADE_START, (void *)(now | 1));
-        g_object_set_data(pane, FADE_LAST, (void *)now);
-        return 1;
-    }
-    if (now - start < FADE_MS * 1000UL) {
-        if (now - (unsigned long)g_object_get_data(pane, FADE_LAST) >= FADE_GAP_US) {
-            g_object_set_data(pane, FADE_LAST, (void *)now);
-            g_object_set_data(pane, DISSOLVE_ALPHA,
-                              (void *)(1000L - (long)((now - start) / FADE_MS)));
-            gtk_widget_queue_draw(pane);
-        }
-        return 1;
-    }
-    dissolve_end(pane);
-    gtk_widget_queue_draw(pane);
-    g_object_set_data(pane, FADE_START, (void *)0);
-    g_object_set_data(pane, TICKING, (void *)0);
-    return 0;
-}
-
-/* The programs as they are, kept to dissolve. */
+/* The Whisker menu's programs dissolve as a category is picked: the
+ * compositor keeps a picture of the window before the menu puts the new ones
+ * in, and fades it away over them (dissolve_window). Not while the menu
+ * itself fades in or out, as it picks a category then too. */
 static void dissolve(void *pane)
 {
-    void *own = gtk_widget_get_window(pane);
-    int width = gtk_widget_get_allocated_width(pane);
-    int height = gtk_widget_get_allocated_height(pane);
-    void *old, *cr;
-
-    if (own == (void *)0 || width <= 1 || height <= 1 || !gtk_widget_get_mapped(pane))
-        return;
-    dissolve_end(pane);
-    old = gdk_window_create_similar_surface(own, CAIRO_CONTENT_COLOR_ALPHA, width, height);
-    if (old == (void *)0)
-        return;
-    cr = cairo_create(old);
-    gtk_widget_draw(pane, cr);
-    cairo_destroy(cr);
-    g_object_set_data(pane, DISSOLVE, old);
-    g_object_set_data(pane, DISSOLVE_ALPHA, (void *)1000L);
-    g_object_set_data(pane, DISSOLVE_DRAW, (void *)g_signal_connect_data(pane, "draw",
-                      (void *)dissolve_draw, (void *)0, (void *)0, 1)); /* after */
-    g_object_set_data(pane, FADE_START, (void *)0);
-    if (g_object_get_data(pane, TICKING) == (void *)0) {
-        g_object_set_data(pane, TICKING, (void *)1L);
-        gtk_widget_add_tick_callback(pane, (void *)pane_tick, (void *)0, (void *)0);
-    }
+    if (gtk_widget_get_mapped(pane))
+        dissolve_window(gtk_widget_get_toplevel(pane), 0);
 }
 
 static int picked(void *hint, unsigned int count, const void *values, void *data)
@@ -3448,6 +3535,7 @@ static struct {
     unsigned int length; /* of the dissolve, in microseconds */
     int paced; /* each step waits for the one before to be shown */
     int hurried; /* no dissolve, or no more of it: the keyboard opens */
+    int composited; /* the compositor fades it (trixie-fb, _TRIXIE_FADE) */
     int again; /* how many times the picture has been drawn again since the cover went up */
     int fits; /* the keyboard is open: the window in front is fitted above it yet */
     unsigned long busy, all; /* /proc/stat when last read */
@@ -3825,6 +3913,30 @@ static int cover_tick(void *data)
         cover.painted = 0;
         wnck.asked = 0;
         unwatch_drawing();
+        /* The compositor fades the cover itself, on every frame the
+         * screen's viewer shows: it is told how long, and that the cover is
+         * to be clear. */
+        cover.composited = 0;
+        if (!cover.hurried && cover.steps > 1 &&
+            compositor_fades(gdk_x11_get_default_xdisplay())) {
+            void *display = gdk_x11_get_default_xdisplay();
+            unsigned long ms = FADE_MS, clear = 0;
+
+            XChangeProperty(display, cover.window, XInternAtom(display, "_TRIXIE_FADE", 0),
+                            XA_CARDINAL, 32, 0, (unsigned char *)&ms, 1);
+            XChangeProperty(display, cover.window,
+                            XInternAtom(display, "_NET_WM_WINDOW_OPACITY", 0), XA_CARDINAL, 32,
+                            0, (unsigned char *)&clear, 1);
+            XFlush(display);
+            cover.composited = 1;
+        }
+    }
+    if (cover.composited) {
+        if (!cover.hurried && now - cover.faded < (long long)cover.length)
+            return 1;
+        cover_down();
+        cover.timer = 0;
+        return 0;
     }
     {
         /* 32 bits of it, and no 64-bit division: this is linked with nothing */
@@ -4910,6 +5022,16 @@ EXPORT void gtk_module_init(int *count, char ***arguments)
      * does nothing. */
     if (gtk_check_version(3, 0, 0) != (void *)0)
         return;
+    /* The panel sets GDK_CORE_DEVICE_EVENTS for itself before GTK starts,
+     * and its plugins, the menu's among them, have it from the panel: GTK
+     * then has the X server's old pointer, whose wheel turns only in whole
+     * steps, and the menu's lists jumped a row at a time as a finger
+     * dragged. GTK starts this module with the panel's display open, so the
+     * panel keeps the old pointer and the plugins it starts from now on have
+     * the X server's devices, as other programs do (where the variable was
+     * not set before the panel set it: PANEL_GDK_CORE_DEVICE_EVENTS). */
+    if (named(g_get_prgname(), "xfce4-panel") && g_getenv("PANEL_GDK_CORE_DEVICE_EVENTS") != (void *)0)
+        g_unsetenv("GDK_CORE_DEVICE_EVENTS");
     widget = gtk_widget_get_type();
     g_type_class_ref(widget);
     g_signal_add_emission_hook(g_signal_lookup("realize", widget), 0, realized,

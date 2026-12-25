@@ -87,6 +87,13 @@ chosen while what it started has no window yet does nothing. A start that
 is announced (`StartupNotify=true`) is over as `trixie-text-focus` says so;
 one that is not, as any window opens, or after 6 seconds.
 
+Where the package `whiskermenu-pi` (`contrib/phi`) is installed, it also loads
+its library in the menu's process, which adds a button for Pi-hole after the
+menu's categories. Its page takes the place of the programs: a switch and
+pauses for the blocking, the totals, the last 24 hours, and the latest
+queries. This device's Pi-hole needs no password there: `phi-pihole`, run by
+sudo, logs in as the `pihole` command does. It is for Pi-hole 6.
+
 ## Building
 
 It links no C library: what it calls comes from the GLib, GObject, GTK and

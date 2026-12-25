@@ -1,0 +1,27 @@
+Source: whiskermenu-pi
+Section: xfce
+Priority: optional
+Maintainer: Trixie.apk <root@localhost>
+Build-Depends: debhelper-compat (= 13),
+               libgtk-3-dev,
+               libjson-glib-dev,
+               libsoup-3.0-dev,
+               meson,
+               ninja-build,
+               pkgconf
+Standards-Version: 4.7.0
+Homepage: https://github.com/DesktopECHO/trixie.apk
+Rules-Requires-Root: no
+
+Package: whiskermenu-pi
+Architecture: arm64 armhf
+Depends: ${shlibs:Depends}, ${misc:Depends}, curl, sudo, xfce4-whiskermenu-plugin
+Description: Pi-hole in the Whisker menu
+ A button after the categories of Trixie's menu whose page shows one or two
+ Pi-holes: a switch and pauses for the blocking, the day's totals, a chart of
+ the last 24 hours, the most blocked domains and the busiest devices, and the
+ latest queries.
+ The device's own Pi-hole needs no settings and no password; one elsewhere
+ needs its address and password. For Pi-hole 6.
+ .
+ From Phi, the Pi-hole indicator for GNOME Shell.

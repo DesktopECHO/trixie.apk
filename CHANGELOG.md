@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.0.6] - 2026-12-25
+
+### Changed
+- The Whisker menu has a page for Pi-hole: turn blocking on or off or pause it, on both Pi-holes at once, and see the totals, the last 24 hours and the latest queries.
+- The Whisker menu scrolls smoothly, where it moved a whole row at a time.
+- The Whisker menu opens on the page last tapped in its sidebar.
+- The menu's fades are smoother.
+- The images have Debian's latest updates.
+
+### Fixed
+- Turning the device with the Whisker menu open no longer closes it or leaves a black screen.
+
 ## [2.0.5] - 2026-12-24
 
 ### Changed

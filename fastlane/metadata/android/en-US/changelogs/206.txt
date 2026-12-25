@@ -1,0 +1,4 @@
+- The Whisker menu has a page for Pi-hole
+- The Whisker menu scrolls smoothly
+- The Whisker menu stays open when the device is turned
+- The images have Debian's latest updates

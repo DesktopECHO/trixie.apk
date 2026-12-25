@@ -6,7 +6,7 @@
 #
 ################################################################################
 
-VERSION="2.0.5"
+VERSION="2.0.6"
 CURL="/data/data/com.desktopecho.trixie/files/bin/curl"
 setenforce 0 &> /dev/null
 # Android gives an app in the background a timer slack of tens of
@@ -179,9 +179,9 @@ trusted_digest()
 {
     case "$1" in
     "$(release_image)")
-        echo 2672d62ab59c1f5654ea2e1bfa1171a646caf973c5ba6cada37fa04e0863ecb3 ;;
+        echo 7c007b179abc8404e746a05c055c97a09fdccdd5152c45433ceda98029a0c68c ;;
     "$(release_image 32)")
-        echo 7f52ee8db06598164840815be1ae0a1c8e6f279d1901565c6ae0f9b004f506b0 ;;
+        echo 076a1eeb03a8e151026cce3abbbc7b33e255b12b9f871a6c3612f8eb98b5b06e ;;
     esac
 }
 

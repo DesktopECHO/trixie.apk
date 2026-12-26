@@ -1,4 +1,8 @@
 - The Whisker menu has a page for Pi-hole
-- The Whisker menu scrolls smoothly
-- The Whisker menu stays open when the device is turned
+- The Whisker menu scrolls smoothly and opens sooner
+- Switching programs from the taskbar is three to five times faster
+- Lists scroll faster and spring back at their ends
+- The desktop shows with its menu ready
+- The desktop can install packages without a password
+- Less processor use while nothing happens
 - The images have Debian's latest updates

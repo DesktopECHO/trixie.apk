@@ -179,9 +179,9 @@ trusted_digest()
 {
     case "$1" in
     "$(release_image)")
-        echo 7c007b179abc8404e746a05c055c97a09fdccdd5152c45433ceda98029a0c68c ;;
+        echo 60534ce62c2f38d29c8e3bd1689bc105193b4db335b74bfbe9b79ec96537fefc ;;
     "$(release_image 32)")
-        echo 076a1eeb03a8e151026cce3abbbc7b33e255b12b9f871a6c3612f8eb98b5b06e ;;
+        echo 8effe4ed8415081cf05903c8a86e01065bb9201f3f55dc9e1b5ba999cb0dcad8 ;;
     esac
 }
 
@@ -1939,6 +1939,15 @@ start)
     # comes again then) turns the protection on again.
     if [ $# -eq 0 ]; then
         local_network_allow
+    fi
+
+    # The console's first lines, as a stop's are; not when a container that
+    # runs is left as it is
+    if [ $# -eq 0 ] && ! { [ "${keep_flag}" = "true" ] && container_running; }; then
+        msg "—————————————————————————————————————————————"
+        msg "    *** Container startup in progress ***"
+        msg "—————————————————————————————————————————————"
+        msg " "
     fi
 
     # A start of the container while it runs stops it first, as "stop -u"

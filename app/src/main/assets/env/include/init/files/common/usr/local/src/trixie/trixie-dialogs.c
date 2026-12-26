@@ -55,6 +55,7 @@
 #define TOPLEVEL 0  /* GTK_WINDOW_TOPLEVEL */
 #define LATEST 350  /* milliseconds a shown dialog stays transparent at most */
 #define HIDDEN "trixie-dialogs-hidden"
+#define MARKED "trixie-dialogs-marked" /* drawn is connected */
 #define OPEN 0      /* GTK_FILE_CHOOSER_ACTION_OPEN */
 #define NONE 0      /* PANGO_ELLIPSIZE_NONE */
 #define END 3       /* PANGO_ELLIPSIZE_END */
@@ -1666,15 +1667,96 @@ static int realized(void *hint, unsigned int count, const void *values, void *da
     return 1;
 }
 
-/* The dialog is drawn again, if no script has done so. */
+#define UNDRAWN "trixie-dialogs-undrawn" /* 1: _TRIXIE_UNDRAWN is on; 2: and it has drawn */
+#define SHOW_DRAWN "trixie-dialogs-show-drawn" /* shown (show) once it has drawn */
+
+/* The dialog is drawn again, if no script has done so; not before it has
+ * drawn (unmark). */
 static int show(void *widget)
 {
     void *window = gtk_widget_get_window(widget);
 
-    if (window != (void *)0)
+    if (g_object_get_data(widget, UNDRAWN) != (void *)0)
+        g_object_set_data(widget, SHOW_DRAWN, widget);
+    else if (window != (void *)0)
         gdk_window_set_opacity(window, 1.0);
     g_object_unref(widget);
     return 0;
+}
+
+/* A program's window has drawn: its first picture is with the X server
+ * (this runs after the drawing that called drawn is done), so it goes. */
+static int unmark(void *widget)
+{
+    void *own = gtk_widget_get_window(widget);
+
+    if ((long)g_object_get_data(widget, UNDRAWN) == 2) {
+        g_object_set_data(widget, UNDRAWN, (void *)0);
+        if (own != (void *)0) {
+            void *display = gdk_x11_get_default_xdisplay();
+
+            gdk_x11_display_error_trap_push(gdk_display_get_default());
+            XDeleteProperty(display, gdk_x11_window_get_xid(own),
+                            XInternAtom(display, "_TRIXIE_UNDRAWN", 0));
+            XFlush(display);
+            gdk_x11_display_error_trap_pop(gdk_display_get_default());
+            if (g_object_get_data(widget, SHOW_DRAWN) != (void *)0)
+                gdk_window_set_opacity(own, 1.0);
+        }
+        g_object_set_data(widget, SHOW_DRAWN, (void *)0);
+    }
+    g_object_unref(widget);
+    return 0;
+}
+
+static int drawn(void *widget, void *cairo, void *data)
+{
+    (void)cairo; (void)data;
+    if ((long)g_object_get_data(widget, UNDRAWN) == 1) {
+        g_object_set_data(widget, UNDRAWN, (void *)2L);
+        g_timeout_add(0, unmark, g_object_ref(widget));
+    }
+    return 0;
+}
+
+/* A program's window, or its dialog, says it has drawn nothing yet
+ * (_TRIXIE_UNDRAWN) from before it is shown until its first drawing: the
+ * panel keeps it transparent until then, and the menu held open over it,
+ * so neither an empty frame nor the bare desktop is seen as it opens. Not
+ * the menu itself, nor a window that is not the X server's (offscreen). */
+static void mark(void *widget)
+{
+    static unsigned long offscreen, plug;
+    void *own;
+
+    if (offscreen == 0) {
+        offscreen = g_type_from_name("GtkOffscreenWindow");
+        plug = g_type_from_name("GtkPlug");
+    }
+    if (widget == (void *)0 || !g_type_check_instance_is_a(widget, gtk_window_get_type()) ||
+        gtk_window_get_window_type(widget) != TOPLEVEL ||
+        (gtk_window_get_type_hint(widget) != 0 /* NORMAL */ &&
+         gtk_window_get_type_hint(widget) != DIALOG) ||
+        (offscreen != 0 && g_type_check_instance_is_a(widget, offscreen)) ||
+        (plug != 0 && g_type_check_instance_is_a(widget, plug)) ||
+        whisker_menu(widget) || (own = gtk_widget_get_window(widget)) == (void *)0)
+        return;
+    if (g_object_get_data(widget, UNDRAWN) == (void *)0) {
+        void *display = gdk_x11_get_default_xdisplay();
+        unsigned long one = 1;
+
+        gdk_x11_display_error_trap_push(gdk_display_get_default());
+        XChangeProperty(display, gdk_x11_window_get_xid(own),
+                        XInternAtom(display, "_TRIXIE_UNDRAWN", 0), 6 /* XA_CARDINAL */, 32,
+                        0 /* PropModeReplace */, (const unsigned char *)&one, 1);
+        gdk_x11_display_error_trap_pop(gdk_display_get_default());
+        g_object_set_data(widget, UNDRAWN, (void *)1L);
+    }
+    if (g_object_get_data(widget, MARKED) == (void *)0) {
+        g_object_set_data(widget, MARKED, widget);
+        g_signal_connect_data(widget, "draw", (void *)drawn, (void *)0, (void *)0,
+                              1 /* G_CONNECT_AFTER */);
+    }
 }
 
 /* A transparent dialog is shown: drawn again in LATEST milliseconds. */
@@ -3949,7 +4031,9 @@ static int row_activated(void *hint, unsigned int count, const void *values, voi
  * hears of it:
  * - a button of the panel's taskbar is let go (taskbar_released): its
  *   window comes to the front, or, already in front, is minimized, as a
- *   desktop's taskbar does;
+ *   desktop's taskbar does; only while Android's keyboard is open or has
+ *   just closed, or for a minimized window: else no window changes size,
+ *   and the compositor shows the one that comes to the front as it was;
  * - the title bar's buttons of the window in front are pressed (pressed):
  *   it is closed, minimized or sized; a press that does none of them takes
  *   the cover away again, which nobody saw, as it showed what the screen
@@ -4721,9 +4805,12 @@ static void window_closed(void *screen, void *window, void *data)
 
 /* The windows made and not open by MADE_MOST_US are opaque again: not
  * windows the taskbar gets. */
+static int undrawn(unsigned long window);
+
 static int made_late(void *data)
 {
     long long now = g_get_monotonic_time();
+    struct x_window_attributes attributes;
     int n, left = 0;
 
     (void)data;
@@ -4735,6 +4822,17 @@ static int made_late(void *data)
             continue;
         }
         gdk_x11_display_error_trap_push(gdk_display_get_default());
+        if (!XGetWindowAttributes(gdk_x11_get_default_xdisplay(), wnck.made[n], &attributes)) {
+            gdk_x11_display_error_trap_pop(gdk_display_get_default());
+            wnck.made[n] = 0; /* gone */
+            continue;
+        }
+        if (attributes.map_state != 2 /* IsViewable */ || undrawn(wnck.made[n])) {
+            /* not seen yet, or seen with nothing drawn: shown as it opens,
+             * or once it has drawn (window_opened, x_event) */
+            gdk_x11_display_error_trap_pop(gdk_display_get_default());
+            continue;
+        }
         opacity(wnck.made[n], 1000);
         gdk_x11_display_error_trap_pop(gdk_display_get_default());
         wnck.made[n] = 0;
@@ -5341,6 +5439,15 @@ static void taskbar_released(void *button, const struct button_event *event)
     if (same != 1)
         return;
     follow(found);
+    /* With Android's keyboard closed, and closed a while, no window changes
+     * size, and a window already on the screen comes to the front as the
+     * compositor (trixie-fb) keeps it: the change is shown at once, with no
+     * cover. A Fire 7 took 0.4 s longer with it. A minimized window is
+     * drawn again as it is shown: under the cover. */
+    if (!wnck.keyboard && g_get_monotonic_time() - wnck.closed > GROWS_MOST_US &&
+        !wnck.minimized(found) && cover.phase == COVER_NONE &&
+        compositor_fades(gdk_x11_get_default_xdisplay()))
+        return;
     cover_up(wnck.active(wnck.screen) == found ? FOR_LEAVE : FOR_SWITCH, wnck.xid(found));
     cover.taskbar = 1;
 }
@@ -5408,6 +5515,19 @@ static void watch_switches(void)
     wnck.shown_atom = XInternAtom(display, "_TRIXIE_FB_SHOWN", 0);
     wnck.cycle_atom = XInternAtom(display, "_TRIXIE_FB_CYCLE", 0);
     wnck.up_atom = XInternAtom(display, "_TRIXIE_COVER_UP", 0);
+    {
+        /* the keyboard open already, as the panel starts again */
+        unsigned long type = 0, items = 0, left;
+        unsigned char *data = (void *)0;
+        int format;
+
+        if (XGetWindowProperty(display, XDefaultRootWindow(display), wnck.room_atom, 0, 1, 0,
+                               0 /* AnyPropertyType */, &type, &format, &items, &left,
+                               &data) == 0)
+            wnck.keyboard = type != 0;
+        if (data != (void *)0)
+            XFree(data);
+    }
     starting.atom = XInternAtom(display, "_TRIXIE_STARTING", 0);
     wnck.since = g_get_monotonic_time();
     /* opaque, should a panel stopped as one opened have left it not */
@@ -5596,6 +5716,7 @@ static int mapped(void *hint, unsigned int count, const void *values, void *data
     static unsigned long thunar_window;
 
     (void)hint; (void)count; (void)data;
+    mark(widget);
     if (thunar_window == 0)
         thunar_window = g_type_from_name("ThunarWindow");
     if (widget != (void *)0 && g_type_check_instance_is_a(widget, gtk_menu_get_type()))

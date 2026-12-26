@@ -107,6 +107,9 @@ MOST = 0.6
 # seconds after a change at the latest.
 ROOT_REST = 0.05
 ROOT_EVERY = 0.1
+# The X server's priority for this program's requests (Grabber); 0 is every
+# program's own.
+PRIORITY = 10
 
 # Xlib's numbers
 ZPIXMAP = 2
@@ -317,6 +320,9 @@ def libraries():
     sig(xext, "XShmDetach", c_int, ptr, ctypes.POINTER(XShmSegmentInfo))
     sig(xext, "XShmGetImage", c_int, ptr, c_ulong, ctypes.POINTER(XImage),
         c_int, c_int, c_ulong)
+    sig(xext, "XSyncQueryExtension", c_int, ptr, pint, pint)
+    sig(xext, "XSyncInitialize", c_int, ptr, pint, pint)
+    sig(xext, "XSyncSetPriority", c_int, ptr, c_ulong, c_int)
     sig(xdamage, "XDamageQueryExtension", c_int, ptr, pint, pint)
     sig(xdamage, "XDamageCreate", c_ulong, ptr, c_ulong, c_int)
     sig(xdamage, "XDamageDestroy", None, ptr, c_ulong)
@@ -1254,6 +1260,60 @@ class Composer:
             self.xfixes.XFixesDestroyRegion(self.dpy, w.region)
             w.region = 0
 
+    def covered(self, window, w):
+        """True when all of WINDOW is under windows above it that are solid
+        all over: plain rectangles, drawn as solid as can be, frame and
+        all. False when that is not known."""
+        if self.stale or self.snapshots or w.width <= 0 or w.height <= 0:
+            return False
+        x, y = w.x + w.border, w.y + w.border
+        x2, y2 = x + w.width, y + w.height
+        cast = self.shadow_box(w)
+        if cast is not None:
+            # and its shadow, around it
+            x, y = min(x, cast[0]), min(y, cast[1])
+            x2, y2 = max(x2, cast[0] + cast[2]), max(y2, cast[1] + cast[3])
+        # only what is on the screen
+        x, y = max(x, 0), max(y, 0)
+        x2, y2 = min(x2, self.width), min(y2, self.height)
+        if x2 <= x or y2 <= y:
+            return True
+        try:
+            above = self.order[self.order.index(window) + 1:]
+        except ValueError:
+            return False
+        frames_solid = self.settings["solid_frame"] >= 100
+        left = [(x, y, x2, y2)]
+        for other in above:
+            a = self.windows.get(other)
+            if (a is None or not a.drawn or not a.mapped or a.alpha or
+                    a.shaped or a.client_shaped or
+                    (a.client and a.framed and not frames_solid) or
+                    self.opacity(a) != OPAQUE or
+                    (a.level is not None and a.level != OPAQUE)):
+                continue
+            ax, ay = a.x + a.border, a.y + a.border
+            ax2, ay2 = ax + a.width, ay + a.height
+            rest = []
+            for x1, y1, x2, y2 in left:
+                if x1 >= ax2 or x2 <= ax or y1 >= ay2 or y2 <= ay:
+                    rest.append((x1, y1, x2, y2))
+                    continue
+                # what is outside the window above, in up to four pieces
+                if y1 < ay:
+                    rest.append((x1, y1, x2, ay))
+                if y2 > ay2:
+                    rest.append((x1, ay2, x2, y2))
+                top, bottom = max(y1, ay), min(y2, ay2)
+                if x1 < ax:
+                    rest.append((x1, top, ax, bottom))
+                if x2 > ax2:
+                    rest.append((ax2, top, x2, bottom))
+            left = rest
+            if not left:
+                return True
+        return False
+
     def region_of(self, window, w):
         """Where the window is on the screen: its shape."""
         if not w.region:
@@ -1271,9 +1331,10 @@ class Composer:
                                               w.x + w.border, w.y + w.border)
         return w.region
 
-    def change(self, w):
+    def change(self, w, seen=True):
         """All of the window and its shadow is to be drawn again, or what
-        was under them."""
+        was under them. SEEN False: that changes nothing that is seen (it is
+        covered), so it is drawn with the next frame and sends none."""
         if not w.drawn:
             return
         clamp = lambda v: max(-32768, min(32767, v))
@@ -1288,7 +1349,9 @@ class Composer:
                                         ctypes.byref(rect), 1)
             self.xfixes.XFixesUnionRegion(self.dpy, self.dirty, self.dirty,
                                           self.scratch)
-        self.pending = self.fresh = True
+        self.pending = True
+        if seen:
+            self.fresh = True
 
     def event(self, kind, raw):
         """Takes one event of the X server's. True when it is the screen's
@@ -1305,7 +1368,14 @@ class Composer:
                         w.y + w.border)
                     self.xfixes.XFixesUnionRegion(self.dpy, self.dirty,
                                                   self.dirty, self.scratch)
-                    self.pending = self.fresh = True
+                    self.pending = True
+                    # A window under solid windows changes nothing that is
+                    # seen as it draws: no reason to send a frame, nor to
+                    # hold back the first one of a new size (QUIET), as
+                    # for windows behind a maximized one, which the window
+                    # manager sizes to the new screen too.
+                    if not self.covered(e.first, w):
+                        self.fresh = True
             return False
         if kind == PROPERTY_NOTIFY:
             e = TwoWindows.from_buffer(raw)
@@ -1352,8 +1422,25 @@ class Composer:
             w = self.windows.get(e.second)
             if w is None or e.first != self.root:
                 return False
+            # restacked: the order is asked for again before anything is
+            # taken for covered. The window it is now on is to be the one
+            # under it in the order as known: the one it was on as it last
+            # moved can be the same while others moved over it, and the
+            # second of two windows brought to the front in turn was then
+            # left under the first
+            try:
+                at = self.order.index(e.second)
+                under = self.order[at - 1] if at > 0 else 0
+            except ValueError:
+                under = None
+            if e.above != under:
+                self.stale = True
+            w.above = e.above
+            # moved or sized under solid windows, before and after: nothing
+            # seen changes (covered)
+            hidden = w.mapped and self.covered(e.second, w)
             if w.mapped:
-                self.change(w)
+                self.change(w, not hidden)
             resized = (w.width, w.height) != (e.width, e.height)
             if (w.client and self.g.dragging() and
                     (resized or (w.x, w.y) != (e.x, e.y))):
@@ -1362,10 +1449,7 @@ class Composer:
             w.border = e.border_width
             self.moved(w)
             if w.mapped:
-                self.change(w)
-            if e.above != w.above:
-                w.above = e.above
-                self.stale = True
+                self.change(w, not (hidden and self.covered(e.second, w)))
             return False
         e = TwoWindows.from_buffer(raw)
         if kind == self.shape_event:
@@ -1612,6 +1696,19 @@ class Grabber:
                     self.dpy, ctypes.byref(base), ctypes.byref(error))):
             raise SystemExit("trixie-fb: the X server lacks MIT-SHM or DAMAGE")
         self.damage_event = base.value
+        # The X server takes this program's requests before those of the
+        # others whenever it has some (the SYNC extension's priority of a
+        # client). It otherwise serves first the programs that ask it the
+        # least, and this, which draws every window, the last: a frame
+        # waited for every program that drew, as a Fire 7's X server took
+        # 0.15 s over the title bars and windows drawn again for a change
+        # of the window in front. This asks only to draw a frame, and then
+        # waits for the client to show it.
+        if (self.xext.XSyncQueryExtension(self.dpy, ctypes.byref(base),
+                                          ctypes.byref(error)) and
+                self.xext.XSyncInitialize(self.dpy, ctypes.byref(base),
+                                          ctypes.byref(error))):
+            self.xext.XSyncSetPriority(self.dpy, 0, PRIORITY)
         # An X error (a picture asked for as the screen's size changes)
         # would end the program: note it instead.
         self.x_error = False

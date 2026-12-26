@@ -60,6 +60,9 @@ TITLE_BARS="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/trixie-title-bars"
 MENU_REOPEN="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/trixie-menu-reopen"
 # trixie-text-focus does that itself, with a fade, while this is new.
 MENU_TURNING="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/trixie-menu-turning"
+# The menu's sizes fit_menu set, PROPERTY=VALUE a line, until xfconf tells
+# of them: the menu is fitted already, and not again for that.
+MENU_FITTED="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/trixie-menu-fitted"
 
 # Fails when the desktop was scaled for this screen already. One at a time,
 # from asking which screen it is: what was found first is never set last.
@@ -84,8 +87,10 @@ fit_windows() {
 }
 
 # The first panel's height in the screen's pixels: its row is the title bar
-# of the window in front, and the menu opens under it.
+# of the window in front, and the menu opens under it. PANEL_PIXELS, when
+# set, is that, looked up already for the change being fitted to.
 panel_pixels() {
+	[ -z "${PANEL_PIXELS:-}" ] || { echo "${PANEL_PIXELS}"; return; }
 	panel=$(xfconf-query -c xfce4-panel -p /panels -l 2>/dev/null | grep '/size$' | sort | head -n 1)
 	size=$(xfconf-query -c xfce4-panel -p "${panel:-/panels/panel-1/size}" 2>/dev/null)
 	rows=$(xfconf-query -c xfce4-panel -p "${panel%size}nrows" 2>/dev/null)
@@ -130,10 +135,31 @@ fit_menu() {
 		for setting in "menu-width ${width}" "menu-height ${height}"
 		do
 			set -- ${setting}
-			[ "$(xfconf-query -c xfce4-panel -p "${plugin}/$1" 2>/dev/null)" = "$2" ] ||
-				xfconf-query -c xfce4-panel -p "${plugin}/$1" -n -t int -s "$2"
+			[ "$(xfconf-query -c xfce4-panel -p "${plugin}/$1" 2>/dev/null)" = "$2" ] && continue
+			echo "${plugin}/$1=$2" >> "${MENU_FITTED}"
+			xfconf-query -c xfce4-panel -p "${plugin}/$1" -n -t int -s "$2"
 		done
 	done
+}
+
+# True when xfconf tells of a size fit_menu set itself (the property, last on
+# LINE), which is taken off the list. Read with the shell's own commands, as
+# this comes at each change of the menu's size.
+fitted_by_us() {
+	property=${1##* } ours= rest=
+	[ -s "${MENU_FITTED}" ] || return 1
+	while IFS= read -r entry
+	do
+		if [ -z "${ours}" ] && [ "${entry%%=*}" = "${property}" ]
+		then
+			ours=1
+		else
+			rest="${rest}${entry}
+"
+		fi
+	done < "${MENU_FITTED}"
+	[ -n "${ours}" ] || return 1
+	printf '%s' "${rest}" > "${MENU_FITTED}"
 }
 
 # The first panel, whole, in the screen's top left corner, when the client is
@@ -254,6 +280,7 @@ fi
 # The lock is held as long as this and the loops it starts run.
 exec 9>"${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/trixie-screen-fit${DISPLAY}.lock"
 flock -n 9 || exit 0
+rm -f "${MENU_FITTED}"
 
 # xprop -spy only hears names the X server knew when it started, and the
 # window manager makes these two: wait for them.
@@ -300,7 +327,6 @@ do
 	# not at the start, when there is no size before it
 	[ -n "${last_size:-}" ] && changed=1 || changed=
 	last_size=${size}
-	title_buttons
 	# the screen turned, or is another: its width changed. Not when only
 	# its height did (resize_menu).
 	width=${size##*= }
@@ -312,9 +338,24 @@ do
 	# screen's, not that of the room the keyboard leaves.
 	keyboard=${changed}
 	[ -z "${turned}" ] || keyboard=
+	if [ -n "${keyboard}" ]
+	then
+		# The windows first, as they are what is seen, and the menu if it
+		# is open; the menu's size for when it opens next after them. The
+		# title bars' buttons stay those of the screen without the keyboard.
+		# The panel's height is looked up once for all of it.
+		PANEL_PIXELS=$(panel_pixels)
+		resize_menu
+		fit_windows
+		/usr/local/bin/trixie-place-window --all
+		fit_menu
+		resize_menu
+		PANEL_PIXELS=
+		continue
+	fi
+	title_buttons
 	[ -z "${turned}" ] || close_menu
-	[ -z "${keyboard}" ] || resize_menu
-	[ -n "${keyboard}" ] || rescale
+	rescale
 	fit_menu
 	# A menu that opened meanwhile took the size from before, and was not
 	# there yet to be sized above: it is now. One that opens from here on
@@ -532,7 +573,8 @@ xfconf-query -c xfce4-panel -m 2>/dev/null |
 while read -r line
 do
 	case "${line}" in
-	*/menu-width|*/menu-height|*/plugins) fit_menu ;;
+	*/menu-width|*/menu-height) fitted_by_us "${line}" || fit_menu ;;
+	*/plugins) fit_menu ;;
 	*/panels/panel-*/size) title_bars; snap_edges ;;
 	esac
 done

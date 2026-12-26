@@ -356,6 +356,12 @@ def main():
                 configure = ctypes.cast(ctypes.byref(event), ctypes.POINTER(XConfigureEvent)).contents
                 if configure.window == root:
                     new_size = (configure.width, configure.height)
+                    if size and new_size[0] == size[0] and pending is None:
+                        # only the height changed: Android's keyboard came or went
+                        # (the app has the desktop end at it). No turn, nothing to ask.
+                        size = new_size
+                        dirty = now
+                        continue
                     if new_size != size and pending is None:
                         pending = [windows, size, turn, now, now, ask_rotation()]
                     elif pending is not None and new_size == pending[1]:

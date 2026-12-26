@@ -71,9 +71,22 @@ PATH=${BIN}:/system/bin:/system/xbin
 export PATH
 umask 022
 
+# The loop runs every 10 seconds while a charger is in: what it does there
+# starts no program. Values are read with the shell's own read, into a
+# variable, not by cat in a $( ), which starts two.
+
+# rd VAR FILE: the file's first line, into VAR; fails if the file cannot be
+# opened (an empty one gives "").
+rd()
+{
+    eval "$1="
+    { IFS= read -r "$1" || :; } 2>/dev/null <"$2"
+}
+
 log()
 {
     echo "$(date '+%F %T') $*" >>"${LOG}"
+    log_trim
 }
 
 # Keeps the log short.
@@ -112,37 +125,55 @@ find_battery()
     return 1
 }
 
+# Each of these sets a variable (_cap, _st, _temp); the one without _v says it.
+capacity_v()
+{
+    rd _cap "${BAT}/capacity"
+    case "${_cap}" in
+    ''|*[!0-9]*) _cap=50 ;;
+    esac
+}
+
 capacity()
 {
-    c=$(cat "${BAT}/capacity" 2>/dev/null)
-    case "${c}" in
-    ''|*[!0-9]*) echo 50 ;;
-    *) echo "${c}" ;;
-    esac
+    capacity_v
+    echo "${_cap}"
+}
+
+status_v()
+{
+    rd _st "${BAT}/status" || _st=Unknown
 }
 
 status()
 {
-    cat "${BAT}/status" 2>/dev/null || echo Unknown
+    status_v
+    echo "${_st}"
 }
 
 # deci-degrees Celsius, whatever unit the driver gives
+temperature_v()
+{
+    _temp=
+    for f in "${BAT}/temp" "${BAT}/batt_temp" "${PS}/bms/temp"; do
+        rd _temp "${f}" && [ -n "${_temp}" ] && break
+    done
+    case "${_temp}" in
+    ''|*[!0-9-]*) _temp=250 ;;
+    *)
+        if [ "${_temp}" -gt 2000 ]; then
+            _temp=$((_temp / 100))
+        elif [ "${_temp}" -lt 100 ] && [ "${_temp}" -gt -50 ]; then
+            _temp=$((_temp * 10))
+        fi
+        ;;
+    esac
+}
+
 temperature()
 {
-    t=
-    for f in "${BAT}/temp" "${BAT}/batt_temp" "${PS}/bms/temp"; do
-        t=$(cat "${f}" 2>/dev/null) && [ -n "${t}" ] && break
-    done
-    case "${t}" in
-    ''|*[!0-9-]*) echo 250; return ;;
-    esac
-    if [ "${t}" -gt 2000 ]; then
-        echo $((t / 100))
-    elif [ "${t}" -lt 100 ] && [ "${t}" -gt -50 ]; then
-        echo $((t * 10))
-    else
-        echo "${t}"
-    fi
+    temperature_v
+    echo "${_temp}"
 }
 
 # Whether the battery may be charging with $1 mA: it charges, with no switch
@@ -252,16 +283,19 @@ sign()
 # charges or is full.
 plugged()
 {
-    case "$(status)" in
+    status_v
+    case "${_st}" in
     Charging|Full) return 0 ;;
     esac
     for d in "${PS}"/*; do
         [ -f "${d}/online" ] || continue
-        case "$(cat "${d}/type" 2>/dev/null)" in
+        rd _t "${d}/type"
+        case "${_t}" in
         Battery|BMS|Unknown) continue ;;
         esac
         # some drivers say 2 or more for a charger, by its kind
-        case "$(cat "${d}/online" 2>/dev/null)" in
+        rd _t "${d}/online"
+        case "${_t}" in
         ''|0) ;;
         *) return 0 ;;
         esac
@@ -281,23 +315,33 @@ SPREAD=20
 GAP=5
 read_settings()
 {
-    conf=$(cat "${CONF}" 2>/dev/null)
-    PAUSE=$(conf_value BATTERY_MAX 50)
+    # each the last line that sets it; a value in quotes is what is in them
+    _max= _min= _on=
+    while IFS= read -r _l || [ -n "${_l}" ]; do
+        case "${_l}" in
+        BATTERY_MAX=*|BATTERY_MIN=*|BATTERY_ON=*) ;;
+        *) continue ;;
+        esac
+        _v=${_l#*=}
+        case "${_v}" in [\"\']*) _v=${_v#?} ;; esac
+        _v=${_v%%[\"\']*}
+        case "${_l}" in
+        BATTERY_MAX=*) _max=${_v} ;;
+        BATTERY_MIN=*) _min=${_v} ;;
+        *) _on=${_v} ;;
+        esac
+        _l=
+    done 2>/dev/null <"${CONF}"
+    PAUSE=${_max:-50}
     case "${PAUSE}" in ''|*[!0-9]*) PAUSE=50 ;; esac
-    RESUME=$(conf_value BATTERY_MIN $((PAUSE - SPREAD)))
+    RESUME=${_min:-$((PAUSE - SPREAD))}
     case "${RESUME}" in ''|*[!0-9]*) RESUME=$((PAUSE - SPREAD)) ;; esac
     [ "${RESUME}" -ge "${LOW}" ] || RESUME=${LOW}
     [ "${RESUME}" -le $((100 - GAP)) ] || RESUME=$((100 - GAP))
     [ "${PAUSE}" -ge $((RESUME + GAP)) ] || PAUSE=$((RESUME + GAP))
     [ "${PAUSE}" -le 100 ] || PAUSE=100
     LIMIT=true
-    [ "$(conf_value BATTERY_ON true)" != false ] || LIMIT=false
-}
-
-conf_value()
-{
-    v=$(printf '%s\n' "${conf}" | sed -n "s/^$1=[\"']\{0,1\}\([^\"']*\).*/\1/p" | tail -n 1)
-    echo "${v:-$2}"
+    [ "${_on:-true}" != false ] || LIMIT=false
 }
 
 # --- switches --------------------------------------------------------------
@@ -614,19 +658,34 @@ current_switches()
 }
 
 # A switch value as it is written: "::" is a space, a path its file's content.
-value()
+# value_v sets _val.
+value_v()
 {
+    _val=
+    case "$1" in
+    /*) _f=$1 ;;
+    *) _f=${PS}/$1 ;;
+    esac
     case "$1" in
     */*-[0-9])
-        v=$(cat "$(abs_path "${1%-*}")" 2>/dev/null)
-        case "${v}" in
-        ''|*[!0-9]*) ;;
-        *) [ $((v - ${1##*-})) -lt 0 ] || echo $((v - ${1##*-})) ;;
+        rd _val "${_f%-*}"
+        case "${_val}" in
+        ''|*[!0-9]*) _val= ;;
+        *) _val=$((_val - ${1##*-})); [ "${_val}" -ge 0 ] || _val= ;;
         esac
         ;;
-    */*) cat "$(abs_path "$1")" 2>/dev/null ;;
-    *) echo "$1" | sed 's/::/ /g' ;;
+    */*) rd _val "${_f}" ;;
+    *) _val=${1//::/ } ;;
     esac
+}
+
+value()
+{
+    value_v "$1"
+    case "$1" in
+    */*) [ -n "${_val}" ] || return 0 ;;
+    esac
+    echo "${_val}"
 }
 
 # A command file: one that, read, shows a report rather than the value
@@ -647,15 +706,29 @@ command_file()
 # Never a command file: reading MediaTek's current_cmd stops charging.
 read_value()
 {
+    read_value_v "$1" || return 1
+    command_file "$1" || echo "${_val}"
+}
+
+# The same into _val.
+read_value_v()
+{
+    _val=
     command_file "$1" && return 0
     case "$1" in
-    *"|"*) reg_bit "$1"; return ;;
+    *"|"*) _val=$(reg_bit "$1"); return ;;
     esac
-    v=$(cat "$1" 2>/dev/null) || return 1
-    case "${v}" in
-    *\[*\]*) echo "${v}" | sed 's/.*\[\([^]]*\)\].*/\1/' ;;
-    *) echo "${v}" ;;
+    rd _val "$1" || return 1
+    case "${_val}" in
+    *\[*\]*)
+        _v=${_val##*\[}
+        case "${_v}" in
+        *\]*) _val=${_v%%\]*} ;;
+        *) _val=$(echo "${_val}" | sed 's/.*\[\([^]]*\)\].*/\1/') ;;
+        esac
+        ;;
     esac
+    return 0
 }
 
 # A register switch, "FILE|REGISTER:BIT": one bit of a charger chip's
@@ -793,14 +866,18 @@ wait_charging()
 # every file at its own value, and the battery ran down to empty.
 cut_off()
 {
-    case "$(status)" in
+    status_v
+    case "${_st}" in
     *ischarging) ;;
     *) return 1 ;;
     esac
     ! plugged || return 1
     for d in "${PS}"/*; do
-        [ -f "${d}/online" ] && [ "$(cat "${d}/present" 2>/dev/null)" = 1 ] || continue
-        case "$(cat "${d}/type" 2>/dev/null)" in
+        [ -f "${d}/online" ] || continue
+        rd _t "${d}/present"
+        [ "${_t}" = 1 ] || continue
+        rd _t "${d}/type"
+        case "${_t}" in
         Battery|BMS|Unknown) continue ;;
         esac
         return 0
@@ -1061,13 +1138,16 @@ unstick()
 {
     # A charger chip that stopped by itself: once for each time it did, as
     # one that will not start again would be tried for ever.
-    if [ -z "$(paused_kind)" ] && cut_off; then
+    paused_kind_v
+    if [ -z "${_kind}" ] && cut_off; then
         idle=$((${idle:-0} + 1))
         [ "${idle}" -ne 3 ] || restart_charger
     else
         idle=0
     fi
-    case "$(paused_kind) $(status)" in
+    paused_kind_v
+    status_v
+    case "${_kind} ${_st}" in
     " Cmd"*ischarging) stuck=$((${stuck:-0} + 1)) ;;
     *) stuck=0; return 0 ;;
     esac
@@ -1101,7 +1181,8 @@ resume()
 reapply()
 {
     [ -f "${STATE}/off" ] || return 0
-    sw=$(cut -d' ' -f2- "${STATE}/active" 2>/dev/null)
+    active_switch_v
+    sw=${_sw}
     if held "${sw}"; then
         resets=0
         return 0
@@ -1139,18 +1220,38 @@ held()
     set +f
     while [ $# -ge 3 ]; do
         if command_file "$1"; then
-            [ "$(status)" != Charging ] || return 1
+            status_v
+            [ "${_st}" != Charging ] || return 1
         else
-            [ "$(read_value "$1")" = "$(value "$3")" ] || return 1
+            read_value_v "$1"
+            _have=${_val}
+            value_v "$3"
+            [ "${_have}" = "${_val}" ] || return 1
         fi
         shift 3
     done
     return 0
 }
 
+# The switch in use, "FILE ON OFF ...", into _sw; its kind into _kind.
+active_switch_v()
+{
+    rd _sw "${STATE}/active"
+    case "${_sw}" in
+    *" "*) _sw=${_sw#* } ;;
+    esac
+}
+
+paused_kind_v()
+{
+    _kind=
+    [ -f "${STATE}/off" ] && rd _kind "${STATE}/active" && _kind=${_kind%% *}
+}
+
 paused_kind()
 {
-    [ -f "${STATE}/off" ] && cut -d' ' -f1 "${STATE}/active" 2>/dev/null
+    paused_kind_v
+    [ -n "${_kind}" ] && echo "${_kind}"
 }
 
 # --- start and stop ----------------------------------------------------------
@@ -1306,7 +1407,8 @@ WAKELOCK=trixie-battery
 awake()
 {
     [ -f /sys/power/wake_lock ] || return 0
-    case " $(cat /sys/power/wake_lock 2>/dev/null) " in
+    rd _wl /sys/power/wake_lock
+    case " ${_wl} " in
     *" ${WAKELOCK} "*) ;;
     *) echo "${WAKELOCK}" >/sys/power/wake_lock 2>/dev/null ;;
     esac
@@ -1315,16 +1417,32 @@ awake()
 asleep_ok()
 {
     [ -f /sys/power/wake_unlock ] || return 0
-    case " $(cat /sys/power/wake_lock 2>/dev/null) " in
+    rd _wl /sys/power/wake_lock
+    case " ${_wl} " in
     *" ${WAKELOCK} "*) echo "${WAKELOCK}" >/sys/power/wake_unlock 2>/dev/null ;;
     esac
 }
 
-# A sleep a TERM ends at once.
+# A sleep a TERM ends at once, and with no program: a read, with a time
+# limit, of a pipe nothing writes to (on fd 3, made by nap_init); a sleep
+# where it could not be made.
+nap_init()
+{
+    _nap=
+    f=${RUN}/battery.nap
+    rm -f "${f}"
+    mkfifo "${f}" 2>/dev/null && [ -p "${f}" ] && exec 3<>"${f}" && _nap=1
+    rm -f "${f}"
+}
+
 nap()
 {
-    sleep "$1" &
-    wait $!
+    if [ -n "${_nap}" ]; then
+        read -r -t "$1" -u 3 _ 2>/dev/null
+    else
+        sleep "$1" &
+        wait $!
+    fi
 }
 
 daemon()
@@ -1343,16 +1461,23 @@ daemon()
         exit 0
     fi
     stamp=$(script_stamp)
+    # The script as it started, open on fd 4: the app puts a new one in place
+    # by a rename, so "$0" is then another file.
+    exec 4<"$0"
+    nap_init
     log "started: capacity $(capacity)%, $(status)"
     hot=
     tick=0
     while :; do
-        [ $((tick % 3)) -eq 0 ] && read_settings
+        look=
+        [ $((tick % 3)) -eq 0 ] && { read_settings; look=1; }
         tick=$((tick + 1))
-        log_trim
-        cap=$(capacity)
-        temp=$(temperature)
-        kind=$(paused_kind)
+        capacity_v
+        cap=${_cap}
+        temperature_v
+        temp=${_temp}
+        paused_kind_v
+        kind=${_kind}
         if [ "${temp}" -ge "${HOT}" ]; then
             hot=1
         elif [ "${temp}" -le "${COOL}" ]; then
@@ -1368,7 +1493,10 @@ daemon()
         fi
         # A newer script (the app was updated) takes over, from this state.
         # An update makes busybox executable last, when everything is there.
-        if [ -s "$0" ] && [ -x "${BIN}/busybox" ] && [ "$(script_stamp)" != "${stamp}" ]; then
+        # Its size and time (a program) are looked at every third time.
+        if [ -s "$0" ] && [ -x "${BIN}/busybox" ] &&
+           { ! [ "$0" -ef "/proc/$$/fd/4" ] ||
+             { [ -n "${look}" ] && [ "$(script_stamp)" != "${stamp}" ]; }; }; then
             log "the app's script changed: restarting"
             # The file stays: the new script runs as this same process, and
             # without it one the app starts meanwhile would run as well.
@@ -1407,9 +1535,11 @@ daemon()
             else
                 pause I
             fi
-            [ -z "$(paused_kind)" ] || log "paused at ${cap}% ($(($(temperature) / 10)) °C)"
+            paused_kind_v
+            [ -z "${_kind}" ] || log "paused at ${cap}% ($(($(temperature) / 10)) °C)"
         fi
-        if plugged || [ -n "$(paused_kind)" ]; then
+        paused_kind_v
+        if plugged || [ -n "${_kind}" ]; then
             awake
             nap 10
         else

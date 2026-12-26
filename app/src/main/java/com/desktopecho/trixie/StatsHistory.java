@@ -10,11 +10,13 @@ import android.os.SystemClock;
  * programs: a sample every EVERY_MS, kept here for as long as the app's
  * process lives, so the graphs are full when they open.
  *
- * While the container runs, each sample is also written to its
+ * While the container runs, the samples are also written to its
  * /run/trixie/stats (a tmpfs: memory, not storage), all of them, a line
- * each, for the desktop's Status (trixie-status): it opens with the same
- * five minutes. While that is open (it touches trixie-status-wanted in its
- * /run/user folder every few seconds), "trixie-battery --status", the voltage
+ * each, for the desktop's Status (trixie-status) and Resources: they open
+ * with the same five minutes. That is every WRITE_EVERY samples, and every
+ * sample while something on the desktop wants them (it touches
+ * trixie-status-wanted in its /run/user folder every few seconds); then
+ * "trixie-battery --status", the voltage
  * and the source of the power go to /run/trixie/battery and "trixie status" to
  * /run/trixie/status, at once and then once a minute. The device's screen
  * goes to /run/trixie/screen, which Android alone knows.
@@ -23,8 +25,10 @@ import android.os.SystemClock;
  * /proc/meminfo, /proc/net/dev), not a percentage: the screen works out the
  * use between two samples, whatever the time between them. They are read by
  * the app's one root shell, which is open anyway (Android 8 and later keep
- * /proc/stat from an app, Android 10 /proc/net/dev), with the shell's own
- * "read" and one "cat": no process of its own, nothing written to storage.
+ * /proc/stat from an app, Android 10 /proc/net/dev), in the shell itself
+ * with its own "read" and "echo": no process is started for a sample,
+ * nothing written to storage. The look at the container that goes with it
+ * starts none either, unless it writes a file.
  * The thread only sleeps between samples and holds no wake lock, so a
  * sleeping device takes none, and the graphs have a gap for that time.
  *
@@ -38,8 +42,14 @@ public final class StatsHistory {
 
     /** Every 2 seconds: 150 values in five minutes, a step of a few dp on
      *  the widest graph, so a line rather than a staircase, and a moment's
-     *  load is still seen; each sample is the shell's "read" and two "cat"s. */
+     *  load is still seen; a sample starts no process. */
     public static final long EVERY_MS = 2000;
+    /** The container's /run/trixie/stats is written every 5 samples (10
+     *  seconds) while nothing wants it sooner: its readers take the app's
+     *  samples as current while the last is at most 15 seconds old. */
+    private static final int WRITE_EVERY = 5;
+    /** How long trixie-status-wanted's touch counts. */
+    private static final long WANTED_MS = 20000;
     /** As many samples as give SIZE - 1 values between them: five minutes. */
     public static final int SIZE = 151;
 
@@ -50,6 +60,13 @@ public final class StatsHistory {
         public long memTotalKb, memUsedKb, swapTotalKb, swapUsedKb;
         public long rx, tx;
         public long diskTotal, diskUsed;
+        /** The how manyth sample of the process. */
+        long number;
+
+        String line() {
+            return at + " " + cpuTotal + " " + cpuIdle + " " + memTotalKb + " " + memUsedKb + " "
+                    + swapTotalKb + " " + swapUsedKb + " " + rx + " " + tx + " " + diskTotal + " " + diskUsed;
+        }
     }
 
     /** A command for the kernel's voltage, "Voltage: N": for the desktop, and
@@ -322,12 +339,105 @@ public final class StatsHistory {
         return copy;
     }
 
+    /** The version of the shell functions below; a shell that has another
+     *  (or none: one opened since) is given them again. */
+    private static final String FUNCTIONS = "3";
+
+    /**
+     * The shell functions the samples use, given to the app's root shell
+     * once, as all that is sent to it is read a byte at a time (a pipe):
+     * after that, each sample and each look at the container is a short
+     * call. trixie_sample prints /proc/stat's first line, the lines of
+     * /proc/meminfo that parse() takes, "==", then /proc/net/dev, all of it
+     * the shell's own. trixie_stats keeps the lines of /run/trixie/stats in
+     * the shell: "r TEXT COUNT" the lot, "a LINE" one more, the oldest going
+     * past SIZE. trixie_publish is publish()'s look at the container.
+     */
+    private static String functions() {
+        return "trixie_sample() { local l; "
+                + "{ read -r l; echo \"$l\"; } < /proc/stat; "
+                + "while read -r l; do case $l in MemTotal:*|MemFree:*|MemAvailable:*|Buffers:*|Cached:*|SwapTotal:*|SwapFree:*) "
+                + "echo \"$l\";; esac; done < /proc/meminfo; echo ==; "
+                + "while read -r l; do echo \"$l\"; done < /proc/net/dev; }\n"
+                + "trixie_stats() { if [ \"$1\" = r ]; then trixie_stats_lines=$2; trixie_stats_n=$3; "
+                + "elif [ \"$trixie_stats_n\" = 0 ]; then trixie_stats_lines=$2; trixie_stats_n=1; "
+                + "else trixie_stats_lines=\"$trixie_stats_lines\n$2\"; trixie_stats_n=$((trixie_stats_n + 1)); "
+                + "while [ $trixie_stats_n -gt " + SIZE + " ]; do trixie_stats_lines=${trixie_stats_lines#*\n}; "
+                + "trixie_stats_n=$((trixie_stats_n - 1)); done; fi; }\n"
+                // its kernel module: the driver's, or the driver itself where
+                // it is built in, by the module's name where /sys/module has it
+                + "trixie_mod() { local d; for d in \"$@\"; do d=/sys/class/$d/device/driver; [ -e $d ] || continue; "
+                + "(cd -P $d/module 2>/dev/null || cd -P $d && echo ${PWD##*/}); break; done; }\n"
+                // $1 the container's init found last time, $2 1 for the GPU's
+                // and the processor's names, $3 1 to write the samples, $4 1
+                // where the desktop wanted them a moment ago, $5 the screen,
+                // $6 "read" or "write" for the battery's, $7 its lines, $8
+                // where the device's power comes from for "trixie status", or
+                // nothing for none
+                + "trixie_publish() { local i n c m v g k t r s w f b; i=$1; "
+                // the container's init: the one found last time (its program
+                // is the container's /usr/sbin/initd), else looked for
+                + "if [ -n \"$i\" ] && ! [ /proc/$i/exe -ef /proc/$i/root/usr/sbin/initd ]; then "
+                + "n=$(cat /proc/$i/comm 2>/dev/null); [ \"$n\" = initd ] || i=; fi; "
+                + "[ -n \"$i\" ] || i=" + RootShell.firstPid(bin, "initd") + "; "
+                + "[ -n \"$i\" ] || return 0; echo \"initd $i\"; c=/proc/$i/root; "
+                + "if [ \"$2\" = 1 ] || [ \"$i\" != \"$1\" ]; then echo info; "
+                // the GPU's path: core/gpu's mode, else virgl where its test passed
+                + "m=; [ -r $c/run/gpu/mode ] && read m < $c/run/gpu/mode; "
+                + "[ -e $c/run/virgl/ok ] && [ ! -e $c/etc/novirgl ] && v=virgl || v=; "
+                // the session's programs on the vendor's driver
+                + "[ ! -e $c/etc/novirgl ] && [ -e $c/usr/lib/hybris/libhybris/eglplatform_x11.so ] && v=\"$v driver\"; "
+                + "echo \"gpupath $m $v\"; "
+                // its name: the kernel driver's, else what Android's own
+                // driver said in core/gpu's test
+                + "g=/sys/class/kgsl/kgsl-3d0/gpu_model; [ -r $g ] || g=/sys/class/misc/mali0/device/gpuinfo; "
+                + "if [ -r $g ]; then read n k < $g; echo \"gpuname $n\"; "
+                + "else echo \"gpuname $(sed -n 's/^OpenGL ES profile renderer: //p' $c/run/gpu/test.log 2>/dev/null | head -n 1)\"; fi; "
+                + "m=$(trixie_mod kgsl/kgsl-3d0 misc/mali0 misc/mali); "
+                + "[ \"$m\" = mali ] && [ -e /sys/module/mali_kbase ] && m=mali_kbase; "
+                + "[ \"$m\" = mali-utgard ] && [ -e /sys/module/mali ] && m=mali; echo \"gpumodule $m\"; "
+                + "echo \"displaymodule $(trixie_mod drm/card0 graphics/fb0)\"; "
+                + "[ -r $c/run/trixie/cpu ] && { { read n; read k; read t; } < $c/run/trixie/cpu; echo \"cpuname $n\"; echo \"cpucores $k\"; echo \"memtype $t\"; }; "
+                + "fi; "
+                + "r=$c/run/trixie; [ -d $r ] || return 0; "
+                // wanted: touched since the shell last saw it so
+                + "w=; for f in $c/run/user/*/trixie-status-wanted; do [ \"$f\" -nt $r/stats-wanted ] && w=1; done; "
+                + "[ -n \"$w\" ] && { echo wanted; echo > $r/stats-wanted; }; "
+                + "[ \"$3\" = 1 ] && { echo \"$trixie_stats_lines\" > $r/stats.new; chmod 644 $r/stats.new; mv -f $r/stats.new $r/stats; }; "
+                + "if [ -n \"$5\" ]; then s=; [ -r $r/screen ] && read s < $r/screen; [ \"$s\" = \"$5\" ] || "
+                + "{ echo \"$5\" > $r/screen.new; chmod 644 $r/screen.new; mv -f $r/screen.new $r/screen; }; fi; "
+                // what the app's last process left is read before any is written
+                + "case $6 in read) echo batteryread; [ -r $r/battery-history ] && sed 's/^/batterywas /' $r/battery-history;; "
+                + "write) echo \"$7\" > $r/battery-history.new; chmod 644 $r/battery-history.new; "
+                + "mv -f $r/battery-history.new $r/battery-history; echo batterywritten;; esac; "
+                + "[ -n \"$w\" ] || [ \"$4\" = 1 ] || return 0; [ -n \"$8\" ] || return 0; "
+                + "b=" + bin + "; { \"$b/busybox\" sh \"$b/trixie-battery\" --status; " + VOLTAGE + "; echo \"Source: $8\"; "
+                + "[ -r \"" + disk + OUT + "\" ] && echo \"Out: $(cat \"" + disk + OUT + "\")\"; } > $r/battery.new 2>/dev/null; "
+                + "chmod 644 $r/battery.new; mv -f $r/battery.new $r/battery; "
+                + "(cd \"" + env + "\"; PATH=\"$b:$PATH\" \"$b/trixie\" status) > $r/status.new 2>/dev/null; "
+                + "chmod 644 $r/status.new; mv -f $r/status.new $r/status; echo status; }\n"
+                + "trixie_stats_n=0; trixie_stats_lines=; trixie_functions=" + FUNCTIONS;
+    }
+
+    /** A call of the functions above in the root shell, which is given them
+     *  first where it has not got them; with STATS, after what its copy of
+     *  the samples needs; null without root. */
+    private static String call(boolean stats, String what, long timeoutMs) {
+        String answer = RootShell.runInShell("if [ \"$trixie_functions\" = " + FUNCTIONS + " ]; then "
+                + (stats ? statsCall() + "; " : "") + what + "; else echo trixie-functions-missing; fi", timeoutMs);
+        if (answer != null && answer.contains("trixie-functions-missing")) {
+            // nor its copy of the samples
+            shellHas = -1;
+            answer = RootShell.runInShell(functions() + "\n" + (stats ? statsCall() + "; " : "") + what, timeoutMs);
+        }
+        return answer;
+    }
+
     private static void loop() {
         while (true) {
             long began = SystemClock.elapsedRealtime();
             try {
-                String answer = RootShell.run(
-                        "read l < /proc/stat; echo \"$l\"; cat /proc/meminfo; echo ==; cat /proc/net/dev", 5000);
+                String answer = call(false, "trixie_sample", 5000);
                 if (answer != null) {
                     Sample s = parse(answer);
                     s.at = began;
@@ -404,84 +514,83 @@ public final class StatsHistory {
     }
 
     private static long statusAt = 0;
+    // when the shell last found trixie-status-wanted touched; how many
+    // looks at the container so far; whether the next is to write the
+    // samples, as the container is new; the number of the last sample the
+    // shell's copy has, -1 for none
+    private static long wantedAt = 0;
+    private static long looks = 0;
+    private static boolean writeNext = false;
+    private static long shellHas = -1;
+
+    /** The samples as the shell's copy is to be: the newest added, or all of
+     *  them where it has not got the one before. */
+    private static String statsCall() {
+        Sample[] all = snapshot();
+        if (all.length == 0) return "trixie_stats r '' 0";
+        Sample last = all[all.length - 1];
+        if (shellHas >= 0 && shellHas == last.number - 1) return "trixie_stats a '" + last.line() + "'";
+        StringBuilder lines = new StringBuilder();
+        for (Sample s : all) {
+            if (lines.length() > 0) lines.append('\n');
+            lines.append(s.line());
+        }
+        return "trixie_stats r '" + lines + "' " + all.length;
+    }
 
     /**
-     * Every sample so far into the container's /run/trixie/stats, a line
-     * each: "AT CPU-TOTAL CPU-IDLE MEM-TOTAL MEM-USED SWAP-TOTAL SWAP-USED RX
-     * TX DISK-TOTAL DISK-USED", AT being
-     * elapsedRealtime (the container's CLOCK_BOOTTIME). Through the mounts
-     * of the container's init, whose /run it is; nothing where it is not
-     * running. The battery's, after a new one, go to battery-history, a line
-     * each: "AT LEVEL CHARGING MICROWATTS", charging
-     * as 1 or 0.
+     * The samples into the container's /run/trixie/stats, a line each: "AT
+     * CPU-TOTAL CPU-IDLE MEM-TOTAL MEM-USED SWAP-TOTAL SWAP-USED RX TX
+     * DISK-TOTAL DISK-USED", AT being elapsedRealtime (the container's
+     * CLOCK_BOOTTIME): every WRITE_EVERY looks, and at each while the
+     * desktop wants them. Through the mounts of the container's init, whose
+     * /run it is; nothing where it is not running, which is looked for at
+     * every WRITE_EVERY looks. The battery's, after a new one, go to
+     * battery-history, a line each: "AT LEVEL CHARGING MICROWATTS",
+     * charging as 1 or 0. All in the shell itself (trixie_publish), with its
+     * own commands: only what writes a file starts a process, and the GPU's
+     * and the processor's names are looked for when the container is new,
+     * once a minute, and while the app's Status screen is open.
      */
     private static void publish() {
-        StringBuilder lines = new StringBuilder();
-        for (Sample s : snapshot())
-            lines.append(s.at).append(' ').append(s.cpuTotal).append(' ').append(s.cpuIdle).append(' ')
-                    .append(s.memTotalKb).append(' ').append(s.memUsedKb).append(' ')
-                    .append(s.swapTotalKb).append(' ').append(s.swapUsedKb).append(' ')
-                    .append(s.rx).append(' ').append(s.tx).append(' ')
-                    .append(s.diskTotal).append(' ').append(s.diskUsed).append('\n');
-        // what the app's last process left is read before any is written
+        long now = SystemClock.elapsedRealtime();
+        long look = looks++;
+        // no container last time: looked for again only every few samples
+        if (initd.isEmpty() && look % WRITE_EVERY != 0) return;
+        boolean wanted = wantedAt != 0 && now - wantedAt < WANTED_MS;
+        boolean write = wanted || writeNext || look % WRITE_EVERY == 0;
+        boolean info = listener != null || look % 30 == 0;
+        String batteryDo = "";
         StringBuilder batteryLines = new StringBuilder();
         if (!batteryRead) {
-            batteryLines.append("echo batteryread; [ -r $r/battery-history ] && sed 's/^/batterywas /' $r/battery-history; ");
+            batteryDo = "read";
         } else if (batteryNew) {
-            batteryLines.append("cat > $r/battery-history.new <<'TRIXIE_STATS'\n");
-            for (BatterySample s : battery) batteryLines.append(s).append('\n');
-            batteryLines.append("TRIXIE_STATS\nchmod 644 $r/battery-history.new; mv -f $r/battery-history.new $r/battery-history; echo batterywritten; ");
+            batteryDo = "write";
+            synchronized (StatsHistory.class) {
+                for (BatterySample s : battery) {
+                    if (batteryLines.length() > 0) batteryLines.append('\n');
+                    batteryLines.append(s);
+                }
+            }
         }
         // "trixie status" once a minute while the desktop's Status is open
-        long now = SystemClock.elapsedRealtime();
         boolean status = now - statusAt >= 60000;
         int[] size = screen();
         String screen = size == null ? "" : size[0] + " " + size[1] + " " + size[2];
-        String answer = RootShell.run(
-                // the container's init: the one found last time, else looked for
-                "i=" + initd + "; n=; [ -n \"$i\" ] && n=$(cat /proc/$i/comm 2>/dev/null); "
-                + "[ \"$n\" = initd ] || i=" + RootShell.firstPid(bin, "initd") + "; "
-                + "[ -n \"$i\" ] || exit 0; echo \"initd $i\"; "
-                // the GPU's path: core/gpu's mode, else virgl where its test passed
-                + "c=/proc/$i/root; m=; [ -r $c/run/gpu/mode ] && read m < $c/run/gpu/mode; "
-                + "[ -e $c/run/virgl/ok ] && [ ! -e $c/etc/novirgl ] && v=virgl || v=; "
-                // the session's programs on the vendor's driver
-                + "[ ! -e $c/etc/novirgl ] && [ -e $c/usr/lib/hybris/libhybris/eglplatform_x11.so ] && v=\"$v driver\"; "
-                + "echo \"gpupath $m $v\"; "
-                // its name: the kernel driver's, else what Android's own
-                // driver said in core/gpu's test
-                + "g=/sys/class/kgsl/kgsl-3d0/gpu_model; [ -r $g ] || g=/sys/class/misc/mali0/device/gpuinfo; "
-                + "if [ -r $g ]; then read n k < $g; echo \"gpuname $n\"; "
-                + "else echo \"gpuname $(sed -n 's/^OpenGL ES profile renderer: //p' $c/run/gpu/test.log 2>/dev/null | head -n 1)\"; fi; "
-                // its kernel module: the driver's, or the driver itself where
-                // it is built in, by the module's name where /sys/module has it
-                + "mod() { for d in \"$@\"; do d=/sys/class/$d/device/driver; [ -e $d ] || continue; "
-                + "(cd -P $d/module 2>/dev/null || cd -P $d && echo ${PWD##*/}); break; done; }; "
-                + "m=$(mod kgsl/kgsl-3d0 misc/mali0 misc/mali); "
-                + "[ \"$m\" = mali ] && [ -e /sys/module/mali_kbase ] && m=mali_kbase; "
-                + "[ \"$m\" = mali-utgard ] && [ -e /sys/module/mali ] && m=mali; echo \"gpumodule $m\"; "
-                + "echo \"displaymodule $(mod drm/card0 graphics/fb0)\"; "
-                + "[ -r $c/run/trixie/cpu ] && { { read n; read k; read t; } < $c/run/trixie/cpu; echo \"cpuname $n\"; echo \"cpucores $k\"; echo \"memtype $t\"; }; "
-                + "r=$c/run/trixie; [ -d $r ] || exit 0; "
-                + "cat > $r/stats.new <<'TRIXIE_STATS'\n" + lines + "TRIXIE_STATS\n"
-                + "chmod 644 $r/stats.new; mv -f $r/stats.new $r/stats; "
-                + (screen.isEmpty() ? "" : "s=; [ -r $r/screen ] && read s < $r/screen; [ \"$s\" = \"" + screen
-                        + "\" ] || { echo \"" + screen + "\" > $r/screen.new; chmod 644 $r/screen.new; mv -f $r/screen.new $r/screen; }; ")
-                + batteryLines
-                // wanted: touched in the last 20 seconds
-                + "w=$(stat -c %Y /proc/$i/root/run/user/*/trixie-status-wanted 2>/dev/null | sort -n | tail -1); "
-                + "[ -n \"$w\" ] && [ $(( $(date +%s) - w )) -lt 20 ] || exit 0; echo wanted; "
-                + (status ? "b=" + bin + "; { \"$b/busybox\" sh \"$b/trixie-battery\" --status; " + VOLTAGE + "; echo \"Source: " + powerSource() + "\"; "
-                        + "[ -r \"" + disk + OUT + "\" ] && echo \"Out: $(cat \"" + disk + OUT + "\")\"; } > $r/battery.new 2>/dev/null; "
-                        + "chmod 644 $r/battery.new; mv -f $r/battery.new $r/battery; "
-                        + "(cd \"" + env + "\"; PATH=\"$b:$PATH\" \"$b/trixie\" status) > $r/status.new 2>/dev/null; "
-                        + "chmod 644 $r/status.new; mv -f $r/status.new $r/status; echo status; " : ""),
-                status ? 60000 : 10000);
+        Sample[] all = snapshot();
+        long newest = all.length == 0 ? -1 : all[all.length - 1].number;
+        String answer = call(true, "trixie_publish '" + initd + "' " + (info ? 1 : 0) + " " + (write ? 1 : 0)
+                + " " + (wanted ? 1 : 0) + " '" + screen + "' '" + batteryDo + "' '" + batteryLines + "' '"
+                + (status ? powerSource() : "") + "'", status ? 60000 : 10000);
+        shellHas = answer == null ? -1 : newest;
         if (answer == null) return;
         java.util.List<String> batteryWas = new java.util.ArrayList<>();
         String found = "", path = null, gpu = null, module = null, display = null;
+        boolean infoSeen = false, wantedSeen = false;
         for (String line : answer.split("\n")) {
             if (line.startsWith("initd ")) found = line.substring(6).trim();
+            else if (line.equals("info")) infoSeen = true;
+            else if (line.equals("wanted")) wantedSeen = true;
             else if (line.startsWith("cpuname ")) cpuName = line.substring(8).trim().isEmpty() ? null : line.substring(8).trim();
             else if (line.startsWith("cpucores ")) cpuCores = line.substring(9).trim().isEmpty() ? null : line.substring(9).trim();
             else if (line.startsWith("memtype")) memoryType = line.substring(7).trim().isEmpty() ? null : line.substring(7).trim();
@@ -500,16 +609,27 @@ public final class StatsHistory {
             else if (line.equals("status")) statusAt = now;
         }
         if (!batteryWas.isEmpty()) readBattery(batteryWas, now);
-        initd = found.matches("[0-9]+") ? found : "";
-        gpuPath = path;
-        gpuName = gpu;
-        gpuModule = module;
-        displayModule = display;
+        found = found.matches("[0-9]+") ? found : "";
+        // a new container: its samples at the next look
+        writeNext = !found.isEmpty() && !found.equals(initd) && !write;
+        initd = found;
+        if (found.isEmpty()) {
+            gpuPath = gpuName = gpuModule = displayModule = null;
+        } else if (infoSeen) {
+            gpuPath = path;
+            gpuName = gpu;
+            gpuModule = module;
+            displayModule = display;
+        }
+        if (wantedSeen) wantedAt = now;
         // not wanted: "trixie status" again as soon as it is
-        if (!answer.contains("wanted")) statusAt = 0;
+        else if (!wanted) statusAt = 0;
     }
 
+    private static long added = 0;
+
     private static synchronized void add(Sample s) {
+        s.number = added++;
         if (count == SIZE) {
             System.arraycopy(ring, 1, ring, 0, SIZE - 1);
             count--;

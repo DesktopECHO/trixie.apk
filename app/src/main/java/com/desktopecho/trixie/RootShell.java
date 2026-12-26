@@ -73,6 +73,18 @@ public final class RootShell {
     }
 
     /**
+     * Run a script as root in the shell itself, with no subshell: for jobs
+     * that run all the time, as a subshell is a process each time. The
+     * script must not exit or cd, and keeps its variables local ("local" in
+     * a function), as they stay in the shell for the next jobs.
+     *
+     * @return its output (stdout and stderr), or null without root
+     */
+    public static synchronized String runInShell(String script, long timeoutMs) {
+        return job("{\n" + script + "\n} </dev/null 2>&1", timeoutMs);
+    }
+
+    /**
      * Run lines in the shell itself, not in a subshell: what they set stays
      * for the next lines given so, and what they start with "&" goes on.
      *

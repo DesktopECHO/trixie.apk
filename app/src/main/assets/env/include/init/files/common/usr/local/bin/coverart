@@ -17,15 +17,14 @@ XPROP_CMD="${XPROP_CMD:-xprop}"
 # and this user to delete from.
 mkdir -p "$COVER_DIR" 2>/dev/null || true
 
+# The loop runs every second for as long as the desktop does, so its looks
+# are bash's own and start no process while nothing plays.
 has_cover_jpg() {
-  if [ ! -d "$COVER_DIR" ]; then
-    return 1
-  fi
-  if find "$COVER_DIR" -maxdepth 1 -type f -iname '*.jpg' -print -quit 2>/dev/null | grep -q .; then
-    return 0
-  else
-    return 1
-  fi
+  local f
+  for f in "$COVER_DIR"/*.[jJ][pP][gG]; do
+    [ -f "$f" ] && return 0
+  done
+  return 1
 }
 
 launch_ristretto_if_needed() {
@@ -70,9 +69,15 @@ minimize_ristretto_if_not_maximized() {
 LOG_READ=0
 [ -f "$LOGFILE" ] && LOG_READ="$(stat -c %s "$LOGFILE" 2>/dev/null || echo 0)"
 
+# The log is looked at again only when it has changed since the last look:
+# then LOG_SEEN is older than it, or as old where the clock's step is coarse.
+LOG_SEEN="/tmp/coverart.log-seen"
+
 handle_inactive_if_present() {
   local size
   [ -f "$LOGFILE" ] || return 0
+  [ "$LOG_SEEN" -nt "$LOGFILE" ] && return 0
+  echo > "$LOG_SEEN"
   size="$(stat -c %s "$LOGFILE" 2>/dev/null || echo 0)"
   # A shorter log is a new one.
   [ "$size" -ge "$LOG_READ" ] || LOG_READ=0
@@ -87,6 +92,10 @@ handle_inactive_if_present() {
   LOG_READ="$size"
 }
 
+# The wait between looks: a read with a time limit on a pipe nobody writes
+# to, which, unlike sleep, is no process.
+exec {WAIT_FD}<> <(:)
+
 main_loop() {
   while true; do
     if has_cover_jpg; then
@@ -95,7 +104,7 @@ main_loop() {
       minimize_ristretto_if_not_maximized
     fi
     handle_inactive_if_present
-    sleep "$POLL_INTERVAL"
+    read -r -t "$POLL_INTERVAL" -u "$WAIT_FD" _ || true
   done
 }
 

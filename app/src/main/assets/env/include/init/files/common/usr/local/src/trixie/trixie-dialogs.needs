@@ -319,3 +319,4 @@ gdk_event_get_scroll_deltas
 gtk_viewport_get_type
 gtk_viewport_get_bin_window
 gdk_window_get_position
+g_file_test

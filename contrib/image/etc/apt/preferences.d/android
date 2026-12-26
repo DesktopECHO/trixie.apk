@@ -9,7 +9,3 @@ Pin-Priority: 1001
 Package: *
 Pin: release n=trixie-backports
 Pin-Priority: 500
-
-Package: libgcrypt20
-Pin: version /~droid$/
-Pin-Priority: 1001

@@ -1,0 +1,7 @@
+{
+  "manifest_version": 3,
+  "name": "Trixie new tab",
+  "version": "1",
+  "description": "A plain new tab with a search box.",
+  "chrome_url_overrides": { "newtab": "newtab.html" }
+}

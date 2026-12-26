@@ -178,6 +178,14 @@ do_start() {
 	  cp /etc/ssl/certs/ssl-cert-snakeoil.pem /etc/xrdp/cert.pem
 	  chown root:xrdp /etc/xrdp/key.pem
 	  chmod 440 /etc/xrdp/key.pem
+          # xrdp's RSA key, which sysprep takes away too: each device
+          # makes its own, the way xrdp's package does.
+          test -e /etc/xrdp/rsakeys.ini || (
+            umask 027
+            xrdp-keygen xrdp auto > /dev/null 2>&1
+            chown root:xrdp /etc/xrdp/rsakeys.ini
+            chmod 0640 /etc/xrdp/rsakeys.ini
+          )
 
           # Pi-hole's password is the user's, which Install's dialog asked
           # for (core/profile leaves it here).

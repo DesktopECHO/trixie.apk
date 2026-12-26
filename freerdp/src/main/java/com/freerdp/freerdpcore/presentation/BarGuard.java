@@ -21,9 +21,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * While the desktop is in front, no notification slides in over it. A
- * flick down from the top still opens Android's quick settings and
- * notifications, as in any app.
+ * While the desktop is in front, notifications slide in over it as over any
+ * app (the desktop's own are Android notifications there:
+ * DesktopNotifications), and a flick down from the top opens Android's quick
+ * settings and notifications. Nothing of the status bar is left out; what
+ * this class keeps is the navigation bar's place.
  *
  * An app can only hide the system's bars: the system answers a swipe from
  * the screen's edge before the app sees the touch. The status bar service
@@ -54,9 +56,6 @@ import java.util.concurrent.Executors;
  */
 public final class BarGuard
 {
-	// StatusBarManager's DISABLE_* and DISABLE2_*, the same in every release.
-	private static final int NOTIFICATION_ALERTS = 0x00040000;
-
 	private static final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
 		Thread thread = new Thread(r, "BarGuard");
 		thread.setDaemon(true);
@@ -102,10 +101,10 @@ public final class BarGuard
 	private static void resend()
 	{
 		final String path = apk;
-		// A flick down from the top opens Android's quick settings and
-		// notifications, as in any app: they are never left out. Only
-		// notifications sliding in over the desktop are.
-		final int what = guarding ? NOTIFICATION_ALERTS : 0;
+		// Nothing of the status bar is left out: notifications slide in over
+		// the desktop, and a flick down from the top opens Android's quick
+		// settings and notifications, as in any app.
+		final int what = 0;
 		final int what2 = 0;
 		final boolean overscan = barPastEdge;
 		worker.execute(() -> send(path, what, what2, overscan));

@@ -249,11 +249,14 @@ public class ApplicationSettingsActivity
 		    context.getString(R.string.preference_key_power_disconnect_timeout), 0);
 	}
 
+	// Whether the screen stays on while the desktop shows: "Lock screen" in
+	// Trixie's own settings, which is ticked until it is unticked.
 	public static boolean getKeepScreenOnWhenConnected(Context context)
 	{
-		SharedPreferences preferences = get(context);
-		return preferences.getBoolean(
-		    context.getString(R.string.preference_key_power_keep_screen_on_when_connected), false);
+		Object trixie = context.getSharedPreferences("settings_conf", Context.MODE_PRIVATE)
+		                    .getAll()
+		                    .get("screenlock");
+		return trixie == null || "true".equals(String.valueOf(trixie));
 	}
 
 	public static boolean getAutoReconnect(Context context)

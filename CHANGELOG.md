@@ -7,6 +7,14 @@
 - The Whisker menu scrolls smoothly, where it moved a whole row at a time.
 - The Whisker menu opens on the page last tapped in its sidebar.
 - The menu's fades are smoother.
+- Switching programs from the taskbar is three to five times faster.
+- Lists scroll two to three times as fast in the Whisker menu and in GTK programs such as Thunar, and spring back at their ends.
+- The Whisker menu opens sooner and closes twice as fast.
+- The desktop shows with its menu already laid out: the start-up picture stays until the menu is open.
+- The Pi-hole page's Blocking switch is larger.
+- The desktop's background is dark grey, with a grey band under the top panel.
+- The desktop can install and remove packages, and run pkexec, without a password (polkit and PackageKit).
+- The app and the desktop use less of the processor while nothing happens.
 - The images have Debian's latest updates.
 
 ### Fixed

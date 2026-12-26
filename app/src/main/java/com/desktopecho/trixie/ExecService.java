@@ -124,6 +124,13 @@ public class ExecService extends JobIntentService {
                     // the tricerasplash has the console's lines from the start
                     // until the desktop's client opens; a start that does not
                     // open it takes them away CONSOLE_KEPT_MS after it
+                    // A start of the container starts with an empty console,
+                    // as a stop does, wherever it was asked for. Not a start
+                    // of one component (power, network), and not the boot's,
+                    // which may leave a container Home has started as it is,
+                    // with that start's lines.
+                    if ((args == null || args.startsWith("-")) && !boot)
+                        clearConsole();
                     com.freerdp.freerdpcore.presentation.Tricerasplash.setConsoleShown(true);
                     try {
                         PrefStore.showNotification(getBaseContext(), null);

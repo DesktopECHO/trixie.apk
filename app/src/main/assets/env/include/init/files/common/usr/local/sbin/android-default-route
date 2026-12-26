@@ -10,6 +10,8 @@
 # there is none. Android's rules do not read the main table, so it routes
 # nothing. trixie-init starts and stops it with the container.
 #
+# At the same moments it has trixie-dns look at the name servers.
+#
 # It looks again when the kernel says a route, a routing rule, an address or
 # a network interface changed ("ip monitor"), once Android has made all the
 # changes of the moment (it rewrites many routes at once), and at least every
@@ -70,18 +72,39 @@ if [ "$(id -u)" != "0" ]; then
     exit 1
 fi
 
+# The name servers follow the network too: trixie-dns has the container and
+# Android ask the container's own while it answers, and the network's while
+# it does not. It is looked at with the route: every 30 seconds while that
+# is the app's setting, 5 seconds after a first failure, and every 15 while
+# the container's own is down.
+wait=60
+sync_dns()
+{
+    wait=60
+    [ -x /usr/local/sbin/trixie-dns ] || return 0
+    [ "$(cat /etc/trixie/dns 2>/dev/null)" = "auto" ] && wait=30
+    /usr/local/sbin/trixie-dns sync "$@" </dev/null >/dev/null 2>&1
+    case $? in
+    0) ;;
+    2) wait=5 ;;
+    *) wait=15 ;;
+    esac
+}
+
 # Follows the kernel's changes until "ip monitor" ends.
 follow()
 {
     ip -4 monitor route rule address link 2>/dev/null | while :; do
-        # the next change, or a minute without one
-        read -r -t 60 _
+        # the next change, or a minute without one (sooner for the name
+        # servers, as sync_dns says)
+        read -r -t "${wait}" _
         status=$?
         # ip monitor ended
         [ "${status}" -gt 128 ] || [ "${status}" -eq 0 ] || break
         # the rest of the changes of the moment
         while read -r -t 0.5 _; do :; done
         sync_route
+        if [ "${status}" -eq 0 ]; then sync_dns; else sync_dns timer; fi
     done
 }
 
@@ -92,6 +115,7 @@ trap 'trap - TERM INT; kill 0' TERM INT
 
 while :; do
     sync_route
+    sync_dns
     follow &
     wait $!
     sleep 1

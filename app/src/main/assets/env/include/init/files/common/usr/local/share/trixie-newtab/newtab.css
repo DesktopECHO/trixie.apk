@@ -1,0 +1,24 @@
+html, body { height: 100%; margin: 0; }
+body { background: #3c3c3c; color: #e3e3e3; font: 16px system-ui, sans-serif;
+  display: flex; justify-content: center; align-items: flex-start; }
+form { box-sizing: border-box; width: min(90%, 36em); margin-top: 7.6em; height: 3em;
+  display: flex; align-items: center; gap: .6em; padding: 0 1.1em;
+  background: #1f2020; border: 1px solid #3c3c3c; border-radius: 1.5em; }
+form:focus-within { border-color: #8a8a8a; }
+form svg { width: 1.3em; height: 1.3em; flex: none; fill: #b4b4b4; }
+input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: inherit; font: inherit; }
+input::placeholder { color: #9a9a9a; }
+nav { position: fixed; left: 0; right: 0; bottom: 0; height: 4em; background: #2d2e31;
+  display: flex; justify-content: center; align-items: center; }
+/* The three links are one pill, with a line between them. */
+#links { display: flex; height: 2.5em; border-radius: 1.25em; overflow: hidden;
+  background: #1f2020; border: 1px solid #505050; }
+#links a { display: flex; align-items: center; padding: 0 1.2em; color: #e3e3e3;
+  text-decoration: none; font-size: .95em; }
+#links a + a { border-left: 1px solid #505050; }
+#links a:hover, #links a:active { background: #3c3c3c; }
+/* The round button is out of the row, so the three links stay centered. */
+#customize { position: absolute; right: 1.7em; top: 50%; transform: translateY(-50%);
+  width: 2.5em; height: 2.5em; border-radius: 50%; background: #004a77;
+  display: flex; justify-content: center; align-items: center; }
+#customize svg { width: 1.25em; height: 1.25em; fill: #c2e7ff; }

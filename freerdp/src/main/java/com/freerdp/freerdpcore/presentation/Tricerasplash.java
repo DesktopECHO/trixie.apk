@@ -21,9 +21,9 @@ import java.util.List;
 
 /**
  * Trixie: the tricerasplash. The blue triceratops on black, in the top third of the
- * screen, and at the foot of the screen, in the middle of its width, what the app's console says as the container starts: white on
+ * screen, and under it, in the middle of the screen's width, what the app's console says as the container starts: white on
  * black with the console's marks in their colours, no frame, in the console's font and
- * size, its last lines as far as they fit under the triceratops, the last one at the foot.
+ * size, from its top line down, and its last lines once they no longer fit.
  *
  * It is on the screen from the start of the container until the desktop has appeared:
  * over the app's own screen while the container starts (MainActivity), as Trixie
@@ -44,6 +44,8 @@ public class Tricerasplash extends FrameLayout
 	private static final String FIRST_AFTER = "core/net";
 	// the line the app's console opens a stop with, not shown as it stops
 	private static final String STOP_MARK = ">>> stop";
+	// the line the app's console opens a start with, not shown as it starts
+	private static final String START_MARK = ">>> start";
 	// the line the app's console closes a start with, not shown
 	private static final String START_END = "<<< start";
 
@@ -233,9 +235,9 @@ public class Tricerasplash extends FrameLayout
 	// the last lines, as many as there is room for
 	private void fill()
 	{
-		// As the container starts, the lines stand on the console's bottom edge.
-		// As it stops, they start at its top and go down.
-		int gravity = wholeConsole ? Gravity.TOP : Gravity.BOTTOM;
+		// The lines start at the console's top and go down, as the container
+		// starts and as it stops.
+		int gravity = Gravity.TOP;
 		if (text.getGravity() != (gravity | Gravity.START))
 			text.setGravity(gravity);
 		int room = text.getHeight() - text.getPaddingBottom();
@@ -262,25 +264,24 @@ public class Tricerasplash extends FrameLayout
 			}
 		}
 		String log = console.subSequence(0, end).toString();
-		// from the line after the start's "core/net" one: what comes before
-		// it (the mounts and the app's own components) is not shown. As the
-		// container stops, from the line after the stop's ">>> stop".
+		// From the line after the console's first one, the stop's ">>> stop"
+		// or the start's ">>> start": the console is cleared before either.
+		// A start on a console that was not cleared (the boot's) shows from
+		// the line after its "core/net" one.
 		int first = -1;
-		if (wholeConsole)
+		// its first line, with the time before it when the console shows it
+		int nl = log.indexOf('\n');
+		String opens = nl < 0 ? log : log.substring(0, nl);
+		if (opens.contains(STOP_MARK) || opens.contains(START_MARK))
 		{
-			// its first line, with the time before it when the console shows it
-			int nl = log.indexOf('\n');
-			if ((nl < 0 ? log : log.substring(0, nl)).contains(STOP_MARK))
+			if (nl < 0)
 			{
-				if (nl < 0)
-				{
-					text.setText("");
-					return;
-				}
-				first = nl;
+				text.setText("");
+				return;
 			}
+			first = nl;
 		}
-		else
+		else if (!wholeConsole)
 		{
 			first = log.lastIndexOf(FIRST_AFTER);
 			first = first < 0 ? -1 : log.indexOf('\n', first);

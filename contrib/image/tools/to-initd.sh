@@ -383,6 +383,23 @@ rm -f /etc/skel/.config/pulse/cookie
 # are the image's own now (gtk.css, below). The folder stays: it keeps the
 # trixie-scrcpy package installed above.
 rm -f /usr/local/share/trixie/gtk-3.0.css /usr/local/share/trixie/gtk-4.0.css
+# The armhf image's own build of libgcrypt20 (1.11.0-80~droid): Debian's,
+# without ARM assembly. Debian's works on every device (kernels from 3.10,
+# whose getentropy() libgetentropy_shim.so gives) and gets security updates.
+if dpkg-query -W -f '${Version}' libgcrypt20 2>/dev/null | grep -q '~droid$'; then
+    gcrypt=$(apt-cache madison libgcrypt20 | awk -F' [|] ' '$2 !~ /~droid$/ { print $2; exit }')
+    [ -n "${gcrypt}" ] && apt-get install -y -q --allow-downgrades -o APT::Sandbox::User=root "libgcrypt20=${gcrypt}" >/dev/null
+fi
+# Debian's state where the images differed: apt's log folder as apt makes it,
+# dpkg's access method as a new Debian has it, and no backups ucf made or
+# folder udisks left.
+chmod 755 /var/log/apt
+[ -e /var/lib/dpkg/cmethopt ] || echo "apt apt" > /var/lib/dpkg/cmethopt
+rm -f /var/lib/ucf/hashfile.[0-9]* /var/lib/ucf/registry.[0-9]*
+rm -rf /var/lib/udisks2
+# Empty folders only one image had, which nothing installs: /android, and
+# one Chromium made for extensions.
+rmdir /android /usr/share/chromium/extensions 2>/dev/null
 # A range of sub-ids for D-Bus's user, which only one image had.
 sed -i -e '/^messagebus:/d' /etc/subuid /etc/subgid
 # A line that kept Avahi to one network interface, from a test.

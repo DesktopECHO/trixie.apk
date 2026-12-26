@@ -954,15 +954,40 @@ public class SessionActivity extends AppCompatActivity
 		Log.v(TAG, "Session.onRestart");
 	}
 
+	// A notification of the desktop was tapped (DesktopNotifications): the
+	// window of the program that sent it comes to the front. The session
+	// script hears it as it connects again: its connection is closed while
+	// the desktop is paused, as it is for a moment even when it was in front.
+	@Override protected void onNewIntent(Intent intent)
+	{
+		super.onNewIntent(intent);
+		int id = intent.getIntExtra(DesktopNotifications.EXTRA_ID, -1);
+		if (id >= 0 && textFocus != null)
+			textFocus.sendWhenConnected("open " + id);
+	}
+
 	@Override protected void onResume()
 	{
 		super.onResume();
 		Log.v(TAG, "Session.onResume");
+		// "Lock screen" may have been ticked or unticked while the desktop was
+		// behind the app's settings.
+		boolean keepOn = ApplicationSettingsActivity.getKeepScreenOnWhenConnected(this);
+		boolean keptOn = (getWindow().getAttributes().flags &
+		                  WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0;
+		if (keepOn != keptOn)
+		{
+			if (keepOn)
+				getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+			else
+				getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+			// A change of window flags resets the bars' behaviour on Android 11.
+			hideSystemBars();
+		}
 		watchingKeyboard = true;
 		getWindow().getDecorView().postDelayed(keyboardWatch, 250);
 		activeSession = this;
 		openSession = this;
-		notifications.setFront(true);
 		if (menuOnResume)
 		{
 			menuOnResume = false;
@@ -1009,7 +1034,6 @@ public class SessionActivity extends AppCompatActivity
 		BarGuard.set(this, false, false);
 		if (activeSession == this)
 			activeSession = null;
-		notifications.setFront(false);
 		// the keyboard closes with the session: the script sets the menu back to its
 		// full size when the connection ends, and gets this when it connects again
 		textFocus.send("keyboard 0");

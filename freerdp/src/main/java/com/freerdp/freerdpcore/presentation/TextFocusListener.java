@@ -120,6 +120,8 @@ final class TextFocusListener
 	private volatile String buttonLine;
 	// the desktop's size the client asked for, sent on each connection too
 	private volatile String sizeLine;
+	// a line for the script's next connection only (sendWhenConnected)
+	private volatile String nextLine;
 
 	TextFocusListener(Callback callback)
 	{
@@ -169,6 +171,17 @@ final class TextFocusListener
 		Socket c = client;
 		if (c != null)
 			writer.execute(() -> write(c, line));
+	}
+
+	// Sends the script one line once: now if it is connected, or else as it next
+	// connects (the desktop comes back to the front, and its script with it).
+	void sendWhenConnected(String line)
+	{
+		Socket c = thread != null ? client : null;
+		if (c != null)
+			writer.execute(() -> write(c, line));
+		else
+			nextLine = line;
 	}
 
 	// Sends the script a line that is about this moment only: not kept for later.
@@ -263,6 +276,10 @@ final class TextFocusListener
 					String line2 = sizeLine;
 					if (line2 != null)
 						writer.execute(() -> write(c, line2));
+					String line3 = nextLine;
+					nextLine = null;
+					if (line3 != null)
+						writer.execute(() -> write(c, line3));
 					String line;
 					while (thread == self && (line = in.readLine()) != null)
 						handle(line.trim());

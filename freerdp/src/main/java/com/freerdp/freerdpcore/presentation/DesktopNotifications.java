@@ -28,26 +28,41 @@ import java.util.Set;
  * (trixie-text-focus, NotifyBridge) sends each notification the desktop gets
  * to 127.0.0.1:4719, one line a connection:
  *
- *     notify ID APP<tab>SUMMARY<tab>BODY
+ *     notify ID APP<tab>SUMMARY<tab>BODY<tab>ICON
  *     close ID
  *
- * While the desktop is in front its own notifications show them, and nothing
- * is posted; behind, each is posted, and a tap brings the desktop back. They
- * are taken away when the desktop comes to the front and when the session
- * ends. It listens while a session is open.
+ * A tap brings the desktop to the front, and the window of the program that
+ * sent the notification: the session script is told "open ID"
+ * (SessionActivity.onNewIntent).
+ *
+ * ICON, the program's own icon or the notification's picture (a PNG in
+ * base64, or nothing), is the notification's large icon; the small one is
+ * the app's, as Android draws that in one colour.
+ *
+ * Each is posted, and shows at the top of the screen as any app's does, with
+ * no sound, whether the desktop is in front or behind; a tap brings the
+ * desktop to the front. The desktop shows none of its own meanwhile: the
+ * session script keeps them for a computer connected to the desktop instead
+ * of this client. A notification goes when it is tapped or swiped away, when
+ * its program takes it back ("close") and when the session ends. It listens
+ * while a session is open.
  */
 final class DesktopNotifications
 {
 	private static final String TAG = "DesktopNotifications";
 	static final int PORT = 4719;
-	private static final String CHANNEL = "DESKTOP_CHANNEL";
+	/** The tapped notification's ID, in the intent that opens the desktop. */
+	static final String EXTRA_ID = "com.freerdp.freerdpcore.DESKTOP_NOTIFICATION";
+	// shown at the top of the screen (high importance), with no sound
+	private static final String CHANNEL = "DESKTOP_ALERT_CHANNEL";
+	// the channel of versions that posted only while the desktop was behind
+	private static final String OLD_CHANNEL = "DESKTOP_CHANNEL";
 	// ids of the desktop's notifications are offset from the app's own
 	private static final int ID_BASE = 0x40000000;
 
 	private final Context context;
 	private final Handler ui = new Handler(Looper.getMainLooper());
 	private final Set<Integer> posted = new HashSet<>();
-	private volatile boolean front;
 	private ServerSocket server;
 	private Thread thread;
 
@@ -112,14 +127,6 @@ final class DesktopNotifications
 		clear();
 	}
 
-	/** The desktop is in front, or no longer is. */
-	void setFront(boolean inFront)
-	{
-		front = inFront;
-		if (inFront)
-			clear();
-	}
-
 	private void clear()
 	{
 		NotificationManagerCompat nm = NotificationManagerCompat.from(context);
@@ -144,7 +151,7 @@ final class DesktopNotifications
 			}
 			return;
 		}
-		if (!line.startsWith("notify ") || front)
+		if (!line.startsWith("notify "))
 			return;
 		String rest = line.substring(7);
 		int space = rest.indexOf(' ');
@@ -168,10 +175,11 @@ final class DesktopNotifications
 		channel();
 		Intent open = new Intent(context, SessionActivity.class);
 		open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+		open.putExtra(EXTRA_ID, id);
 		int flags = PendingIntent.FLAG_UPDATE_CURRENT;
 		if (Build.VERSION.SDK_INT >= 23)
 			flags |= PendingIntent.FLAG_IMMUTABLE;
-		PendingIntent tap = PendingIntent.getActivity(context, 0, open, flags);
+		PendingIntent tap = PendingIntent.getActivity(context, id, open, flags);
 		NotificationCompat.Builder b =
 		    new NotificationCompat.Builder(context, CHANNEL)
 		        .setSmallIcon(icon())
@@ -180,9 +188,27 @@ final class DesktopNotifications
 		        .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
 		        .setContentIntent(tap)
 		        .setAutoCancel(true)
-		        .setPriority(NotificationCompat.PRIORITY_DEFAULT);
+		        // before Android 8, which has no channels: at the top of the
+		        // screen (high priority, and a vibration that is none), silent
+		        .setPriority(NotificationCompat.PRIORITY_HIGH)
+		        .setVibrate(new long[0]);
 		if (!app.isEmpty() && !summary.isEmpty())
 			b.setSubText(app);
+		if (parts.length > 3 && !parts[3].isEmpty())
+		{
+			try
+			{
+				byte[] png = android.util.Base64.decode(parts[3], android.util.Base64.DEFAULT);
+				android.graphics.Bitmap picture =
+				    android.graphics.BitmapFactory.decodeByteArray(png, 0, png.length);
+				if (picture != null)
+					b.setLargeIcon(picture);
+			}
+			catch (IllegalArgumentException ignored)
+			{
+				// not base64: the notification has no picture
+			}
+		}
 		try
 		{
 			nm.notify(ID_BASE + id, b.build());
@@ -209,11 +235,14 @@ final class DesktopNotifications
 		NotificationManager nm = context.getSystemService(NotificationManager.class);
 		if (nm == null || nm.getNotificationChannel(CHANNEL) != null)
 			return;
+		nm.deleteNotificationChannel(OLD_CHANNEL);
 		int name = context.getResources().getIdentifier(
 		    "desktop_notification_channel_name", "string", context.getPackageName());
 		NotificationChannel c = new NotificationChannel(
 		    CHANNEL, name != 0 ? context.getString(name) : "Desktop",
-		    NotificationManager.IMPORTANCE_DEFAULT);
+		    NotificationManager.IMPORTANCE_HIGH);
+		c.setSound(null, null);
+		c.enableVibration(false);
 		nm.createNotificationChannel(c);
 	}
 }

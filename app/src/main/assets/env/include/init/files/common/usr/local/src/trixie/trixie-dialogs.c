@@ -386,6 +386,7 @@ extern char *g_strdup(const char *text);
 extern int g_strcmp0(const char *one, const char *other);
 extern char *gtk_widget_get_tooltip_text(void *widget);
 extern void *g_module_open(const char *name, int flags);
+extern int g_file_test(const char *filename, int test);
 extern int g_module_symbol(void *module, const char *name, void **symbol);
 extern long long g_get_monotonic_time(void);
 extern void *gtk_get_current_event(void);
@@ -2060,19 +2061,25 @@ static int whisker_menu(void *widget)
  * blocked; a press of the right button unblocks it for one "clicked" of its
  * own.
  *
- * The menu closes for its own button even while it is held open
- * (foot_going): what the button starts must not come up behind it. And
- * Whisker hides these buttons before it hides its window, so a hide that a
- * held menu refuses (hide_slowly) would leave the menu without them: one
- * hidden while the menu is held and stays is shown again (shown_again). */
-static int foot_going;
+ * The menu stays on the screen until what its button starts is there
+ * (foot_wait): the settings' window drawn, or trixie-power-ask's question.
+ * Whisker hides these buttons before it hides its window, so the ones it
+ * hid meanwhile, or while the menu is held open (hide_slowly), are shown
+ * again (shown_again). */
+#define FOOT_MS 100     /* how often the menu looks for what its button started */
+#define FOOT_MOST_MS 10000 /* and for how long at most */
+
+static int foot_going;      /* in the button's "clicked": the menu's hide waits */
+static void *foot_waiting;  /* the menu, while it waits */
 static int menu_held(void);
+static unsigned long root_property(const char *property, int format, unsigned char **data);
 
 static int shown_again(void *button)
 {
     void *top = gtk_widget_get_toplevel(button);
 
-    if (menu_held() && whisker_menu(top) && gtk_widget_get_visible(top))
+    if ((foot_waiting != (void *)0 || menu_held()) && whisker_menu(top) &&
+        gtk_widget_get_visible(top))
         gtk_widget_show(button);
     g_object_unref(button);
     return 0;
@@ -2081,8 +2088,113 @@ static int shown_again(void *button)
 static void foot_hidden(void *button, void *data)
 {
     (void)data;
-    if (!foot_going && menu_held())
+    if (foot_going || foot_waiting != (void *)0 || menu_held())
         g_timeout_add(0, shown_again, g_object_ref(button));
+}
+
+/* The windows the window manager lists, and the one with the focus, as the
+ * button was pressed. */
+static unsigned long foot_windows[64], foot_active;
+static int foot_count;
+static long long foot_at;
+
+static unsigned long active_window(void)
+{
+    unsigned char *data;
+    unsigned long active =
+        root_property("_NET_ACTIVE_WINDOW", 32, &data) > 0 ? *(unsigned long *)(void *)data : 0;
+
+    if (data != (void *)0)
+        XFree(data);
+    return active;
+}
+
+/* Whether WINDOW has PROPERTY; not when the window has gone. */
+static int has_property(void *display, unsigned long window, const char *property)
+{
+    unsigned long type = 0, items = 0, left;
+    unsigned char *data = (void *)0;
+    int format, failed;
+
+    gdk_x11_display_error_trap_push(gdk_display_get_default());
+    failed = XGetWindowProperty(display, window, XInternAtom(display, property, 0), 0, 1, 0, 0,
+                                &type, &format, &items, &left, &data) != 0;
+    if (gdk_x11_display_error_trap_pop(gdk_display_get_default()) != 0 || failed)
+        type = 0;
+    if (data != (void *)0)
+        XFree(data);
+    return type != 0;
+}
+
+/* Whether what the button started is on the screen: trixie-power-ask's
+ * question, a window that was not there and has drawn itself, or another
+ * window with the focus (the settings' window that was open already). */
+static int foot_started(void)
+{
+    void *display = gdk_x11_get_default_xdisplay(), *own;
+    unsigned char *data;
+    unsigned long items, at, *windows, active = active_window();
+    int i, found = 0;
+
+    items = root_property("_TRIXIE_POWER_ASK", 32, &data);
+    windows = (void *)data;
+    for (at = 0; at < items && !found; at++)
+        found = windows[at] != 0 && has_property(display, windows[at], "_TRIXIE_POWER_ASK");
+    if (data != (void *)0)
+        XFree(data);
+    items = root_property("_NET_CLIENT_LIST", 32, &data);
+    windows = (void *)data;
+    for (at = 0; at < items && !found; at++) {
+        for (i = 0; i < foot_count && foot_windows[i] != windows[at]; i++)
+            ;
+        found = i == foot_count && !has_property(display, windows[at], "_TRIXIE_UNDRAWN");
+    }
+    if (data != (void *)0)
+        XFree(data);
+    own = gtk_widget_get_window(foot_waiting);
+    return found || (active != 0 && active != foot_active &&
+                     (own == (void *)0 || active != gdk_x11_window_get_xid(own)));
+}
+
+/* The menu goes once what its button started is there, or after FOOT_MOST_MS. */
+static int foot_look(void *data)
+{
+    void *menu = foot_waiting;
+
+    (void)data;
+    if (menu == (void *)0)
+        return 0;
+    if (gtk_widget_get_visible(menu) && !foot_started() &&
+        g_get_monotonic_time() - foot_at < FOOT_MOST_MS * 1000LL)
+        return 1;
+    foot_waiting = (void *)0;
+    /* not when it went meanwhile, as when another window took its focus */
+    if (gtk_widget_get_visible(menu)) {
+        foot_going = 2;
+        gtk_widget_hide(menu);
+        foot_going = 0;
+    }
+    g_object_unref(menu);
+    return 0;
+}
+
+/* Whisker hides the menu as its button is clicked: the hide waits. */
+static void foot_wait(void *menu)
+{
+    unsigned char *data;
+    unsigned long items, at;
+
+    if (foot_waiting != (void *)0)
+        return;
+    foot_waiting = g_object_ref(menu);
+    foot_at = g_get_monotonic_time();
+    foot_active = active_window();
+    items = root_property("_NET_CLIENT_LIST", 32, &data);
+    for (foot_count = 0, at = 0; at < items && foot_count < 64; at++)
+        foot_windows[foot_count++] = ((unsigned long *)(void *)data)[at];
+    if (data != (void *)0)
+        XFree(data);
+    g_timeout_add(FOOT_MS, foot_look, (void *)0);
 }
 
 static void right_clicked(void *button)
@@ -3238,8 +3350,11 @@ static void watch_menu(void)
 }
 
 /* A button for Pi-hole after the categories, where the package
- * whiskermenu-pi (contrib/phi) is installed: its library makes it. */
+ * whiskermenu-pi (contrib/phi) is installed: its library makes it. Only
+ * where this device runs Pi-hole (FTL): without it the menu has no button,
+ * and the library is not loaded. */
 #define PHI "/usr/lib/whiskermenu-pi/libphi.so"
+#define PHI_FTL "/usr/bin/pihole-FTL"
 
 static void whisker_phi(void *window)
 {
@@ -3250,7 +3365,8 @@ static void whisker_phi(void *window)
 
     if (!looked) {
         looked = 1;
-        library = g_module_open(PHI, 0);
+        if (g_file_test(PHI_FTL, 1 << 4)) /* G_FILE_TEST_EXISTS */
+            library = g_module_open(PHI, 0);
     }
     whisker_find(window, &entry, &category, 16);
     if (library != (void *)0 && category != (void *)0 &&
@@ -3310,6 +3426,7 @@ struct band {
     int ticking, bounced;
     int rest_x, rest_y; /* where a list or pane's drawing is at rest (a grid's follows its place) */
     double last;        /* the turn before this one, pixels */
+    int last_took;      /* and the microseconds it came after the one before it */
 };
 static unsigned long band_atom;     /* _TRIXIE_FINGER, on the root window */
 static int band_finger_down;
@@ -3510,7 +3627,8 @@ static int band_turned(void *pane, void *event, void *grid)
     struct band *band = g_object_get_data(grid, BAND);
     double across, down, low, high, page, place, by;
     long long now = g_get_monotonic_time(), since;
-    int fresh;
+    int fresh, took;
+    double due;
 
     (void)pane;
     if (band == (void *)0 || !gdk_event_get_scroll_deltas(event, &across, &down) || down == 0 ||
@@ -3536,10 +3654,20 @@ static int band_turned(void *pane, void *event, void *grid)
     band->timed += by;
     /* A list coasts ever slower: a turn much larger than the last is the
      * finger's again, a swipe so short that word of the finger (which comes
-     * another way) is not here yet. It bounces as any other. */
+     * another way) is not here yet. It bounces as any other. The client's
+     * coasting stalls now and then and makes up for it in one turn, three
+     * frames' worth at once, which is no swipe: so larger for the time it
+     * took, against the last one's. */
+    took = since < BAND_NEW_TURN ? (int)since : BAND_NEW_TURN;
+    if (took < 8000)
+        took = 8000;    /* a frame: turns that come together count as one apart */
+    due = band->last < 0 ? -band->last : band->last;
+    if (band->last_took > 0 && took > band->last_took)
+        due = due * took / band->last_took;
     fresh = !band_finger_down && band->bounced && since < BAND_NEW_TURN &&
-            (by < 0 ? -by : by) > 2 * (band->last < 0 ? -band->last : band->last) + 8;
+            (by < 0 ? -by : by) > 2 * due + 8;
     band->last = by;
+    band->last_took = took;
     if (band->pull == 0 && !band->ticking &&
         !((place <= low && by < 0) || (place >= high && by > 0))) {
         if (band->bounced && !band_finger_down && ((place <= low) || (place >= high)))
@@ -3579,11 +3707,21 @@ static int band_turned(void *pane, void *event, void *grid)
     return 1;
 }
 
+/* The Whisker menu's categories: they scroll as GTK has it, without the
+ * stretch, which made a swipe through them judder. */
+static int band_left_out(void *list)
+{
+    void *held = g_type_check_instance_is_a(list, gtk_viewport_get_type()) ? gtk_bin_get_child(list) : (void *)0;
+
+    return gtk_style_context_has_class(gtk_widget_get_style_context(list), "categories") ||
+           (held != (void *)0 && gtk_style_context_has_class(gtk_widget_get_style_context(held), "categories"));
+}
+
 static void band_watch(void *grid)
 {
     void *pane = gtk_widget_get_ancestor(grid, gtk_scrolled_window_get_type());
 
-    if (pane == (void *)0 || g_object_get_data(grid, BAND) != (void *)0)
+    if (pane == (void *)0 || g_object_get_data(grid, BAND) != (void *)0 || band_left_out(grid))
         return;
     band_listen();
     g_object_set_data_full(grid, BAND, g_malloc0(sizeof(struct band)), g_free);
@@ -4233,12 +4371,18 @@ static int menu_held(void)
  * first, and is hidden when it has faded; hidden again while it fades (the
  * panel's button pressed again), it goes on fading. Any other at once.
  * Held open (menu_held), the menu is not hidden at all: with no program's
- * window on the desktop it never goes, but for a button at its own foot
- * (foot_going). */
+ * window on the desktop it never goes, but for a button at its own foot,
+ * once what the button started is there (foot_wait). */
 static void hide_slowly(void *window)
 {
     long fading = (long)g_object_get_data(window, FADING_OUT);
 
+    if (foot_going == 1 && whisker_menu(window)) {
+        /* its button's: the menu waits for what the button starts */
+        foot_wait(window);
+        g_signal_stop_emission_by_name(window, "hide");
+        return;
+    }
     if (fading == 0 && !foot_going && whisker_menu(window) && menu_held()) {
         TR("menu-held", 0, 0);
         /* nor does the menu's own handler hear of it: it would take the menu

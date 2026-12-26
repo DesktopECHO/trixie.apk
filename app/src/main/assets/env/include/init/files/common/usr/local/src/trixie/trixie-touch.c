@@ -40,7 +40,8 @@
  * 720, and the Back button was cut off. Chromium asks GTK for the text size
  * with g_object_get(), as it starts and when the setting changes, so this
  * library gives that too, and answers with no more than fits the screen's
- * short side. Text elsewhere on the desktop keeps its size.
+ * short side, as it is without Android's keyboard. Text elsewhere on the
+ * desktop keeps its size.
  *
  * /etc/chromium.d/trixie-touch lists it in LD_PRELOAD. Programs that
  * Chromium starts get that list too: in those, every event goes through as
@@ -408,9 +409,13 @@ EXPORT u32 xcb_send_request(void *connection, int flags, struct part *part,
 #define TEXT_AT_1 (96 * 1024)
 
 /* The screen's short side in pixels, asked on a connection of its own; 0
- * where the X server does not say. */
+ * where the X server does not say. Android's keyboard takes its room from the
+ * screen's height, and across a wide screen it leaves less than the short
+ * side: a screen as wide as the one before and less high is that, and its
+ * short side stays the one before. */
 static u32 short_side(void)
 {
+    static u32 width_before, side_before;
     void *(*connect)(const char *, int *) = dlsym(RTLD_DEFAULT, "xcb_connect");
     int (*failed)(void *) = dlsym(RTLD_DEFAULT, "xcb_connection_has_error");
     void (*disconnect)(void *) = dlsym(RTLD_DEFAULT, "xcb_disconnect");
@@ -432,8 +437,13 @@ static u32 short_side(void)
     if (!failed(x)) {
         screens = get_screens(get_setup(x));
         size = screens.root ? size_reply(x, get_size(x, *screens.root), 0) : 0;
-        if (size)
+        if (size) {
             side = size->width < size->height ? size->width : size->height;
+            if (size->width == width_before && side < side_before)
+                side = side_before;
+            width_before = size->width;
+            side_before = side;
+        }
         free(size);
     }
     disconnect(x);

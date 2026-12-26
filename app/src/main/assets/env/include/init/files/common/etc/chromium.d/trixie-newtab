@@ -1,0 +1,15 @@
+# A new tab is Trixie's own page (/usr/local/share/trixie-newtab): a search
+# box and, at the bottom, New Tab, uBlock, Settings and Appearance (the round button).
+# It is as wide as the window, where Chromium's own was wider than a phone
+# held upright, and has the toolbar's grey. Chromium takes a page like this
+# from the command line only with DisableLoadExtensionCommandLineSwitch off.
+# /etc/chromium/policies/managed/trixie-newtab.json leaves out the strip
+# Chromium puts under such a page.
+if [ -e /usr/local/share/trixie-newtab/manifest.json ]; then
+	CHROMIUM_FLAGS="$CHROMIUM_FLAGS --disable-features=DisableLoadExtensionCommandLineSwitch --load-extension=/usr/local/share/trixie-newtab"
+fi
+# Pages have every shade of a color: in its low-memory mode (default-flags)
+# Chromium draws them with 16 of each, and a page of the toolbar's grey came
+# out lighter than the toolbar, in blocks.
+CHROMIUM_FLAGS="$CHROMIUM_FLAGS --disable-rgba-4444-textures"
+export CHROMIUM_FLAGS

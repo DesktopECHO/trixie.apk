@@ -1,5 +1,5 @@
 project('whiskermenu-pi', 'c',
-  version: '1.0.1',
+  version: '1.0.2',
   license: 'GPL-3.0-only',
   meson_version: '>= 1.0',
   default_options: ['warning_level=2', 'c_std=gnu11', 'buildtype=debugoptimized'])
@@ -27,7 +27,7 @@ shared_module('phi', 'src/phi.c', 'src/page.c', 'src/pihole.c',
   install: true,
   install_dir: place)
 
-install_data('icons/phi.svg',
+install_data('icons/phi.svg', 'icons/phi-paused.svg', 'icons/phi-off.svg',
   install_dir: get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'apps')
 install_data('src/phi-pihole', install_dir: helpers, install_mode: 'rwxr-xr-x')
 install_data('src/sudoers', rename: meson.project_name(), install_dir: '/etc/sudoers.d', install_mode: 'r--r-----')

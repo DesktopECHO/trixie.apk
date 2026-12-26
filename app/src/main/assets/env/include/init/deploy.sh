@@ -269,6 +269,14 @@ init_install()
         init_copy "${INIT_FILES}/common/etc/chromium.d/trixie-defaults" /etc/chromium.d/trixie-defaults 644 || return 1
         init_copy "${INIT_FILES}/common/etc/chromium.d/trixie-touch" /etc/chromium.d/trixie-touch 644 || return 1
         init_copy "${INIT_FILES}/common/etc/chromium.d/trixie-dark" /etc/chromium.d/trixie-dark 644 || return 1
+        # A new tab is Trixie's own page, without the strip Chromium puts
+        # under one (trixie-newtab).
+        for src in "${INIT_FILES}"/common/usr/local/share/trixie-newtab/*; do
+            init_copy "${src}" "${src#"${INIT_FILES}/common"}" 644 || return 1
+        done
+        init_copy "${INIT_FILES}/common/etc/chromium/policies/managed/trixie-newtab.json" \
+            /etc/chromium/policies/managed/trixie-newtab.json 644 || return 1
+        init_copy "${INIT_FILES}/common/etc/chromium.d/trixie-newtab" /etc/chromium.d/trixie-newtab 644 || return 1
         # The address bar's right-click menu keeps its short names through an
         # update of Chromium (trixie-chromium-menu).
         init_copy "${INIT_FILES}/common/etc/apt/apt.conf.d/90trixie-chromium-menu" \

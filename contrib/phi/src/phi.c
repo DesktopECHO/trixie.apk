@@ -205,7 +205,8 @@ static void
 show (Phi *phi)
 {
   const char *trouble = problem (phi);
-  gboolean active = !trouble;
+  gboolean paused = FALSE, off = FALSE;
+  const char *name, *now = NULL;
   g_autoptr (GString) tip = g_string_new ("Pi-hole");
 
   for (int i = 0; i < phi->count; i++)
@@ -213,7 +214,8 @@ show (Phi *phi)
       const PiholeStats *s = pihole_stats (phi->piholes[i]);
       gboolean on = s && s->blocking;
 
-      active = active && on;
+      if (s && !on)
+        *(pihole_paused (phi->piholes[i]) > 0 ? &paused : &off) = TRUE;
       if (s && s->update && phi->settings.notify && !phi->told[i])
         {
           phi->told[i] = TRUE;
@@ -232,7 +234,14 @@ show (Phi *phi)
       g_string_assign (tip, "Pi-hole\n");
       g_string_append_len (tip, trouble, strcspn (trouble, "\n"));
     }
-  gtk_widget_set_opacity (phi->icon, active ? 1.0 : 0.35);
+  /* the badge on the berry says whether blocking is on, paused or off; the
+   * icon is set only when that changes, as setting it lays out the sidebar
+   * again, which stalls a swipe through it */
+  name = off ? ICON "-off" : paused ? ICON "-paused" : ICON;
+  gtk_image_get_icon_name (GTK_IMAGE (phi->icon), &now, NULL);
+  if (g_strcmp0 (now, name) != 0)
+    gtk_image_set_from_icon_name (GTK_IMAGE (phi->icon), name, GTK_ICON_SIZE_BUTTON);
+  gtk_widget_set_opacity (phi->icon, trouble ? 0.35 : 1.0);
   gtk_widget_set_tooltip_text (phi->button, tip->str);
   page_show (phi->page, trouble);
 }

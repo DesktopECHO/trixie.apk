@@ -51,6 +51,37 @@ fi
 # The copies adduser and deluser keep of the files they change: the user is
 # still in them, with the password's hash.
 rm -f /etc/passwd- /etc/shadow- /etc/group- /etc/gshadow- /etc/subuid- /etc/subgid-
+# shadow and gshadow the same on every image: one line for each account, in
+# the order of passwd and group, also for Android's groups, which the app
+# adds to group alone; every locked account marked "!" (groupadd's mark:
+# systemd-sysusers writes "!*", pwconv "x") and root "*"; a group's members
+# as group lists them; and no day of a password change, which was only the
+# day the package came on the device that cut the image.
+same_shadow() {
+  awk -F: -v OFS=: -v kind="$3" '
+    function fix(l, mem,   f, k, i, o) {
+      k = split(l, f, ":")
+      if (f[2] !~ /\$/) {
+        if (f[1] == "root") f[2] = "*"
+        else if (f[2] == "!*" || f[2] == "x") f[2] = "!"
+      }
+      if (kind == "shadow") {
+        f[3] = ""
+        if (f[4] == "" && f[5] == "" && f[6] == "") { f[4] = 0; f[5] = 99999; f[6] = 7 }
+      } else f[4] = mem
+      o = f[1]
+      for (i = 2; i <= k; i++) o = o ":" f[i]
+      return o
+    }
+    FNR == NR { if (!($1 in line)) { line[$1] = $0; order[++n] = $1 }; next }
+    ($1 in line) { print fix(line[$1], $4); delete line[$1]; next }
+    kind == "shadow" { print fix($1 ":!:::::::", ""); next }
+    { print fix($1 ":!::", $4) }
+    END { for (i = 1; i <= n; i++) if (order[i] in line) print fix(line[order[i]], "") }
+  ' "$1" "$2" > "$1.new" && cat "$1.new" > "$1" && rm -f "$1.new"
+}
+same_shadow /etc/shadow /etc/passwd shadow
+same_shadow /etc/gshadow /etc/group gshadow
 # Pi-hole's query log with its write-ahead log and shared memory, the
 # command-line password FTL makes for each install, and its copies of the
 # block lists and settings, which it makes again as it needs them.
@@ -84,8 +115,10 @@ rm -rf /var/swap
 rm -rf /etc/ssh/ssh_host_*
 rm -f /etc/trixie/first-run-done
 # What the app wrote for this device, and writes again on another: its own
-# uid, and the desktop's display scale.
-rm -f /etc/trixie/app-uid /etc/trixie/display-scale
+# uid, the desktop's display scale, and the DNS setting.
+rm -f /etc/trixie/app-uid /etc/trixie/display-scale /etc/trixie/dns
+# Python's compiled copies of the scripts it ran.
+find /usr/local -name __pycache__ -type d -prune -exec rm -rf {} +
 # The Android menu's entries and icons, the apps of this device
 # (trixie-android-apps writes them again from the apps of another).
 rm -f /usr/local/share/applications/android-*.desktop
@@ -98,7 +131,7 @@ rm -f /var/lib/trixie/soc
 rm -rf /var/lib/trixie/start
 rm -rf /usr/local/lib/hybris-android
 rm -rf /var/lib/pulse/*
-rm -rf /etc/xrdp/*.pem
+rm -rf /etc/xrdp/*.pem /etc/xrdp/rsakeys.ini
 # The X server's lock (.X10-lock) too: on another device the process
 # number in it can be a running one, and Xorg then takes display :10 as taken.
 rm -rf /tmp/* /tmp/.x* /tmp/.X*-lock /tmp/.ICE-unix/* /tmp/.X11-unix/* /tmp/.o*

@@ -11,6 +11,11 @@ do_configure()
         echo ${sudo_str} >> "${CHROOT_DIR}/etc/sudoers"
         chmod 440 "${CHROOT_DIR}/etc/sudoers"
     fi
+    # The user is in the group sudo too: polkit takes that group's members as
+    # the administrators, and does not read the sudoers file.
+    if [ "${USER_NAME}" != "root" ] && grep -q '^sudo:' "${CHROOT_DIR}/etc/group"; then
+        chroot_exec -u root usermod -a -G sudo "${USER_NAME}"
+    fi
     if [ -e "${CHROOT_DIR}/etc/profile.d" ]; then
         echo '[ -n "$PS1" -a "$(whoami)" = "'${USER_NAME}'" ] || return 0' > "${CHROOT_DIR}/etc/profile.d/sudo.sh"
         echo 'alias su="sudo su"' >> "${CHROOT_DIR}/etc/profile.d/sudo.sh"

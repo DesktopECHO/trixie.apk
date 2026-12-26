@@ -195,14 +195,9 @@ these exceptions, in `arm64/` and `armhf/`:
   `/etc/ld.so.preload`. It gives every program a `getentropy()` that works
   on a kernel older than 3.17 (`contrib/getentropy`, whose `build.sh` makes
   it).
-- The armhf image's `libgcrypt20` is its own build, version
-  `1.11.0-80~droid`, not Debian's. `etc/apt/preferences.d/android` holds any
-  version that ends in `~droid`, so no source replaces it, backports
-  included; on arm64 the line matches nothing. It gets no security updates
-  from Debian.
 
 Apart from that the two images differ only in what the architecture brings:
-the `+b1` rebuilds of a few packages, `libgprofng0` and `libpulsedsp` (arm64
+the `+b1` rebuilds of a few packages, `libgprofng0`, `libpulsedsp` and `libdnnl3.6` (arm64
 only), and `usr/local/bin/android-studio-aarch64-install` (arm64 only).
 
 First start

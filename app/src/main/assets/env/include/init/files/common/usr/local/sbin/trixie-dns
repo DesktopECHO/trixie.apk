@@ -1,0 +1,220 @@
+#!/bin/bash
+# trixie-dns
+#
+# With the app's DNS setting left empty, the container and Android both ask
+# the container's own name server (Pi-hole, which asks unbound) at 127.0.0.1
+# while it answers, and the network's name servers (DHCP's) while it does
+# not, or 9.9.9.9 and 149.112.112.112 where the network gave none.
+#
+#   trixie-dns sync [timer]
+#                     looks and changes what is needed; exit status 0 once
+#                     settled, 1 while the local server is down, 2 at its
+#                     first failure (android-default-route runs it at every
+#                     change of the network, and with "timer" every 30
+#                     seconds, after 5 at a first failure, and every 15 while
+#                     the local server is down)
+#   trixie-dns off    Android's name servers the network's again, at the
+#                     container's stop
+#   trixie-dns status prints what is in use
+#
+# The container: /etc/resolv.conf, "nameserver 127.0.0.1" or the others.
+#
+# Android: the name servers of the network it uses, in its resolver, set
+# with the command its version has: "ndc resolver setnetdns" on Android 5 to
+# 9, and the DNS resolver service (setResolverConfiguration, by "service
+# call") on Android 10 and newer. That is where Android's own lookups and
+# its apps' go. Android's settings keep the network's servers, which is what
+# Android puts back by itself when the network changes, or at a restart;
+# so they are set again at every look. With a Private DNS provider set by
+# name in Android's settings, which never asks these servers, nothing of
+# Android's is touched.
+#
+# The local server is asked for a name nobody has asked before, under .com,
+# so that the answer cannot come from Pi-hole's or unbound's cache: any
+# answer but a failure (NXDOMAIN, as a rule) shows that both work. Two
+# failures in a row count as down; one answer as up.
+
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+MODE_FILE=/etc/trixie/dns
+RUN=/run/trixie-dns
+PUBLIC="9.9.9.9 149.112.112.112"
+
+say()
+{
+    logger -t trixie-dns "$*" 2>/dev/null
+}
+
+# The local server answers a new name.
+local_up()
+{
+    command -v dig >/dev/null 2>&1 || return 1
+    local name status
+    name="trixie-$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n').com"
+    status="$(dig +time=3 +tries=1 +noall +comments @127.0.0.1 "${name}" A 2>/dev/null |
+        sed -n 's/.*status: \([A-Z]*\).*/\1/p' | head -n 1)"
+    [ "${status}" = "NOERROR" ] || [ "${status}" = "NXDOMAIN" ]
+}
+
+# What Android has for the network it uses now: NET its number there, DOMAIN
+# its search domain, SERVERS its name servers (DHCP's, or the user's own in
+# Android's settings) without this device's own addresses, and PRIVATE,
+# "hostname" with a Private DNS provider set by name.
+network()
+{
+    local dev own line server
+    NET=""; DOMAIN=""; SERVERS=""; PRIVATE=""
+    dev="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n '1s/.* dev \([^ ]*\).*/\1/p')"
+    [ -n "${dev}" ] || return 0
+    own="$(ip -o addr show 2>/dev/null | awk '{ sub(/\/.*/, "", $4); print $4 }')"
+    line="$(unchroot sh -c 'echo "private $(settings get global private_dns_mode 2>/dev/null)"; dumpsys connectivity' 2>/dev/null |
+        grep -m 2 -e '^private ' -e "InterfaceName: ${dev} ")"
+    PRIVATE="$(echo "${line}" | sed -n 's/^private //p')"
+    line="$(echo "${line}" | grep -m 1 "InterfaceName: ${dev} ")"
+    NET="$(echo "${line}" | grep -m 1 -o 'network{[0-9]*}' | head -n 1 | tr -dc 0-9)"
+    DOMAIN="$(echo "${line}" | sed -n 's/.*Domains: \([^ ]*\).*/\1/p')"
+    case "${DOMAIN}" in null|*[!A-Za-z0-9.,_-]*) DOMAIN="" ;; esac
+    DOMAIN="${DOMAIN%%,*}"
+    for server in $(echo "${line}" | grep -m 1 -o 'DnsAddresses: \[[^]]*\]' |
+        sed 's/DnsAddresses: \[//; s/\]//; s/[ \/]//g' | tr ',' ' '); do
+        case "${server}" in ''|127.*|::1|*[!0-9A-Fa-f.:]*) continue ;; esac
+        echo "${own}" | grep -qxF "${server}" || SERVERS="${SERVERS}${SERVERS:+ }${server}"
+    done
+}
+
+# resolv SERVER...: the container's /etc/resolv.conf.
+resolv()
+{
+    local server new
+    new="$(for server in "$@"; do echo "nameserver ${server}"; done)"
+    [ "$(cat /etc/resolv.conf 2>/dev/null)" = "${new}" ] && return 0
+    echo "${new}" > /etc/resolv.conf.trixie && mv /etc/resolv.conf.trixie /etc/resolv.conf
+}
+
+# android NET DOMAIN SERVER...: Android's resolver asks SERVER... on its
+# network NET, with the search domain DOMAIN.
+android()
+{
+    printf '%s\n' "$@" > "${RUN}/android"
+    unchroot sh -s -- "$@" <<'ANDROID' >/dev/null 2>&1
+net="$1"; domain="$2"; shift 2
+[ -n "$net" ] && [ $# -gt 0 ] || exit 1
+if service check dnsresolver 2>/dev/null | grep -q ": found"; then
+    # Android 10 and newer: IDnsResolver.setResolverConfiguration, with a
+    # ResolverParamsParcel written out field by field: its size, the network,
+    # Android's own numbers for judging a server (1800 25 8 64, and its
+    # defaults for the timeout and the retries), the servers, the search
+    # domains, and no Private DNS. Newer Androids have more fields after
+    # these, and take their defaults for what is not there. A string takes
+    # its length, its letters at two bytes each and two more, in fours.
+    string() { n=$(( (${#1} + 1) * 2 )); echo $(( 4 + (n + 3) / 4 * 4 )); }
+    size=$(( 4 + 28 + 4 + 4 + 8 + 4 + 4 )); servers=""; domains="i32 0"
+    for server in "$@"; do
+        size=$(( size + $(string "$server") )); servers="$servers s16 $server"
+    done
+    if [ -n "$domain" ]; then
+        size=$(( size + $(string "$domain") )); domains="i32 1 s16 $domain"
+    fi
+    service call dnsresolver 3 i32 1 i32 $size i32 "$net" i32 1800 i32 25 i32 8 i32 64 \
+        i32 0 i32 0 i32 $# $servers $domains s16 "" i32 0 i32 0 | grep -q "Parcel(.*00000000 "
+else
+    # Android 5 to 9
+    ndc resolver setnetdns "$net" "$domain" "$@" | grep -q "^200 "
+fi
+ANDROID
+}
+
+# Android's resolver as Android set it: the network's servers.
+android_release()
+{
+    [ -s "${RUN}/android" ] || return 0
+    network
+    # shellcheck disable=SC2086
+    [ -z "${NET}" ] || [ -z "${SERVERS}" ] || android "${NET}" "${DOMAIN}" ${SERVERS}
+    rm -f "${RUN}/android"
+}
+
+sync_dns()
+{
+    mkdir -p "${RUN}"
+    if [ "$(cat "${MODE_FILE}" 2>/dev/null)" != "auto" ]; then
+        # the user's own servers: the app wrote them, Android keeps its own
+        android_release
+        rm -f "${RUN}/state" "${RUN}/failed"
+        return 0
+    fi
+    local was args
+    was="$(cat "${RUN}/state" 2>/dev/null)"
+    if local_up; then
+        rm -f "${RUN}/failed"
+        # nothing changed since it was last set: only set again, as Android
+        # may have put its own back (it is not asked for its network every
+        # time)
+        if [ "${was}" = "local" ] && [ "$1" = "timer" ] && [ -s "${RUN}/android" ]; then
+            mapfile -t args < "${RUN}/android"
+            android "${args[@]}"
+            return 0
+        fi
+        network
+        resolv 127.0.0.1
+        if [ "${PRIVATE}" = "hostname" ] || [ -z "${NET}" ]; then
+            rm -f "${RUN}/android"
+        else
+            android "${NET}" "${DOMAIN}" 127.0.0.1
+        fi
+        [ "${was}" = "local" ] || say "the local name server answers: the container and Android ask 127.0.0.1"
+        echo local > "${RUN}/state"
+        return 0
+    fi
+    # down: at the second failure in a row, or at once where it was not up
+    if [ "${was}" = "local" ] && [ ! -e "${RUN}/failed" ]; then
+        : > "${RUN}/failed"
+        return 2
+    fi
+    network
+    if [ -n "${SERVERS}" ]; then
+        # shellcheck disable=SC2086
+        resolv ${SERVERS}
+        [ "${was}" = "network" ] || say "the local name server does not answer: the container and Android ask the network's (${SERVERS})"
+        echo network > "${RUN}/state"
+    else
+        SERVERS="${PUBLIC}"
+        # shellcheck disable=SC2086
+        resolv ${SERVERS}
+        [ "${was}" = "public" ] || say "the local name server does not answer and the network gave none: the container and Android ask ${PUBLIC}"
+        echo public > "${RUN}/state"
+    fi
+    if [ "${PRIVATE}" = "hostname" ] || [ -z "${NET}" ]; then
+        rm -f "${RUN}/android"
+    else
+        # shellcheck disable=SC2086
+        android "${NET}" "${DOMAIN}" ${SERVERS}
+    fi
+    # not settled while it is down: looked at again soon
+    return 1
+}
+
+if [ "$(id -u)" != "0" ]; then
+    echo "Please run as root." >&2
+    exit 1
+fi
+
+case "$1" in
+sync)
+    sync_dns "$2"
+    ;;
+off)
+    mkdir -p "${RUN}"
+    android_release
+    rm -f "${RUN}/state" "${RUN}/failed"
+    ;;
+status)
+    echo "setting: $(cat "${MODE_FILE}" 2>/dev/null || echo unknown)"
+    echo "in use: $(cat "${RUN}/state" 2>/dev/null || echo "the app's")"
+    echo "Android: $(tail -n +3 "${RUN}/android" 2>/dev/null | paste -sd' ' - | grep . || echo "its own")"
+    cat /etc/resolv.conf
+    ;;
+*)
+    echo "Usage: trixie-dns sync|off|status" >&2
+    exit 2
+    ;;
+esac

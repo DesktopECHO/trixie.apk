@@ -80,6 +80,9 @@ export GTK_OVERLAY_SCROLLING=0
 # (/usr/share/themes/Trixie.apk, in adw-gtk3-dark's colours).
 export GTK_THEME=Trixie.apk
 export ADW_DISABLE_PORTAL=1
+# File managers and file dialogs do not look for drives, phones and network
+# shares through gvfs's volume monitors.
+export GVFS_REMOTE_VOLUME_MONITOR_IGNORE=1
 # A GTK 3 program's dialog is not drawn until the session's rule for dialogs
 # has it where it stays (contrib/dialogs).
 [ -r /usr/local/lib/libtrixie-dialogs.so ] &&

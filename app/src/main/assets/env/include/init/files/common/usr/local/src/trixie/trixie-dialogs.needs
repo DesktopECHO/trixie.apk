@@ -305,3 +305,4 @@ gdk_window_get_type
 cairo_region_contains_rectangle
 gdk_window_set_invalidate_handler
 gtk_tree_view_get_bin_window
+gtk_settings_get_default

@@ -997,22 +997,24 @@ to tap shows. The 10 pixels of room above the first row of programs have the
 list's own colour, so that nothing shows between the panel and the list.
 
 Super+Space opens the Whisker menu and closes an open one (the client's
-toolbar button sends it; `trixie-screen-fit` binds it). Super+Shift+Space is
-what Android's Home sends with Trixie.apk Launcher, and always brings the
-menu on its Favorites with an empty search field, open or not. It is no
-shortcut of the desktop's: `libtrixie-dialogs.so`, in the panel's process
-that has the menu, takes the key itself. While the menu is closed it grabs
-the key and opens the menu as the panel's "popup" does, with no program
-started; while the menu is open it lets the key go, so that the key comes
-to the menu and nothing takes the menu's focus (Whisker closes when it
-loses the focus, as it would to a shortcut's grab), and takes it there
-before a space is typed into the search field. Another program's open
-menu (a window's, a program's own) has the keyboard to itself, and neither
-the grab nor the Whisker menu gets the key then: so the key is acted on as
-the X server's raw key events (XInput 2), which come whoever has the
-keyboard, and a menu that has the keyboard is sent Escape first (XTest). A user whose
-buttons still ran `trixie-power` directly gets `trixie-power-ask` at the
-next session.
+toolbar button sends it). Super+Shift+Space is what Android's Home sends
+with Trixie.apk Launcher, and always brings the menu on its Favorites with
+an empty search field, open or not. Neither is a shortcut of the desktop's
+(`trixie-screen-fit` takes away the ones an older Trixie set):
+`libtrixie-dialogs.so`, in the panel's process that has the menu, takes the
+keys itself. While the menu is closed it grabs the keys and opens the menu
+as the panel's "popup" does, with no program started; while the menu is open
+it lets the key go, so that the key comes to the menu and nothing takes the
+menu's focus (Whisker closes when it loses the focus, as it would to a
+shortcut's grab), and takes it there before a space is typed into the search
+field. Another program's open menu (a window's, a program's own) has the
+keyboard to itself, and neither the grab nor the Whisker menu gets the key
+then: so the key is acted on as the X server's raw key events (XInput 2),
+which come whoever has the keyboard, and a menu that has the keyboard is
+sent Escape first (XTest). The search field's cursor does not blink, so an
+open menu left alone gives the screen no new pictures. A user whose buttons
+still ran `trixie-power` directly gets `trixie-power-ask` at the next
+session.
 
 Beside it at the menu's foot are a restart and a power-off button, for the
 device itself. Each runs `trixie-power-ask` (`restart`, `off`), which asks

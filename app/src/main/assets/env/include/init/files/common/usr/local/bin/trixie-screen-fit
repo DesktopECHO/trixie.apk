@@ -464,11 +464,11 @@ then
 fi
 
 # Super+Space opens the Whisker menu, and closes an open one: the client's
-# button sends it when it is tapped. Xfce copies its own shortcuts to the
-# user's at the start of the first session, which would take this one out,
-# so it is set once that has been done. Super+Shift+Space is Android's Home,
-# which the panel takes itself (libtrixie-dialogs): no shortcut for it, as
-# one would keep the key from the panel.
+# button sends it when it is tapped. Super+Shift+Space is Android's Home.
+# The panel takes both itself (libtrixie-dialogs), with no program started:
+# no shortcut for either, as one would keep the key from the panel. Xfce
+# copies its own shortcuts to the user's at the start of the first session,
+# so the ones an older Trixie set are taken away once that has been done.
 (
 	i=0
 	until [ "$(xfconf-query -c xfce4-keyboard-shortcuts -p /commands/custom/override 2>/dev/null)" = true ] ||
@@ -478,7 +478,7 @@ fi
 		i=$((i + 1))
 	done
 	xfconf-query -c xfce4-keyboard-shortcuts -p '/commands/custom/<Super>space' \
-		-n -t string -s xfce4-popup-whiskermenu 2>/dev/null
+		-r 2>/dev/null
 	xfconf-query -c xfce4-keyboard-shortcuts -p '/commands/custom/<Shift><Super>space' \
 		-r 2>/dev/null
 ) &

@@ -254,6 +254,7 @@ extern void gtk_cell_renderer_get_preferred_width(void *cell, void *widget, int 
                                                   int *natural);
 extern void gtk_tree_view_column_set_min_width(void *column, int min_width);
 extern void g_object_set(void *object, const char *name, ...);
+extern void *gtk_settings_get_default(void);
 extern void gtk_label_set_ellipsize(void *label, int mode);
 extern void *gtk_widget_get_ancestor(void *widget, unsigned long type);
 extern unsigned long gtk_file_chooser_widget_get_type(void);
@@ -2137,7 +2138,14 @@ static void whisker_hold(void *widget)
  * key is also read as the X server's raw key events (XInput 2), which come
  * whoever has the keyboard, and those are what Home acts on; the grab and
  * the open menu then only keep the key from going anywhere else. A menu
- * that has the keyboard is sent Escape first (XTest), and closes. */
+ * that has the keyboard is sent Escape first (XTest), and closes.
+ *
+ * Super+Space, which the client's toolbar button sends, is taken the same
+ * way: it opens the menu as Home does, and closes an open one, as the
+ * panel's "popup" does. It was a shortcut of the desktop's, which started
+ * xfce4-popup-whiskermenu, which asked the panel over D-Bus, which asked
+ * this process: a twentieth of a second more on a Fire 7, and a tenth of
+ * a second more to close the menu. */
 static void whisker_find(void *container, void **entry, void **category, int depth)
 {
     void *children = gtk_container_get_children(container);
@@ -2272,6 +2280,7 @@ static struct {
     unsigned long size_atom; /* _TRIXIE_MENU_SIZE, on the root window */
     unsigned int keycode;
     int grabbed, retrying, ensuring, tries;
+    int toggles;         /* Super+Space has been grabbed here: no one else takes it */
     int input;           /* XInput's number when raw keys are read, or 0 */
     unsigned int super[2], shift[2], escape;
     int super_down, shift_down;
@@ -2280,33 +2289,44 @@ static struct {
 } home;
 
 static const unsigned int home_locks[4] = { 0, LOCK_MASK, MOD2_MASK, LOCK_MASK | MOD2_MASK };
+/* Home's keys, then the toolbar button's: home.grabbed has bit 1 << each */
+static const unsigned int home_mods[2] = { SHIFT_MASK | MOD4_MASK, MOD4_MASK };
+
+static void home_ungrab_mods(void *display, int which)
+{
+    int i;
+
+    for (i = 0; i < 4; i++)
+        XUngrabKey(display, (int)home.keycode, home_mods[which] | home_locks[i],
+                   XDefaultRootWindow(display));
+}
 
 static void home_ungrab(void)
 {
     void *display = gdk_x11_get_default_xdisplay();
-    int i;
+    int which;
 
     if (!home.grabbed || display == (void *)0)
         return;
-    home.grabbed = 0;
     gdk_x11_display_error_trap_push(gdk_display_get_default());
-    for (i = 0; i < 4; i++)
-        XUngrabKey(display, (int)home.keycode, SHIFT_MASK | MOD4_MASK | home_locks[i],
-                   XDefaultRootWindow(display));
+    for (which = 0; which < 2; which++)
+        if (home.grabbed & (1 << which))
+            home_ungrab_mods(display, which);
+    home.grabbed = 0;
     gdk_x11_display_error_trap_pop(gdk_display_get_default());
 }
 
 static int home_grab_again(void *data);
 
-/* The key grabbed while the menu is closed. Another program that has it
+/* The keys grabbed while the menu is closed. Another program that has one
  * (a shortcut of the desktop's for it, until trixie-screen-fit has taken
  * that away) is waited for. */
 static void home_grab(void)
 {
     void *display = gdk_x11_get_default_xdisplay(), *window;
-    int i;
+    int i, which, failed = 0;
 
-    if (home.plugin == (void *)0 || home.grabbed || display == (void *)0)
+    if (home.plugin == (void *)0 || home.grabbed == 3 || display == (void *)0)
         return;
     window = whisker_window();
     if (window != (void *)0 && gtk_widget_get_mapped(window))
@@ -2315,13 +2335,25 @@ static void home_grab(void)
         home.keycode = XKeysymToKeycode(display, SPACE);
     if (home.keycode == 0)
         return;
-    gdk_x11_display_error_trap_push(gdk_display_get_default());
-    for (i = 0; i < 4; i++)
-        XGrabKey(display, (int)home.keycode, SHIFT_MASK | MOD4_MASK | home_locks[i],
-                 XDefaultRootWindow(display), 1, 1 /* GrabModeAsync */, 1);
-    home.grabbed = 1;
-    if (gdk_x11_display_error_trap_pop(gdk_display_get_default()) != 0) {
-        home_ungrab();
+    for (which = 0; which < 2; which++) {
+        if (home.grabbed & (1 << which))
+            continue;
+        gdk_x11_display_error_trap_push(gdk_display_get_default());
+        for (i = 0; i < 4; i++)
+            XGrabKey(display, (int)home.keycode, home_mods[which] | home_locks[i],
+                     XDefaultRootWindow(display), 1, 1 /* GrabModeAsync */, 1);
+        if (gdk_x11_display_error_trap_pop(gdk_display_get_default()) == 0) {
+            home.grabbed |= 1 << which;
+            if (which == 1)
+                home.toggles = 1;
+        } else {
+            failed = 1;
+            gdk_x11_display_error_trap_push(gdk_display_get_default());
+            home_ungrab_mods(display, which);
+            gdk_x11_display_error_trap_pop(gdk_display_get_default());
+        }
+    }
+    if (failed) {
         if (!home.retrying) {
             home.retrying = 1;
             g_timeout_add(1000, home_grab_again, (void *)0);
@@ -2400,6 +2432,25 @@ static void home_pressed(void)
     home.tries = 0;
     home_show();
     if (!home.ensuring) {
+        home.ensuring = 1;
+        g_timeout_add(150, home_ensure, (void *)0);
+    }
+}
+
+/* Super+Space, the toolbar button: an open menu closes, as the panel's
+ * "popup" has it (and stays, held open); a closed one opens as for Home,
+ * but is not opened again a moment later, which a second tap that closed
+ * it would undo. Only for another program's menu closed first. */
+static void toggle_pressed(void)
+{
+    void *window = whisker_window();
+
+    if (window != (void *)0 && gtk_widget_get_visible(window)) {
+        home_popup();
+        return;
+    }
+    home.tries = 0;
+    if (home_show() && !home.ensuring) {
         home.ensuring = 1;
         g_timeout_add(150, home_ensure, (void *)0);
     }
@@ -2487,6 +2538,29 @@ static void menu_screen_changed(void *screen)
     }
 }
 
+/* Another program has the key grabbed for WHICH (Home's, the toolbar
+ * button's): a shortcut of the desktop's put back after the panel had the
+ * key, while the menu was open and the panel had let the key go. That
+ * program acts on the key, and opens the menu or closes it: the panel
+ * acting on it too had the menu open and close again at once. */
+static int others_have(int which)
+{
+    void *display = gdk_x11_get_default_xdisplay();
+    int i, taken;
+
+    if (display == (void *)0 || home.keycode == 0 || (home.grabbed & (1 << which)))
+        return 0;
+    gdk_x11_display_error_trap_push(gdk_display_get_default());
+    for (i = 0; i < 4; i++)
+        XGrabKey(display, (int)home.keycode, home_mods[which] | home_locks[i],
+                 XDefaultRootWindow(display), 1, 1 /* GrabModeAsync */, 1);
+    taken = gdk_x11_display_error_trap_pop(gdk_display_get_default()) != 0;
+    gdk_x11_display_error_trap_push(gdk_display_get_default());
+    home_ungrab_mods(display, which);
+    gdk_x11_display_error_trap_pop(gdk_display_get_default());
+    return taken;
+}
+
 /* The X server's raw keys: Home's, with Super and Shift held. */
 static void home_raw(const struct x_raw_event *raw, int press)
 {
@@ -2498,8 +2572,13 @@ static void home_raw(const struct x_raw_event *raw, int press)
     } else if (code == home.shift[0] || code == home.shift[1]) {
         home.shift_down = press;
     } else if (press && code == home.keycode && !(raw->flags & KEY_REPEAT) &&
-               home.super_down && home.shift_down && raw->time - home.super_at < HELD_MS) {
-        home_pressed();
+               home.super_down && raw->time - home.super_at < HELD_MS) {
+        if (home.shift_down) {
+            if (!others_have(0))
+                home_pressed();
+        } else if (home.toggles && !others_have(1)) {
+            toggle_pressed();
+        }
     }
 }
 
@@ -2563,12 +2642,15 @@ static int home_event(void *xevent, void *event, void *data)
         return 0;
     }
     if ((key->type != 2 /* KeyPress */ && key->type != 3 /* KeyRelease */) ||
-        home.keycode == 0 || key->keycode != home.keycode ||
-        (key->state & (SHIFT_MASK | MOD4_MASK)) != (SHIFT_MASK | MOD4_MASK))
+        home.keycode == 0 || key->keycode != home.keycode || !(key->state & MOD4_MASK))
         return 0; /* GDK_FILTER_CONTINUE */
     /* acted on here only where the raw keys are not read */
-    if (key->type == 2 && home.input == 0)
-        home_pressed();
+    if (key->type == 2 && home.input == 0) {
+        if (key->state & SHIFT_MASK)
+            home_pressed();
+        else if (home.toggles)
+            toggle_pressed();
+    }
     return 2; /* GDK_FILTER_REMOVE */
 }
 
@@ -2590,6 +2672,11 @@ static void home_plugin(void *widget)
         struct x_window_attributes root;
 
         home.plugin = g_object_ref(widget);
+        /* The search field's cursor does not blink: each blink was a new
+         * picture of the screen for the compositor and the client, two a
+         * second while the menu was open. The process has only the menu. */
+        if (gtk_settings_get_default() != (void *)0)
+            g_object_set(gtk_settings_get_default(), "gtk-cursor-blink", 0, (void *)0);
         if (display != (void *)0) {
             home_watch(display);
             /* the root window's properties, with what GDK asks of it */
@@ -2618,10 +2705,14 @@ static int whisker_key(void *window, const int *event, void *data)
     if (*event != 8 /* GDK_KEY_PRESS */ && *event != 9 /* GDK_KEY_RELEASE */)
         return 0;
     if (!gdk_event_get_keyval(event, &keyval) || !gdk_event_get_state(event, &state) ||
-        keyval != SPACE || !(state & SHIFT_MASK) || !(state & (MOD4_MASK | SUPER_MASK)))
+        keyval != SPACE || !(state & (MOD4_MASK | SUPER_MASK)))
         return 0;
-    if (*event == 8 && home.input == 0)
-        whisker_favorites(window);
+    if (*event == 8 && home.input == 0) {
+        if (state & SHIFT_MASK)
+            whisker_favorites(window);
+        else if (home.toggles)
+            toggle_pressed();
+    }
     return 1;
 }
 
@@ -2633,12 +2724,25 @@ static int whisker_key(void *window, const int *event, void *data)
 static void *last_category;
 static int category_restoring;
 
+static int whisker_mark_drawn(void *window);
+
 static int category_back(void *window)
 {
+    int changed = 0;
+
     category_restoring = 0;
     if (last_category != (void *)0 && gtk_widget_get_toplevel(last_category) == window &&
-        gtk_widget_get_visible(last_category) && !gtk_toggle_button_get_active(last_category))
+        gtk_widget_get_visible(last_category) && !gtk_toggle_button_get_active(last_category)) {
         gtk_toggle_button_set_active(last_category, 1);
+        changed = 1;
+    }
+    /* the menu drew itself while this waited (whisker_drawn): it is drawn
+     * again for what changed, or is as it will be shown */
+    if (g_object_get_data(window, "trixie-whisker-drawn-pending") == (void *)2L) {
+        g_object_set_data(window, "trixie-whisker-drawn-pending", changed ? (void *)1L : (void *)0);
+        if (!changed)
+            g_timeout_add(0, whisker_mark_drawn, g_object_ref(window));
+    }
     g_object_unref(window);
     return 0;
 }
@@ -3421,6 +3525,45 @@ static void cache_icons(void)
     }
 }
 
+/* The menu has drawn itself once since it opened, on the category it opens
+ * on: _TRIXIE_MENU_DRAWN (a count) on its window says so, once the picture
+ * has gone to the X server, and trixie-text-focus, which keeps the menu
+ * unseen until it is laid out and in its place, shows it then rather than
+ * after a while with nothing changing. */
+#define DRAWN_PENDING "trixie-whisker-drawn-pending"
+
+static int whisker_mark_drawn(void *window)
+{
+    static unsigned long atom, count;
+    void *display = gdk_x11_get_default_xdisplay(), *own = gtk_widget_get_window(window);
+
+    if (display != (void *)0 && own != (void *)0 && gtk_widget_get_mapped(window)) {
+        if (atom == 0)
+            atom = XInternAtom(display, "_TRIXIE_MENU_DRAWN", 0);
+        count++;
+        XChangeProperty(display, gdk_x11_window_get_xid(own), atom, XA_CARDINAL, 32,
+                        0 /* PropModeReplace */, (unsigned char *)&count, 1);
+        XFlush(display);
+    }
+    g_object_unref(window);
+    return 0;
+}
+
+static int whisker_drawn(void *window, void *cr, void *data)
+{
+    (void)cr; (void)data;
+    /* not before the category last chosen is chosen again (category_back) */
+    if (g_object_get_data(window, DRAWN_PENDING) == (void *)0)
+        return 0;
+    if (category_restoring) {
+        g_object_set_data(window, DRAWN_PENDING, (void *)2L);
+        return 0;
+    }
+    g_object_set_data(window, DRAWN_PENDING, (void *)0);
+    g_timeout_add(0, whisker_mark_drawn, g_object_ref(window));
+    return 0;
+}
+
 static void whisker_opens(void *window)
 {
     smooth_lists(window);
@@ -3430,7 +3573,9 @@ static void whisker_opens(void *window)
         g_object_set_data(window, FAVORED, (void *)1L);
         g_signal_connect_data(window, "event", (void *)whisker_key, (void *)0, (void *)0, 0);
         g_signal_connect_data(window, "unmap", (void *)whisker_closes, (void *)0, (void *)0, 1 /* after */);
+        g_signal_connect_data(window, "draw", (void *)whisker_drawn, (void *)0, (void *)0, 1 /* after */);
     }
+    g_object_set_data(window, DRAWN_PENDING, (void *)1L);
     home_ungrab();
     unmark_button();
     whisker_favorites(window);

@@ -182,8 +182,8 @@ public class SessionActivity extends AppCompatActivity
 		return true;
 	}
 
-	// Super+Space, which the desktop session binds to its menu
-	// (trixie-screen-fit): the Whisker menu opens, or closes if it is open.
+	// Super+Space, which the panel takes for its menu (libtrixie-dialogs):
+	// the Whisker menu opens, or closes if it is open.
 	private void openMenu()
 	{
 		menuKey(false);

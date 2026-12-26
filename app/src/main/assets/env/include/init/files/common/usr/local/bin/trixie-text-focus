@@ -1382,6 +1382,8 @@ def xfconf(method, args, reply):
 def set_menu_size(width, height):
     """Sets the Whisker menu's size for a screen of WIDTH and HEIGHT pixels,
     as trixie-screen-fit does: false when xfconfd cannot be asked."""
+    global menu_size_known
+    menu_size_known = None
     try:
         scale = xfconf("GetProperty", GLib.Variant("(ss)", ("xsettings",
                                                             "/Gdk/WindowScalingFactor")),
@@ -1405,9 +1407,19 @@ def set_menu_size(width, height):
     return True
 
 
-def menu_size():
+# The Whisker menu's size as last asked of xfconfd, with the screen's size
+# then, until a setting of the panel's plugins or the scale changes
+# (on_setting), or the screen's size does: it is asked as the menu opens,
+# before it is shown, and four calls took a tenth of a second there.
+menu_size_known = None
+
+
+def menu_size(screen=None):
     """The size the Whisker menu is set to, in the screen's pixels; None
-    when xfconfd cannot be asked."""
+    when xfconfd cannot be asked. SCREEN: the screen's size now."""
+    global menu_size_known
+    if screen and menu_size_known and menu_size_known[0] == screen:
+        return menu_size_known[1]
     try:
         scale = xfconf("GetProperty", GLib.Variant("(ss)", ("xsettings",
                                                             "/Gdk/WindowScalingFactor")),
@@ -1417,10 +1429,14 @@ def menu_size():
                          "(a{sv})")[0]
         for name, kind in plugins.items():
             if kind == "whiskermenu":
-                return tuple(int(xfconf("GetProperty",
+                size = tuple(int(xfconf("GetProperty",
                                         GLib.Variant("(ss)", ("xfce4-panel", name + "/" + key)),
                                         "(v)")[0]) * scale
                              for key in ("menu-width", "menu-height"))
+                # kept only while changes are heard of
+                if screen and session_bus:
+                    menu_size_known = (screen, size)
+                return size
     except (GLib.Error, TypeError, ValueError):
         pass
     return None
@@ -1429,6 +1445,8 @@ def menu_size():
 def set_menu_height(room):
     """Sets the Whisker menu's height for ROOM, in GTK's pixels, as
     trixie-screen-fit --menu does: false when xfconfd cannot be asked."""
+    global menu_size_known
+    menu_size_known = None
     try:
         scale = xfconf("GetProperty", GLib.Variant("(ss)", ("xsettings",
                                                             "/Gdk/WindowScalingFactor")),
@@ -1503,8 +1521,11 @@ def menu_top():
 
 def on_setting(connection, sender, path, interface, signal, parameters):
     """A setting changed: the client hears the panel's new height."""
-    global panel_known
+    global panel_known, menu_size_known
     channel, name = parameters.unpack()[:2]
+    if (channel == "xfce4-panel" and name.startswith("/plugins")) or \
+       (channel == "xsettings" and name == "/Gdk/WindowScalingFactor"):
+        menu_size_known = None
     if (channel == "xfce4-panel" and name.startswith("/panels/")) or \
        (channel == "xsettings" and name == "/Gdk/WindowScalingFactor"):
         height = panel_height()
@@ -1903,6 +1924,8 @@ class MenuWindow:
     CREATE_NOTIFY = 16
     STRUCTURE_NOTIFY_MASK = 1 << 17
     SUBSTRUCTURE_NOTIFY_MASK = 1 << 19
+    PROPERTY_CHANGE_MASK = 1 << 22
+    PROPERTY_NOTIFY = 28
     XA_CARDINAL = 6
 
     def __init__(self):
@@ -2008,6 +2031,9 @@ class MenuWindow:
         # a window's _NET_WM_WINDOW_OPACITY changes over its _TRIXIE_FADE
         self.fades_atom = x.XInternAtom(self.dpy, b"_TRIXIE_FB_FADES", 0)
         self.fade_atom = x.XInternAtom(self.dpy, b"_TRIXIE_FADE", 0)
+        # libtrixie-dialogs.so writes it on the menu once the menu has drawn
+        # itself after it opened
+        self.drawn_atom = x.XInternAtom(self.dpy, b"_TRIXIE_MENU_DRAWN", 0)
         self.event = (ctypes.c_long * 24)()
         self.watching = False
         # before what else waits, so the menu is moved up without delay
@@ -2082,7 +2108,8 @@ class MenuWindow:
         log("menu window 0x%x" % self.window)
         self.no_shadow(self.window)
         self.fade_over(self.window, self.FADE_IN)
-        self.x.XSelectInput(self.dpy, self.window, self.STRUCTURE_NOTIFY_MASK)
+        self.x.XSelectInput(self.dpy, self.window,
+                            self.STRUCTURE_NOTIFY_MASK | self.PROPERTY_CHANGE_MASK)
         self.x.XFlush(self.dpy)
         if "IsViewable" in out:
             self.mapped = True
@@ -2155,11 +2182,18 @@ class MenuWindow:
                     # its name is set before it is shown
                     self.x.XSelectInput(self.dpy, window, self.STRUCTURE_NOTIFY_MASK)
                 continue
+            if kind == self.PROPERTY_NOTIFY:
+                # (the window, then the property's atom)
+                if self.window and told == self.window and window == self.drawn_atom:
+                    self.drawn()
+                continue
             if not self.window and kind == self.MAP_NOTIFY and told == window \
                     and self.name_of(window) == "Whisker Menu":
                 self.window = window
                 self.watch(False)
                 log("menu window 0x%x, as it opens" % window)
+                self.x.XSelectInput(self.dpy, window,
+                                    self.STRUCTURE_NOTIFY_MASK | self.PROPERTY_CHANGE_MASK)
                 self.no_shadow(window)
                 self.fade_over(window, self.FADE_IN)
                 # not seen until it has been moved and laid out, as below
@@ -2243,6 +2277,14 @@ class MenuWindow:
             # before what else waits: looking at the menu's search field,
             # which has just got the keyboard, takes a fifth of a second
             self.settling = GLib.timeout_add(wait, self.show, priority=GLib.PRIORITY_HIGH)
+
+    def drawn(self):
+        """The menu has drawn itself since it opened: it is laid out, and is
+        shown now if it is where it goes, without waiting for a while with
+        no change (settle)."""
+        if self.mapped and self.level <= 0.0 and self.settling and not self.to_top():
+            log("menu drawn: shown")
+            self.settle(0)
 
     def show(self):
         self.settling = 0
@@ -2404,8 +2446,8 @@ class MenuWindow:
         global menu_closed_at
         if menu_closed_at or self.refits >= self.REFITS:
             return False
-        wanted = menu_size()
         screen = self.root_size()
+        wanted = menu_size(screen)
         width, height = ctypes.c_uint(), ctypes.c_uint()
         other, n = ctypes.c_uint(), ctypes.c_int()
         win = ctypes.c_ulong()

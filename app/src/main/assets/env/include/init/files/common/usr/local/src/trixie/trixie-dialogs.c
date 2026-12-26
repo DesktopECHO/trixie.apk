@@ -482,6 +482,63 @@ extern char *g_strstr_len(const char *text, long length, const char *needle);
 extern void g_unsetenv(const char *variable);
 extern const char *g_getenv(const char *variable);
 extern char *g_icon_to_string(void *icon);
+struct type_query {     /* GTypeQuery */
+    unsigned long type;
+    const char *type_name;
+    unsigned int class_size, instance_size;
+};
+extern void g_type_query(unsigned long type, struct type_query *query);
+extern void g_object_set_data_full(void *object, const char *key, void *data, void (*destroy)(void *));
+extern int gdk_window_get_width(void *window);
+extern int gdk_window_get_height(void *window);
+extern unsigned long gdk_window_get_type(void);
+extern int cairo_region_contains_rectangle(void *region, const struct rectangle *rectangle);
+extern void gdk_window_set_invalidate_handler(void *window, void (*handler)(void *window, void *region));
+extern void *gtk_tree_view_get_bin_window(void *tree_view);
+extern void *g_hash_table_new_full(unsigned int (*hash)(const void *),
+                                   int (*equal)(const void *, const void *),
+                                   void (*key_destroy)(void *), void (*value_destroy)(void *));
+extern int g_hash_table_lookup_extended(void *table, const void *key, void **orig_key, void **value);
+extern int g_hash_table_insert(void *table, void *key, void *value);
+extern void g_hash_table_remove_all(void *table);
+extern unsigned int g_str_hash(const void *text);
+extern int g_str_equal(const void *a, const void *b);
+extern char *g_strdup_printf(const char *format, ...);
+extern void *gtk_widget_get_screen(void *widget);
+extern void *gtk_icon_theme_get_for_screen(void *screen);
+extern void *gtk_icon_theme_lookup_by_gicon_for_scale(void *theme, void *icon, int size, int scale,
+                                                      int flags);
+extern void *gtk_icon_theme_lookup_icon_for_scale(void *theme, const char *name, int size,
+                                                  int scale, int flags);
+extern void *gtk_icon_info_load_surface(void *info, void *window, void **error);
+extern int gdk_cairo_get_clip_rectangle(void *cr, struct rectangle *rect);
+extern int gdk_rectangle_intersect(const struct rectangle *a, const struct rectangle *b,
+                                   struct rectangle *dest);
+extern int cairo_image_surface_get_width(void *surface);
+extern int cairo_image_surface_get_height(void *surface);
+extern void cairo_set_source_surface(void *cr, void *surface, double x, double y);
+extern void cairo_rectangle(void *cr, double x, double y, double width, double height);
+extern void cairo_surface_destroy(void *surface);
+extern unsigned int g_hash_table_size(void *table);
+extern void *cairo_image_surface_create(int format, int width, int height);
+extern void cairo_surface_set_device_scale(void *surface, double x_scale, double y_scale);
+extern void *cairo_create(void *surface);
+extern void cairo_destroy(void *cr);
+extern int gtk_widget_get_state_flags(void *widget);
+extern unsigned long gtk_adjustment_get_type(void);
+extern int gtk_widget_get_realized(void *widget);
+extern void *gtk_scrollable_get_vadjustment(void *scrollable);
+extern void *gtk_scrollable_get_hadjustment(void *scrollable);
+extern double gtk_adjustment_get_value(void *adjustment);
+extern void *gdk_window_get_children(void *window);
+extern void gdk_window_get_user_data(void *window, void **data);
+extern void gdk_window_move(void *window, int x, int y);
+extern void *g_malloc0(unsigned long size);
+extern void cairo_surface_flush(void *surface);
+extern void *gdk_window_create_similar_surface(void *window, int content, int width, int height);
+extern void cairo_paint(void *cr);
+extern unsigned char *cairo_image_surface_get_data(void *surface);
+extern int cairo_image_surface_get_stride(void *surface);
 extern int gtk_tree_model_get_iter(void *model, struct iter *iter, void *path);
 extern int gtk_tree_model_get_n_columns(void *model);
 extern unsigned long gtk_tree_model_get_column_type(void *model, int column);
@@ -3006,6 +3063,58 @@ static void whisker_phi(void *window)
  * for the small parts too, and leave the wheel to their scrolled pane; the
  * pointer's moves still select. */
 #define SMOOTH "trixie-smooth"
+static void texts_changed(void);
+
+/* As a grid scrolls, GTK moves its drawing and then walks every program
+ * in it for the accessibility bus, to tell it which are showing: a fifth
+ * of the menu's time as a finger scrolled it, once the icons and names
+ * were kept, and as much again for the bus and its listeners. Nothing
+ * here asks the menu's grids which programs show (trixie-text-focus
+ * follows the focus and Chromium's address bar), so in Whisker's grids
+ * the scroll only moves the drawing, as GTK's own handler does first. */
+static void grid_scrolled(void *adjustment, void *grid)
+{
+    void *window = gtk_widget_get_window(grid), *children, *drawn = (void *)0;
+    struct list *child;
+
+    (void)adjustment;
+    if (window == (void *)0 || !gtk_widget_get_realized(grid))
+        return;
+    children = gdk_window_get_children(window);
+    for (child = children; child != (void *)0; child = child->next) {
+        void *owner = (void *)0;
+
+        gdk_window_get_user_data(child->data, &owner);
+        if (owner == grid)
+            drawn = child->data;
+    }
+    g_list_free(children);
+    if (drawn != (void *)0)
+        gdk_window_move(drawn, -(int)gtk_adjustment_get_value(gtk_scrollable_get_hadjustment(grid)),
+                        -(int)gtk_adjustment_get_value(gtk_scrollable_get_vadjustment(grid)));
+}
+
+static void quiet_scroll(void *grid)
+{
+    void *adjustments[2];
+    unsigned int changed = g_signal_lookup("value-changed", gtk_adjustment_get_type());
+    int i;
+
+    adjustments[0] = gtk_scrollable_get_hadjustment(grid);
+    adjustments[1] = gtk_scrollable_get_vadjustment(grid);
+    for (i = 0; i < 2; i++) {
+        if (adjustments[i] == (void *)0)
+            return;
+    }
+    for (i = 0; i < 2; i++) {
+        /* GTK's handler, the one the grid gave the adjustment itself */
+        if (g_signal_handlers_block_matched(adjustments[i], 1 | 16 /* by signal and data */, changed,
+                                            0, (void *)0, (void *)0, grid) == 0)
+            continue;
+        g_signal_connect_data(adjustments[i], "value-changed", (void *)grid_scrolled, grid,
+                              (void *)0, 0);
+    }
+}
 static void smooth_lists(void *widget)
 {
     if (g_type_check_instance_is_a(widget, gtk_icon_view_get_type()) ||
@@ -3016,6 +3125,10 @@ static void smooth_lists(void *widget)
             g_signal_handlers_block_matched(widget, 1 /* by signal */,
                                             g_signal_lookup("scroll-event", gtk_widget_get_type()), 0,
                                             (void *)0, (void *)0, (void *)0);
+            if (g_type_check_instance_is_a(widget, gtk_icon_view_get_type()))
+                quiet_scroll(widget);
+            g_signal_connect_data(widget, "style-updated", (void *)texts_changed, (void *)0,
+                                  (void *)0, 0);
         }
     } else if (g_type_check_instance_is_a(widget, gtk_container_get_type())) {
         void *children = gtk_container_get_children(widget);
@@ -3027,9 +3140,291 @@ static void smooth_lists(void *widget)
     }
 }
 
+/* Whisker draws each program's icon by looking it up in the icon theme and
+ * loading its file again, every time the list is drawn: the icon theme
+ * keeps the last few it loaded, fewer than a page of the list shows with
+ * the categories, so as a finger scrolled the list, each frame read and
+ * decoded every icon on it, a third of the menu's time. Whisker's icon cell
+ * draws here instead (its class's render), the same way, from the pictures
+ * it loaded before; they go when the icon theme changes. */
+#define USE_BUILTIN 4
+#define ICON_FORCE_SIZE 16
+static void (*whisker_render)(void *, void *, void *, const struct rectangle *,
+                              const struct rectangle *, int);
+static void *icon_pictures;     /* "SIZE SCALE LAUNCHER ICON" -> struct picture, or NULL */
+/* A picture kept, in the X server: drawn from there, it is not sent to the
+ * X server again for every frame, which held each frame up until the X
+ * server had drawn the one before. X, Y, WIDTH and HEIGHT, in the
+ * picture's pixels, are the part of it that is drawn. */
+struct picture {
+    void *surface;
+    int x, y, width, height;
+};
+
+static void destroy_picture(void *picture)
+{
+    if (picture != (void *)0) {
+        cairo_surface_destroy(((struct picture *)picture)->surface);
+        g_free(picture);
+    }
+}
+
+/* IMAGE, of SCALE, as a picture kept in WINDOW's X server (or, where
+ * that cannot be made, IMAGE itself); IMAGE is given up. */
+static void *on_server(void *window, void *image, int scale)
+{
+    void *kept, *drawing;
+
+    if (window == (void *)0)
+        return image;
+    kept = gdk_window_create_similar_surface(window, 0x3000 /* COLOR_ALPHA */,
+                                             (int)(cairo_image_surface_get_width(image) / (double)scale),
+                                             (int)(cairo_image_surface_get_height(image) / (double)scale));
+    if (kept == (void *)0)
+        return image;
+    drawing = cairo_create(kept);
+    cairo_set_source_surface(drawing, image, 0, 0);
+    cairo_paint(drawing);
+    cairo_destroy(drawing);
+    cairo_surface_destroy(image);
+    return kept;
+}
+static void icons_changed(void)
+{
+    g_hash_table_remove_all(icon_pictures);
+}
+
+static void *icon_picture(void *widget, void *theme, void *icon, int size, int launcher)
+{
+    int scale = gtk_widget_get_scale_factor(widget);
+    void *window = gtk_widget_get_window(widget);
+    void *surface = (void *)0, *info;
+    struct picture *picture;
+
+    info = gtk_icon_theme_lookup_by_gicon_for_scale(theme, icon, size, scale,
+                                                    USE_BUILTIN | ICON_FORCE_SIZE);
+    if (info != (void *)0) {
+        surface = gtk_icon_info_load_surface(info, window, (void *)0);
+        g_object_unref(info);
+    }
+    if (surface == (void *)0) {
+        info = gtk_icon_theme_lookup_icon_for_scale(theme, launcher ? "application-x-executable" : "applications-other",
+                                                    size, scale, USE_BUILTIN | ICON_FORCE_SIZE);
+        if (info != (void *)0) {
+            surface = gtk_icon_info_load_surface(info, window, (void *)0);
+            g_object_unref(info);
+        }
+    }
+    if (surface == (void *)0)
+        return (void *)0;
+    picture = g_malloc0(sizeof *picture);
+    picture->width = cairo_image_surface_get_width(surface);
+    picture->height = cairo_image_surface_get_height(surface);
+    picture->surface = on_server(window, surface, scale);
+    return picture;
+}
+
+static void cached_icon_render(void *cell, void *cr, void *widget, const struct rectangle *background,
+                               const struct rectangle *area, int flags)
+{
+    void *icon = (void *)0, *launcher = (void *)0, *found;
+    struct picture *picture;
+    void *theme = gtk_icon_theme_get_for_screen(gtk_widget_get_screen(widget));
+    struct rectangle clip, place, drawn;
+    char *name, *key;
+    int size = 0, scale;
+
+    g_object_get(cell, "gicon", &icon, "size", &size, "launcher", &launcher, (void *)0);
+    if (icon == (void *)0)
+        return;
+    name = g_icon_to_string(icon);
+    if (name == (void *)0) {    /* an icon with no name: Whisker's own way */
+        g_object_unref(icon);
+        whisker_render(cell, cr, widget, background, area, flags);
+        return;
+    }
+    scale = gtk_widget_get_scale_factor(widget);
+    key = g_strdup_printf("%d %d %d %s", size, scale, launcher != (void *)0, name);
+    g_free(name);
+    if (g_hash_table_lookup_extended(icon_pictures, key, (void **)0, &found)) {
+        picture = found;
+        g_free(key);
+    } else {
+        picture = icon_picture(widget, theme, icon, size, launcher != (void *)0);
+        g_hash_table_insert(icon_pictures, key, picture);
+    }
+    g_object_unref(icon);
+    if (picture == (void *)0 || !gdk_cairo_get_clip_rectangle(cr, &clip))
+        return;
+    /* (in floating point: 32-bit ARM divides whole numbers only through
+     * libgcc, which this does not link) */
+    place.width = (int)(picture->width / (double)scale);
+    place.height = (int)(picture->height / (double)scale);
+    place.x = area->x + (area->width - place.width) / 2;
+    place.y = area->y + (area->height - place.height) / 2;
+    if (gdk_rectangle_intersect(&clip, &place, &drawn)) {
+        cairo_set_source_surface(cr, picture->surface, place.x, place.y);
+        cairo_rectangle(cr, drawn.x, drawn.y, drawn.width, drawn.height);
+        cairo_fill(cr);
+    }
+}
+
+
+/* The names under the programs' icons, likewise: GTK lays each one out
+ * again for every frame (a third of the menu's time as a finger scrolled
+ * the list, with the icons kept). In Whisker's grids, a name is drawn
+ * from the picture GTK made of it at that size and state, made again when
+ * the list's style changes. */
+static void (*text_render)(void *, void *, void *, const struct rectangle *,
+                           const struct rectangle *, int);
+static void *text_pictures;     /* "CELL WIDTH HEIGHT WRAP FLAGS STATE SCALE TEXT" -> struct picture */
+static void texts_changed(void)
+{
+    if (text_pictures != (void *)0)
+        g_hash_table_remove_all(text_pictures);
+}
+
+/* What of a name's picture has the text: only that part is drawn, as the X
+ * server blends all of what it is given. */
+static void ink(struct picture *text)
+{
+    unsigned char *data;
+    int width, height, stride, x, y, left, right, top = -1, bottom = -1;
+
+    cairo_surface_flush(text->surface);
+    data = cairo_image_surface_get_data(text->surface);
+    width = cairo_image_surface_get_width(text->surface);
+    height = cairo_image_surface_get_height(text->surface);
+    stride = cairo_image_surface_get_stride(text->surface);
+    left = width;
+    right = -1;
+    for (y = 0; data != (void *)0 && y < height; y++) {
+        const unsigned int *row = (const unsigned int *)(data + (long)y * stride);
+
+        for (x = 0; x < width; x++)
+            if (row[x] >> 24 != 0) {
+                if (x < left)
+                    left = x;
+                if (x > right)
+                    right = x;
+                if (top < 0)
+                    top = y;
+                bottom = y;
+            }
+    }
+    text->x = left;
+    text->y = top;
+    text->width = right < 0 ? 0 : right - left + 1;
+    text->height = bottom < 0 ? 0 : bottom - top + 1;
+}
+
+static void cached_text_render(void *cell, void *cr, void *widget, const struct rectangle *background,
+                               const struct rectangle *area, int flags)
+{
+    struct rectangle at, behind;
+    struct picture *picture;
+    void *found, *drawing;
+    char *text = (void *)0, *key;
+    int wrap = -1, scale;
+
+    if (text_pictures == (void *)0 || !g_type_check_instance_is_a(widget, gtk_icon_view_get_type()) ||
+        g_object_get_data(widget, SMOOTH) == (void *)0 || area->width <= 0 || area->height <= 0 ||
+        area->width > 2048 || area->height > 2048) {
+        text_render(cell, cr, widget, background, area, flags);
+        return;
+    }
+    g_object_get(cell, "text", &text, "wrap-width", &wrap, (void *)0);
+    if (text == (void *)0) {
+        text_render(cell, cr, widget, background, area, flags);
+        return;
+    }
+    scale = gtk_widget_get_scale_factor(widget);
+    key = g_strdup_printf("%p %d %d %d %d %d %d %s", cell, area->width, area->height, wrap, flags,
+                          gtk_widget_get_state_flags(widget), scale, text);
+    g_free(text);
+    if (g_hash_table_lookup_extended(text_pictures, key, (void **)0, &found)) {
+        picture = found;
+        g_free(key);
+    } else {
+        if (g_hash_table_size(text_pictures) > 1000)
+            g_hash_table_remove_all(text_pictures);
+        picture = g_malloc0(sizeof *picture);
+        picture->surface = cairo_image_surface_create(0 /* ARGB32 */, area->width * scale,
+                                                      area->height * scale);
+        cairo_surface_set_device_scale(picture->surface, scale, scale);
+        drawing = cairo_create(picture->surface);
+        at.x = 0;
+        at.y = 0;
+        at.width = area->width;
+        at.height = area->height;
+        behind = *background;
+        behind.x -= area->x;
+        behind.y -= area->y;
+        text_render(cell, drawing, widget, &behind, &at, flags);
+        cairo_destroy(drawing);
+        ink(picture);
+        picture->surface = on_server(gtk_widget_get_window(widget), picture->surface, scale);
+        g_hash_table_insert(text_pictures, key, picture);
+    }
+    if (picture->width == 0)
+        return;
+    cairo_set_source_surface(cr, picture->surface, area->x, area->y);
+    cairo_rectangle(cr, area->x + picture->x / (double)scale, area->y + picture->y / (double)scale,
+                    picture->width / (double)scale, picture->height / (double)scale);
+    cairo_fill(cr);
+}
+
+/* Once Whisker's icon cell is known. Its class begins as GtkCellRenderer's
+ * does: GObject's class, then seven of GtkCellRenderer's functions, then
+ * render, which GtkCellRenderer leaves empty, as it does the one before
+ * (get_size). Where that is not so, Whisker draws its own way. */
+static void cache_icons(void)
+{
+    static int done;
+    unsigned long type, base, text;
+    struct type_query object;
+    void **cell, **plain;
+    int i;
+
+    if (done)
+        return;
+    type = g_type_from_name("WhiskerMenuIconRenderer");
+    base = g_type_from_name("GtkCellRenderer");
+    if (type == 0 || base == 0)
+        return;
+    done = 1;
+    g_type_query(g_type_from_name("GInitiallyUnowned"), &object);
+    if (object.class_size == 0)
+        return;
+    cell = (void **)((char *)g_type_class_ref(type) + object.class_size);
+    plain = (void **)((char *)g_type_class_ref(base) + object.class_size);
+    for (i = 0; i < 6; i++)
+        if (plain[i] == (void *)0)
+            return;
+    if (plain[6] != (void *)0 || plain[7] != (void *)0 || cell[7] == (void *)0)
+        return;
+    whisker_render = (void (*)(void *, void *, void *, const struct rectangle *,
+                               const struct rectangle *, int))cell[7];
+    icon_pictures = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, destroy_picture);
+    g_signal_connect_data(gtk_icon_theme_get_default(), "changed", (void *)icons_changed,
+                          (void *)0, (void *)0, 0);
+    cell[7] = (void *)cached_icon_render;
+    text = g_type_from_name("GtkCellRendererText");
+    if (text != 0) {
+        cell = (void **)((char *)g_type_class_ref(text) + object.class_size);
+        if (cell[7] != (void *)0) {
+            text_render = (void (*)(void *, void *, void *, const struct rectangle *,
+                                    const struct rectangle *, int))cell[7];
+            text_pictures = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, destroy_picture);
+            cell[7] = (void *)cached_text_render;
+        }
+    }
+}
+
 static void whisker_opens(void *window)
 {
     smooth_lists(window);
+    cache_icons();
     watch_menu();
     if (g_object_get_data(window, FAVORED) == (void *)0) {
         g_object_set_data(window, FAVORED, (void *)1L);
@@ -4955,6 +5350,101 @@ static void whisker_framed(void *window)
     g_list_free(parts);
 }
 
+/* A GTK 3 list (GtkTreeView, as in Thunar's file list and the file
+ * dialogs) keeps a picture of its rows, so that a scroll only moves the
+ * picture and draws the rows that came into view. But a scroll also marks
+ * all of the list's window as changed (gdk_window_scroll), and the list
+ * takes that as all its rows changed: every frame of a scroll drew every
+ * row on the screen again, which kept a core busy and held Thunar to 24
+ * frames a second on the N200. Such a mark, of the whole window as the
+ * list has moved, is passed over here: the picture follows the move by
+ * itself. Any other change still reaches the list as before. */
+#define ROWS_KEPT "trixie-rows-kept"
+struct rows_kept {
+    void (*handler)(void *window, void *region);    /* the list's own */
+    double value;               /* where the list was, as last marked */
+};
+static long handler_slot = -1;  /* where in a GdkWindow its handler is, in pointers */
+
+static void no_handler(void *window, void *region)
+{
+    (void)window;
+    (void)region;
+}
+
+static void rows_marked(void *window, void *region)
+{
+    struct rows_kept *kept = g_object_get_data(window, ROWS_KEPT);
+    struct rectangle all = { 0, 0, 0, 0 };
+    void *tree = (void *)0;
+    double value = 0;
+
+    if (kept == (void *)0)
+        return;
+    gdk_window_get_user_data(window, &tree);
+    if (tree != (void *)0 && gtk_scrollable_get_vadjustment(tree) != (void *)0)
+        value = gtk_adjustment_get_value(gtk_scrollable_get_vadjustment(tree));
+    all.width = gdk_window_get_width(window);
+    all.height = gdk_window_get_height(window);
+    if (value != kept->value && cairo_region_contains_rectangle(region, &all) == 0 /* IN */) {
+        kept->value = value;
+        return;
+    }
+    kept->value = value;
+    kept->handler(window, region);
+}
+
+static void keep_rows(void *tree)
+{
+    void *window = gtk_tree_view_get_bin_window(tree), **words, **before;
+    struct rows_kept *kept;
+    struct type_query query;
+    long i, count, found = -1;
+
+    if (window == (void *)0 || handler_slot == -2 || g_object_get_data(window, ROWS_KEPT) != (void *)0)
+        return;
+    words = window;
+    kept = g_malloc0(sizeof *kept);
+    if (handler_slot < 0) {
+        /* GTK has no way to ask for a window's handler: it is found as
+         * the one word of the window that changes as it is set */
+        g_type_query(gdk_window_get_type(), &query);
+        count = query.instance_size / (long)sizeof(void *);
+        before = g_malloc0(query.instance_size);
+        for (i = 0; i < count; i++)
+            before[i] = words[i];
+        gdk_window_set_invalidate_handler(window, no_handler);
+        for (i = 0; i < count; i++)
+            if (words[i] != before[i]) {
+                if (found >= 0 || words[i] != (void *)no_handler)
+                    found = -2;
+                else
+                    found = i;
+            }
+        if (found < 0) {        /* not as expected: the list as it was */
+            for (i = 0; i < count; i++)
+                words[i] = before[i];
+            handler_slot = -2;
+            g_free(before);
+            g_free(kept);
+            return;
+        }
+        handler_slot = found;
+        kept->handler = before[found];
+        g_free(before);
+    } else {
+        kept->handler = words[handler_slot];
+    }
+    if (kept->handler == (void *)0 || kept->handler == (void *)no_handler) {
+        gdk_window_set_invalidate_handler(window, kept->handler);
+        g_free(kept);
+        return;
+    }
+    kept->value = -1;
+    g_object_set_data_full(window, ROWS_KEPT, kept, g_free);
+    gdk_window_set_invalidate_handler(window, rows_marked);
+}
+
 static int mapped(void *hint, unsigned int count, const void *values, void *data)
 {
     void *widget = g_value_get_object(values);
@@ -4965,6 +5455,8 @@ static int mapped(void *hint, unsigned int count, const void *values, void *data
         thunar_window = g_type_from_name("ThunarWindow");
     if (widget != (void *)0 && g_type_check_instance_is_a(widget, gtk_menu_get_type()))
         tappable(widget);
+    if (widget != (void *)0 && g_type_check_instance_is_a(widget, gtk_tree_view_get_type()))
+        keep_rows(widget);
     watch_switches();
     starting_taskbar(widget);
     if (whisker_menu(widget)) {

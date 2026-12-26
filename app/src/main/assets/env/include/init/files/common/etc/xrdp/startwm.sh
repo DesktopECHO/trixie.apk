@@ -85,6 +85,10 @@ export ADW_DISABLE_PORTAL=1
 [ -r /usr/local/lib/libtrixie-dialogs.so ] &&
         export GTK_MODULES="/usr/local/lib/libtrixie-dialogs.so${GTK_MODULES:+:${GTK_MODULES}}"
 export RUNLEVEL=3
+# Without TZ, GLib reads /etc/localtime again for every time it shows (a
+# file list read it once for each row it drew); the app writes the file as
+# Debian starts.
+export TZ=:/etc/localtime
 export PULSE_SERVER=127.0.0.1
 export QT_QPA_PLATFORMTHEME=qt6ct
 # Qt programs report the keyboard focus to the accessibility bus, as GTK ones

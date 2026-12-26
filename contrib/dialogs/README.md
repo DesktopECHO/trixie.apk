@@ -94,6 +94,14 @@ pauses for the blocking, the totals, the last 24 hours, and the latest
 queries. This device's Pi-hole needs no password there: `phi-pihole`, run by
 sudo, logs in as the `pihole` command does. It is for Pi-hole 6.
 
+The menu's program icons and names are drawn from pictures kept in the X
+server after they were first drawn; Whisker loads each icon's file and lays
+out each name again every time the list is drawn, which made scrolling slow.
+They are made again when the icon theme or the style changes.
+
+A list (Thunar's file list, a file dialog's) draws only the rows that come
+into view as it scrolls; GTK otherwise drew every row again for each frame.
+
 ## Building
 
 It links no C library: what it calls comes from the GLib, GObject, GTK and

@@ -982,6 +982,11 @@ public class SessionActivity extends AppCompatActivity
 				if (inputManager != null)
 					inputManager.noteTouch(line);
 			}
+			@Override public void lift()
+			{
+				if (textFocus != null)
+					textFocus.sendOnce("lift");
+			}
 		});
 		textFocus.start();
 		// Android's quick settings and notifications stay off the desktop

@@ -101,6 +101,7 @@
  * than it, which kept a row of the hidden headings between the groups. */
 #define UNMARKED "trixie-unmarked"
 #define STYLE \
+    "scrolledwindow.trixie-banded overshoot { background-image: none; background-color: transparent; border: none; box-shadow: none; }" \
     "button." UNMARKED ", button." UNMARKED ":checked, button." UNMARKED ":active, button." UNMARKED ":hover { background-image: none; background-color: transparent; border-color: transparent; box-shadow: none; }" \
     "statusbar { font-size: 120%; padding: 0 10px; background-color: mix(@theme_bg_color, white, 0.05); }" \
     "menubar > menuitem { font-size: 120%; padding: 0.48em 0.8em; }" \
@@ -497,6 +498,9 @@ extern unsigned long gdk_window_get_type(void);
 extern int cairo_region_contains_rectangle(void *region, const struct rectangle *rectangle);
 extern void gdk_window_set_invalidate_handler(void *window, void (*handler)(void *window, void *region));
 extern void *gtk_tree_view_get_bin_window(void *tree_view);
+extern unsigned long gtk_viewport_get_type(void);
+extern void *gtk_viewport_get_bin_window(void *viewport);
+extern void gdk_window_get_position(void *window, int *x, int *y);
 extern void *g_hash_table_new_full(unsigned int (*hash)(const void *),
                                    int (*equal)(const void *, const void *),
                                    void (*key_destroy)(void *), void (*value_destroy)(void *));
@@ -535,6 +539,13 @@ extern double gtk_adjustment_get_value(void *adjustment);
 extern void *gdk_window_get_children(void *window);
 extern void gdk_window_get_user_data(void *window, void **data);
 extern void gdk_window_move(void *window, int x, int y);
+extern double gtk_adjustment_get_lower(void *adjustment);
+extern double gtk_adjustment_get_upper(void *adjustment);
+extern double gtk_adjustment_get_page_size(void *adjustment);
+extern unsigned int gtk_widget_add_tick_callback(void *widget, int (*callback)(void *, void *, void *),
+                                                 void *data, void (*destroy)(void *));
+extern long long gdk_frame_clock_get_frame_time(void *clock);
+extern int gdk_event_get_scroll_deltas(const void *event, double *x, double *y);
 extern void *g_malloc0(unsigned long size);
 extern void cairo_surface_flush(void *surface);
 extern void *gdk_window_create_similar_surface(void *window, int content, int width, int height);
@@ -3258,14 +3269,337 @@ static void texts_changed(void);
  * here asks the menu's grids which programs show (trixie-text-focus
  * follows the focus and Chromium's address bar), so in Whisker's grids
  * the scroll only moves the drawing, as GTK's own handler does first. */
-static void grid_scrolled(void *adjustment, void *grid)
+static void grid_place(void *grid);
+
+/* A list pulled past its end follows the finger, less the further it is
+ * pulled, stays with it while it is held,
+ * and goes back in one move, half a second long, as the finger lifts; one
+ * that coasts into its end runs past it, further the faster it came, and
+ * back in as long: the
+ * menu's grids, and the scrolled panes of every GTK 3 program (not its
+ * lists of lines, a file manager's among them, which stay as they are).
+ * GTK's own sign of the end, a glow the theme draws flat, is left out of
+ * these lists. The finger's drag comes as a wheel turned in small parts,
+ * and the list's coasting as more of them, so the client says when a finger
+ * is on the screen (_TRIXIE_FINGER on the root window, by
+ * trixie-text-focus); without that, as with a mouse's wheel, the list only
+ * runs a little past its end. */
+#define BAND "trixie-band"
+#define BAND_SPRING 11.0    /* a second: the spring that takes it back, settled in half a second */
+#define BAND_BACK_US 750000 /* by when it is back to the pixel */
+#define BAND_GIVE 0.55      /* of the finger's way, at first */
+#define BAND_CARRY_MOST 0.2 /* of what shows: the furthest its speed carries a list past its end */
+#define BAND_SPEED_US 60000 /* the list's speed is taken over this long */
+#define BAND_NEW_TURN 300000 /* microseconds without the wheel: the next turn is another */
+struct band {
+    double over;        /* pixels the finger is past the list's end: below zero, past its top */
+    double pull;        /* pixels the list is drawn past its end */
+    double back_from;   /* the pull the way back began at, or how far a run past the end goes */
+    double further;     /* how much further it runs past the end before it is back */
+    double unit;        /* pixels to a turn of the wheel, as GTK scrolled the list by it */
+    double turned, from; /* the turn GTK is scrolling by, and the list's place before it */
+    long long turned_at, began;
+    long long timed_at; /* the speed: since when, how far, and the last one taken */
+    double timed, speed;
+    int ticking, bounced;
+    int rest_x, rest_y; /* where a list or pane's drawing is at rest (a grid's follows its place) */
+    double last;        /* the turn before this one, pixels */
+};
+static unsigned long band_atom;     /* _TRIXIE_FINGER, on the root window */
+static int band_finger_down;
+static void *band_pulled;   /* the list last pulled */
+
+static int band_ends(void *grid, double *low, double *high, double *page)
+{
+    void *adjustment = gtk_scrollable_get_vadjustment(grid);
+
+    if (adjustment == (void *)0)
+        return 0;
+    *page = gtk_adjustment_get_page_size(adjustment);
+    *low = gtk_adjustment_get_lower(adjustment);
+    *high = gtk_adjustment_get_upper(adjustment) - *page;
+    return *page >= 1 && *high > *low;
+}
+
+/* What a held pull nears and never reaches: all that shows. */
+static double band_most(void *grid, double page)
+{
+    (void)grid;
+    return page;
+}
+
+/* The list's speed now, pixels a second: over the time being counted if
+ * that is long enough to tell, and else as it was counted last. */
+static double band_speed(struct band *band, long long now)
+{
+    int counted = (int)(now - band->timed_at);
+
+    if (now - band->turned_at > 150000)
+        return 0;
+    if (counted >= 20000)
+        return band->timed * 1000000.0 / counted;
+    return band->speed != 0 ? band->speed : band->timed * 1000000.0 / 20000;
+}
+
+/* How far a list this fast runs past its end. */
+static double band_carry(double speed, double page)
+{
+    /* half as far as the spring would stop a list that meets it this fast:
+     * the client's lists coast fast */
+    double far = speed / (BAND_SPRING * 2.718) / 2, most = page * BAND_CARRY_MOST;
+
+    return far > most ? most : far < -most ? -most : far;
+}
+
+/* The window a pane draws in. */
+static void *band_drawn(void *list)
+{
+    if (!gtk_widget_get_realized(list))
+        return (void *)0;
+    if (g_type_check_instance_is_a(list, gtk_viewport_get_type()))
+        return gtk_viewport_get_bin_window(list);
+    return (void *)0;
+}
+
+/* Before a pull: where the drawing is, to pull it from and put it back. */
+static void band_rest(void *list, struct band *band)
+{
+    void *drawn = band_drawn(list);
+
+    if (drawn != (void *)0 && band->pull == 0 && !band->ticking)
+        gdk_window_get_position(drawn, &band->rest_x, &band->rest_y);
+}
+
+static double band_stretch(double over, double most)
+{
+    double far = over < 0 ? -over : over, pull = most * (1 - 1 / (far * BAND_GIVE / most + 1));
+
+    return over < 0 ? -pull : pull;
+}
+
+static double band_unstretch(double pull, double most)
+{
+    double far = pull < 0 ? -pull : pull, over;
+
+    if (far > most * 0.95)
+        far = most * 0.95;
+    over = far * most / (BAND_GIVE * (most - far));
+    return pull < 0 ? -over : over;
+}
+
+/* GTK's: the page's height to the power of two thirds */
+static double band_unit(double page)
+{
+    double root = page > 1 ? page / 3 : 1;
+    int i;
+
+    for (i = 0; i < 40; i++)
+        root = (2 * root + page / (root * root)) / 3;
+    return root * root;
+}
+
+static int band_tick(void *grid, void *clock, void *data)
+{
+    struct band *band = data;
+    /* an int: 32-bit ARM has no long long to double */
+    int passed = (int)(gdk_frame_clock_get_frame_time(clock) - band->began);
+
+    if (band_finger_down) {
+        band->ticking = 0;      /* the finger has it again */
+        return 0;
+    }
+    if (passed < 0)
+        passed = 0;
+    if (passed >= BAND_BACK_US) {
+        band->pull = band->over = 0;
+        band->ticking = 0;
+    } else {
+        /* a spring that does not swing: from where it was let go, and with
+         * the speed it came at, out and back */
+        double turn = BAND_SPRING * passed / 1000000.0, fade = 1 + turn / 64;
+        int i;
+
+        for (i = 0; i < 6; i++)
+            fade *= fade;       /* e to the power of the turn, nearly */
+        band->pull = (band->back_from * (1 + turn) + band->further * 2.718 * turn) / fade;
+    }
+    grid_place(grid);
+    return band->ticking;
+}
+
+static void band_back(void *grid, struct band *band, double from, double further)
+{
+    band->back_from = from;
+    band->further = further;
+    band->began = g_get_monotonic_time();
+    if (band->ticking)
+        return;
+    band->ticking = 1;
+    gtk_widget_add_tick_callback(grid, band_tick, band, (void *)0);
+}
+
+/* A finger went down on the screen, or the last one lifted. */
+static void band_finger(void)
+{
+    unsigned char *data;
+    int down = root_property("_TRIXIE_FINGER", 32, &data) > 0 && *(unsigned long *)data != 0;
+    struct band *band = band_pulled != (void *)0 ? g_object_get_data(band_pulled, BAND) : (void *)0;
+    double low, high, page;
+
+    if (data != (void *)0)
+        XFree(data);
+    band_finger_down = down;
+    if (band == (void *)0)
+        return;
+    if (down) {
+        band->bounced = 0;
+        band->over = band_ends(band_pulled, &low, &high, &page) ?
+                     band_unstretch(band->pull, band_most(band_pulled, page)) : 0;
+    } else {
+        if (band->pull != 0 && band_ends(band_pulled, &low, &high, &page)) {
+            band->bounced = 1;  /* what coasts on after the finger is not a second pull */
+            /* a finger that left it fast carries it on, as far as its speed says */
+            double far = band_carry(band_speed(band, g_get_monotonic_time()), page);
+            if ((far < 0) != (band->pull < 0) || (far < 0 ? -far : far) < (band->pull < 0 ? -band->pull : band->pull))
+                far = band->pull;
+            band_back(band_pulled, band, band->pull, far - band->pull);
+        }
+    }
+}
+
+static void band_gone(void *grid)
+{
+    if (band_pulled == grid)
+        band_pulled = (void *)0;
+}
+
+static int band_event(void *xevent, void *event, void *data)
+{
+    const struct x_property_event *property = xevent;
+
+    (void)event; (void)data;
+    if (property->type == 28 /* PropertyNotify */ && property->atom == band_atom)
+        band_finger();
+    return 0;   /* GDK_FILTER_CONTINUE */
+}
+
+/* The root window's properties, with what the program asks of it already. */
+static void band_listen(void)
+{
+    void *display = gdk_x11_get_default_xdisplay();
+    struct x_window_attributes root;
+
+    if (band_atom != 0 || display == (void *)0)
+        return;
+    band_atom = XInternAtom(display, "_TRIXIE_FINGER", 0);
+    if (XGetWindowAttributes(display, XDefaultRootWindow(display), &root))
+        XSelectInput(display, XDefaultRootWindow(display),
+                     root.your_event_mask | (1L << 22) /* PropertyChangeMask */);
+    gdk_window_add_filter((void *)0, (void *)band_event, (void *)0);
+    band_finger();
+}
+
+static int band_turned(void *pane, void *event, void *grid)
+{
+    struct band *band = g_object_get_data(grid, BAND);
+    double across, down, low, high, page, place, by;
+    long long now = g_get_monotonic_time(), since;
+    int fresh;
+
+    (void)pane;
+    if (band == (void *)0 || !gdk_event_get_scroll_deltas(event, &across, &down) || down == 0 ||
+        !band_ends(grid, &low, &high, &page))
+        return 0;
+    since = now - band->turned_at;
+    band->turned_at = now;
+    if (since > BAND_NEW_TURN && !band_finger_down)
+        band->bounced = 0;
+    place = gtk_adjustment_get_value(gtk_scrollable_get_vadjustment(grid));
+    if (band->unit <= 0)
+        band->unit = band_unit(page);
+    by = down * band->unit;
+    /* The wheel comes in bursts, so one turn says little of the speed. */
+    if (since > 150000) {
+        band->speed = band->timed = 0;
+        band->timed_at = now;
+    } else if (now - band->timed_at >= BAND_SPEED_US) {
+        band->speed = band->timed * 1000000.0 / (int)(now - band->timed_at);
+        band->timed = 0;
+        band->timed_at = now;
+    }
+    band->timed += by;
+    /* A list coasts ever slower: a turn much larger than the last is the
+     * finger's again, a swipe so short that word of the finger (which comes
+     * another way) is not here yet. It bounces as any other. */
+    fresh = !band_finger_down && band->bounced && since < BAND_NEW_TURN &&
+            (by < 0 ? -by : by) > 2 * (band->last < 0 ? -band->last : band->last) + 8;
+    band->last = by;
+    if (band->pull == 0 && !band->ticking &&
+        !((place <= low && by < 0) || (place >= high && by > 0))) {
+        if (band->bounced && !band_finger_down && ((place <= low) || (place >= high)))
+            band->bounced = 0;  /* turned back into the list */
+        band->turned = down;    /* GTK scrolls the list */
+        band->from = place;
+        return 0;
+    }
+    band_rest(grid, band);
+    band_pulled = grid;
+    if (band_finger_down) {
+        if ((band->over < 0 && band->over + by >= 0) || (band->over > 0 && band->over + by <= 0))
+            band->over = 0;
+        else
+            band->over += by;
+        band->pull = band_stretch(band->over, band_most(grid, page));
+        grid_place(grid);
+    } else if (fresh) {
+        /* with what is left of the bounce before, and as fast as this turn says */
+        double far = band_carry(by * 60, page);
+
+        if ((far < 0 ? -far : far) > (band->pull < 0 ? -band->pull : band->pull) || (far < 0) != (band->pull < 0))
+            band_back(grid, band, band->pull, far - band->pull);
+    } else if (!band->bounced && !band->ticking) {
+        /* coasted into its end, or a wheel turned there: once, further the
+         * faster it came */
+        double speed;
+
+        band->turned_at = now - (since < 150000 ? since : 0);  /* as before this turn, for the speed */
+        speed = band_speed(band, now);
+        band->turned_at = now;
+        if ((speed < 0) != (by < 0))
+            speed = 0;
+        band->bounced = 1;
+        band_back(grid, band, 0, band_carry(speed, page));
+    }
+    return 1;
+}
+
+static void band_watch(void *grid)
+{
+    void *pane = gtk_widget_get_ancestor(grid, gtk_scrolled_window_get_type());
+
+    if (pane == (void *)0 || g_object_get_data(grid, BAND) != (void *)0)
+        return;
+    band_listen();
+    g_object_set_data_full(grid, BAND, g_malloc0(sizeof(struct band)), g_free);
+    gtk_style_context_add_class(gtk_widget_get_style_context(pane), "trixie-banded");
+    g_signal_connect_data(pane, "scroll-event", (void *)band_turned, grid, (void *)0, 0);
+    g_signal_connect_data(grid, "destroy", (void *)band_gone, (void *)0, (void *)0, 0);
+}
+
+static void grid_place(void *grid)
 {
     void *window = gtk_widget_get_window(grid), *children, *drawn = (void *)0;
+    struct band *band = g_object_get_data(grid, BAND);
     struct list *child;
 
-    (void)adjustment;
     if (window == (void *)0 || !gtk_widget_get_realized(grid))
         return;
+    if (!g_type_check_instance_is_a(grid, gtk_icon_view_get_type())) {
+        drawn = band_drawn(grid);
+        if (drawn != (void *)0 && band != (void *)0)
+            gdk_window_move(drawn, band->rest_x, band->rest_y - (int)band->pull);
+        return;
+    }
     children = gdk_window_get_children(window);
     for (child = children; child != (void *)0; child = child->next) {
         void *owner = (void *)0;
@@ -3277,7 +3611,25 @@ static void grid_scrolled(void *adjustment, void *grid)
     g_list_free(children);
     if (drawn != (void *)0)
         gdk_window_move(drawn, -(int)gtk_adjustment_get_value(gtk_scrollable_get_hadjustment(grid)),
-                        -(int)gtk_adjustment_get_value(gtk_scrollable_get_vadjustment(grid)));
+                        -(int)gtk_adjustment_get_value(gtk_scrollable_get_vadjustment(grid)) -
+                        (band != (void *)0 ? (int)band->pull : 0));
+}
+
+static void grid_scrolled(void *adjustment, void *grid)
+{
+    struct band *band = g_object_get_data(grid, BAND);
+    double low, high, page;
+
+    /* how far GTK scrolls the list for a turn of the wheel, where neither end cut it short */
+    if (band != (void *)0 && band->turned != 0 && adjustment == gtk_scrollable_get_vadjustment(grid)) {
+        double place = gtk_adjustment_get_value(adjustment);
+
+        if (band_ends(grid, &low, &high, &page) && place > low && place < high &&
+            (place - band->from) / band->turned > 0)
+            band->unit = (place - band->from) / band->turned;
+        band->turned = 0;
+    }
+    grid_place(grid);
 }
 
 static void quiet_scroll(void *grid)
@@ -3300,6 +3652,7 @@ static void quiet_scroll(void *grid)
         g_signal_connect_data(adjustments[i], "value-changed", (void *)grid_scrolled, grid,
                               (void *)0, 0);
     }
+    band_watch(grid);
 }
 static void smooth_lists(void *widget)
 {
@@ -5723,6 +6076,8 @@ static int mapped(void *hint, unsigned int count, const void *values, void *data
         tappable(widget);
     if (widget != (void *)0 && g_type_check_instance_is_a(widget, gtk_tree_view_get_type()))
         keep_rows(widget);
+    if (widget != (void *)0 && g_type_check_instance_is_a(widget, gtk_viewport_get_type()))
+        band_watch(widget);
     watch_switches();
     starting_taskbar(widget);
     if (whisker_menu(widget)) {

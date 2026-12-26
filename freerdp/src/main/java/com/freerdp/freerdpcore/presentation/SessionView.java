@@ -96,6 +96,9 @@ public class SessionView extends View
 		// "d ID X Y", "m ID X Y" or "u ID": a finger for the desktop's
 		// touch screen
 		void touch(String line);
+		// The last finger left the screen: a list it pulled past its end
+		// springs back
+		void lift();
 	}
 	private TitleBarAsker titleBarAsker;
 	private int titleBarAsked;
@@ -846,6 +849,9 @@ public class SessionView extends View
 		    (touchAction == MotionEvent.ACTION_UP || touchAction == MotionEvent.ACTION_CANCEL ||
 		     touchAction == MotionEvent.ACTION_POINTER_DOWN))
 		{
+			// before the flick's wheel
+			if (titleBarAsker != null && touchAction != MotionEvent.ACTION_POINTER_DOWN)
+				titleBarAsker.lift();
 			// A flick: the page carries on as the finger left it.
 			if (touchAction == MotionEvent.ACTION_UP && gestureListener.scrollInProgress)
 			{

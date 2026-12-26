@@ -1033,7 +1033,10 @@ def on_reply(fd, condition, s):
                 turning(size)
             client_size = size
             keep_size(*client_size)
+        elif words == ["lift"]:
+            finger_on_screen(False)
         elif len(words) == 4 and words[0] == "at" and all(w.isdigit() for w in words[1:]):
+            finger_on_screen(True)
             title = window_fit.title_at(int(words[2]), int(words[3])) or \
                 (2 if window_fit.holds_at(int(words[2]), int(words[3])) else 0)
             try:
@@ -1600,6 +1603,21 @@ reopened_at = 0.0
 # the screen turned while the keyboard changed height, the second request
 # found the menu not open yet and closed it again (it toggles).
 REOPEN_ONCE = 1.0
+
+
+def finger_on_screen(down):
+    """Says on the root window (_TRIXIE_FINGER) whether a finger is on the
+    client's screen: it asks about each as it goes down ("at") and sends
+    "lift" as the last one leaves. A list pulled past its end stays with the
+    finger until then, and springs back as it lifts (trixie-dialogs): the
+    drag itself comes as the wheel, which does not say."""
+    fit = globals().get("window_fit")
+    if fit is None:
+        return
+    value = ctypes.c_ulong(1 if down else 0)
+    fit.x.XChangeProperty(fit.dpy, fit.root, fit.x.XInternAtom(fit.dpy, b"_TRIXIE_FINGER", 0),
+                          6, 32, 0, ctypes.byref(value), 1)
+    fit.x.XFlush(fit.dpy)
 
 
 def reopen_menu():

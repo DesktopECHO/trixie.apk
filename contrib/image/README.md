@@ -149,6 +149,10 @@ Install these with `apt` in the running container, with
   (below). trixie does not have `wsdd`, so use 2:0.8-5 from forky:
   <https://snapshot.debian.org/file/41d9cf5d33389eb0db1583f0d7b547b45454d9c9>,
   SHA-256 `c1bf28ff3af289db3fb96b0fcbea7c2aaac6edbc225e15221b21f7b2194332bc`.
+- `polkitd`, `pkexec`, `packagekit` and `packagekit-tools`: polkit and
+  PackageKit. The desktop's session is on seat0 (`etc/pam.d/xrdp-sesman`),
+  and `etc/polkit-1/rules.d/49-trixie.rules` lets it do anything without a
+  password, as sudo does.
 
 uBlock Origin Lite comes in `/etc/skel/.config/chromium` (Chromium, below),
 which is not in this repository. Make it as a user in a running container

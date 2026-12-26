@@ -46,7 +46,8 @@ installed() {
 }
 missing=
 for package in trixie-init xfce4-notifyd fonts-cascadia-code vulkan-tools \
-    xarchiver 7zip bzip2 gvfs-fuse wsdd; do
+    xarchiver 7zip bzip2 gvfs-fuse wsdd polkitd pkexec packagekit \
+    packagekit-tools; do
     installed "${package}" || missing="${missing} ${package}"
 done
 if [ -n "${missing}" ]; then
@@ -300,6 +301,10 @@ put etc/xdg/menus/xfce-applications.menu 644
 put etc/shells 644
 put etc/locale.conf 644
 put etc/apt/sources.list.d/debian.sources 644
+put etc/pam.d/xrdp-sesman 644
+put etc/xrdp/seat0.env 644
+put etc/polkit-1/rules.d/49-trixie.rules 644
+put etc/environment 644
 put etc/cron.d/pihole 644
 # root's crontab, which holds no job: its heading names the moment it was
 # installed, which differed. Its group is set with the other cron files below.

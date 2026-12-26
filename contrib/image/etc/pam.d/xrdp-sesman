@@ -1,0 +1,24 @@
+#%PAM-1.0
+
+# --- Bypass auth for android connecting from localhost ---
+auth  [success=done default=ignore]  pam_exec.so quiet expose_authtok /usr/local/sbin/android-local
+
+# --- Standard xrdp-sesman stack ---
+auth     required  pam_env.so readenv=1
+auth     required  pam_env.so readenv=1 envfile=/etc/default/locale
+@include common-auth
+-auth    optional  pam_gnome_keyring.so
+-auth    optional  pam_kwallet5.so
+
+@include common-account
+@include common-password
+
+session    required     pam_limits.so
+session    required     pam_loginuid.so
+# The desktop user's session (uid 1100) is the desktop the device shows: it
+# goes on seat0, so logind and polkit count it as the device's own.
+session    [success=ignore default=1]  pam_succeed_if.so quiet uid eq 1100
+session    optional     pam_env.so readenv=1 envfile=/etc/xrdp/seat0.env user_readenv=0
+@include common-session
+-session optional  pam_gnome_keyring.so auto_start
+-session optional  pam_kwallet5.so auto_start

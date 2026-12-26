@@ -1,0 +1,3 @@
+# Programs started as root through pkexec, as Synaptic, load the desktop's
+# GTK module too (startwm.sh): pkexec keeps no environment but this file's.
+GTK_MODULES=/usr/local/lib/libtrixie-dialogs.so

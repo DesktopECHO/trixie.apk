@@ -316,6 +316,8 @@ init_install()
     # xrdp.service runs a second xrdp for the app's own client, on
     # 127.0.0.1 without encryption (trixie-xrdp).
     init_copy "${INIT_FILES}/common/usr/lib/systemd/system/xrdp.service.d/trixie-local.conf" /usr/lib/systemd/system/xrdp.service.d/trixie-local.conf 644 || return 1
+    # logind sees no virtual terminals (trixie-logind).
+    init_copy "${INIT_FILES}/common/usr/lib/systemd/system/android-systemd-logind.service.d/trixie-no-vt.conf" /usr/lib/systemd/system/android-systemd-logind.service.d/trixie-no-vt.conf 644 || return 1
 
     # Trixie's libraries are the image's, built in it from their source
     # (trixie-lib-build, contrib/image/tools/to-initd.sh). Which of them

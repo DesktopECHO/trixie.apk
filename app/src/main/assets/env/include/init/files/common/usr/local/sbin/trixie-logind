@@ -1,0 +1,11 @@
+#!/bin/sh
+# Starts systemd-logind (android-systemd-logind.service) with an empty
+# /sys/class/tty of its own. Where the kernel has virtual terminals (the
+# G-Box's), logind would give seat0 Android's consoles and refuse the
+# desktop's session there without one (etc/pam.d/xrdp-sesman): without
+# them seat0 is the same on every device. The mount is in logind's own
+# namespace; nothing else in the container sees it. unshare runs logind in
+# its own process, so initd follows it as before.
+exec unshare -m --propagation private /bin/sh -c '
+mount -t tmpfs -o mode=755,size=4k trixie-no-vt /sys/class/tty
+exec /usr/lib/systemd/systemd-logind'

@@ -1,0 +1,7 @@
+// The desktop the device shows (its session is on seat0, etc/pam.d/xrdp-sesman)
+// may do anything as root without a password, as its user may with sudo.
+polkit.addRule(function(action, subject) {
+    if (subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

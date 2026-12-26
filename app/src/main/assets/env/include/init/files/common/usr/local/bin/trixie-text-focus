@@ -1676,9 +1676,14 @@ class FirstMenu:
     Whisker lays it out at other sizes first) is closed and opened again,
     once. The panel's other plugins start for seconds after the menu's, and
     the menu closes as one does, just before the panel grows, or as the panel
-    is moved to the client's button again: the open menu is watched until the
-    panel has stayed as it is for PANEL_STILL seconds, and one that closed
-    with the panel changing within CLOSE_CAUSE seconds is opened again."""
+    is moved to the client's button again: the menu is asked for once the
+    panel says its plugins are in place (_TRIXIE_PANEL_SETTLED, from
+    libtrixie-dialogs.so), SETTLE_WAIT seconds at most, and is ready as soon
+    as it is open with the panel as it was a look before. A panel that has
+    not said so has the open menu watched until the panel has stayed as it
+    is for PANEL_STILL seconds. One that closed with the panel changing
+    within CLOSE_CAUSE seconds is opened again. The client keeps its
+    tricerasplash until the menu is ready ("menuready")."""
 
     MARK = os.path.join(CACHE, "trixie-session-menu")
     LOOK_MS = 250
@@ -1692,6 +1697,8 @@ class FirstMenu:
     ASK_AGAIN, WRONG_FOR = 2.0, 0.6
     # seconds the open menu is watched after the panel last changed
     PANEL_STILL = 3.0
+    # seconds the panel's plugins are waited for, after the client
+    SETTLE_WAIT = 10.0
     # seconds after the menu closed in which a change of the panel's says why
     CLOSE_CAUSE = 1.0
 
@@ -1707,8 +1714,11 @@ class FirstMenu:
         self.closed_at = None
         self.fitted_at = 0.0
         self.started = time.monotonic()
+        # the panel said its plugins are in place as the menu was asked for
+        self.settled = False
         # until the session's menu has opened, or will not: a client that
-        # connects is told that it is coming ("menucoming")
+        # connects is told that it is coming ("menucoming"), and then that it
+        # is ready ("menuready", done)
         self.pending = True
         GLib.timeout_add(self.LOOK_MS, self.look)
 
@@ -1811,8 +1821,20 @@ class FirstMenu:
                     shown = int(line.split(":")[1])
         return area[0], menu, shown, tall
 
-    def done(self):
+    def ready(self):
+        """The session's menu is settled: the client that was told it is coming takes
+        its tricerasplash away now, as the menu is open and has stayed so,
+        or will not open."""
         self.pending = False
+        if sock is not None:
+            log("send menuready")
+            try:
+                sock.sendall(b"menuready\n")
+            except OSError:
+                pass
+
+    def done(self):
+        self.ready()
         try:
             os.makedirs(CACHE, exist_ok=True)
             with open(self.MARK, "w") as f:
@@ -1827,12 +1849,12 @@ class FirstMenu:
         now = time.monotonic()
         if self.session is None:
             if self.find_session():
-                self.pending = False
+                self.ready()
                 return False
             if self.session is None:
                 if now - self.started < self.SESSION_WAIT:
                     return True
-                self.pending = False
+                self.ready()
                 return False
         if sock is None:
             self.client_since = None
@@ -1882,7 +1904,8 @@ class FirstMenu:
                 log("the session's menu is open, %.1f s after the client" % waited)
             if panel != self.open_panel:
                 self.open_panel, self.open_since = panel, now
-            elif now - self.open_since >= self.PANEL_STILL:
+            elif self.settled or now - self.open_since >= self.PANEL_STILL:
+                log("the session's menu is ready, %.1f s after the client" % waited)
                 self.done()
                 return False
             return True
@@ -1904,6 +1927,12 @@ class FirstMenu:
             log("the session's menu was closed")
             self.done()
             return False
+        if not self.settled:
+            self.settled = menu_window.panel_settled()
+            if self.settled:
+                log("the panel's plugins are in place, %.1f s after the client" % waited)
+            elif waited < self.SETTLE_WAIT:
+                return True
         # a toggle: asked again only after it has had time to open
         if now - self.asked_at >= self.ASK_AGAIN and self.plugin_up():
             self.asked_at = now
@@ -2048,6 +2077,9 @@ class MenuWindow:
         # trixie-fb's fades: _TRIXIE_FB_FADES on that window while it fades
         # a window's _NET_WM_WINDOW_OPACITY changes over its _TRIXIE_FADE
         self.fades_atom = x.XInternAtom(self.dpy, b"_TRIXIE_FB_FADES", 0)
+        # set by libtrixie-dialogs.so in the panel once its plugins are in
+        # place (FirstMenu)
+        self.settled_atom = x.XInternAtom(self.dpy, b"_TRIXIE_PANEL_SETTLED", 0)
         self.fade_atom = x.XInternAtom(self.dpy, b"_TRIXIE_FADE", 0)
         # libtrixie-dialogs.so writes it on the menu once the menu has drawn
         # itself after it opened
@@ -2375,6 +2407,10 @@ class MenuWindow:
             if fmt.value == 32 and count.value == 1 else None
         self.x.XFree(data)
         return value
+
+    def panel_settled(self):
+        """Whether the panel's plugins are in place (_TRIXIE_PANEL_SETTLED)."""
+        return self.dpy is not None and self.said(self.settled_atom) == 1
 
     def fades(self):
         """Whether the compositor fades windows (trixie-fb)."""

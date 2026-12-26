@@ -1,8 +1,73 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="6 9 116 116">
-  <path d="M64 30 C56 14 40 10 30 16 C38 28 52 33 64 30Z" fill="#3cb653"/>
-  <path d="M64 30 C72 14 88 10 98 16 C90 28 76 33 64 30Z" fill="#26943f"/>
-  <circle cx="64" cy="76" r="46" fill="#d9134d"/>
-  <circle cx="64" cy="76" r="34" fill="#a5002f"/>
-  <circle cx="64" cy="76" r="22" fill="#5c001a"/>
-  <circle cx="64" cy="76" r="11" fill="#120408"/>
+  <defs>
+    <linearGradient id="leafA" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7bd86a"/><stop offset="1" stop-color="#2a9a3e"/>
+    </linearGradient>
+    <linearGradient id="leafB" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4cbc55"/><stop offset="1" stop-color="#1c7530"/>
+    </linearGradient>
+    <radialGradient id="berry" cx="0.38" cy="0.32" r="0.75">
+      <stop offset="0" stop-color="#f0456f"/><stop offset="0.55" stop-color="#c80f42"/><stop offset="1" stop-color="#6e0020"/>
+    </radialGradient>
+    <radialGradient id="drupe" cx="0.35" cy="0.3" r="0.7">
+      <stop offset="0" stop-color="#ff8fa8" stop-opacity="0.85"/><stop offset="0.45" stop-color="#e0245a" stop-opacity="0.35"/><stop offset="1" stop-color="#5c001a" stop-opacity="0.55"/>
+    </radialGradient>
+    <radialGradient id="shade" cx="0.4" cy="0.35" r="0.72">
+      <stop offset="0.6" stop-color="#000" stop-opacity="0"/><stop offset="1" stop-color="#2a0010" stop-opacity="0.55"/>
+    </radialGradient>
+    <linearGradient id="shieldL" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e2e7ee"/><stop offset="1" stop-color="#aeb8c5"/>
+    </linearGradient>
+    <linearGradient id="shieldR" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#bcc5d1"/><stop offset="1" stop-color="#848fa0"/>
+    </linearGradient>
+    <clipPath id="berryClip"><circle cx="64" cy="76" r="46"/></clipPath>
+  </defs>
+  <path d="M64 31 C55 14 39 9 27 16 C36 29 51 35 64 31Z" fill="url(#leafA)"/>
+  <path d="M63 30 C52 23 41 19 31 17" fill="none" stroke="#1e6e2c" stroke-width="1.6" stroke-linecap="round" opacity="0.7"/>
+  <path d="M64 31 C73 14 89 9 101 16 C92 29 77 35 64 31Z" fill="url(#leafB)"/>
+  <path d="M65 30 C76 23 87 19 97 17" fill="none" stroke="#14561f" stroke-width="1.6" stroke-linecap="round" opacity="0.7"/>
+  <circle cx="64" cy="76" r="46" fill="url(#berry)"/>
+  <g clip-path="url(#berryClip)" fill="url(#drupe)">
+    <circle cx="48.4" cy="42.3" r="7.2"/>
+    <circle cx="63.6" cy="42.3" r="7.2"/>
+    <circle cx="78.8" cy="42.3" r="7.2"/>
+    <circle cx="25.6" cy="54.6" r="7.2"/>
+    <circle cx="40.8" cy="54.6" r="7.2"/>
+    <circle cx="56.0" cy="54.6" r="7.2"/>
+    <circle cx="71.2" cy="54.6" r="7.2"/>
+    <circle cx="86.4" cy="54.6" r="7.2"/>
+    <circle cx="101.6" cy="54.6" r="7.2"/>
+    <circle cx="33.2" cy="66.9" r="7.2"/>
+    <circle cx="48.4" cy="66.9" r="7.2"/>
+    <circle cx="63.6" cy="66.9" r="7.2"/>
+    <circle cx="78.8" cy="66.9" r="7.2"/>
+    <circle cx="94.0" cy="66.9" r="7.2"/>
+    <circle cx="25.6" cy="79.2" r="7.2"/>
+    <circle cx="40.8" cy="79.2" r="7.2"/>
+    <circle cx="56.0" cy="79.2" r="7.2"/>
+    <circle cx="71.2" cy="79.2" r="7.2"/>
+    <circle cx="86.4" cy="79.2" r="7.2"/>
+    <circle cx="101.6" cy="79.2" r="7.2"/>
+    <circle cx="33.2" cy="91.6" r="7.2"/>
+    <circle cx="48.4" cy="91.6" r="7.2"/>
+    <circle cx="63.6" cy="91.6" r="7.2"/>
+    <circle cx="78.8" cy="91.6" r="7.2"/>
+    <circle cx="94.0" cy="91.6" r="7.2"/>
+    <circle cx="40.8" cy="103.9" r="7.2"/>
+    <circle cx="56.0" cy="103.9" r="7.2"/>
+    <circle cx="71.2" cy="103.9" r="7.2"/>
+    <circle cx="86.4" cy="103.9" r="7.2"/>
+    <circle cx="48.4" cy="116.2" r="7.2"/>
+    <circle cx="63.6" cy="116.2" r="7.2"/>
+    <circle cx="78.8" cy="116.2" r="7.2"/>
+  </g>
+  <circle cx="64" cy="76" r="46" fill="url(#shade)"/>
+  <ellipse cx="38" cy="54" rx="8" ry="5" transform="rotate(-45 38 54)" fill="#fff" opacity="0.35"/>
+  <g transform="translate(0 -5)">
+  <path d="M64 50 C73 56 81 57 88 57 L88 76 C88 92 78 101 64 108 C50 101 40 92 40 76 L40 57 C47 57 55 56 64 50Z" fill="#3a0012" opacity="0.45" transform="translate(1.5 2.5)"/>
+  <path d="M64 50 C73 56 81 57 88 57 L88 76 C88 92 78 101 64 108 C50 101 40 92 40 76 L40 57 C47 57 55 56 64 50Z" fill="#364052"/>
+  <path d="M64 54 L64 104 C52 97 44 89 44 76 L44 60 C50 60 57 59 64 54Z" fill="url(#shieldL)"/>
+  <path d="M64 54 C71 59 78 60 84 60 L84 76 C84 89 76 97 64 104Z" fill="url(#shieldR)"/>
+  </g>
 </svg>

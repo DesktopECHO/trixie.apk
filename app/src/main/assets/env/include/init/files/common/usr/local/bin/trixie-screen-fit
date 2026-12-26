@@ -220,8 +220,9 @@ title_bars() {
 	echo "${n}" > "${TITLE_BARS}"
 	(
 		sleep 1
-		[ "$(cat "${TITLE_BARS}" 2>/dev/null)" = "${n}" ] &&
-			/usr/local/bin/trixie-scale --title-bars
+		[ "$(cat "${TITLE_BARS}" 2>/dev/null)" = "${n}" ] || exit 0
+		/usr/local/bin/trixie-scale --title-bars
+		wallpaper_row
 	) &
 }
 
@@ -526,23 +527,82 @@ fi
 
 title_buttons
 
-# The desktop's wallpaper is black, with no picture: on the screen xrdp gives
-# the session, and wherever else xfdesktop has settings. Once for each user,
-# so that a wallpaper chosen afterwards in Xfce's Desktop settings stays.
-black_wallpaper() {
-	mark="${XDG_CONFIG_HOME:-${HOME}/.config}/trixie/wallpaper"
-	[ ! -e "${mark}" ] || return 0
+# The desktop's wallpaper is the dark grey of the Whisker menu's list of
+# programs (#1d1d20, the theme's view_bg_color), with no picture: on the screen xrdp gives the session, and
+# wherever else xfdesktop has settings. Once for each user, so that a
+# wallpaper chosen afterwards in Xfce's Desktop settings stays. A user whose
+# wallpaper was made black (the mark "wallpaper") has it grey where it is
+# black still.
+dark_wallpaper() {
+	dir="${XDG_CONFIG_HOME:-${HOME}/.config}/trixie"
+	[ ! -e "${dir}/wallpaper-grey" ] || return 0
 	for place in /backdrop/screen0/monitorrdp0/workspace0 $(xfconf-query -c xfce4-desktop -l 2>/dev/null |
 		sed -n 's|^\(/backdrop/screen[0-9]*/monitor[^/]*/workspace[0-9]*\)/.*$|\1|p' | sort -u)
 	do
+		if [ -e "${dir}/wallpaper" ]; then
+			# black (three 0s and a 1), and no picture
+			rgba=$(xfconf-query -c xfce4-desktop -p "${place}/rgba1" 2>/dev/null |
+				sed -n 's/^\([01]\)[.,]0*$/\1/p' | tr -d '\n')
+			[ "${rgba}" = 0001 ] &&
+				[ "$(xfconf-query -c xfce4-desktop -p "${place}/image-style" 2>/dev/null)" = 0 ] ||
+				continue
+		fi
 		xfconf-query -c xfce4-desktop -p "${place}/image-style" -n -t int -s 0 2>/dev/null &&
 		xfconf-query -c xfce4-desktop -p "${place}/color-style" -n -t int -s 0 2>/dev/null &&
 		xfconf-query -c xfce4-desktop -p "${place}/rgba1" -n -t double -t double -t double -t double \
-			-s 0 -s 0 -s 0 -s 1 2>/dev/null || return 0
+			-s 0.113725 -s 0.113725 -s 0.125490 -s 1 2>/dev/null || return 0
 	done
-	mkdir -p "${mark%/*}" 2>/dev/null && : > "${mark}"
+	mkdir -p "${dir}" 2>/dev/null && : > "${dir}/wallpaper-grey"
 }
-black_wallpaper
+
+# On the wallpaper, a row as high as the panel and of its grey (#2e2e32), all
+# across the top: where a window's title bar is, right of the panel, when no
+# window is open. A picture 8 pixels wide and 4096 high, tiled, made again
+# for the panel's new height (title_bars). Only on a wallpaper still the
+# desktop's own: the grey of dark_wallpaper, or this picture.
+wallpaper_row() {
+	row=$(panel_pixels)
+	[ "${row:-0}" -ge 1 ] 2>/dev/null || return 0
+	dir="${XDG_CONFIG_HOME:-${HOME}/.config}/trixie"
+	picture="${dir}/wallpaper-${row}.png"
+	[ -e "${picture}" ] || {
+		mkdir -p "${dir}" 2>/dev/null &&
+		python3 - "${picture}.new" "${row}" <<-'PY' && mv -f "${picture}.new" "${picture}" || return 0
+		import struct, sys, zlib
+		path, row = sys.argv[1], int(sys.argv[2])
+		lines = b"".join(b"\0" + (b"\x2e\x2e\x32" if y < row else b"\x1d\x1d\x20") * 8
+		                 for y in range(4096))
+		def chunk(kind, data):
+		    return (struct.pack(">I", len(data)) + kind + data +
+		            struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff))
+		with open(path, "wb") as f:
+		    f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 8, 4096, 8, 2, 0, 0, 0))
+		            + chunk(b"IDAT", zlib.compress(lines, 9)) + chunk(b"IEND", b""))
+		PY
+	}
+	for place in /backdrop/screen0/monitorrdp0/workspace0 $(xfconf-query -c xfce4-desktop -l 2>/dev/null |
+		sed -n 's|^\(/backdrop/screen[0-9]*/monitor[^/]*/workspace[0-9]*\)/.*$|\1|p' | sort -u)
+	do
+		image=$(xfconf-query -c xfce4-desktop -p "${place}/last-image" 2>/dev/null)
+		style=$(xfconf-query -c xfce4-desktop -p "${place}/image-style" 2>/dev/null)
+		case "${image}" in
+		"${dir}"/wallpaper-*.png) [ "${image}" != "${picture}" ] || [ "${style}" != 2 ] || continue ;;
+		*)
+			# the grey, with no picture
+			rgba=$(xfconf-query -c xfce4-desktop -p "${place}/rgba1" 2>/dev/null |
+				sed -n 's/^\([0-9]\)[.,]\([0-9]\{4\}\).*$/\1.\2/p' | tr '\n' ' ')
+			[ "${style:-0}" = 0 ] && [ "${rgba}" = "0.1137 0.1137 0.1254 1.0000 " ] || continue ;;
+		esac
+		xfconf-query -c xfce4-desktop -p "${place}/last-image" -n -t string -s "${picture}" 2>/dev/null &&
+		xfconf-query -c xfce4-desktop -p "${place}/image-style" -n -t int -s 2 2>/dev/null || return 0
+	done
+	# the pictures for other heights
+	for old in "${dir}"/wallpaper-*.png; do
+		[ "${old}" = "${picture}" ] || rm -f "${old}"
+	done
+}
+wallpaper_row
+dark_wallpaper
 
 # trixie-fb draws the windows, as xfwm4's compositor did, and from xfwm4's
 # settings: which windows have a shadow, how dark it is, the window theme,

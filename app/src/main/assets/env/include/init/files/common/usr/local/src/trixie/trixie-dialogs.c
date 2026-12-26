@@ -283,6 +283,12 @@ extern void gtk_entry_set_width_chars(void *entry, int chars);
 extern unsigned long g_signal_connect_data(void *instance, const char *signal, void *handler,
                                            void *data, void *destroy, int flags);
 extern void gtk_widget_get_preferred_width(void *widget, int *minimum, int *natural);
+extern unsigned long gtk_socket_get_type(void);
+extern void *gtk_socket_get_plug_window(void *socket);
+extern void gtk_container_forall(void *container, void (*callback)(void *widget, void *data),
+                                 void *data);
+extern unsigned int g_idle_add_full(int priority, int (*function)(void *), void *data,
+                                    void (*notify)(void *));
 extern const char *g_get_prgname(void);
 extern int gdk_screen_get_height(void *screen);
 extern void gtk_widget_get_preferred_height_for_width(void *widget, int width, int *minimum,
@@ -6063,6 +6069,206 @@ static void keep_rows(void *tree)
     gdk_window_set_invalidate_handler(window, rows_marked);
 }
 
+/*
+ * The panel's plugins are in place (_TRIXIE_PANEL_SETTLED on the root
+ * window, 1): trixie-text-focus opens the session's first Whisker menu
+ * then, and the app's client takes its tricerasplash away as the menu is
+ * open. The panel's own plugins (the taskbar, the tray) are in it as it
+ * starts; the others (the menu, the CPU meter) run in programs of their own
+ * and come into it a moment later, each in a GtkSocket, and each changes
+ * the panel's layout as it comes: an open menu closed with it. Settled is
+ * when every socket of the panel has its plugin, as wide as it asks, and
+ * the panel's window is as large as its layout; looked at once GTK has
+ * laid out and drawn (an idle below both), after the panel or a socket
+ * changes, and every SETTLED_POLL ms until then. Once for each panel's
+ * start, which takes the property away.
+ *
+ * A plug is 1 pixel wide until its plugin has asked for its size, and an
+ * empty tray stays so: this module, in each plugin's wrapper-2.0, marks the
+ * plug's window with the width its plugin asks for (_TRIXIE_PLUG_SIZED),
+ * and a socket is in place once it has that mark and is that wide.
+ */
+#define SETTLED_LOOK 200 /* G_PRIORITY_DEFAULT_IDLE: after GTK's layout and drawing */
+#define SETTLED_POLL 100 /* ms: the wrappers' marks come without a change in the panel */
+#define SETTLED_POLLS 300 /* then no more: a panel without the marks never settles */
+
+static struct {
+    int said;
+    unsigned int look;
+    unsigned long panel_type;
+    unsigned long sized_atom;
+    int polls;
+} settle;
+
+/* The width a socket's plug was marked with by its wrapper, or -1. */
+static long plug_sized(void *plug)
+{
+    void *display = gdk_x11_get_default_xdisplay();
+    unsigned long type = 0, items = 0, left = 0;
+    unsigned char *data = (void *)0;
+    int format = 0;
+    long width = -1;
+
+    gdk_x11_display_error_trap_push(gdk_display_get_default());
+    if (XGetWindowProperty(display, gdk_x11_window_get_xid(plug), settle.sized_atom, 0, 1, 0,
+                           6 /* XA_CARDINAL */, &type, &format, &items, &left, &data) != 0)
+        data = (void *)0;
+    gdk_x11_display_error_trap_pop(gdk_display_get_default());
+    if (data != (void *)0) {
+        if (format == 32 && items == 1)
+            width = (long)((unsigned long *)data)[0];
+        XFree(data);
+    }
+    return width;
+}
+
+static void settle_count(void *widget, void *data)
+{
+    int *counts = data; /* sockets, and those not in place */
+
+    if (g_type_check_instance_is_a(widget, gtk_socket_get_type())) {
+        int minimum = 0, natural = 0, width = gtk_widget_get_allocated_width(widget);
+        void *plug = gtk_socket_get_plug_window(widget);
+        long sized;
+
+        counts[0]++;
+        gtk_widget_get_preferred_width(widget, &minimum, &natural);
+        if (plug == (void *)0 || !gtk_widget_get_mapped(widget) || width < minimum ||
+            (sized = plug_sized(plug)) < 0 || width < sized)
+            counts[1]++;
+    } else if (g_type_check_instance_is_a(widget, gtk_container_get_type()))
+        gtk_container_forall(widget, settle_count, data);
+}
+
+static int settle_looked(void *data)
+{
+    struct list *windows, *window;
+    int counts[2] = { 0, 0 }, panels = 0;
+
+    (void)data;
+    settle.look = 0;
+    if (settle.said)
+        return 0;
+    windows = gtk_window_list_toplevels();
+    for (window = windows; window != (void *)0; window = window->next) {
+        void *own;
+
+        if (!g_type_check_instance_is_a(window->data, settle.panel_type) ||
+            !gtk_widget_get_mapped(window->data))
+            continue;
+        panels++;
+        own = gtk_widget_get_window(window->data);
+        if (own == (void *)0 || gdk_window_get_width(own) != gtk_widget_get_allocated_width(window->data) ||
+            gdk_window_get_height(own) != gtk_widget_get_allocated_height(window->data))
+            counts[1]++;
+        settle_count(window->data, counts);
+    }
+    g_list_free(windows);
+    if (panels > 0 && counts[0] > 0 && counts[1] == 0) {
+        void *display = gdk_x11_get_default_xdisplay();
+        unsigned long one = 1;
+
+        settle.said = 1;
+        XChangeProperty(display, XDefaultRootWindow(display),
+                        XInternAtom(display, "_TRIXIE_PANEL_SETTLED", 0), XA_CARDINAL, 32,
+                        0 /* PropModeReplace */, (void *)&one, 1);
+        XFlush(display);
+    }
+    return 0;
+}
+
+static void settle_soon(void *widget, void *data)
+{
+    (void)widget; (void)data;
+    if (!settle.said && settle.look == 0)
+        settle.look = g_idle_add_full(SETTLED_LOOK, settle_looked, (void *)0, (void *)0);
+}
+
+static int settle_poll(void *data)
+{
+    (void)data;
+    if (settle.said || ++settle.polls > SETTLED_POLLS)
+        return 0;
+    settle_soon((void *)0, (void *)0);
+    return 1;
+}
+
+/* In a plugin's wrapper: its plug's window is marked with the width the
+ * plugin asks for, each time it is laid out. */
+static void plug_mark(void *widget, void *allocation, void *data)
+{
+    static unsigned long atom;
+    void *display = gdk_x11_get_default_xdisplay(), *own;
+    int minimum = 0, natural = 0;
+    unsigned long width;
+
+    (void)allocation; (void)data;
+    own = gtk_widget_get_window(gtk_widget_get_toplevel(widget));
+    if (display == (void *)0 || own == (void *)0)
+        return;
+    if (atom == 0)
+        atom = XInternAtom(display, "_TRIXIE_PLUG_SIZED", 0);
+    gtk_widget_get_preferred_width(widget, &minimum, &natural);
+    width = minimum > 0 ? (unsigned long)minimum : 0;
+    XChangeProperty(display, gdk_x11_window_get_xid(own), atom, XA_CARDINAL, 32,
+                    0 /* PropModeReplace */, (void *)&width, 1);
+    XFlush(display);
+}
+
+static void plug_marks(void *widget)
+{
+    static unsigned long plugin_type;
+
+    if (widget == (void *)0 || !named(g_get_prgname(), "wrapper-2.0"))
+        return;
+    if (plugin_type == 0)
+        plugin_type = g_type_from_name("XfcePanelPlugin");
+    if (plugin_type == 0 || !g_type_check_instance_is_a(widget, plugin_type))
+        return;
+    if (g_object_get_data(widget, "trixie-marks") == (void *)0) {
+        g_object_set_data(widget, "trixie-marks", (void *)1);
+        g_signal_connect_data(widget, "size-allocate", (void *)plug_mark, (void *)0, (void *)0, 0);
+    }
+    plug_mark(widget, (void *)0, (void *)0);
+}
+
+/* Each widget the panel maps: its windows and sockets are watched. */
+static void panel_settles(void *widget)
+{
+    static int started;
+
+    if (settle.said || widget == (void *)0 || !named(g_get_prgname(), "xfce4-panel"))
+        return;
+    if (!started) {
+        void *display = gdk_x11_get_default_xdisplay();
+
+        started = 1;
+        /* XfcePanelWindow in xfce4-panel 4.20, PanelWindow before */
+        settle.panel_type = g_type_from_name("XfcePanelWindow");
+        if (settle.panel_type == 0)
+            settle.panel_type = g_type_from_name("PanelWindow");
+        if (display == (void *)0 || settle.panel_type == 0) {
+            settle.said = 1;
+            return;
+        }
+        XDeleteProperty(display, XDefaultRootWindow(display),
+                        XInternAtom(display, "_TRIXIE_PANEL_SETTLED", 0));
+        settle.sized_atom = XInternAtom(display, "_TRIXIE_PLUG_SIZED", 0);
+        g_timeout_add(SETTLED_POLL, settle_poll, (void *)0);
+    }
+    if (g_object_get_data(widget, "trixie-settles") == (void *)0) {
+        int socket = g_type_check_instance_is_a(widget, gtk_socket_get_type());
+
+        if (socket || g_type_check_instance_is_a(widget, settle.panel_type)) {
+            g_object_set_data(widget, "trixie-settles", (void *)1);
+            g_signal_connect_data(widget, "size-allocate", (void *)settle_soon, (void *)0, (void *)0, 0);
+        }
+        if (socket)
+            g_signal_connect_data(widget, "plug-added", (void *)settle_soon, (void *)0, (void *)0, 0);
+    }
+    settle_soon(widget, (void *)0);
+}
+
 static int mapped(void *hint, unsigned int count, const void *values, void *data)
 {
     void *widget = g_value_get_object(values);
@@ -6080,6 +6286,8 @@ static int mapped(void *hint, unsigned int count, const void *values, void *data
         band_watch(widget);
     watch_switches();
     starting_taskbar(widget);
+    panel_settles(widget);
+    plug_marks(widget);
     if (whisker_menu(widget)) {
         whisker_framed(widget);
         whisker_opens(widget);

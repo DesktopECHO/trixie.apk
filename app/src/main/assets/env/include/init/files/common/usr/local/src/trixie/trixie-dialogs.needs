@@ -36,6 +36,7 @@ g_file_get_contents
 g_free
 g_get_monotonic_time
 g_get_prgname
+g_idle_add_full
 g_list_free
 g_module_open
 g_module_symbol
@@ -102,6 +103,7 @@ gtk_cell_renderer_set_padding
 gtk_cell_renderer_set_visible
 gtk_cell_renderer_text_get_type
 gtk_check_version
+gtk_container_forall
 gtk_container_get_children
 gtk_container_get_type
 gtk_container_remove
@@ -141,6 +143,8 @@ gtk_radio_button_get_type
 gtk_scrolled_window_get_type
 gtk_scrolled_window_get_vscrollbar
 gtk_scrolled_window_set_propagate_natural_height
+gtk_socket_get_plug_window
+gtk_socket_get_type
 gtk_stack_get_child_by_name
 gtk_stack_get_type
 gtk_stack_set_hhomogeneous

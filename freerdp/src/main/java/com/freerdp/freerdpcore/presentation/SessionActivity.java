@@ -801,6 +801,13 @@ public class SessionActivity extends AppCompatActivity
 
 			@Override public void onMenuComing()
 			{
+				if (!menuReady)
+					menuComing = true;
+			}
+			@Override public void onMenuReady()
+			{
+				menuReady = true;
+				menuComing = false;
 			}
 			@Override public void onPanelShown()
 			{
@@ -1144,10 +1151,14 @@ public class SessionActivity extends AppCompatActivity
 
 	// Trixie: the tricerasplash (session.xml) covers the session from its start until
 	// SPLASH_AFTER_MS after the client has opened on the desktop, which is when xrdp's
-	// first picture has come: it waits for nothing the desktop does after that, not its
-	// panel and not its menu. A session that was running already (the activity made
-	// again) has its picture, and shows at once.
-	private static final long SPLASH_AFTER_MS = 1000;
+	// first picture has come. A desktop that opens the session's first Whisker menu says
+	// so ("menucoming"): the splash then stays until the menu is open and has stayed so,
+	// or will not open ("menuready"), SPLASH_MENU_MOST_MS after the first picture at the
+	// latest. A session that was running already (the activity made again) has its
+	// picture, and shows at once.
+	private static final long SPLASH_AFTER_MS = 1000, SPLASH_MENU_MOST_MS = 30000;
+	// the desktop said its first menu is to come, and not yet that it is ready
+	private boolean menuComing, menuReady;
 	private boolean panelShown; // the desktop said its panel is on the screen
 	private static final long SPLASH_FADE_MS = 250;
 	private View tricerasplash;
@@ -1174,7 +1185,8 @@ public class SessionActivity extends AppCompatActivity
 				menuWhenThere = false;
 				showMenu();
 			}
-			if (first != 0 && now - first >= SPLASH_AFTER_MS)
+			if (first != 0 && now - first >= SPLASH_AFTER_MS &&
+			    (!menuComing || now - first >= SPLASH_MENU_MOST_MS))
 			{
 				tricerasplash.animate().alpha(0f).setDuration(SPLASH_FADE_MS).withEndAction(
 				    () -> tricerasplash.setVisibility(View.GONE));

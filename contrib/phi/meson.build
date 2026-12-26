@@ -1,5 +1,5 @@
 project('whiskermenu-pi', 'c',
-  version: '1.0',
+  version: '1.0.1',
   license: 'GPL-3.0-only',
   meson_version: '>= 1.0',
   default_options: ['warning_level=2', 'c_std=gnu11', 'buildtype=debugoptimized'])

@@ -85,6 +85,8 @@ final class TextFocusListener
 		void onFullscreen(boolean fullscreen);
 		// the session's first menu (Whisker) is still to open
 		void onMenuComing();
+		// it is open and has stayed so, or will not open
+		void onMenuReady();
 		// the open menu's buttons that take a finger held on them (its foot's)
 		// the desktop's windows are in their places after a turn of the device
 		void onTurned();
@@ -386,6 +388,11 @@ final class TextFocusListener
 		if (line.equals("menucoming"))
 		{
 			ui.post(callback::onMenuComing);
+			return;
+		}
+		if (line.equals("menuready"))
+		{
+			ui.post(callback::onMenuReady);
 			return;
 		}
 		if (line.equals("nomenu"))

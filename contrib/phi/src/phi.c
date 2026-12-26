@@ -122,7 +122,7 @@ settings_load (Phi *phi)
   s->second = get_switch (file, "general", "second", FALSE);
   s->interval = g_key_file_get_integer (file, "general", "interval", NULL);
   s->interval = s->interval ? CLAMP (s->interval, 3, 3600) : 10;
-  s->notify = get_switch (file, "general", "notify", TRUE);
+  s->notify = get_switch (file, "general", "notify", FALSE);
   s->only_network = get_switch (file, "general", "only-network", FALSE);
   s->network = get_text (file, "general", "network", "");
   s->hide = get_switch (file, "general", "hide", FALSE);

@@ -457,14 +457,23 @@ later on a slow device. `Thunar --daemon` has priority 40, so it starts
 after them and the wallpaper does not wait for the file manager. The app
 installs the same file at each start (its `deploy.sh`).
 
-The desktop's wallpaper is black, with no picture: `trixie-screen-fit`
-sets xfdesktop's `image-style` and `color-style` to 0 and `rgba1` to black
-for the screen (`/backdrop/screen0/monitorrdp0/workspace0`, and every
-other place xfdesktop has settings for), once for each user, at the start
-of a desktop session, and writes down that it has
-(`~/.config/trixie/wallpaper`): a wallpaper chosen afterwards in Xfce's
-Desktop settings stays. `to-initd.sh` sets the same in `/etc/skel`, so a new
-user's first session starts black.
+The desktop's wallpaper is the dark grey of the Whisker menu's list of
+programs, `#1d1d20` (the theme's `view_bg_color`), with no picture:
+`trixie-screen-fit` sets xfdesktop's `image-style` and `color-style` to 0
+and `rgba1` to that grey for the screen
+(`/backdrop/screen0/monitorrdp0/workspace0`, and every other place xfdesktop
+has settings for), once for each user, at the start of a desktop session,
+and writes down that it has (`~/.config/trixie/wallpaper-grey`): a wallpaper
+chosen afterwards in Xfce's Desktop settings stays. A user whose wallpaper
+it made black before (`~/.config/trixie/wallpaper`) has it grey wherever it
+is still black with no picture. `to-initd.sh` sets the same in `/etc/skel`,
+so a new user's first session starts grey. Across the top, as high as the
+panel, the wallpaper has a row of the panel's grey, `#2e2e32`, where a
+window's title bar is when no window is open: `trixie-screen-fit` makes a
+picture 8 pixels wide and 4096 high,
+`~/.config/trixie/wallpaper-HEIGHT.png`, tiled, at the start of a session
+and again when the panel's size changes, on a wallpaper that is still that
+grey or the picture.
 
 X server
 --------

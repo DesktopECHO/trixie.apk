@@ -337,19 +337,22 @@ sed -i -e 's/\(name="inactive_opacity" type="int" value="\)[0-9]*"/\1100"/' \
        -e 's/\(name="move_opacity" type="int" value="\)[0-9]*"/\1100"/' \
        -e 's/\(name="resize_opacity" type="int" value="\)[0-9]*"/\1100"/' \
        /etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml
-# The desktop's wallpaper is black, with no picture, from a new user's first
-# session on (trixie-screen-fit sets the same once for a user there is).
+# The desktop's wallpaper is the dark grey of the Whisker menu's list of
+# programs (#1d1d20, the theme's view_bg_color), with no picture, from a new user's first session on (trixie-screen-fit sets the
+# same once for a user there is). One made black before is made grey.
 desktop=/etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/xfce4-desktop.xml
 grep -q 'name="image-style"' "${desktop}" 2>/dev/null ||
 	sed -i -e '/name="last-image"/a\
           <property name="image-style" type="int" value="0"/>\
           <property name="color-style" type="int" value="0"/>\
           <property name="rgba1" type="array">\
-            <value type="double" value="0"/>\
-            <value type="double" value="0"/>\
-            <value type="double" value="0"/>\
+            <value type="double" value="0.113725"/>\
+            <value type="double" value="0.113725"/>\
+            <value type="double" value="0.125490"/>\
             <value type="double" value="1"/>\
           </property>' "${desktop}" 2>/dev/null
+sed -i -e '/name="rgba1"/{n;s/value="0"/value="0.113725"/;n;s/value="0"/value="0.113725"/;n;s/value="0"/value="0.125490"/}' \
+	"${desktop}" 2>/dev/null
 # A second compositor and its session entry: xfwm4 composites, and on a
 # tablet fastcompmgr drew video slower than xfwm4 does. Then the two entries
 # that started the AirPlay receiver with the desktop session and stopped it

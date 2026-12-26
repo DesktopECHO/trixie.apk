@@ -31,6 +31,9 @@ static const char css[] =
     ".phi-small { font-size: 0.88em; opacity: 0.7; }"
     ".phi-problem { font-size: 1.15em; }"
     ".phi-page button { padding: 7px 10px; }"
+    /* the switch about 1.8 times the theme's (28 by 50 pixels there) */
+    ".phi-toggle { padding: 6px; border-radius: 25px; }"
+    ".phi-toggle slider { min-width: 36px; min-height: 36px; }"
     /* the Pi-hole not shown, of the two */
     ".phi-page .linked button:not(:checked) { opacity: 0.45; }";
 
@@ -816,7 +819,13 @@ numbers_new (Page *page)
   page->head = grid_new (12);
   page->toggle = gtk_switch_new ();
   gtk_widget_set_valign (page->toggle, GTK_ALIGN_CENTER);
+  /* room around the switch: from the page's edge, its text and the pauses */
+  gtk_widget_set_margin_start (page->toggle, 6);
+  gtk_widget_set_margin_end (page->toggle, 16);
+  gtk_widget_set_margin_top (page->toggle, 6);
+  gtk_widget_set_margin_bottom (page->toggle, 6);
   gtk_widget_set_focus_on_click (page->toggle, FALSE);
+  add_class (page->toggle, "phi-toggle");
   g_signal_connect (page->toggle, "notify::active", G_CALLBACK (toggled), page);
   page->state = label_new (NULL, 0, "phi-state");
   page->about = label_new (NULL, 0, "phi-small");
